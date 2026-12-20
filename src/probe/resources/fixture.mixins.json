@@ -1,4 +1,5 @@
 {
   "required": true, "package": "fixture.mixin", "compatibilityLevel": "JAVA_17",
-  "injectors": {"defaultRequire": 1}, "client": ["Window", "MenuWitness", "TickWitness", "DrainWitness", "UploadWitness", "MeshWitness", "TransferWitness"]
+  "plugin": "fixture.ProbeConfig",
+  "injectors": {"defaultRequire": 1}, "client": ["Window", "MenuWitness", "TickWitness", "DrainWitness", "UploadWitness", "MeshWitness", "TransferWitness", "OverlayWitness"]
 }

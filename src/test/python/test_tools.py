@@ -82,6 +82,32 @@ class Report(Isolated):
             with self.assertRaisesRegex(ValueError,'compact GPU'):
                 report.read_run(path)
 
+    def test_population_requires_shared_jobs_and_write_order(self):
+        paths=[self.run_folder('plain',False),self.run_folder('patched',True)]
+        checks=['generation-64','parallel-32','reuse-73','overlay-writes','population-25']
+        for path in paths:
+            meta=path/'run.json'
+            meta.write_text(json.dumps(dict(json.loads(meta.read_text()),protocol=10,verify=True,
+                                           population=True,terrain_cache=True)))
+            with (path/'game.log').open('a') as log:
+                log.write('FIXTURE idle generation=parked writes=0 pending=0\n')
+                log.write('FIXTURE population writes=203 overwrites=7 reads=107 sections=8\n')
+                if path==paths[1]:
+                    log.write('AUDIT shared terrain hits=32\n')
+                for i,key in enumerate(checks):
+                    log.write('CHECK '+key+' '+str(i)*64+'\n')
+        with redirect_stdout(StringIO()):
+            report.exact(*paths)
+        log=paths[1]/'game.log'
+        original=log.read_text()
+        for lost in ('overlay-writes','reuse-73','AUDIT shared terrain','reads=107'):
+            log.write_text(original.replace(lost,'missing'))
+            with self.assertRaises(ValueError):
+                report.exact(*paths)
+        log.write_text(original.replace('3'*64,'4'*64))
+        with redirect_stdout(StringIO()),self.assertRaises(SystemExit):
+            report.exact(*paths)
+
     def test_route_boundary(self):
         path=self.run_folder('travel',False)
         meta=path/'run.json'

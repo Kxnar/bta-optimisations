@@ -12,6 +12,7 @@ These JVM arguments are all off by default. Add a flag to a separate test instan
 | `-Dbtaopt.indirect=true` | Reuse unchanged GL draw command buffers. The median replay pair was slower. |
 | `-Dbtaopt.uniforms=true` | Reuse bit-identical built-in shader inputs. No reliable gain in 16,384-frame windows. |
 | `-Dbtaopt.cursor=true` | Reuse local chunk probe coordinates and empty tile snapshots. Fewer allocated bytes, slower warm rebuilds. |
+| `-Dbtaopt.lightBounds=true` | Rule out disjoint light updates before testing for a merge. Two of three pairs were slower. |
 | `-Dbtaopt.terrainCache=true` | Reuse eight unlit bases per standard overworld generator. Most normal requests visit a position only once. Requires the base terrain worker. |
 | `-Dbtaopt.lookahead=true` | Prepare the next pair of density fields. This selects the speculative path instead of concurrent base interpolation. |
 | `-Dbtaopt.readAhead=true` | Try an extra region read and verify compressed input before reuse. Inconsistent elapsed times. |

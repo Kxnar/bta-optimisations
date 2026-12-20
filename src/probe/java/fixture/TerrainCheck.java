@@ -63,6 +63,14 @@ final class TerrainCheck {
         int ox = -613, oz = 427;
         provider.setCurrentChunkOver(new ChunkPos(ox,oz));
         w.rand.setSeed(764895);
+        try (var overlay=new PopulationShadow()) {
+            populate(trace,w,ox,oz);
+        }
+        System.out.println("CHECK population-25 " + trace.finish());
+    }
+
+    private static void populate(TerrainCheck trace,World w,int ox,int oz) throws Exception {
+        var provider=w.getChunkProvider();
         var area = new ArrayList<Chunk>();
         for (int x=-2; x<=2; x++) for (int z=-2; z<=2; z++) {
             var pos = new ChunkPos(ox+x,oz+z);
@@ -84,7 +92,6 @@ final class TerrainCheck {
         if (w.getLightingEngine().pendingUpdates() != 0) throw new AssertionError("lighting remained");
         for (var c : area) trace.state(c);
         trace.out.writeLong(w.rand.nextLong());
-        System.out.println("CHECK population-25 " + trace.finish());
     }
 
     static void trial(Minecraft mc) throws Exception {

@@ -118,6 +118,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.repeatTerrain=true')
     if args.terrain_cache and enabled:
         flags.append('-Dbtaopt.terrainCache=true')
+    if args.light_bounds and enabled:
+        flags.append('-Dbtaopt.lightBounds=true')
     if args.short_world:
         flags.append('-Dfixture.shortWorld=true')
     flags.append('-Dfixture.seed='+str(args.seed))
@@ -184,7 +186,8 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=9, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=10, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+                light_bounds=args.light_bounds,
                 terrain_cache=args.terrain_cache, repeat_terrain=args.repeat_terrain,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, gpu_upload=args.gpu_upload, gl41=args.gl41, transfer_trial=args.transfer_trial, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
@@ -212,6 +215,8 @@ def run(args, enabled, source=None):
         raise RuntimeError('Incomplete queued writes')
     if args.quit_trial and ' edits=81' not in output:
         raise RuntimeError('No completed save-and-quit check')
+    if enabled and args.light_bounds and args.verify and 'AUDIT disjoint light updates=10000' not in output:
+        raise RuntimeError('Inactive lighting bounds')
     if enabled and args.cursor and args.verify and not args.overworld and 'AUDIT empty tile sets=1000' not in output:
         raise RuntimeError('No empty tile snapshot checks')
     if enabled and args.uniforms and args.verify:
@@ -336,6 +341,7 @@ if __name__ == '__main__':
     p.add_argument('--terrain-trial', action='store_true', help='time four batches of private full chunks')
     p.add_argument('--repeat-terrain', action='store_true', help='repeat eight positions within each terrain trial')
     p.add_argument('--terrain-cache', action='store_true', help='allow eight private unlit terrain results per generator in B')
+    p.add_argument('--light-bounds',action='store_true',help='reject disjoint lighting queue candidates in B')
     p.add_argument('--short-world', action='store_true', help='use the 128-block default generator')
     p.add_argument('--seed', type=int, default=12345)
     p.add_argument('--packs', action='store_true', help='test generated packs under --verify')
@@ -398,6 +404,8 @@ if __name__ == '__main__':
         p.error('Population trace requires overworld verification')
     if args.repeat_terrain and not args.terrain_trial:
         p.error('Repeated terrain requires --terrain-trial')
+    if args.light_bounds and args.legacy:
+        p.error('The light candidate trial requires a clean client')
     if args.terrain_cache and (not args.overworld or args.legacy or args.lookahead or len(os.sched_getaffinity(0))<4):
         p.error('Terrain cache requires the clean overworld base worker with four CPUs')
     if (args.short_world or args.seed != 12345) and not (args.overworld and (args.verify or args.terrain_trial)):

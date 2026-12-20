@@ -16,6 +16,15 @@ def read_run(folder):
     log = (folder/'game.log').read_text(errors='replace')
     if meta.get('protocol',1)>=2 and 'FIXTURE idle generation=parked writes=0 pending=0' not in log:
         raise ValueError(f'Missing idle confirmation: {folder}')
+    if meta.get('verify') and meta['enabled']:
+        if meta.get('terrain_cache') and 'AUDIT shared terrain hits=32' not in log:
+            raise ValueError('Missing shared terrain jobs')
+        if meta.get('light_bounds') and 'AUDIT disjoint light updates=10000' not in log:
+            raise ValueError('Missing light merge audit')
+    if meta.get('protocol',1)>=10 and meta.get('population'):
+        counts=re.findall(r'FIXTURE population writes=(\d+) overwrites=(\d+) reads=(\d+) sections=(\d+)',log)
+        if len(counts)!=1 or not all(int(n)>=minimum for n,minimum in zip(counts[0],(100,0,10,2))):
+            raise ValueError('Missing population overlay')
     if any(message in log for message in ('java.lang.AssertionError', 'Unhandled exception when updating lighting!',
            'Error in chunk gen thread!', 'Exception while attempting to save chunk',
            'Failed to fully write data', 'Uncaught exception in thread')):
@@ -404,7 +413,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
-                      bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')), m.get('baseline')))
+                      bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
     pairs = []
@@ -468,7 +477,8 @@ def exact(control, mod):
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
                       bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1),
-                      bool(meta.get('angles')), bool(meta.get('gl41')), bool(meta.get('terrain_cache'))))
+                      bool(meta.get('angles')), bool(meta.get('gl41')), bool(meta.get('terrain_cache')),
+                      bool(meta.get('light_bounds'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -488,6 +498,8 @@ def exact(control, mod):
             if next(iter(settings))[9]>=9:
                 expected.append('reuse-73')
             if next(iter(settings))[6]:
+                if next(iter(settings))[9]>=10:
+                    expected.append('overlay-writes')
                 expected.append('population-25')
             if [key for key,_ in records] != expected:
                 raise ValueError('Missing overworld digest')

@@ -15,7 +15,7 @@
     "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "LightPagesMixin", "PayloadMixin", "BlockReadMixin",
     "ProgramMixin", "UniformMixin", "AnimationMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
-    "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "Lights$Neighbours", "HeaderMixin",
+    "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "Lights$Neighbours", "Lights$Bounds", "HeaderMixin",
     "ClimateMixin", "BaseTerrainMixin", "TerrainPagesMixin", "SurfaceMixin", "DensityMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",
     "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin", "SweepMixin", "SpawnMixin", "CameraMixin", "FrustumMixin", "ItemModelsMixin", "ItemCellMixin", "ItemMoveMixin", "ItemGridMixin", "DrawMixin", "IndirectListMixin", "IndirectWindowMixin", "IndirectWorldMixin", "CloneMixin"
   ]

@@ -153,6 +153,33 @@ abstract class Lights extends LightingEngineLegacy {
         }
     }
 
+    // Keep the original newest-first window of twelve boxes. A later
+    // candidate can only absorb the request if every bound lies within
+    // one cell of the corresponding side. Widen before subtracting.
+    @Mixin(value=LightingEngineLegacy.class,remap=false)
+    static abstract class Bounds {
+        @Unique private static final boolean opt$verify=Boolean.getBoolean("btaopt.audit");
+        @Unique private int opt$rejected;
+
+        @Redirect(method="scheduleLightingUpdate",at=@At(value="INVOKE",target=
+                "Lnet/minecraft/core/world/lighting/LightingEngineLegacy$LightUpdate;expandToContain(IIIIII)Z"),allow=1)
+        private boolean opt$candidate(LightUpdate box,int x,int y,int z,int x1,int y1,int z1) {
+            if (box.getClass()==LightUpdate.class) {
+                long margin=((long)x-box.minX+1) | ((long)box.maxX-x1+1)
+                          | ((long)y-box.minY+1) | ((long)box.maxY-y1+1)
+                          | ((long)z-box.minZ+1) | ((long)box.maxZ-z1+1);
+                if (margin<0) {
+                    if (opt$verify) {
+                        if (box.expandToContain(x,y,z,x1,y1,z1)) throw new AssertionError("missed light merge");
+                        if (++opt$rejected==10000) System.out.println("AUDIT disjoint light updates=10000");
+                    }
+                    return false;
+                }
+            }
+            return box.expandToContain(x,y,z,x1,y1,z1);
+        }
+    }
+
     @Mixin(value=LightingEngineLegacy.class, remap=false)
     static abstract class Recycle {
         @Unique private final Thread opt$ownerThread = Thread.currentThread();

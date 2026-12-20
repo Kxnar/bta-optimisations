@@ -106,6 +106,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if ((name.equals("AtlasBoxMixin") || name.equals("AtlasReloadMixin")) &&
                 (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.AtlasMixin")
                         || !Boolean.parseBoolean(System.getProperty("btaopt.atlas", "true")))) return false;
+        if (name.equals("Lights$Bounds") && (!Boolean.getBoolean("btaopt.lightBounds")
+                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.equals("Lights$Neighbours") && (Boolean.getBoolean("btaopt.disable.Lights$Cursor")
                 || !Boolean.parseBoolean(System.getProperty("btaopt.neighbours","true")))) return false;
         if ((name.equals("Lights$Cursor") || name.equals("Lights$Neighbours") || name.equals("ItemModelsMixin") || name.equals("CloneMixin")
