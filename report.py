@@ -240,6 +240,8 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'fluids': ('fluid_trial','FLUIDS'),
+    'packets': ('packet_trial','PACKETS'),
     'sections': ('section_trial','SECTIONS'),
     'sweeps': ('sweep_trial', 'SWEEPS'),
     'fonts': ('font_trial', 'TEXT'),
@@ -308,8 +310,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             reference = digests
             title = values['title_ms']
             values.clear()
-            if trial == 'sections':
-                allocations=re.findall(r'SECTIONS .*? allocated=(\d+)',log)
+            if trial in ('sections','packets'):
+                allocations=re.findall(kind + r' .*? allocated=(\d+)',log)
                 if len(allocations)!=4 or min(map(int,allocations))<=0:
                     raise ValueError('Missing section allocations')
                 values['main_MB']=median(int(n)/1e6 for n in allocations[1:])
@@ -459,6 +461,10 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=3:
+            required.update(('packets','fluids'))
+            if 'FIXTURE sign added retained removed' not in log:
+                raise ValueError('Missing tile visibility transitions')
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         if next(iter(settings))[10]:

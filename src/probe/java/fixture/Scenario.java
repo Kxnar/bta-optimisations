@@ -219,6 +219,8 @@ public final class Scenario {
                     SweepTrial.run(mc,false);
                 }
                 if (Boolean.getBoolean("fixture.angles")) AngleCheck.run(mc);
+                if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(mc,!verify);
+                if (verify || Boolean.getBoolean("fixture.packetTrial")) PacketTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.sectionTrial")) SectionTrial.run(mc,!verify);
                 if (Boolean.getBoolean("fixture.sweepTrial")) SweepTrial.run(mc,true);
                 if (Boolean.getBoolean("fixture.fontTrial")) FontTrial.trial(mc);

@@ -47,6 +47,21 @@ public final class Tests {
             mat.m33(Float.POSITIVE_INFINITY);
             assert !uniforms.repeat(i,mat) && !uniforms.repeat(i,mat);
         }
+        assert !PortalRange.outside(-1,0,0.5,0.5,-1);
+        assert !PortalRange.outside(1,0,Double.NaN,0.5,1);
+        assert PortalRange.outside(1,0,0.5,0.5,256);
+        assert !PortalRange.outside(1,0,0.5,0.5,Math.nextUp(256.0));
+        var portalRandom=new Random(222);
+        for (int i=0;i<12000;i++) {
+            int cx=portalRandom.nextInt(4000000)-2000000,cz=portalRandom.nextInt(4000000)-2000000;
+            double x=cx*16+portalRandom.nextDouble()*272-128, z=cz*16+portalRandom.nextDouble()*272-128;
+            double nearest=Double.POSITIVE_INFINITY;
+            for (int tx=0;tx<16;tx++) for (int tz=0;tz<16;tz++) {
+                double dx=cx*16+tx+0.5-x,dz=cz*16+tz+0.5-z;
+                nearest=Math.min(nearest,dx*dx+dz*dz);
+            }
+            assert !PortalRange.outside(cx,cz,x,z,Math.nextUp(nearest));
+        }
         ArchiveTest.run();
         AtlasTests.run();
         StreamTests.run();
@@ -60,6 +75,7 @@ public final class Tests {
         BaseTerrainTests.run();
         BiomePlanesTests.run();
         SectionTests.run();
+        WireTests.run();
         CommandTests.run();
         var ranges=new Random(971);
         for (int i=0;i<300000;i++) {

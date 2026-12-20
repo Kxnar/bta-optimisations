@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Cells;
+import dev.kxnar.bta.PortalRange;
+import com.llamalad7.mixinextras.sugar.Local;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.entity.Entity;
@@ -16,14 +18,15 @@ abstract class PortalMixin {
     @Unique private static final boolean opt$auditPortal = Boolean.getBoolean("btaopt.audit");
     @Unique private static final boolean opt$localPortals =
             !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe");
-    @Unique private static int opt$misses;
+    @Unique private static int opt$misses,opt$far;
 
     // The only consumer of this branch is the first, exhaustive ID scan. Keep the
     // original existence, priority load, location and second-pass placement checks.
     @Redirect(method="attemptToTeleportToClosestPortal", at=@At(value="INVOKE",
             target="Lnet/minecraft/core/world/chunk/Chunk;isAtLocation(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"), allow=1)
     private boolean opt$candidate(Chunk chunk, ChunkPosc pos, World world, Entity entity,
-                                   DyeColor color, Dimension oldDim, Dimension newDim) {
+                                   DyeColor color, Dimension oldDim, Dimension newDim,
+                                   @Local(index=7) double best) {
         if (!chunk.isAtLocation(pos)) return false;
         if (!opt$localPortals || chunk.getClass() != Chunk.class || world.getClass() != WorldClient.class
                 || chunk.world != world) return true;
@@ -31,6 +34,18 @@ abstract class PortalMixin {
         if (portal != Blocks.PORTAL_NETHER && portal != Blocks.PORTAL_DRIFT) return true;
         int id = portal.id();
         if (id <= 0 || id > 0x3fff) return true;
+        // Keep every priority load. Skip only a pure ID scan, after an earlier
+        // winner, when even the nearest point cannot win Java's strict tie.
+        if (color==null && PortalRange.outside(pos.x(),pos.z(),entity.x,entity.z,best)) {
+            if (opt$auditPortal) {
+                for (int x=0;x<16;x++) for (int z=0;z<16;z++) {
+                    double dx=(pos.x()*16+x)+0.5-entity.x, dz=(pos.z()*16+z)+0.5-entity.z;
+                    if (dx*dx+dz*dz<best) throw new AssertionError("bad portal bound");
+                }
+                if (++opt$far==32) System.out.println("AUDIT distant portal chunks=32");
+            }
+            return false;
+        }
         for (int index = 0; index < 16; index++) {
             ChunkSection section = chunk.getSection(index);
             if (section == null || section.getClass() != ChunkSection.class) return true;

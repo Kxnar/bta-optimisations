@@ -53,9 +53,18 @@ def compile_set(name, target, extra=()):
     verify([*DEPS, *extra])
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        compile_deps = [*DEPS, *extra]
+        if name == 'main':
+            # Use exactly the MixinExtras version already bundled in the pinned loader.
+            with zipfile.ZipFile(LOADER) as loader:
+                annotations = Path(tmp)/'mixinextras.jar'
+                annotations.write_bytes(loader.read('META-INF/jars/mixinextras-fabric-0.5.0.jar'))
+                compile_deps.append(annotations)
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
-                        '-cp', os.pathsep.join(map(str, [*DEPS, *extra])), '-d', tmp,
+                        '-cp', os.pathsep.join(map(str, compile_deps)), '-d', tmp,
                         *sorted((src/'java').rglob('*.java'))], check=True)
+        if name == 'main':
+            annotations.unlink()
         with zipfile.ZipFile(target, 'w') as jar:
             for base in (Path(tmp), src/'resources'):
                 for path in sorted(base.rglob('*')):

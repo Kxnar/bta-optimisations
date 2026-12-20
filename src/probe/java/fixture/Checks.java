@@ -35,8 +35,10 @@ final class Checks {
         data = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
     }
 
+    String finish() { return HexFormat.of().formatHex(digest.digest()); }
+
     void report(String label) {
-        System.out.println("CHECK " + label + " " + HexFormat.of().formatHex(digest.digest()));
+        System.out.println("CHECK " + label + " " + finish());
     }
 
     void atlas() throws Exception { atlas("atlas"); }
@@ -117,7 +119,7 @@ final class Checks {
                 for (int j = 0; j < maps.length; j++) maps[j] = density.generateDensityMap(chunks[j % chunks.length]);
                 long elapsed = System.nanoTime() - start;
                 for (double[] values : maps) for (double v : values) data.writeLong(Double.doubleToRawLongBits(v));
-                System.out.println("DENSITY " + mode + " " + elapsed + " " + HexFormat.of().formatHex(digest.digest()));
+                System.out.println("DENSITY " + mode + " " + elapsed + " " + finish());
             }
         }
     }
@@ -877,7 +879,7 @@ final class Checks {
         System.out.println("AUDIT rejected stale snapshots=7");
     }
 
-    private static byte[] readVertices(VertexBuffer.Entry<?> entry, ByteBuffer buf) {
+    static byte[] readVertices(VertexBuffer.Entry<?> entry, ByteBuffer buf) {
         if (entry == null) return new byte[0];
         byte[] bytes = new byte[Math.toIntExact(entry.size)];
         for (int offset = 0; offset < bytes.length; offset += buf.capacity()) {

@@ -133,7 +133,7 @@ class Report(Isolated):
                 report.compare(paths)
             log=paths[1]/'game.log'
             original=log.read_text()
-            if kind=='SECTIONS':
+            if kind in ('SECTIONS','PACKETS'):
                 log.write_text(original.replace(' allocated=1500','',1))
                 with self.assertRaisesRegex(ValueError,'allocations'):
                     report.compare(paths,trial=name)
