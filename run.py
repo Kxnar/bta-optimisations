@@ -14,7 +14,10 @@ from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
 
 
 GROUPS = {
-    'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin',
+    'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin FrustumMixin CameraMixin DrawMixin',
+    'view': 'FrustumMixin CameraMixin',
+    'light': 'Lights$Cursor',
+    'reads': 'ChunkReadMixin',
     'uploads': 'AnimationMixin TextureLifetimeMixin LightmapMixin',
     'generation': 'ClimateMixin SurfaceMixin DensityMixin TerrainMixin ColumnsMixin',
     'simulation': 'TickMixin WorldMixin BlockReadMixin WeatherMixin Lights$Recycle Lights$Cursor RadiusMixin ResidencyMixin ParticleMixin',
@@ -139,11 +142,13 @@ def run(args, enabled, source=None):
         if not args.overworld and ('AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output):
             raise RuntimeError('Missing dirty-selection or upload audit')
         if not args.overworld:
+            required.add('RenderList.class')
             required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic','SpawnerMobs','IconCoordinate'])
             if not args.legacy:
-                required.update({'ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class',
+                required.update({'ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
-                for step in ('exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
+                for step in ('exact item models=1000', 'clone tag slots=128', 'indexed draw removals=8',
+                             'exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
             exported = game/'.mixin.out/class/org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang.class'
@@ -199,8 +204,8 @@ if __name__ == '__main__':
         p.error('Use --mesh-trial with --mesh --order B on a flat world')
     if args.upload_trial and (not args.steady or args.order != 'B'):
         p.error('Use --upload-trial with --order B and --steady')
-    if args.ablate and not args.trace:
-        p.error('Ablations require --trace')
+    if args.ablate and not (args.trace or args.steady):
+        p.error('Ablations require --trace or --steady')
     if args.trace and (args.verify or args.density or args.steady or args.reopen or args.cross):
         p.error('Trace only fresh processes')
     if args.steady and (args.verify or args.cross or args.reopen or args.density or not args.overworld):

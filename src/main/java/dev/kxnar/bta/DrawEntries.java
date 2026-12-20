@@ -42,7 +42,7 @@ public final class DrawEntries<E> extends AbstractList<E> {
                 throw new AssertionError("draw list membership");
             int i = 0;
             for (E entry : entries) if (entry != expected.get(i++)) throw new AssertionError("draw list order");
-            if (++removals == 100) System.out.println("AUDIT indexed draw removals=100");
+            if (++removals == 8) System.out.println("AUDIT indexed draw removals=8");
         }
         if (removed) modCount++;
         return removed;

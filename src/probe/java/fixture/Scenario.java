@@ -171,6 +171,7 @@ public final class Scenario {
                     new Checks().collision(mc);
                     new Checks().bands(mc);
                     new Checks().meshes(mc);
+                    CloneCheck.verify(mc);
                     ItemModelsCheck.verify();
                 }
                 if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);

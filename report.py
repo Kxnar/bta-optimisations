@@ -202,6 +202,9 @@ def compare(paths):
         raise ValueError('Need complete pairs')
     mods = set()
     controls = set()
+    omissions = {m.get('ablate') for m, v in rows if m['enabled']}
+    if len(omissions) != 1 or any(m.get('ablate') for m, v in rows if not m['enabled']):
+        raise ValueError('Mixed disabled groups')
     for m, v in rows:
         deps = m['hashes'].copy()
         if m['enabled']:
@@ -221,6 +224,8 @@ def compare(paths):
     if rows[0][0].get('baseline'):
         print('baseline', rows[0][0]['baseline'])
     print('artifact', mods.pop())
+    if omissions != {None}:
+        print('disabled', omissions.pop())
     print('variant,' + ','.join(rows[0][1]))
     for m, v in rows:
         print(('B' if m['enabled'] else 'A') + ',' + ','.join(f'{x:.4f}' for x in v.values()))
@@ -263,7 +268,7 @@ def exact(control, mod):
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
-                    'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning'}
+                    'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]

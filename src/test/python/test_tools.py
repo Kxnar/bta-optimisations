@@ -99,6 +99,17 @@ class Report(Isolated):
             with self.assertRaises(ValueError):
                 report.cross([a, b])
 
+    def test_disabled_groups(self):
+        a, b, c = self.run_folder('a', False), self.run_folder('b', True), self.run_folder('c', True)
+        meta = c/'run.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), ablate='view')))
+        with self.assertRaisesRegex(ValueError, 'Mixed disabled groups'):
+            report.compare([a, b, c, a])
+        output = StringIO()
+        with redirect_stdout(output):
+            report.compare([a, c])
+        self.assertIn('disabled view', output.getvalue())
+
     def test_steady_boundaries_and_source_identity(self):
         path = self.run_folder('base-measure', False)
         with patch.object(run, 'OUT', self.root):
