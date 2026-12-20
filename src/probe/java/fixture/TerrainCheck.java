@@ -16,7 +16,7 @@ final class TerrainCheck {
     private final MessageDigest digest;
     private final DataOutputStream out;
     private final ByteBuffer words = ByteBuffer.allocate(8192);
-    private TerrainCheck() throws Exception {
+    TerrainCheck() throws Exception {
         digest = MessageDigest.getInstance("SHA-256");
         out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(),digest));
     }
@@ -26,7 +26,7 @@ final class TerrainCheck {
         if (bytes != null) out.write(bytes);
     }
 
-    private void state(Chunk chunk) throws IOException {
+    void state(Chunk chunk) throws IOException {
         out.writeInt(chunk.pos.x);
         out.writeInt(chunk.pos.z);
         out.writeBoolean(chunk.isTerrainPopulated);
@@ -54,7 +54,7 @@ final class TerrainCheck {
         }
     }
 
-    private String finish() { return HexFormat.of().formatHex(digest.digest()); }
+    String finish() { return HexFormat.of().formatHex(digest.digest()); }
 
     static void population(Minecraft mc) throws Exception {
         var trace = new TerrainCheck();

@@ -64,6 +64,10 @@ def run(args, enabled, source=None):
     for m in mods:
         shutil.copyfile(m, game/'mods'/m.name)
     shutil.copytree(INSTANCE/'minecraft/resources', game/'resources')
+    if args.region_trial:
+        if saved_input(args.region_trial) != args.region_data:
+            raise RuntimeError('Region fixture changed')
+        shutil.copytree(args.region_trial/'saves/Trial/dimensions/0/region', game/'region-replay/region')
     if args.atlas_source:
         directory = game/'.bta-optimisations'
         directory.mkdir()
@@ -82,6 +86,10 @@ def run(args, enabled, source=None):
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
     if args.population:
         flags.append('-Dfixture.population=true')
+    if args.region_trial:
+        flags.append('-Dfixture.regionTrial=true')
+    if args.read_ahead and enabled:
+        flags.append('-Dbtaopt.readAhead=true')
     if args.terrain_trial:
         flags.append('-Dfixture.terrainTrial=true')
     if args.short_world:
@@ -143,6 +151,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
+                read_ahead=args.read_ahead, region_data=args.region_data,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
@@ -205,6 +214,8 @@ def run(args, enabled, source=None):
                     or 'AUDIT ordered GPU comparisons=48' not in output
                     or (not args.legacy and 'AUDIT tick band skips=10000' not in output)):
                 raise RuntimeError('Worker or tick band audit not exercised')
+        if args.region_trial and 'AUDIT prepared region reads=33' not in output:
+            raise RuntimeError('Read-ahead inactive')
         if not args.legacy and 'AUDIT cursor disabled across first wake' not in output:
             raise RuntimeError('No controlled first-wake check')
         if required - hooks:
@@ -228,6 +239,8 @@ if __name__ == '__main__':
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--region-trial', type=Path, help='time FIFO loading of copied region files')
+    p.add_argument('--read-ahead', action='store_true', help='allow one speculative saved-sector read in B')
     p.add_argument('--terrain-trial', action='store_true', help='time four batches of private full chunks')
     p.add_argument('--short-world', action='store_true', help='use the 128-block default generator')
     p.add_argument('--seed', type=int, default=12345)
@@ -251,6 +264,10 @@ if __name__ == '__main__':
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
                 or args.trace or args.baseline.name != MOD.name or args.baseline == MOD or not args.baseline.is_file()):
             p.error('Use an independent earlier build of the same JAR for timing only')
+    if args.region_trial and (not args.overworld or args.terrain_trial or args.trace or args.mesh_trial or args.density
+                              or args.view_trial or args.close_trial or args.cross or args.reopen or args.steady):
+        p.error('Region trials require a fresh overworld and a disposable saved source')
+    args.region_data = saved_input(args.region_trial) if args.region_trial else None
     if args.terrain_trial and (not args.overworld or args.verify or args.trace or args.mesh_trial or args.density
                                or args.view_trial or args.close_trial or args.cross or args.reopen or args.steady):
         p.error('Terrain trials require a fresh overworld')

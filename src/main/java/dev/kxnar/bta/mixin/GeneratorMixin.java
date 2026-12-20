@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Requests;
+import dev.kxnar.bta.RegionReadAhead;
 import dev.kxnar.bta.NoisePair;
 import dev.kxnar.bta.NoiseWindow;
 import java.util.ArrayList;
@@ -14,6 +15,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=ChunkProviderThreaded.ChunkGenThread.class, remap=false)
 abstract class GeneratorMixin implements NoiseWindow.Demand {
     @Unique private final NoiseWindow opt$window = NoisePair.window();
+
+    @Unique private final RegionReadAhead opt$reads = new RegionReadAhead();
+
+    public RegionReadAhead btaopt$reads() { return opt$reads; }
+
+    public ChunkPos btaopt$next() {
+        synchronized (chunkQueueSet) {
+            return chunkQueueSet.isEmpty() ? null : new ChunkPos(chunkQueueSet.get(0));
+        }
+    }
 
     public NoiseWindow btaopt$window() { return opt$window; }
 
@@ -68,6 +79,7 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
             target="Ljava/util/concurrent/atomic/AtomicBoolean;set(Z)V"), allow=1)
     private void opt$idle(AtomicBoolean sleeping, boolean state) {
         if (NoiseWindow.ENABLED) opt$window.idle();
+        if (RegionReadAhead.ENABLED) opt$reads.idle();
         sleeping.set(state);
         // A request queued between the empty check and publication saw sleeping=false.
         // Close that window. Later arrivals see true and use Java's normal interrupt.
@@ -83,7 +95,10 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
     }
 
     @Inject(method="close", at=@At("HEAD"), allow=1)
-    private void opt$close(CallbackInfo ci) { opt$window.close(); }
+    private void opt$close(CallbackInfo ci) {
+        opt$window.close();
+        opt$reads.close();
+    }
 
     @Shadow @Final @Mutable private ArrayList<ChunkPos> chunkQueueSet;
 

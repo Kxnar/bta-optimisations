@@ -32,6 +32,7 @@ public final class Tests {
         AtlasTests.run();
         StreamTests.run();
         RegionReadTests.run();
+        RegionForecastTests.run();
         PipelineTests.run();
         NoiseTests.run();
         ForecastTests.run();

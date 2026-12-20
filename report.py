@@ -220,15 +220,18 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False, terrain=False):
+def compare(paths, portals=False, atlas=False, terrain=False, regions=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
         if bool(meta.get('terrain_trial')) != terrain:
             raise ValueError('Use --terrain only for terrain trials')
-        if terrain:
+        if bool(meta.get('region_data')) != regions:
+            raise ValueError('Use --regions only for region trials')
+        if terrain or regions:
             log = (folder/'game.log').read_text(errors='replace')
-            series = re.findall(r'TERRAIN (\d+) (\d+) ([0-9a-f]{64})',log)
+            kind = 'TERRAIN' if terrain else 'REGIONS'
+            series = re.findall(kind + r' (\d+) (\d+) ([0-9a-f]{64})',log)
             digests = {r[2] for r in series}
             if (len(digests) != 1 or [t[0] for t in series] != ['0','1','2','3']
                     or reference is not None and reference != digests):
@@ -288,7 +291,7 @@ def compare(paths, portals=False, atlas=False, terrain=False):
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -407,6 +410,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--regions', action='store_true')
     mode.add_argument('--terrain', action='store_true')
     mode.add_argument('--atlases', action='store_true')
     mode.add_argument('--views', action='store_true')
@@ -434,4 +438,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.terrain)
+        compare(paths, args.portals, args.atlases, args.terrain, args.regions)

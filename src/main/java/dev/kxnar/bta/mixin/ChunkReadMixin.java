@@ -4,12 +4,26 @@ import com.mojang.nbt.NbtIo;
 import com.mojang.nbt.tags.CompoundTag;
 import java.io.*;
 import dev.kxnar.bta.RegionInput;
+import dev.kxnar.bta.NoiseWindow;
+import dev.kxnar.bta.RegionReadAhead;
+import net.minecraft.core.world.save.mcregion.RegionFileCache;
 import net.minecraft.core.world.chunk.ChunkLoaderRegion;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=ChunkLoaderRegion.class, remap=false)
 abstract class ChunkReadMixin {
+    @Redirect(method="loadChunk", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkInputStream(Ljava/io/File;II)Ljava/io/DataInputStream;"), allow=1)
+    private DataInputStream opt$forecast(File dir, int x, int z) {
+        DataInputStream actual = RegionFileCache.getChunkInputStream(dir,x,z);
+        if (RegionReadAhead.ENABLED && Thread.currentThread() instanceof NoiseWindow.Demand demand) {
+            RegionInput.Source source = actual instanceof RegionInput.Source zlib ? zlib : null;
+            demand.btaopt$reads().advance(dir,x,z,source,source == null ? null : demand.btaopt$next());
+        }
+        return actual;
+    }
+
     // The region code has already copied the compressed sector into a private byte array.
     // This call consumes the stream once, including on corrupt NBT. Close native zlib promptly.
     @Redirect(method="loadChunk", at=@At(value="INVOKE", target=

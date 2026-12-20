@@ -11,6 +11,8 @@ public final class NoiseWindow {
     public interface Demand {
         NoiseWindow btaopt$window();
         boolean btaopt$parked();
+        RegionReadAhead btaopt$reads();
+        net.minecraft.core.world.pos.ChunkPos btaopt$next();
         void btaopt$forecast();
     }
 
