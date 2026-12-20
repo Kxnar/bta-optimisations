@@ -21,31 +21,85 @@ abstract class Lights extends LightingEngineLegacy {
         @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
         @Unique private static int opt$reads;
 
-        @Redirect(method="performLightUpdate", at=@At(value="INVOKE", target=
+        @Unique private static int opt$stencils;
+        @Unique private ChunkSection opt$interior;
+        @Unique private boolean opt$sky;
+
+        // The first read precedes the block and sky tests. The following six precede
+        // the first mutation, listener or recursive schedule. Never cross a section
+        // or carry this lookup to the next cell, even if the coordinates repeat.
+        @Redirect(method="performLightUpdate", at=@At(value="INVOKE", ordinal=0, target=
+            "Lnet/minecraft/core/world/World;getSavedLightValue(Lnet/minecraft/core/enums/LightLayer;III)I"),allow=1)
+        private int opt$centre(World world, LightLayer layer, int x, int y, int z) {
+            opt$interior=null;
+            return opt$read(world,layer,x,y,z,true);
+        }
+
+        @Redirect(method="performLightUpdate", slice=@Slice(from=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/World;getBlockId(III)I")), at=@At(value="INVOKE",target=
             "Lnet/minecraft/core/world/World;getSavedLightValue(Lnet/minecraft/core/enums/LightLayer;III)I"),
-            require=7, allow=7)
-        private int opt$read(World world, LightLayer layer, int x, int y, int z) {
-            if (world.getClass() == WorldClient.class && layer != null && y >= 0 && y < 256
-                    && x >= -32000000 && x <= 32000000 && z >= -32000000 && z <= 32000000
-                    && y < world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
-                Chunk chunk = provider.btaopt$current(x >> 4, z >> 4);
-                if (chunk != null && chunk.getClass() == Chunk.class) {
-                    ChunkSection section = chunk.getSection(y >> 4);
-                    if (section.getClass() == ChunkSection.class) {
-                        byte[] values = section.lightData;
-                        byte pair = values == null ? 0 : values[(y & 15) << 8 | (z & 15) << 4 | (x & 15)];
-                        int value = layer == LightLayer.Sky ? LightIndexHelper.skyLightFromIndex(pair)
-                                                          : LightIndexHelper.blockLightFromIndex(pair);
-                        if (opt$audit) {
-                            if (world.getSavedLightValue(layer, x, y, z) != value)
-                                throw new AssertionError("light cursor drift");
-                            if (++opt$reads == 10000) System.out.println("AUDIT exact light reads=10000");
+            require=6,allow=6)
+        private int opt$adjacent(World world, LightLayer layer, int x, int y, int z) {
+            ChunkSection section=opt$interior;
+            if (section==null) return opt$read(world,layer,x,y,z,false);
+            if (opt$audit && ++opt$stencils==10000) System.out.println("AUDIT interior lighting=10000");
+            return opt$packed(section,world,layer,x,y,z);
+        }
+
+        @Redirect(method="performLightUpdate", at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/World;getBlockId(III)I"),allow=1)
+        private int opt$id(World world,int x,int y,int z) {
+            ChunkSection section=opt$interior;
+            if (section==null) return world.getBlockId(x,y,z);
+            int id=section.blocks==null ? 0 : section.blocks[(y&15)<<8 | (z&15)<<4 | (x&15)]&0x3fff;
+            int value=Blocks.getBlock(id).id();
+            if (opt$audit && value!=world.getBlockId(x,y,z)) throw new AssertionError("interior block");
+            return value;
+        }
+
+        @Redirect(method="performLightUpdate", at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/World;canExistingBlockSeeTheSky(III)Z"),allow=1)
+        private boolean opt$direct(World world,int x,int y,int z) {
+            if (opt$interior==null) return world.canExistingBlockSeeTheSky(x,y,z);
+            if (opt$audit && opt$sky!=world.canExistingBlockSeeTheSky(x,y,z)) throw new AssertionError("interior sky");
+            return opt$sky;
+        }
+
+        @Inject(method="performLightUpdate",at=@At("RETURN"),require=2,allow=2)
+        private void opt$release(LightingEngine engine,World world,org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+            opt$interior=null;
+        }
+
+        @Unique private int opt$read(World world,LightLayer layer,int x,int y,int z,boolean centre) {
+            if (world.getClass()==WorldClient.class && layer!=null && y>=0 && y<256
+                    && x>=-32000000 && x<=32000000 && z>=-32000000 && z<=32000000
+                    && y<world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
+                Chunk chunk=provider.btaopt$current(x>>4,z>>4);
+                if (chunk!=null && chunk.getClass()==Chunk.class) {
+                    ChunkSection section=chunk.getSection(y>>4);
+                    if (section.getClass()==ChunkSection.class) {
+                        if (centre && (x&15)>0 && (x&15)<15 && (y&15)>0 && (y&15)<15 && (z&15)>0 && (z&15)<15
+                                && y+1<world.getHeightBlocks()) {
+                            opt$interior=section;
+                            opt$sky=layer==LightLayer.Sky && y>=chunk.heightMap[(z&15)<<4 | (x&15)];
                         }
-                        return value;
+                        return opt$packed(section,world,layer,x,y,z);
                     }
                 }
             }
-            return world.getSavedLightValue(layer, x, y, z);
+            return world.getSavedLightValue(layer,x,y,z);
+        }
+
+        @Unique private static int opt$packed(ChunkSection section,World world,LightLayer layer,int x,int y,int z) {
+            byte[] values=section.lightData;
+            byte pair=values==null ? 0 : values[(y&15)<<8 | (z&15)<<4 | (x&15)];
+            int value=layer==LightLayer.Sky ? LightIndexHelper.skyLightFromIndex(pair)
+                                           : LightIndexHelper.blockLightFromIndex(pair);
+            if (opt$audit) {
+                if (world.getSavedLightValue(layer,x,y,z)!=value) throw new AssertionError("light cursor drift");
+                if (++opt$reads==10000) System.out.println("AUDIT exact light reads=10000");
+            }
+            return value;
         }
     }
 
