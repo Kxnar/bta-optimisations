@@ -41,6 +41,7 @@ public final class Tests {
         BaseTerrainTests.run();
         BiomePlanesTests.run();
         SectionTests.run();
+        CommandTests.run();
         var ranges=new Random(971);
         for (int i=0;i<300000;i++) {
             double x=ranges.nextInt(64000000)-32000000;

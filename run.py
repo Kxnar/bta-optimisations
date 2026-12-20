@@ -89,6 +89,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.population=true')
     if args.region_trial:
         flags.append('-Dfixture.regionTrial=true')
+    if args.indirect and enabled:
+        flags.extend(['-Dbtaopt.indirect=true', '-Dbtaopt.traceIndirect=true'])
     if args.batch and enabled:
         flags.extend(['-Dbtaopt.batch=true', '-Dbtaopt.traceBatch=true'])
     if args.save_trial:
@@ -161,7 +163,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(protocol=2, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
-                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch,
+                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, indirect=args.indirect,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
@@ -182,6 +184,10 @@ def run(args, enabled, source=None):
         raise RuntimeError(game/'game.log')
     if ((enabled or bool(args.baseline)) and 'RenderMixin' not in disabled) != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
+    if enabled and args.indirect:
+        indirect = re.findall(r'INDIRECT draws=(\d+) uploads=(\d+) freed=(\d+)',output)
+        if not any(int(n)>int(u)>0 and 0<int(f)<=24 for n,u,f in indirect):
+            raise RuntimeError('No indirect reuse and release')
     if enabled and args.batch and args.save_trial == 'async':
         groups = re.findall(r'AUDIT grouped close chunks=(\d+)',output)
         if len(groups)<4 or any(int(n)<48 for n in groups[:4]):
@@ -266,6 +272,7 @@ if __name__ == '__main__':
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--indirect', action='store_true', help='use ordered resident terrain draw commands in B')
     p.add_argument('--batch', action='store_true', help='compress adjacent plain chunks during final drain in B')
     p.add_argument('--save-trial', choices=['sync','async'], help='time region saves, then verify files and reloads')
     p.add_argument('--region-trial', type=Path, help='time FIFO loading of copied region files')
