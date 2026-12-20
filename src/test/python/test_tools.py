@@ -99,6 +99,31 @@ class Report(Isolated):
             with self.assertRaises(ValueError):
                 report.cross([a, b])
 
+    def test_atlas_trials(self):
+        a,b = self.run_folder('a', False), self.run_folder('b', True)
+        for folder in (a,b):
+            config = folder/'run.json'
+            meta = json.loads(config.read_text())
+            meta.update(atlas_trial=True, atlas_input='same')
+            config.write_text(json.dumps(meta))
+            with (folder/'game.log').open('a') as log:
+                log.write(('CHECK atlas-1625 ' + 'a'*64 + '\n')*5)
+                for n,t in enumerate([9,1,2,3]):
+                    log.write(f'ATLAS-TRIAL {n} {t*1000000} 4000000\n')
+        output = StringIO()
+        with redirect_stdout(output):
+            report.compare([a,b],atlas=True)
+        self.assertIn('reload_ms: 2.000',output.getvalue())
+        with self.assertRaises(ValueError):
+            report.compare([a,b])
+        config.write_text(config.read_text().replace('same','changed'))
+        with self.assertRaises(ValueError):
+            report.compare([a,b],atlas=True)
+        log = b/'game.log'
+        log.write_text(log.read_text().replace('a'*64,'b'*64,1))
+        with self.assertRaisesRegex(ValueError,'different atlas'):
+            report.compare([a,b],atlas=True)
+
     def test_portal_trials(self):
         a, b = self.run_folder('a', False), self.run_folder('b', True)
         for path in (a,b):

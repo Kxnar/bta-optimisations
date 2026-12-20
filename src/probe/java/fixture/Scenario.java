@@ -61,6 +61,22 @@ public final class Scenario {
                     throw new IllegalStateException("Not a disposable world");
                 reopen = Boolean.getBoolean("fixture.reopen");
                 System.out.println("FIXTURE title ms=" + java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
+                if (Boolean.getBoolean("fixture.atlasTrial")) {
+                    new Checks().atlas();
+                    for (int pass = 0; pass < 4; ++pass) {
+                        List<Throwable> errors = new ArrayList<>();
+                        org.lwjgl.opengl.GL41.glFinish();
+                        long t = System.nanoTime();
+                        long bytes = bean.getCurrentThreadAllocatedBytes();
+                        mc.textureManager.refreshTextures(errors);
+                        org.lwjgl.opengl.GL41.glFinish();
+                        long dt = System.nanoTime() - t;
+                        long used = bean.getCurrentThreadAllocatedBytes() - bytes;
+                        if (!errors.isEmpty()) throw new AssertionError(errors.toString());
+                        System.out.println("ATLAS-TRIAL " + pass + " " + dt + " " + used);
+                        new Checks().atlas();
+                    }
+                }
                 if (verify) {
                     new Checks().atlas();
                     new Checks().climate();
@@ -72,6 +88,7 @@ public final class Scenario {
                     mc.textureManager.refreshTextures(errors);
                     if (!errors.isEmpty()) throw new AssertionError(errors.toString());
                     new Checks().atlas();
+                    if (Boolean.getBoolean("fixture.packs")) PackCheck.verify(mc);
                 }
                 mc.displayScreen(null);
                 if (reopen) {

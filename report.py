@@ -218,10 +218,27 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False):
+def compare(paths, portals=False, atlas=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
+        if bool(meta.get('atlas_trial')) != atlas:
+            raise ValueError('Use --atlases only for atlas trials')
+        if atlas:
+            log = (folder/'game.log').read_text(errors='replace')
+            digests = re.findall(r'CHECK atlas-(\d+) ([0-9a-f]{64})', log)
+            times = re.findall(r'ATLAS-TRIAL (\d+) (\d+) (\d+)', log)
+            if (len(digests) != 5 or len(set(digests)) != 1 or int(digests[0][0]) < 1
+                    or (reference is not None and digests != reference)
+                    or [t[0] for t in times] != ['0','1','2','3']):
+                raise ValueError('Incomplete or different atlas')
+            reference = digests
+            title = values['title_ms']
+            values.clear()
+            values.update(title_ms=title, reload_ms=median(int(t[1])/1e6 for t in times[1:]),
+                          reload_MB=median(int(t[2])/1e6 for t in times[1:]))
+            for n,t,allocated in times:
+                values['pass_' + n + '_ms'] = int(t)/1e6
         if bool(meta.get('portal_trial')) != portals:
             raise ValueError('Use --portals only for portal trials')
         if portals:
@@ -254,7 +271,7 @@ def compare(paths, portals=False):
                 raise ValueError('Wrong baseline JAR')
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096),
+        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -317,7 +334,7 @@ def exact(control, mod):
     for folder in (control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
-        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered'))))
+        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input')))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -342,6 +359,11 @@ def exact(control, mod):
         atlases = [v for k,v in records if k.startswith('atlas-')]
         if len(atlases) != 2 or atlases[0] != atlases[1]:
             raise ValueError('Atlas changed across restitch')
+        if next(iter(settings))[4]:
+            packs = [v for k,v in records if k.startswith('pack-')]
+            if (len(packs) != 7 or len(set(packs[:3] + [atlases[0]])) != 4
+                    or packs[3:] != [packs[1], packs[2], atlases[0], atlases[0]]):
+                raise ValueError('Missing pack transition or unexpected atlas reuse')
         records.append(('scene', hashlib.sha256((folder/'scene.png').read_bytes()).hexdigest()))
         return records
     a, b = digests(control), digests(mod)
@@ -364,6 +386,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--atlases', action='store_true')
     mode.add_argument('--views', action='store_true')
     mode.add_argument('--lighting-trial', action='store_true')
     args = parser.parse_args()
@@ -389,4 +412,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals)
+        compare(paths, args.portals, args.atlases)

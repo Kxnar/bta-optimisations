@@ -39,7 +39,9 @@ final class Checks {
         System.out.println("CHECK " + label + " " + HexFormat.of().formatHex(digest.digest()));
     }
 
-    void atlas() throws Exception {
+    void atlas() throws Exception { atlas("atlas"); }
+
+    void atlas(String name) throws Exception {
         int count = 0;
         for (AtlasStitcher atlas : TextureRegistry.atlases) {
             for (var entry : atlas.iconMap.entrySet()) {
@@ -70,7 +72,7 @@ final class Checks {
             }
         }
         if (count == 0) throw new AssertionError("no icons");
-        report("atlas-" + count);
+        report(name + "-" + count);
     }
 
     void generation(Minecraft mc) throws Exception {

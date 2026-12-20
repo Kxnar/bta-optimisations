@@ -29,6 +29,7 @@ public final class Tests {
         view.invalidate();
         assert !view.match(projection, Double.MIN_VALUE, 0, 0);
         ArchiveTest.run();
+        AtlasTests.run();
         StreamTests.run();
         RegionReadTests.run();
         PipelineTests.run();

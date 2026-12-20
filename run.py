@@ -3,6 +3,7 @@ import argparse
 import json
 import hashlib
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -63,6 +64,13 @@ def run(args, enabled, source=None):
     for m in mods:
         shutil.copyfile(m, game/'mods'/m.name)
     shutil.copytree(INSTANCE/'minecraft/resources', game/'resources')
+    if args.atlas_source:
+        directory = game/'.bta-optimisations'
+        directory.mkdir()
+        target = directory/'atlas-v1.bin'
+        shutil.copyfile(args.atlas_source, target)
+        if digest(target) != args.atlas_input:
+            raise RuntimeError('Atlas input changed')
     if source:
         if args.steady and saved_input(source) != args.snapshot:
             raise RuntimeError('Input save changed')
@@ -72,6 +80,10 @@ def run(args, enabled, source=None):
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     if args.ordered:
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
+    if args.packs:
+        flags.append('-Dfixture.packs=true')
+    if args.atlas_trial:
+        flags.append('-Dfixture.atlasTrial=true')
     if args.view_trial:
         flags.append('-Dfixture.viewTrial=true')
     if args.portal_trial:
@@ -124,6 +136,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
+                packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial,
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
@@ -160,7 +173,11 @@ def run(args, enabled, source=None):
             required.add('RenderList.class')
             required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic','SpawnerMobs','IconCoordinate'])
             if not args.legacy:
-                required.update({'ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
+                passes = re.findall(r'AUDIT atlas decoded=(\d+) disk=(\d+) memory=(\d+)',output)
+                if (len(passes) < 2 or int(passes[-1][1]) == 0 or int(passes[0][2]) == 0
+                        or args.atlas_input and int(passes[0][1]) == 0):
+                    raise RuntimeError('Atlas cache did not run')
+                required.update({'AtlasStitcher$Box.class','ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'clone tag slots=128', 'indexed draw removals=8',
                              'negative portal chunks=64',
@@ -194,6 +211,9 @@ if __name__ == '__main__':
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
+    p.add_argument('--packs', action='store_true', help='test generated packs under --verify')
+    p.add_argument('--atlas-trial', action='store_true', help='measure four atlas reloads after startup')
+    p.add_argument('--atlas-source', type=Path, help='seed the cache from a previous disposable run')
     p.add_argument('--view-trial', action='store_true', help='time culling in a stationary view')
     p.add_argument('--portal-trial', action='store_true', help='time seven portal cases in flat terrain')
     p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
@@ -211,6 +231,23 @@ if __name__ == '__main__':
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
                 or args.trace or args.baseline.name != MOD.name or args.baseline == MOD or not args.baseline.is_file()):
             p.error('Use an independent earlier build of the same JAR for timing only')
+    if args.packs and (not args.verify or args.overworld):
+        p.error('Use --packs with flat verification')
+    if args.atlas_trial and (args.verify or args.overworld or args.legacy or args.trace or args.upload_trial
+                             or args.view_trial or args.close_trial or args.portal_trial or args.mesh_trial
+                             or args.cross or args.reopen or args.steady):
+        p.error('Use --atlas-trial in an ordinary flat run')
+    args.atlas_input = None
+    if args.atlas_source:
+        if not (args.atlas_trial or args.verify):
+            p.error('Only atlas trials and verification accept cached input')
+        folder = args.atlas_source.resolve()
+        saved_input(folder)
+        cache = folder/'.bta-optimisations'/'atlas-v1.bin'
+        if cache.resolve() != cache or not cache.is_file() or not 0 < cache.stat().st_size <= 16 << 20:
+            p.error('Expected an unlinked atlas cache in a fixture')
+        args.atlas_source = cache
+        args.atlas_input = digest(cache)
     if args.ordered and (not args.verify or args.overworld):
         p.error('Use --ordered only for flat verification')
     if args.view_trial and (args.order != 'B' or args.portal_trial or args.close_trial or args.verify
