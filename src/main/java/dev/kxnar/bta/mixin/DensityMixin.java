@@ -1,5 +1,8 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.BaseTerrain;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.type.WorldType;
 import dev.kxnar.bta.NoisePair;
 import dev.kxnar.bta.NoiseWindow;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld;
@@ -9,7 +12,13 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=DensityGeneratorOverworld.class, remap=false)
-abstract class DensityMixin {
+abstract class DensityMixin implements BaseTerrain.Isolated {
+    @Redirect(method="generateDensityMap", at=@At(value="INVOKE", target=
+            "Lnet/minecraft/core/world/World;getWorldType()Lnet/minecraft/core/world/type/WorldType;"), require=4, allow=4)
+    private WorldType opt$type(World world) {
+        return BaseTerrain.type(world);
+    }
+
     @Shadow @Final private Noise3D maxLimitNoise;
     @Unique private boolean opt$pair;
 

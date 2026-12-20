@@ -26,7 +26,11 @@ abstract class ResidencyMixin implements Neighbourhood {
     // In the pinned provider isChunkLoaded and provideChunk both return immediately
     // on this exact key. Do not remember a second result across neighbouring reads.
     public Chunk btaopt$current(int x, int z) {
-        return opt$local() && lastQueriedChunkPos.equals(x, z) ? lastQueriedChunk : null;
+        if (!opt$local() || !(genThread instanceof dev.kxnar.bta.NoiseWindow.Demand demand)
+                || !demand.btaopt$parked() || !lastQueriedChunkPos.equals(x, z)) return null;
+        Chunk current = lastQueriedChunk;
+        return current != null && current.world == world && current.isAtLocation(x,z)
+                && demand.btaopt$parked() ? current : null;
     }
     @Shadow @Final protected Map<ChunkPos,Chunk> loadedChunks;
     @Shadow @Final protected Map<ChunkPos,Chunk> preparedUndecoratedChunks;

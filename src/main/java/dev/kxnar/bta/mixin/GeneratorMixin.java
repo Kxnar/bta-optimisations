@@ -29,6 +29,24 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
     }
 
     @Shadow private boolean running;
+    @Unique private volatile boolean opt$parked;
+
+    public boolean btaopt$parked() { return opt$parked; }
+
+    // The original sleeping flag remains true throughout the first load after a wake.
+    // Revoke permission to borrow the shared lookup before that load can start.
+    @Redirect(method="queueChunk", at=@At(value="INVOKE",
+            target="Ljava/util/ArrayList;add(Ljava/lang/Object;)Z"), allow=1)
+    private boolean opt$wake(ArrayList<ChunkPos> jobs, Object pos) {
+        opt$parked = false;
+        return jobs.add((ChunkPos)pos);
+    }
+
+    @Redirect(method="run", at=@At(value="INVOKE", target="Ljava/lang/Thread;sleep(J)V"), allow=1)
+    private void opt$sleep(long millis) throws InterruptedException {
+        try { Thread.sleep(millis); }
+        finally { opt$parked = false; }
+    }
 
     // running is a plain field. Closing publishes a volatile stop request even when
     // no density work was requested. A thread woken for shutdown must not start a job.
@@ -55,6 +73,7 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
         // Close that window. Later arrivals see true and use Java's normal interrupt.
         synchronized (chunkQueueSet) {
             if (!chunkQueueSet.isEmpty() || opt$window.closed()) Thread.currentThread().interrupt();
+            else opt$parked = true;
         }
     }
 

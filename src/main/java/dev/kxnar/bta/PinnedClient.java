@@ -52,6 +52,10 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.equals("BaseTerrainMixin") && (Runtime.getRuntime().availableProcessors() < 4
+                || FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.lookahead")
+                || Boolean.getBoolean("btaopt.disable.TerrainMixin") || Boolean.getBoolean("btaopt.disable.DensityMixin")
+                || !Boolean.parseBoolean(System.getProperty("btaopt.baseTerrain","true")))) return false;
         if ((name.equals("AtlasBoxMixin") || name.equals("AtlasReloadMixin")) &&
                 (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.AtlasMixin")
                         || !Boolean.parseBoolean(System.getProperty("btaopt.atlas", "true")))) return false;

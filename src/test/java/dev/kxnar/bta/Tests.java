@@ -35,6 +35,7 @@ public final class Tests {
         PipelineTests.run();
         NoiseTests.run();
         ForecastTests.run();
+        BaseTerrainTests.run();
         SectionTests.run();
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);

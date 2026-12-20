@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Columns;
+import dev.kxnar.bta.BaseTerrain;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.*;
 import org.spongepowered.asm.mixin.*;
@@ -8,7 +9,11 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=Chunk.class, remap=false)
-abstract class ColumnsMixin {
+abstract class ColumnsMixin implements BaseTerrain.Slot {
+    @Unique private BaseTerrain opt$job;
+    public BaseTerrain btaopt$pending() { return opt$job; }
+    public void btaopt$pending(BaseTerrain task) { opt$job = task; }
+
     @Shadow @Final protected ChunkSection[] sections;
 
     @Unique private boolean opt$ordinary() {

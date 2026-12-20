@@ -1,6 +1,9 @@
 package dev.kxnar.bta.mixin;
 
 import java.util.Arrays;
+import dev.kxnar.bta.BaseTerrain;
+import net.minecraft.core.world.chunk.Chunk;
+import org.spongepowered.asm.mixin.injection.callback.*;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.biome.Biome;
@@ -13,6 +16,14 @@ import org.spongepowered.asm.mixin.injection.*;
 abstract class ClimateMixin {
     @Shadow @Final protected World world;
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+
+    @Inject(method="generate", at=@At(value="INVOKE", ordinal=3, target=
+            "Lnet/minecraft/core/world/World;getBiomeProvider()Lnet/minecraft/core/world/biome/provider/BiomeProvider;"),
+            locals=LocalCapture.CAPTURE_FAILHARD, allow=1)
+    private void opt$prepare(int x, int z, CallbackInfoReturnable<Chunk> cir, Chunk chunk,
+                             Biome[] biomes, int sectionY) {
+        if (sectionY == 0) BaseTerrain.start(this,world,chunk);
+    }
 
     // generate() populates the three private arrays immediately before its section loop.
     // The stock overworld provider would evaluate the very same 2D noise a further 16 times.

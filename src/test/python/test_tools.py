@@ -79,6 +79,13 @@ class Report(Isolated):
         with self.assertRaises(ValueError):
             report.read_run(path)
 
+    def test_caught_failure(self):
+        folder = self.run_folder('caught', True)
+        with (folder/'game.log').open('a') as log:
+            log.write('java.lang.AssertionError: light cursor drift\n')
+        with self.assertRaisesRegex(ValueError, 'Caught failure'):
+            report.read_run(folder)
+
     def test_truncation(self):
         path = self.run_folder('b', True)
         (path/'frames.txt').write_text('1\n2\n')

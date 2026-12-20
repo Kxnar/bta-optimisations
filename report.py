@@ -14,6 +14,8 @@ from statistics import median
 def read_run(folder):
     meta = json.loads((folder/'run.json').read_text())
     log = (folder/'game.log').read_text(errors='replace')
+    if 'java.lang.AssertionError' in log or 'Unhandled exception when updating lighting!' in log:
+        raise ValueError(f'Caught failure during fixture: {folder}')
     if 'Minecraft has crashed' in log or 'Shutting Down' not in log:
         raise ValueError(f'Unclean exit: {folder}')
     frames = list(map(int, (folder/'frames.txt').read_text().splitlines()))
@@ -218,10 +220,24 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False):
+def compare(paths, portals=False, atlas=False, terrain=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
+        if bool(meta.get('terrain_trial')) != terrain:
+            raise ValueError('Use --terrain only for terrain trials')
+        if terrain:
+            log = (folder/'game.log').read_text(errors='replace')
+            series = re.findall(r'TERRAIN (\d+) (\d+) ([0-9a-f]{64})',log)
+            digests = {r[2] for r in series}
+            if (len(digests) != 1 or [t[0] for t in series] != ['0','1','2','3']
+                    or reference is not None and reference != digests):
+                raise ValueError('Incomplete or different generated chunks')
+            reference = digests
+            values.clear()
+            values['median_ms'] = median(int(t)/1e6 for n,t,d in series[1:])
+            for n,t,d in series:
+                values['pass_' + n + '_ms'] = int(t)/1e6
         if bool(meta.get('atlas_trial')) != atlas:
             raise ValueError('Use --atlases only for atlas trials')
         if atlas:
@@ -272,6 +288,7 @@ def compare(paths, portals=False, atlas=False):
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
+                      m.get('short_world',False), m.get('seed',12345),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -334,7 +351,8 @@ def exact(control, mod):
     for folder in (control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
-        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input')))
+        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
+                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345)))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -348,7 +366,10 @@ def exact(control, mod):
         records = re.findall(r'CHECK ([\w-]+) ([0-9a-f]{64})', log)
         labels = {key.split('-')[0] for key, _ in records}
         if overworld:
-            if labels != {'generation'} or len(records) != 1 or records[0][0] != 'generation-64':
+            expected = ['generation-64']
+            if next(iter(settings))[6]:
+                expected.append('population-25')
+            if [key for key,_ in records] != expected:
                 raise ValueError('Missing overworld digest')
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
@@ -386,6 +407,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--terrain', action='store_true')
     mode.add_argument('--atlases', action='store_true')
     mode.add_argument('--views', action='store_true')
     mode.add_argument('--lighting-trial', action='store_true')
@@ -412,4 +434,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases)
+        compare(paths, args.portals, args.atlases, args.terrain)

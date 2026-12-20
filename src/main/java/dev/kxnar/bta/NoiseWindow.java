@@ -10,6 +10,7 @@ import net.minecraft.core.world.noise.Noise3D;
 public final class NoiseWindow {
     public interface Demand {
         NoiseWindow btaopt$window();
+        boolean btaopt$parked();
         void btaopt$forecast();
     }
 

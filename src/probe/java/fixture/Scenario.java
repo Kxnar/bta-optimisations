@@ -97,9 +97,11 @@ public final class Scenario {
                 } else {
                     WorldConfiguration config = new WorldConfiguration();
                     config.setWorldName("Trial");
-                    config.setNumericSeed(12345);
+                    config.setNumericSeed(Long.getLong("fixture.seed",12345L));
                     if (!Boolean.getBoolean("fixture.overworld"))
                         config.setWorldTypeGroup(new WorldTypeGroups.Group(WorldTypes.FLAT));
+                    if (Boolean.getBoolean("fixture.shortWorld"))
+                        config.setWorldTypeGroup(new WorldTypeGroups.Group(WorldTypes.OVERWORLD_DEFAULT));
                     if (verify) {
                         config.getSpawnerConfig().setPassiveSpawning(false);
                         config.getSpawnerConfig().setHostileSpawning(false);
@@ -200,6 +202,9 @@ public final class Scenario {
                 if (MeshTrial.ENABLED) MeshTrial.measure(mc);
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);
+                if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
+                if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(mc);
+                if (Boolean.getBoolean("fixture.terrainTrial")) TerrainCheck.trial(mc);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
                 System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);

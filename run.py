@@ -80,6 +80,13 @@ def run(args, enabled, source=None):
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     if args.ordered:
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
+    if args.population:
+        flags.append('-Dfixture.population=true')
+    if args.terrain_trial:
+        flags.append('-Dfixture.terrainTrial=true')
+    if args.short_world:
+        flags.append('-Dfixture.shortWorld=true')
+    flags.append('-Dfixture.seed='+str(args.seed))
     if args.packs:
         flags.append('-Dfixture.packs=true')
     if args.atlas_trial:
@@ -136,6 +143,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
+                population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial,
@@ -144,7 +152,9 @@ def run(args, enabled, source=None):
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
-    if result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output or 'Shutting Down' not in output or 'FIXTURE complete' not in output:
+    if (result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output
+            or 'Shutting Down' not in output or 'FIXTURE complete' not in output
+            or 'java.lang.AssertionError' in output or 'Unhandled exception when updating lighting!' in output):
         raise RuntimeError(game/'game.log')
     if ((enabled or bool(args.baseline)) and 'RenderMixin' not in disabled) != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
@@ -162,6 +172,10 @@ def run(args, enabled, source=None):
         if args.overworld:
             required = {x+'.class' for x in ('ChunkGenerator', 'SurfaceGeneratorOverworld',
                                               'DensityGeneratorOverworld', 'ChunkProviderThreaded')}
+            if not args.legacy and not args.lookahead and len(os.sched_getaffinity(0)) >= 4:
+                required.add('ChunkGeneratorPerlin.class')
+                if 'AUDIT base terrain matches=32' not in output:
+                    raise RuntimeError('No verified base terrain jobs')
             if 'AUDIT parallel density verified' not in output and len(os.sched_getaffinity(0)) >= 4:
                 raise RuntimeError('Parallel density audit did not execute')
         elif not any('AUDIT recycled light updates=' in line and int(line.split('=')[-1]) > 0
@@ -191,6 +205,8 @@ def run(args, enabled, source=None):
                     or 'AUDIT ordered GPU comparisons=48' not in output
                     or (not args.legacy and 'AUDIT tick band skips=10000' not in output)):
                 raise RuntimeError('Worker or tick band audit not exercised')
+        if not args.legacy and 'AUDIT cursor disabled across first wake' not in output:
+            raise RuntimeError('No controlled first-wake check')
         if required - hooks:
             raise RuntimeError(f'Missing transformed targets: {required - hooks}')
     return game
@@ -211,6 +227,10 @@ if __name__ == '__main__':
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
+    p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--terrain-trial', action='store_true', help='time four batches of private full chunks')
+    p.add_argument('--short-world', action='store_true', help='use the 128-block default generator')
+    p.add_argument('--seed', type=int, default=12345)
     p.add_argument('--packs', action='store_true', help='test generated packs under --verify')
     p.add_argument('--atlas-trial', action='store_true', help='measure four atlas reloads after startup')
     p.add_argument('--atlas-source', type=Path, help='seed the cache from a previous disposable run')
@@ -231,6 +251,15 @@ if __name__ == '__main__':
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
                 or args.trace or args.baseline.name != MOD.name or args.baseline == MOD or not args.baseline.is_file()):
             p.error('Use an independent earlier build of the same JAR for timing only')
+    if args.terrain_trial and (not args.overworld or args.verify or args.trace or args.mesh_trial or args.density
+                               or args.view_trial or args.close_trial or args.cross or args.reopen or args.steady):
+        p.error('Terrain trials require a fresh overworld')
+    if args.population and not (args.verify and args.overworld):
+        p.error('Population trace requires overworld verification')
+    if (args.short_world or args.seed != 12345) and not (args.overworld and (args.verify or args.terrain_trial)):
+        p.error('Only generation checks or terrain trials accept alternative worlds')
+    if not -(1 << 63) <= args.seed < (1 << 63) or args.seed == 0:
+        p.error('Choose a non-zero Java long seed')
     if args.packs and (not args.verify or args.overworld):
         p.error('Use --packs with flat verification')
     if args.atlas_trial and (args.verify or args.overworld or args.legacy or args.trace or args.upload_trial
