@@ -1,0 +1,63 @@
+package dev.kxnar.bta;
+
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.util.*;
+import net.fabricmc.loader.api.FabricLoader;
+import org.objectweb.asm.tree.ClassNode;
+import org.spongepowered.asm.mixin.extensibility.*;
+
+/** Prism merges the client with Beta, so check original class bytes, not the merged jar. */
+public final class PinnedClient implements IMixinConfigPlugin {
+    private boolean verified;
+    private boolean knownStack;
+    private static final Map<String, String> TESTED = Map.ofEntries(
+            Map.entry("minecraft", "8.0.1"), Map.entry("fabricloader", "0.18.4-bta.11"),
+            Map.entry("mixinextras", "0.5.0"), Map.entry("btaoptimisations", "0.1.0"),
+            Map.entry("halplibe", "6.2.0+8.0.1"), Map.entry("modmenu", "5.0.2"),
+            Map.entry("catalyst-core", "3.0.5"), Map.entry("betterwithbags", "1.0.5+8.0.1"),
+            Map.entry("org_apache_commons_commons-lang3", "3.20.0"), Map.entry("legacyui", "2.1.0-8.0.1"),
+            Map.entry("com_google_guava_guava", "33.0.0-jre"),
+            Map.entry("optfixture", "1.0.0"), Map.entry("bta_timing", "0.2.0"));
+
+    public void onLoad(String pkg) {
+        try (InputStream file = getClass().getResourceAsStream("targets.properties")) {
+            Properties pins = new Properties();
+            pins.load(Objects.requireNonNull(file));
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (String path : pins.stringPropertyNames()) {
+                try (InputStream in = getClass().getResourceAsStream("/" + path)) {
+                    if (in == null || !pins.getProperty(path).equals(HexFormat.of().formatHex(digest.digest(in.readAllBytes())))) {
+                        System.err.println("[BTA Optimisations] Unsupported " + path + ", disabling all patches");
+                        return;
+                    }
+                }
+            }
+            knownStack = FabricLoader.getInstance().getAllMods().stream().allMatch(mod -> {
+                var meta = mod.getMetadata();
+                String id = meta.getId();
+                String version = meta.getVersion().getFriendlyString();
+                if (id.equals("org_apache_commons_commons-lang3") && version.equals("3.12.0")
+                        && FabricLoader.getInstance().isModLoaded("legacyui")) return true;
+                return id.equals("java") || version.equals(TESTED.get(id));
+            });
+            if (!knownStack) System.out.println("[BTA Optimisations] Unrecognised mod set, disabling all patches");
+            verified = !pins.isEmpty();
+            System.out.println("[BTA Optimisations] Verified " + pins.size() + " client classes");
+        } catch (Exception e) {
+            System.err.println("[BTA Optimisations] Cannot verify client, disabling all patches: " + e);
+        }
+    }
+
+    public boolean shouldApplyMixin(String target, String mixin) {
+        String name = mixin.substring(mixin.lastIndexOf('.') + 1);
+        if (!knownStack) return false;
+        return verified && !Boolean.getBoolean("btaopt.disable." + name);
+    }
+
+    public String getRefMapperConfig() { return null; }
+    public List<String> getMixins() { return null; }
+    public void acceptTargets(Set<String> own, Set<String> others) {}
+    public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
+    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
+}

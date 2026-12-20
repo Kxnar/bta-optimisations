@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Build against the named Prism distribution. No remapping, game repack or downloads."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / 'build'
+PRISM = Path(os.environ.get('PRISM', Path.home()/'.local/share/PrismLauncher'))
+LIB = PRISM / 'libraries'
+INSTANCE = PRISM / 'instances' / os.environ.get('BTA_SOURCE', 'BTA-Legacy-Reborn')
+LOADER = INSTANCE / 'libraries/fabric-loader-0.18.4-bta.11.jar'
+CLIENT = LIB / 'net/betterthanadventure/bta-client/v8.0.1/bta-client-v8.0.1-client.jar'
+MIXIN = LIB / 'net/fabricmc/sponge-mixin/0.17.0+mixin.0.8.7/sponge-mixin-0.17.0+mixin.0.8.7.jar'
+BASE = LIB / 'com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar'
+MOD = OUT / 'libs/bta-optimisations-0.1.0.jar'
+PROBE = OUT / 'probe.jar'
+BAGS = OUT / 'deps/bags.jar'
+CATALYST = OUT / 'deps/catalyst.jar'
+HALP = INSTANCE / 'minecraft/mods/halplibe-6.2.0+8.0.1.jar'
+MENU = INSTANCE / 'minecraft/mods/modmenu-bta-5.0.2.jar'
+LEGACY = INSTANCE / 'minecraft/mods/legacyui-2.1.0-8.0.1.jar'
+PINS = {
+    LOADER: 'd498d0279a4a72fbc95b56a9c9f8be4ffc5838d516423ec11f21899abe86e4f9',
+    CLIENT: '389f042bfd5c02f2bb282303a679a2371e6d6d8c80c6d7afec0a9f48c749b982',
+    MIXIN: 'e7889fcd185e4199052dcbcf0fe2128581cbf8630aea7feb37429667b1ba49a9',
+    BAGS: 'd0cbe5e33d83337a767997c5723895a9996d2a3a78ec16350c36efd63a7d0191',
+    CATALYST: '912febe8bded05aa4bea011dce1ad15f8a781776a6104a2686afb9306c44744a',
+    HALP: 'e356322d5ce3fda6631a322347451d5ad85704207870c0937d6193a9bc9f1738',
+    MENU: '29f0c4322cebed443e542aa97e892701477e9dacda79fda370f660f2d9c10c33',
+    LEGACY: '2f4afb46d30f5bd6c68289fef183ec03eb2172ae9995ace4901d4e40145432e9',
+}
+DEPS = [LOADER, CLIENT, BASE, MIXIN]
+for name in ('asm', 'asm-analysis', 'asm-commons', 'asm-tree', 'asm-util'):
+    DEPS.append(LIB / f'org/ow2/asm/{name}/9.9/{name}-9.9.jar')
+for name in ('lwjgl', 'lwjgl-glfw', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-stb'):
+    for suffix in ('', '-natives-linux'):
+        DEPS.append(LIB / f'org/lwjgl/{name+suffix}/3.3.3/{name+suffix}-3.3.3.jar')
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify(paths):
+    for p in paths:
+        if not p.is_file() or (p in PINS and digest(p) != PINS[p]):
+            raise SystemExit(f'Missing or unexpected file: {p}')
+
+
+def compile_set(name, target, extra=()):
+    src = ROOT / 'src' / name
+    verify([*DEPS, *extra])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+        subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
+                        '-cp', os.pathsep.join(map(str, [*DEPS, *extra])), '-d', tmp,
+                        *sorted((src/'java').rglob('*.java'))], check=True)
+        with zipfile.ZipFile(target, 'w') as jar:
+            for base in (Path(tmp), src/'resources'):
+                for path in sorted(base.rglob('*')):
+                    if path.is_file():
+                        entry = path.relative_to(base).as_posix()
+                        if name == 'main' and not (entry.startswith('dev/kxnar/bta/') or
+                                                    entry in ('fabric.mod.json', 'btaopt.mixins.json')):
+                            raise ValueError(entry)
+                        jar.writestr(zipfile.ZipInfo(entry), path.read_bytes(), zipfile.ZIP_DEFLATED)
+    print(digest(target), target)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['probe']:
+        compile_set('probe', PROBE, [BAGS, HALP])
+    else:
+        compile_set('main', MOD)
+        tests = OUT / 'test.jar'
+        compile_set('test', tests, [MOD])
+        subprocess.run(['java', '-ea', '-cp', os.pathsep.join(map(str, [tests, MOD, *DEPS])),
+                        'dev.kxnar.bta.Tests'], check=True)

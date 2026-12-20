@@ -5,3 +5,4 @@ run/
 *.iml
 *.jfr
 *.hprof
+__pycache__/
