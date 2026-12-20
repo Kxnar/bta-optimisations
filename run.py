@@ -117,6 +117,8 @@ def run(args, enabled, source=None):
         flags.append('-Dbtaopt.mesh=true')
     if args.bands:
         flags.append('-Dbtaopt.bands=true')
+    if args.biome_trial:
+        flags.append('-Dfixture.biomeTrial=true')
     if args.light_trial:
         flags.append('-Dfixture.lightTrial=true')
     if args.drop_trial:
@@ -165,7 +167,7 @@ def run(args, enabled, source=None):
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
-                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial, drop_trial=args.drop_trial, light_trial=args.light_trial,
+                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial, drop_trial=args.drop_trial, light_trial=args.light_trial, biome_trial=args.biome_trial,
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
                 steady_frames=args.steady_frames, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
@@ -223,7 +225,7 @@ def run(args, enabled, source=None):
                 required.update({'Entity.class','EntityItem.class','AtlasStitcher$Box.class','ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'exact item queries=256', 'exact mixed queries=256', 'clone tag slots=128', 'indexed draw removals=8',
-                             'negative portal chunks=64', 'region array reads=64', 'region array writes=64',
+                             'negative portal chunks=64', 'spawn corners=256', 'contiguous biome slices', 'region array reads=64', 'region array writes=64',
                              'exact light reads=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
@@ -277,6 +279,7 @@ if __name__ == '__main__':
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
     p.add_argument('--mesh-trial', action='store_true')
+    p.add_argument('--biome-trial', action='store_true', help='time creating exact overworld biome tables')
     p.add_argument('--light-trial', action='store_true', help='measure propagation and final rebuilds')
     p.add_argument('--drop-trial', action='store_true', help='time ordered item queries with moves in a dense section')
     p.add_argument('--packed-trial', action='store_true', help='compare two mesh worker representations')
@@ -328,11 +331,11 @@ if __name__ == '__main__':
         args.atlas_input = digest(cache)
     if args.ordered and (not args.verify or args.overworld):
         p.error('Use --ordered only for flat verification')
-    if args.drop_trial and args.light_trial:
+    if sum((args.drop_trial, args.light_trial, args.biome_trial))>1:
         p.error('Measure one scenario at a time')
-    if (args.drop_trial or args.light_trial) and (args.overworld or args.verify or args.mesh_trial or args.trace or args.legacy or args.atlas_trial
+    if (args.drop_trial or args.light_trial or args.biome_trial) and (args.overworld or args.verify or args.mesh_trial or args.trace or args.legacy or args.atlas_trial
                             or args.view_trial or args.portal_trial or args.close_trial or args.reopen or args.cross or args.steady):
-        p.error('Drop and lighting trials require fresh flat runs')
+        p.error('Drop, lighting and biome trials require fresh flat runs')
     if args.view_trial and (args.order != 'B' or args.portal_trial or args.close_trial or args.verify
                             or args.trace or args.cross or args.reopen or args.steady or args.mesh_trial
                             or args.density or args.legacy or args.baseline):

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import net.minecraft.core.world.biome.Biome;
+import dev.kxnar.bta.BiomePlanes;
 import net.minecraft.core.world.biome.data.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
@@ -8,6 +9,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=BiomeRangeLookup.class, remap=false)
 abstract class BiomeMixin {
+    @Shadow @Final private byte[] lookup;
+    @Unique private BiomePlanes opt$plan;
+
+    @Inject(method="<init>",at=@At(value="INVOKE",target="Ljava/util/concurrent/Executors;newFixedThreadPool(I)Ljava/util/concurrent/ExecutorService;"),allow=1)
+    private void opt$build(BiomeRangeMap map,int span,CallbackInfo ci) {
+        if (span==50 && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe"))
+            opt$plan=BiomePlanes.prepare(map);
+    }
+
+    @Inject(method="<init>",at=@At("RETURN"),allow=1)
+    private void opt$release(BiomeRangeMap map,int span,CallbackInfo ci) { opt$plan=null; }
+
     @Shadow @Final private int span;
     @Shadow private void setBiome(int t, int h, int a, int v, Biome biome) {
         throw new AssertionError();
@@ -18,6 +31,14 @@ abstract class BiomeMixin {
     @Inject(method="setupSubTask", at=@At("HEAD"), cancellable=true, allow=1)
     private void opt$plane(BiomeRangeMap map, int t, int h, CallbackInfo ci) {
         if (span != 50) return;
+        // The original executor covers all 2,500 pairs. Each now owns a
+        // contiguous slice, and the original futures still join on return.
+        if (opt$plan!=null) {
+            opt$plan.copy(t*50+h,lookup);
+            if ((t|h)==0 && Boolean.getBoolean("btaopt.audit")) System.out.println("AUDIT contiguous biome slices");
+            ci.cancel();
+            return;
+        }
         double temperature = (double)t / span, humidity = (double)h / span;
         Biome[] plane = new Biome[span * span];
         for (Biome biome : map.allBiomes()) {

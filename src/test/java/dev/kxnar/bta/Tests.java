@@ -39,6 +39,7 @@ public final class Tests {
         NoiseTests.run();
         ForecastTests.run();
         BaseTerrainTests.run();
+        BiomePlanesTests.run();
         SectionTests.run();
         var ranges=new Random(971);
         for (int i=0;i<300000;i++) {

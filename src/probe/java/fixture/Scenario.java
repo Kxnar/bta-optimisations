@@ -197,6 +197,7 @@ public final class Scenario {
                     ItemModelsCheck.verify();
                     DropTrial.run(mc,false);
                 }
+                if (Boolean.getBoolean("fixture.biomeTrial")) BiomeTrial.run();
                 if (Boolean.getBoolean("fixture.lightTrial")) LightTrace.trial(mc);
                 if (Boolean.getBoolean("fixture.dropTrial")) DropTrial.run(mc,true);
                 if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(mc);

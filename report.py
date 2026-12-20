@@ -225,7 +225,7 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False, drops=False, lights=False):
+def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False, drops=False, lights=False, biomes=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
@@ -250,6 +250,8 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
             values['writer_MB'] = median(int(t[2])/1e6 for t in series[1:])
             for t in series:
                 values['pass_' + t[0] + '_ms'] = int(t[1])/1e6
+        if bool(meta.get('biome_trial')) != biomes:
+            raise ValueError('Use --biomes only for biome workloads')
         if bool(meta.get('light_trial')) != lights:
             raise ValueError('Use --light-work only for lighting workloads')
         if bool(meta.get('drop_trial')) != drops:
@@ -258,9 +260,10 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
             raise ValueError('Use --terrain only for terrain trials')
         if bool(meta.get('region_data')) != regions:
             raise ValueError('Use --regions only for region trials')
-        if terrain or regions or drops or lights:
+        if terrain or regions or drops or lights or biomes:
             log = (folder/'game.log').read_text(errors='replace')
-            kind = 'TERRAIN' if terrain else 'DROPS' if drops else 'LIGHTWORK' if lights else 'REGIONS'
+            kind = next(label for match,label in ((terrain,'TERRAIN'),(drops,'DROPS'),(lights,'LIGHTWORK'),
+                        (regions,'REGIONS'),(biomes,'BIOMES')) if match)
             if lights:
                 passes=re.findall(r'LIGHTWORK .*? rebuildPasses=(\d+)',log)
                 if len(passes)!=4 or len(set(passes))!=1 or int(passes[0])<1:
@@ -273,7 +276,10 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
                     or reference is not None and reference != digests):
                 raise ValueError('Incomplete or different '+kind+' trial')
             reference = digests
+            title = values['title_ms']
             values.clear()
+            if biomes:
+                values['title_ms'] = title
             values['median_ms'] = median(int(t)/1e6 for n,t,d in series[1:])
             for n,t,d in series:
                 values['pass_' + n + '_ms'] = int(t)/1e6
@@ -448,6 +454,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--biomes', action='store_true')
     mode.add_argument('--light-work', action='store_true')
     mode.add_argument('--drops', action='store_true')
     mode.add_argument('--saves', action='store_true')
@@ -479,4 +486,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves, args.drops, args.light_work)
+        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves, args.drops, args.light_work, args.biomes)
