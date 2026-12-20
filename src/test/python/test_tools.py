@@ -87,6 +87,43 @@ class Report(Isolated):
             with self.assertRaisesRegex(ValueError, 'region writes'):
                 report.compare(paths,saves=True)
 
+    def test_strict_drain_and_worker_failure(self):
+        path=self.run_folder('strict',True)
+        meta=path/'run.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()),protocol=2)))
+        with self.assertRaisesRegex(ValueError,'idle confirmation'):
+            report.read_run(path)
+        with (path/'game.log').open('a') as log:
+            log.write('FIXTURE idle generation=parked writes=0 pending=0\n')
+        report.read_run(path)
+        with (path/'game.log').open('a') as log:
+            log.write('Error in chunk gen thread!\n')
+        with self.assertRaisesRegex(ValueError,'Caught failure'):
+            report.read_run(path)
+
+    def test_timed_kernels(self):
+        for name,(field,kind) in report.TRIALS.items():
+            paths=[self.run_folder(name+str(n),n==1) for n in range(2)]
+            for path in paths:
+                meta=path/'run.json'
+                meta.write_text(json.dumps(dict(json.loads(meta.read_text()),**{field:True})))
+                with (path/'game.log').open('a') as log:
+                    for n in range(4):
+                        log.write(f'{kind} {n} 5000 {"c"*64} rebuildPasses=32\n')
+            with redirect_stdout(StringIO()):
+                report.compare(paths,trial=name)
+            with self.assertRaises(ValueError):
+                report.compare(paths)
+            log=paths[1]/'game.log'
+            original=log.read_text()
+            if kind=='LIGHTWORK':
+                log.write_text(original.replace('rebuildPasses=32','rebuildPasses=16'))
+                with self.assertRaises(ValueError):
+                    report.compare(paths,trial=name)
+            log.write_text(original.replace('c'*64,'d'*64))
+            with self.assertRaises(ValueError):
+                report.compare(paths,trial=name)
+
     def test_frame_boundaries(self):
         path = self.run_folder('a', False)
         _, metrics = report.read_run(path)

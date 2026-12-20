@@ -42,6 +42,23 @@ public final class Scenario {
         synchronized (decoration) { return !decoration.isEmpty(); }
     }
 
+    private static java.util.concurrent.locks.Lock writeLock;
+    private static Queue<?> writes;
+
+    private static boolean writesIdle() throws Exception {
+        if (writeLock==null) {
+            Field lock=ChunkLoaderRegionAsync.class.getDeclaredField("lockChunksToSave");
+            Field queue=ChunkLoaderRegionAsync.class.getDeclaredField("chunksToSave");
+            lock.setAccessible(true);
+            queue.setAccessible(true);
+            writeLock=(java.util.concurrent.locks.Lock)lock.get(null);
+            writes=(Queue<?>)queue.get(null);
+        }
+        if (!writeLock.tryLock()) return false;
+        try { return writes.isEmpty(); }
+        finally { writeLock.unlock(); }
+    }
+
     private static String saveQueue() throws Exception {
         Field queue = ChunkLoaderRegionAsync.class.getDeclaredField("chunksToSave");
         queue.setAccessible(true);
@@ -139,7 +156,8 @@ public final class Scenario {
             int light = mc.currentWorld.getLightingEngine().pendingUpdates();
             boolean drained = dirty.isEmpty() && queued == 0 && light == 0
                     && ((java.util.concurrent.atomic.AtomicBoolean)field(worker, "sleeping")).get()
-                    && !pending(provider);
+                    && ((Thread)worker).getState()==Thread.State.TIMED_WAITING
+                    && !pending(provider) && writesIdle();
             quiet = drained ? quiet + 1 : 0;
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
                     saveQueue());
@@ -175,6 +193,7 @@ public final class Scenario {
                 if (DrainTrace.enabled) DrainTrace.finish();
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
+                System.out.println("FIXTURE idle generation=parked writes=0 pending=0");
                 if (verify) {
                     new Checks().scene(mc);
                     TickAudit.verify(mc);

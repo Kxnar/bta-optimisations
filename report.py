@@ -14,7 +14,11 @@ from statistics import median
 def read_run(folder):
     meta = json.loads((folder/'run.json').read_text())
     log = (folder/'game.log').read_text(errors='replace')
-    if 'java.lang.AssertionError' in log or 'Unhandled exception when updating lighting!' in log:
+    if meta.get('protocol',1)>=2 and 'FIXTURE idle generation=parked writes=0 pending=0' not in log:
+        raise ValueError(f'Missing idle confirmation: {folder}')
+    if any(message in log for message in ('java.lang.AssertionError', 'Unhandled exception when updating lighting!',
+           'Error in chunk gen thread!', 'Exception while attempting to save chunk',
+           'Failed to fully write data', 'Uncaught exception in thread')):
         raise ValueError(f'Caught failure during fixture: {folder}')
     if 'Minecraft has crashed' in log or 'Shutting Down' not in log:
         raise ValueError(f'Unclean exit: {folder}')
@@ -225,7 +229,20 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False, drops=False, lights=False, biomes=False, fonts=False, sweeps=False):
+TRIALS = {
+    'terrain': ('terrain_trial', 'TERRAIN'),
+    'regions': ('region_data', 'REGIONS'),
+    'sweeps': ('sweep_trial', 'SWEEPS'),
+    'fonts': ('font_trial', 'TEXT'),
+    'biomes': ('biome_trial', 'BIOMES'),
+    'light-work': ('light_trial', 'LIGHTWORK'),
+    'drops': ('drop_trial', 'DROPS'),
+}
+
+
+def compare(paths, portals=False, atlas=False, saves=False, trial=None):
+    if trial is not None and trial not in TRIALS:
+        raise ValueError('Unknown trial')
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
@@ -250,39 +267,27 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
             values['writer_MB'] = median(int(t[2])/1e6 for t in series[1:])
             for t in series:
                 values['pass_' + t[0] + '_ms'] = int(t[1])/1e6
-        if bool(meta.get('sweep_trial')) != sweeps:
-            raise ValueError('Use --sweeps only for collision workloads')
-        if bool(meta.get('font_trial')) != fonts:
-            raise ValueError('Use --fonts only for font workloads')
-        if bool(meta.get('biome_trial')) != biomes:
-            raise ValueError('Use --biomes only for biome workloads')
-        if bool(meta.get('light_trial')) != lights:
-            raise ValueError('Use --light-work only for lighting workloads')
-        if bool(meta.get('drop_trial')) != drops:
-            raise ValueError('Use --drops only for drop trials')
-        if bool(meta.get('terrain_trial')) != terrain:
-            raise ValueError('Use --terrain only for terrain trials')
-        if bool(meta.get('region_data')) != regions:
-            raise ValueError('Use --regions only for region trials')
-        if terrain or regions or drops or lights or biomes or fonts or sweeps:
+        for name, (field, _) in TRIALS.items():
+            if bool(meta.get(field)) != (name == trial):
+                raise ValueError(f'Use --{name} only for matching workloads')
+        if trial:
             log = (folder/'game.log').read_text(errors='replace')
-            kind = next(label for match,label in ((terrain,'TERRAIN'),(drops,'DROPS'),(lights,'LIGHTWORK'),
-                        (regions,'REGIONS'),(biomes,'BIOMES'),(fonts,'TEXT'),(sweeps,'SWEEPS')) if match)
-            if lights:
+            kind = TRIALS[trial][1]
+            if trial == 'light-work':
                 passes=re.findall(r'LIGHTWORK .*? rebuildPasses=(\d+)',log)
                 if len(passes)!=4 or len(set(passes))!=1 or int(passes[0])<1:
                     raise ValueError('Mismatched light rebuild passes')
             series = re.findall(kind + r' (\d+) (\d+) ([0-9a-f]{64})',log)
             digests = {r[2] for r in series}
-            if lights:
+            if trial == 'light-work':
                 digests={(d,passes[0]) for d in digests}
-            if (len(digests) != 1 or [t[0] for t in series] != ['0','1','2','3']
+            if (len(digests) != 1 or any(int(t[1])<=0 for t in series) or [t[0] for t in series] != ['0','1','2','3']
                     or reference is not None and reference != digests):
                 raise ValueError('Incomplete or different '+kind+' trial')
             reference = digests
             title = values['title_ms']
             values.clear()
-            if biomes:
+            if trial == 'biomes':
                 values['title_ms'] = title
             values['median_ms'] = median(int(t)/1e6 for n,t,d in series[1:])
             for n,t,d in series:
@@ -401,7 +406,7 @@ def exact(control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
-                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345)))
+                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1)))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -416,7 +421,7 @@ def exact(control, mod):
         labels = {key.split('-')[0] for key, _ in records}
         if overworld:
             expected = ['generation-64']
-            if 'parallel-32' in {key for key,_ in records}:
+            if next(iter(settings))[9]>=2 or 'parallel-32' in {key for key,_ in records}:
                 expected.append('parallel-32')
             if next(iter(settings))[6]:
                 expected.append('population-25')
@@ -426,6 +431,8 @@ def exact(control, mod):
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
+        if next(iter(settings))[9]>=2:
+            required.update(('glyphs','sweeps','drops'))
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]
@@ -458,14 +465,9 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
-    mode.add_argument('--sweeps', action='store_true')
-    mode.add_argument('--fonts', action='store_true')
-    mode.add_argument('--biomes', action='store_true')
-    mode.add_argument('--light-work', action='store_true')
-    mode.add_argument('--drops', action='store_true')
     mode.add_argument('--saves', action='store_true')
-    mode.add_argument('--regions', action='store_true')
-    mode.add_argument('--terrain', action='store_true')
+    for name in TRIALS:
+        mode.add_argument('--'+name, dest='trial', action='store_const', const=name)
     mode.add_argument('--atlases', action='store_true')
     mode.add_argument('--views', action='store_true')
     mode.add_argument('--lighting-trial', action='store_true')
@@ -492,4 +494,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves, args.drops, args.light_work, args.biomes, args.fonts, args.sweeps)
+        compare(paths, args.portals, args.atlases, args.saves, args.trial)

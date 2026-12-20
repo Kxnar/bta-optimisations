@@ -14,6 +14,7 @@ from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
                    LEGACY, verify, digest)
 
 
+FLAT_TRIALS = ('drop', 'light', 'biome', 'font', 'sweep')
 GROUPS = {
     'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin FrustumMixin CameraMixin DrawMixin',
     'view': 'FrustumMixin CameraMixin',
@@ -117,16 +118,9 @@ def run(args, enabled, source=None):
         flags.append('-Dbtaopt.mesh=true')
     if args.bands:
         flags.append('-Dbtaopt.bands=true')
-    if args.sweep_trial:
-        flags.append('-Dfixture.sweepTrial=true')
-    if args.font_trial:
-        flags.append('-Dfixture.fontTrial=true')
-    if args.biome_trial:
-        flags.append('-Dfixture.biomeTrial=true')
-    if args.light_trial:
-        flags.append('-Dfixture.lightTrial=true')
-    if args.drop_trial:
-        flags.append('-Dfixture.dropTrial=true')
+    for name in FLAT_TRIALS:
+        if getattr(args, name+'_trial'):
+            flags.append(f'-Dfixture.{name}Trial=true')
     if args.packed_trial:
         flags.append('-Dfixture.packedTrial=true')
     if args.mesh_trial:
@@ -165,13 +159,14 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=2, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
-                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial, drop_trial=args.drop_trial, light_trial=args.light_trial, biome_trial=args.biome_trial, font_trial=args.font_trial, sweep_trial=args.sweep_trial,
+                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
+                **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
                 steady_frames=args.steady_frames, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
@@ -179,7 +174,11 @@ def run(args, enabled, source=None):
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
     if (result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output
             or 'Shutting Down' not in output or 'FIXTURE complete' not in output
-            or 'java.lang.AssertionError' in output or 'Unhandled exception when updating lighting!' in output):
+            or 'FIXTURE idle generation=parked writes=0 pending=0' not in output
+            or any(message in output for message in ('java.lang.AssertionError',
+                   'Unhandled exception when updating lighting!', 'Error in chunk gen thread!',
+                   'Exception while attempting to save chunk', 'Failed to fully write data',
+                   'Uncaught exception in thread'))):
         raise RuntimeError(game/'game.log')
     if ((enabled or bool(args.baseline)) and 'RenderMixin' not in disabled) != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
@@ -337,11 +336,13 @@ if __name__ == '__main__':
         args.atlas_input = digest(cache)
     if args.ordered and (not args.verify or args.overworld):
         p.error('Use --ordered only for flat verification')
-    if sum((args.drop_trial, args.light_trial, args.biome_trial, args.font_trial, args.sweep_trial))>1:
+    tests = sum(getattr(args, name+'_trial') for name in FLAT_TRIALS)
+    if tests > 1:
         p.error('Measure one scenario at a time')
-    if (args.drop_trial or args.light_trial or args.biome_trial or args.font_trial or args.sweep_trial) and (args.overworld or args.verify or args.mesh_trial or args.trace or args.legacy or args.atlas_trial
-                            or args.view_trial or args.portal_trial or args.close_trial or args.reopen or args.cross or args.steady):
-        p.error('Drop, lighting, font, collision and biome trials require fresh flat runs')
+    if tests and (args.overworld or args.verify or args.mesh_trial or args.trace or args.legacy
+                  or args.atlas_trial or args.view_trial or args.portal_trial or args.close_trial
+                  or args.reopen or args.cross or args.steady):
+        p.error('These trials require fresh flat runs')
     if args.view_trial and (args.order != 'B' or args.portal_trial or args.close_trial or args.verify
                             or args.trace or args.cross or args.reopen or args.steady or args.mesh_trial
                             or args.density or args.legacy or args.baseline):
