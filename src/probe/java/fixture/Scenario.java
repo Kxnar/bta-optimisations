@@ -196,7 +196,9 @@ public final class Scenario {
                     CloneCheck.verify(mc);
                     ItemModelsCheck.verify();
                     DropTrial.run(mc,false);
+                    FontTrial.verify(mc);
                 }
+                if (Boolean.getBoolean("fixture.fontTrial")) FontTrial.trial(mc);
                 if (Boolean.getBoolean("fixture.biomeTrial")) BiomeTrial.run();
                 if (Boolean.getBoolean("fixture.lightTrial")) LightTrace.trial(mc);
                 if (Boolean.getBoolean("fixture.dropTrial")) DropTrial.run(mc,true);

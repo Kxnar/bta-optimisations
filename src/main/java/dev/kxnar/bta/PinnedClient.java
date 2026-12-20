@@ -58,6 +58,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
             for (String dependency : List.of("ItemMoveMixin","ItemCellMixin","ItemGridMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
+        if ((name.equals("TextWidthsMixin") || name.equals("FontInitMixin"))
+                && (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.FontInitMixin")
+                || Boolean.getBoolean("btaopt.disable.TextWidthsMixin"))) return false;
         if (name.equals("CloseMixin") || name.equals("SaveWorkerMixin")) {
             if (Runtime.getRuntime().availableProcessors() < 4 || FabricLoader.getInstance().isModLoaded("halplibe")
                     || (!Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
