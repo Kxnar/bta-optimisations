@@ -268,6 +268,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'mixed': ('mixed_trial','MIXED'),
     'deadlines': ('deadline_trial','DEADLINES'),
     'pending': ('pending_trial','PENDING'),
     'fluids': ('fluid_trial','FLUIDS'),
@@ -491,6 +492,8 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=7:
+            required.add('mixed')
         if next(iter(settings))[9]>=6:
             required.add('mixer')
         if next(iter(settings))[9]>=5:
@@ -506,6 +509,11 @@ def exact(control, mod):
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         if next(iter(settings))[10]:
+            if next(iter(settings))[9]>=7:
+                views=[(k,v) for k,v in records if k.startswith('container-')]
+                if ([k for k,_ in views]!=['container-0','container-1','container-2']
+                        or views[0][1]!=views[2][1] or views[0][1]==views[1][1]):
+                    raise ValueError('Missing inventory change or restoration')
             angles=[(k,v) for k,v in records if k.startswith('angle-')]
             if [k for k,_ in angles]!=[f'angle-{i*45}' for i in range(8)] or len(set(v for _,v in angles))!=8:
                 raise ValueError('Incomplete turn coverage')

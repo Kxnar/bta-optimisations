@@ -24,7 +24,7 @@ public final class Cubes {
         }
     };
 
-    static boolean opaque(Block<?> block) {
+    public static boolean opaque(Block<?> block) {
         return block != null && ORDINARY.get(block.getLogic().getClass()) && block.solid()
                 && !block.isLitInteriorSurface && block.isSolidRender();
     }

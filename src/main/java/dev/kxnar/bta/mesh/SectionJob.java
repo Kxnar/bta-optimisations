@@ -20,6 +20,7 @@ public final class SectionJob {
     public static final boolean ENABLED = AUDIT || (Boolean.parseBoolean(System.getProperty("btaopt.mesh", "true"))
             && Runtime.getRuntime().availableProcessors() >= 4
             && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe"));
+    private static int haloHits;
     private static final boolean PACKED = AUDIT || Boolean.parseBoolean(System.getProperty("btaopt.packed","true"));
     private static boolean compact() { return PACKED; }
     private static final ThreadLocal<Scratch> OWNER = ThreadLocal.withInitial(Scratch::new);
@@ -119,10 +120,22 @@ public final class SectionJob {
             if (id != 0 && s.palette[id] == 0 && !add(id)) return null;
         }
         if (!read(false)) return null;
+        int solidHalo=-1;
         for (int p = 0; p < Section.SIZE; p++) {
             int id = s.raw[p] & 0x3fff;
-            if (id != 0 && s.palette[id] == 0 && !add(id)) return null;
-            s.cells[p] = s.palette[id];
+            if (id!=0 && s.palette[id]==0 && (id==solidHalo || !add(id))) {
+                // A halo cell never emits a face. Only its culling, AO and
+                // opacity answers matter. Reject this same ID in the centre.
+                int px=p%Section.Z, pz=p/Section.Z%Section.Z, py=p/Section.Y;
+                if (px>0 && px<17 && pz>0 && pz<17 && py>0 && py<17) return null;
+                if (id!=solidHalo) {
+                    var block=Blocks.getBlock(id);
+                    if (block==null || block.getClass()!=Block.class || block.id()!=id || !Cubes.opaque(block)) return null;
+                    solidHalo=id;
+                }
+                s.cells[p]=1;
+                if (AUDIT && ++haloHits==1) System.out.println("AUDIT opaque halo active");
+            } else s.cells[p]=s.palette[id];
         }
         return new Section(x, y, z, ao, s.cells, s.lights, Arrays.copyOf(s.shapes, s.count+1));
     }

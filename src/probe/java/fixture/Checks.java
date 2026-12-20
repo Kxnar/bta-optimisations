@@ -930,6 +930,10 @@ final class Checks {
                             }
                         }
                         if (pass == 6) stale(mc, sections, cx);
+                        if (pass==14 || pass==15) {
+                            // East slice of a west neighbour. The centre remains ordinary cubes.
+                            sections.get(4).blocks[15+16*7+256*6]=(short)Blocks.GRASS.id();
+                        }
                         if (pass == 22) sections.get(13).blocks[10] = (short)Blocks.GLASS.id();
                         if (pass == 23) sections.get(13).blocks[55] = (short)Blocks.FLUID_WATER_STILL.id();
                         chunkRenderer.reset();

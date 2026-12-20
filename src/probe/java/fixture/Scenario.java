@@ -236,7 +236,11 @@ public final class Scenario {
                     FontTrial.verify(mc);
                     SweepTrial.run(mc,false);
                 }
-                if (Boolean.getBoolean("fixture.angles")) AngleCheck.run(mc);
+                if (Boolean.getBoolean("fixture.angles")) {
+                    AngleCheck.run(mc);
+                    ContainerCheck.run(mc);
+                }
+                if (verify || Boolean.getBoolean("fixture.mixedTrial")) MixedTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.deadlineTrial")) ScheduleTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.pendingTrial")) PendingTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(mc,!verify);
