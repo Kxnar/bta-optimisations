@@ -56,6 +56,20 @@ def read_run(folder):
                   drain_ms=elapsed/1e6, p99_ms=samples[math.ceil(.99*len(samples))-1],
                   settled_fps=179e9/(frames[-1]-elapsed), main_MB=int(re.search(
                       r'FIXTURE threadBytes=(\d+)', log)[1])/1e6, process_s=meta['elapsed'])
+    if meta.get('travel'):
+        route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
+        points=[tuple(map(int,pt)) for pt in route]
+        expected=[(0,0,0),(1,-3,0),(2,-3,3),(3,0,3),(4,0,0)]
+        if [p[:3] for p in points]!=expected or points[-1][3]!=len(frames):
+            raise ValueError('Incomplete travel route')
+        last=0
+        for step,x,z,n,ns,ticks in points:
+            if n<last+180 or frames[n-1]!=ns:
+                raise ValueError('Unverified travel boundary')
+            last=n
+            if step:
+                values[f'leg{step}_ms']=(ns-points[step-1][4])/1e6
+        values['travel_ms']=(points[-1][4]-points[0][4])/1e6
     if meta.get('snapshot') and not meta.get('upload_trial'):
         marker = re.search(r'STABLE start=(\d+)', log)
         start = int(marker[1]) if marker else 0
@@ -240,6 +254,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'pending': ('pending_trial','PENDING'),
     'fluids': ('fluid_trial','FLUIDS'),
     'packets': ('packet_trial','PACKETS'),
     'sections': ('section_trial','SECTIONS'),
@@ -371,7 +386,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
-                      bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
+                      bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
     pairs = []
@@ -461,6 +476,10 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=4:
+            required.add('pending')
+            if 'FIXTURE ordered pending writes=129' not in log:
+                raise ValueError('Missing ordered pending writes')
         if next(iter(settings))[9]>=3:
             required.update(('packets','fluids'))
             if 'FIXTURE sign added retained removed' not in log:

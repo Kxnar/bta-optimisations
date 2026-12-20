@@ -68,6 +68,23 @@ class Report(Isolated):
             'FIXTURE threadBytes=1234567\nFIXTURE complete frames=500 quiet=180\nShutting Down\n')
         return path
 
+    def test_route_boundary(self):
+        path=self.run_folder('travel',False)
+        meta=path/'run.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()),travel=True,overworld=True)))
+        log=path/'game.log'
+        text=log.read_text().replace('frames=500','frames=1000')
+        (path/'frames.txt').write_text(''.join(f'{n*1000000}\n' for n in range(1,1001)))
+        for i,(x,z) in enumerate(((0,0),(-3,0),(-3,3),(0,3),(0,0))):
+            n=(i+1)*200
+            text+=f'TRAVEL stop={i} x={x} z={z} frame={n} ns={n*1000000} ticks={i*40}\n'
+        log.write_text(text)
+        self.assertEqual(report.read_run(path)[1]['travel_ms'],800)
+        for bad in ('stop=3','x=-3','ns=400000000','frame=1000'):
+            log.write_text(text.replace(bad,bad+'1',1))
+            with self.assertRaises(ValueError):
+                report.read_run(path)
+
     def test_save_digest_and_workload(self):
         paths = [self.run_folder('stock',False), self.run_folder('mod',True)]
         for path in paths:

@@ -18,6 +18,16 @@ abstract class RegionCacheMixin {
     @Inject(method="<clinit>",at=@At("RETURN"),allow=1)
     private static void opt$size(CallbackInfo ci) { dev.kxnar.bta.SaveBatch.registerCache(cache); }
 
+    // A live reference already held by the original cache needs no path
+    // construction or second lookup. All misses still check the file on disk.
+    @Inject(method="chunkExists",at=@At("HEAD"),cancellable=true,allow=1)
+    private static void opt$exists(File world,int x,int z,CallbackInfoReturnable<Boolean> cir) {
+        if (world==opt$world && opt$rx==x>>5 && opt$rz==z>>5 && opt$last!=null) {
+            RegionFile region=opt$last.get();
+            if (region!=null) cir.setReturnValue(region.chunkExists(x&31,z&31));
+        }
+    }
+
     // Both methods run under RegionFileCache's monitor. Share its soft reference,
     // never a second strong reference that could keep a file open.
     @Inject(method="loadRegionFileFromCoords", at=@At("HEAD"), cancellable=true, allow=1)

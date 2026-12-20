@@ -21,7 +21,9 @@ public final class Scenario {
     private static final com.sun.management.ThreadMXBean bean =
             (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
     private static boolean reopen;
-    private static final long[] times = new long[55000];
+    private static final int distance=Integer.getInteger("fixture.distance",8);
+    private static final int scale=Math.max(1,(distance*distance+63)/64);
+    private static final long[] times = new long[Travel.ENABLED ? 96000 : 55000*scale];
 
     static Object field(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
@@ -158,6 +160,7 @@ public final class Scenario {
                     && ((java.util.concurrent.atomic.AtomicBoolean)field(worker, "sleeping")).get()
                     && ((Thread)worker).getState()==Thread.State.TIMED_WAITING
                     && !pending(provider) && writesIdle();
+            if (drained && Travel.ENABLED) drained=Travel.full(provider);
             quiet = drained ? quiet + 1 : 0;
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
                     saveQueue());
@@ -169,6 +172,17 @@ public final class Scenario {
             boolean extended = steady && steadyFrames > 4096;
             int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
             long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
+            if (Travel.ENABLED) {
+                frameLimit=times.length;
+                limit=180_000_000_000L;
+                if (quiet==180 && Travel.advance(mc,provider,frame,now-begin)) {
+                    quiet=0;
+                    return;
+                }
+            } else {
+                frameLimit*=scale;
+                limit*=scale;
+            }
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
@@ -219,6 +233,7 @@ public final class Scenario {
                     SweepTrial.run(mc,false);
                 }
                 if (Boolean.getBoolean("fixture.angles")) AngleCheck.run(mc);
+                if (verify || Boolean.getBoolean("fixture.pendingTrial")) PendingTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.packetTrial")) PacketTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.sectionTrial")) SectionTrial.run(mc,!verify);

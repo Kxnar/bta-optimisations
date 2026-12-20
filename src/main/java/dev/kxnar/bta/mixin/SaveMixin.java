@@ -16,6 +16,18 @@ abstract class SaveMixin {
     @Shadow @Final @Mutable private static Queue<World> worldsToSave;
     @Shadow @Final @Mutable private static Queue<ChunkLoaderRegion> chunkLoaders;
 
+    @Shadow @Final private ChunkLoaderRegion chunkLoaderRegion;
+
+    @Inject(method="chunkExists",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$exists(World world,int x,int z,CallbackInfoReturnable<Boolean> cir) {
+        if (!(chunksToSave instanceof SaveQueue<?> queue)) return;
+        boolean pending;
+        lockChunksToSave.lock();
+        try { pending=queue.pending(worldsToSave,world,x,z); }
+        finally { lockChunksToSave.unlock(); }
+        cir.setReturnValue(pending || chunkLoaderRegion.chunkExists(world,x,z));
+    }
+
     // The save thread removes the last chunk BEFORE serialisation and holds the lock
     // until the write returns. A bare empty check can let changeWorld unload it early.
     @Inject(method="isSaving", at=@At("HEAD"), cancellable=true, allow=1)
