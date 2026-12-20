@@ -1,16 +1,23 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.NoisePair;
+import dev.kxnar.bta.NoiseWindow;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld;
 import net.minecraft.core.world.noise.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=DensityGeneratorOverworld.class, remap=false)
 abstract class DensityMixin {
     @Shadow @Final private Noise3D maxLimitNoise;
     @Unique private boolean opt$pair;
+
+    @Inject(method="generateDensityMap", at=@At("RETURN"), allow=1)
+    private void opt$forecast(CallbackInfoReturnable<double[]> cir) {
+        if (opt$pair && NoiseWindow.ENABLED && Thread.currentThread() instanceof NoiseWindow.Demand demand)
+            demand.btaopt$forecast();
+    }
 
     // Only this constructor creates both independent, fully owned ImprovedPerlin octave banks.
     @Inject(method="<init>(Lnet/minecraft/core/world/World;)V", at=@At("RETURN"), allow=1)

@@ -18,8 +18,20 @@ public final class NoisePair {
 
     private NoisePair() {}
 
+    public static NoiseWindow window() { return new NoiseWindow(WORKER); }
+
     public static double[] prepare(Noise3D low, Noise3D high, double x, double y, double z,
                                    int w, int h, int d, double sx, double sy, double sz) {
+        if (NoiseWindow.ENABLED && Thread.currentThread() instanceof NoiseWindow.Demand demand) {
+            var input = new NoiseWindow.Input(low, high, x, y, z, w, h, d, sx, sy, sz);
+            var prepared = demand.btaopt$window().take(input);
+            if (prepared != null) {
+                if (AUDIT && !Arrays.equals(prepared[0], low.getRegion(null, x, y, z, w, h, d, sx, sy, sz)))
+                    throw new AssertionError("prepared lower density drift");
+                NEXT.set(prepared[1]);
+                return prepared[0];
+            }
+        }
         // The pinned next instruction samples high with exactly the same dimensions and scales.
         // Only one caller can borrow the lane. A busy lane falls back without enqueueing.
         CompletableFuture<double[]> other;

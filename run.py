@@ -71,6 +71,8 @@ def run(args, enabled, source=None):
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
     if args.close_trial:
         flags.append('-Dfixture.closeTrial=true')
+    if args.lookahead:
+        flags.append('-Dbtaopt.lookahead=true')
     if args.pipeline:
         flags.append('-Dbtaopt.pipeline=true')
     if args.mesh:
@@ -106,7 +108,7 @@ def run(args, enabled, source=None):
         result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=160)
     meta = dict(elapsed=time.monotonic()-start, hashes={m.name:digest(m) for m in [*mods, *DEPS]},
                 enabled=enabled, baseline=digest(args.baseline) if args.baseline else None, rd=args.rd, verify=args.verify, density=args.density, overworld=args.overworld,
-                ordered=args.ordered, close_trial=args.close_trial, pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
+                lookahead=args.lookahead, ordered=args.ordered, close_trial=args.close_trial, pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
                 snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
@@ -167,6 +169,7 @@ if __name__ == '__main__':
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--steady', type=Path, help='measure 4096 frames from an existing disposable run folder')
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
+    p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
     p.add_argument('--mesh', action='store_true', help='activate the experimental worker on supported sections')

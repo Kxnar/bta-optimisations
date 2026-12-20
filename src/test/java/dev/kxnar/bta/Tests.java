@@ -19,6 +19,7 @@ public final class Tests {
         StreamTests.run();
         PipelineTests.run();
         NoiseTests.run();
+        ForecastTests.run();
         SectionTests.run();
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
