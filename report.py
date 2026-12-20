@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Summarise fresh-process pairs, rejecting incomplete or mismatched runs."""
 import argparse
+from contextlib import redirect_stdout
+from io import StringIO
 import hashlib
 import json
 import math
@@ -279,6 +281,36 @@ def compare(paths, portals=False):
               f'paired {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
 
 
+def lighting_trial(paths):
+    """Three orders of the same save. A is the baseline. B and C differ by one mixin."""
+    rows = [read_run(p) for p in paths]
+    variants = []
+    hashes = set()
+    for meta, values in rows:
+        if (not meta.get('snapshot') or not meta.get('baseline') or not meta.get('overworld')
+                or meta.get('ablate') not in (None, 'light') or 'ticks' not in values):
+            raise ValueError('Expected matched saved worlds and a light-only ablation')
+        if meta['enabled']:
+            hashes.add(tuple(sorted(meta['hashes'].items())))
+            variants.append('C' if meta.get('ablate') else 'B')
+        else:
+            variants.append('A')
+    if ''.join(variants) != 'ABCBCACAB' or len(hashes) != 1:
+        raise ValueError('Expected ABC BCA CAB with one candidate')
+    # Apply the usual binary, workload and baseline checks to both comparisons.
+    for omit in 'BC':
+        with redirect_stdout(StringIO()):
+            compare([p for p, label in zip(paths, variants) if label != omit])
+    print('round,variant,' + ','.join(rows[0][1]))
+    for i, ((_, values), label) in enumerate(zip(rows, variants)):
+        print(i//3+1, label, *(f'{v:.4f}' for v in values.values()), sep=',')
+    rounds = [dict(zip(variants[i:i+3], [v for m,v in rows[i:i+3]])) for i in range(0,9,3)]
+    for base, test in ('AB','AC','BC'):
+        for key in ('fps','p50_ms','p99_ms'):
+            changes = [100*(group[test][key]/group[base][key]-1) for group in rounds]
+            print(f'{test} vs {base} {key}: {median(changes):+.2f}% [{min(changes):+.2f}, {max(changes):+.2f}]')
+
+
 def exact(control, mod):
     variants = []
     settings = set()
@@ -333,9 +365,12 @@ if __name__ == '__main__':
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
     mode.add_argument('--views', action='store_true')
+    mode.add_argument('--lighting-trial', action='store_true')
     args = parser.parse_args()
     paths = [Path(line) for line in args.log.read_text().splitlines() if line.startswith('/')]
-    if args.views:
+    if args.lighting_trial:
+        lighting_trial(paths)
+    elif args.views:
         views(*paths)
     elif args.meshes:
         meshes(*paths)

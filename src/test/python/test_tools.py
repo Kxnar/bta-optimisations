@@ -119,6 +119,28 @@ class Report(Isolated):
         with self.assertRaises(ValueError):
             report.compare([a,b], True)
 
+    def test_lighting_trial(self):
+        a, b, c = self.run_folder('a', False), self.run_folder('b', True), self.run_folder('c', True)
+        template = (b/'game.log').read_text().replace('frames=500', 'frames=4776')
+        for folder in (a,b,c):
+            config = folder/'run.json'
+            meta = json.loads(config.read_text())
+            meta.update(baseline='older', snapshot='same', source='example', ablate='light' if folder == c else None)
+            if folder == a:
+                meta['hashes']['bta-optimisations-test.jar'] = 'older'
+            config.write_text(json.dumps(meta))
+            (folder/'game.log').write_text(template + 'STABLE start=500\nSTABLE ticks=82 dirty=13\n')
+            (folder/'frames.txt').write_text(''.join(f'{n * 1000000}\n' for n in range(1, 4777)))
+        order = [a,b,c,b,c,a,c,a,b]
+        with redirect_stdout(StringIO()):
+            report.lighting_trial(order)
+        with self.assertRaises(ValueError):
+            report.lighting_trial(order[::-1])
+        config = c/'run.json'
+        config.write_text(config.read_text().replace('same', 'different'))
+        with self.assertRaises(ValueError):
+            report.lighting_trial(order)
+
     def test_disabled_groups(self):
         a, b, c = self.run_folder('a', False), self.run_folder('b', True), self.run_folder('c', True)
         meta = c/'run.json'

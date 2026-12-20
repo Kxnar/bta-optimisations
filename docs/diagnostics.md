@@ -29,7 +29,7 @@ The focused tests used intermediate mod `8545dbfef2e983c4916eee05439b64067397b66
 
 ## Reproduction
 
-The latest probe includes every mode. Keep stdout from each command in a separate log, except for the matrix which appends the complete sequence. The same-save commands require a disposable RD 8 overworld created by [run.py](../run.py). No client files, diagnostic mods, worlds or raw traces are included in this repository.
+The latest probe includes every mode. From `036f0e0` onward, the second and third close cycles deliberately add remote terrain requests. Use matching driver revisions when comparing close results. Keep stdout from each command in a separate log, except for the matrix which appends the complete sequence. The same-save commands require a disposable RD 8 overworld created by [run.py](../run.py). No client files, diagnostic mods, worlds or raw traces are included in this repository.
 
 ```sh
 python3 build.py

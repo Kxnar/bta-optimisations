@@ -14,4 +14,4 @@ python3 build.py
 
 The JAR goes in `build/libs`. Run `python3 install.py` to create a clean Prism instance using the source instance's loader, component patches and resources. Existing instances are never replaced.
 
-[Verification](docs/verification.md) · [Port status](docs/port.md)
+[Verification](docs/verification.md) · [New benchmarks](docs/second-wave.md) · [Port status](docs/port.md)

@@ -1,5 +1,7 @@
 # Verification on Arch Linux
 
+The [subsequent checks and benchmarks](second-wave.md) cover newer revisions. The original stock comparisons and build counts below refer to the first installed profile.
+
 ## Reproduce
 
 Use an installed BTA 8.0.1 Prism distribution with the BTA Fabric loader patch. Tests use JDK 17, Linux x86-64, an X11 or XWayland display, unprivileged user and network namespaces, and OpenAL's null driver. Run from the repository root.
@@ -27,7 +29,7 @@ A loads BTA Fabric and the test driver. B adds the performance mod. The driver r
 
 The CPU list in the commands selects four logical processors on the test machine. Use the same affinity for both sides of a comparison. The probe is a separate JAR. It hides the GLFW window, records CPU times before swap and drives the game from the window owner thread. Optional `--recorder PATH` adds the independently built 0.2.0 timing recorder. Verification exports transformed classes locally. Never distribute the build directory.
 
-## Runtime contract
+## Initial runtime contract
 
 The build checks the game, loader and Mixin hashes. The client SHA-256 is `389f042bfd5c02f2bb282303a679a2371e6d6d8c80c6d7afec0a9f48c749b982`. Prism merges the client with Beta. The runtime guard checks 66 original class resources. It verifies inputs before other transformers run. Unrecognised mod IDs or versions leave all patches disabled. For patch isolation use JVM properties such as `-Dbtaopt.disable.AirMixin=true`.
 
