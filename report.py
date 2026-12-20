@@ -220,10 +220,27 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False, terrain=False, regions=False):
+def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
+        if bool(meta.get('save_trial')) != saves:
+            raise ValueError('Use --saves only for save trials')
+        if saves:
+            log = (folder/'game.log').read_text(errors='replace')
+            series = re.findall(r'SAVES (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) ([0-9a-f]{64})',log)
+            records = [t[3:] for t in series]
+            if ([t[0] for t in series] != ['0','1','2','3'] or len(set(t[4] for t in series)) != 4
+                    or any(min(map(int,t[1:4]))<=0 for t in series)
+                    or 'Exception while attempting to save' in log or 'Failed to fully write data' in log
+                    or reference is not None and reference != records):
+                raise ValueError('Incomplete or different region writes')
+            reference = records
+            values.clear()
+            values['median_ms'] = median(int(t[1])/1e6 for t in series[1:])
+            values['writer_MB'] = median(int(t[2])/1e6 for t in series[1:])
+            for t in series:
+                values['pass_' + t[0] + '_ms'] = int(t[1])/1e6
         if bool(meta.get('terrain_trial')) != terrain:
             raise ValueError('Use --terrain only for terrain trials')
         if bool(meta.get('region_data')) != regions:
@@ -291,7 +308,7 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False):
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -410,6 +427,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--saves', action='store_true')
     mode.add_argument('--regions', action='store_true')
     mode.add_argument('--terrain', action='store_true')
     mode.add_argument('--atlases', action='store_true')
@@ -438,4 +456,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.terrain, args.regions)
+        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves)

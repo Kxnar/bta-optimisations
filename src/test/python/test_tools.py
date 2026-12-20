@@ -68,6 +68,25 @@ class Report(Isolated):
             'FIXTURE threadBytes=1234567\nFIXTURE complete frames=500 quiet=180\nShutting Down\n')
         return path
 
+    def test_save_digest_and_workload(self):
+        paths = [self.run_folder('stock',False), self.run_folder('mod',True)]
+        for path in paths:
+            meta = json.loads((path/'run.json').read_text())
+            (path/'run.json').write_text(json.dumps(dict(meta,save_trial='sync')))
+            with (path/'game.log').open('a') as log:
+                for n in range(4):
+                    log.write(f'SAVES {n} 95 24 1024 {str(n)*64} {"e"*64}\n')
+        with redirect_stdout(StringIO()):
+            report.compare(paths,saves=True)
+        with self.assertRaisesRegex(ValueError, 'saves'):
+            report.compare(paths)
+        log = paths[1]/'game.log'
+        original = log.read_text()
+        for source in ['e'*64,'2'*64,'1024','SAVES 3']:
+            log.write_text(original.replace(source,'9'*len(source)))
+            with self.assertRaisesRegex(ValueError, 'region writes'):
+                report.compare(paths,saves=True)
+
     def test_frame_boundaries(self):
         path = self.run_folder('a', False)
         _, metrics = report.read_run(path)

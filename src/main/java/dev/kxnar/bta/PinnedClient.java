@@ -59,7 +59,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if ((name.equals("AtlasBoxMixin") || name.equals("AtlasReloadMixin")) &&
                 (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.AtlasMixin")
                         || !Boolean.parseBoolean(System.getProperty("btaopt.atlas", "true")))) return false;
-        if ((name.equals("Lights$Cursor") || name.equals("ItemModelsMixin") || name.equals("CloneMixin"))
+        if ((name.equals("Lights$Cursor") || name.equals("ItemModelsMixin") || name.equals("CloneMixin")
+                || name.equals("NbtArrayMixin"))
                 && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if (name.equals("FrustumMixin") && (Boolean.getBoolean("btaopt.disable.CameraMixin")
                 || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;

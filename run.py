@@ -88,6 +88,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.population=true')
     if args.region_trial:
         flags.append('-Dfixture.regionTrial=true')
+    if args.save_trial:
+        flags.append('-Dfixture.saves='+args.save_trial)
     if args.read_ahead and enabled:
         flags.append('-Dbtaopt.readAhead=true')
     if args.terrain_trial:
@@ -151,7 +153,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
-                read_ahead=args.read_ahead, region_data=args.region_data,
+                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
@@ -196,6 +198,10 @@ def run(args, enabled, source=None):
             required.add('RenderList.class')
             required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic','SpawnerMobs','IconCoordinate'])
             if not args.legacy:
+                for tag in ['ShortArrayTag','DoubleArrayTag']:
+                    exported = game/f'.mixin.out/class/com/mojang/nbt/tags/{tag}.class'
+                    if not exported.exists() or b'opt$encode' not in exported.read_bytes() or b'opt$decode' not in exported.read_bytes():
+                        raise RuntimeError('Missing array hooks for ' + tag)
                 passes = re.findall(r'AUDIT atlas decoded=(\d+) disk=(\d+) memory=(\d+)',output)
                 if (len(passes) < 2 or int(passes[-1][1]) == 0 or int(passes[0][2]) == 0
                         or args.atlas_input and int(passes[0][1]) == 0):
@@ -203,7 +209,7 @@ def run(args, enabled, source=None):
                 required.update({'AtlasStitcher$Box.class','ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'clone tag slots=128', 'indexed draw removals=8',
-                             'negative portal chunks=64',
+                             'negative portal chunks=64', 'region array reads=64', 'region array writes=64',
                              'exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
@@ -239,6 +245,7 @@ if __name__ == '__main__':
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--save-trial', choices=['sync','async'], help='time region saves, then verify files and reloads')
     p.add_argument('--region-trial', type=Path, help='time FIFO loading of copied region files')
     p.add_argument('--read-ahead', action='store_true', help='allow one speculative saved-sector read in B')
     p.add_argument('--terrain-trial', action='store_true', help='time four batches of private full chunks')
@@ -264,6 +271,9 @@ if __name__ == '__main__':
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
                 or args.trace or args.baseline.name != MOD.name or args.baseline == MOD or not args.baseline.is_file()):
             p.error('Use an independent earlier build of the same JAR for timing only')
+    if args.save_trial and (not args.overworld or args.terrain_trial or args.trace or args.mesh_trial or args.density
+                            or args.view_trial or args.close_trial or args.cross or args.reopen or args.steady or args.region_trial):
+        p.error('Save trials require a fresh overworld')
     if args.region_trial and (not args.overworld or args.terrain_trial or args.trace or args.mesh_trial or args.density
                               or args.view_trial or args.close_trial or args.cross or args.reopen or args.steady):
         p.error('Region trials require a fresh overworld and a disposable saved source')

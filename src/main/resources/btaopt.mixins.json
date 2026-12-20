@@ -10,7 +10,7 @@
     "TickMixin", "RegionMixin", "SaveMixin",
     "AirMixin", "SlotMixin", "CullMixin", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
     "BiomeMixin", "SoundMixin",
-    "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "BlockReadMixin",
+    "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "BlockReadMixin",
     "AnimationMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
     "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "HeaderMixin",

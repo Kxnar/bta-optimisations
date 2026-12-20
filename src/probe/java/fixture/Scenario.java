@@ -204,6 +204,7 @@ public final class Scenario {
                     new Checks().generation(mc);
                 if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
                 if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(mc);
+                if (System.getProperty("fixture.saves")!=null) SaveTrial.run(mc,"async".equals(System.getProperty("fixture.saves")));
                 if (Boolean.getBoolean("fixture.regionTrial")) RegionTrial.run(mc);
                 if (Boolean.getBoolean("fixture.terrainTrial")) TerrainCheck.trial(mc);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));

@@ -4,6 +4,7 @@ import com.mojang.nbt.NbtIo;
 import com.mojang.nbt.tags.CompoundTag;
 import java.io.*;
 import dev.kxnar.bta.RegionInput;
+import dev.kxnar.bta.NbtScratch;
 import dev.kxnar.bta.NoiseWindow;
 import dev.kxnar.bta.RegionReadAhead;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
@@ -24,6 +25,12 @@ abstract class ChunkReadMixin {
         return actual;
     }
 
+    @Redirect(method="saveChunk", at=@At(value="INVOKE", target=
+        "Lcom/mojang/nbt/NbtIo;write(Lcom/mojang/nbt/tags/CompoundTag;Ljava/io/DataOutput;)V"), allow=1)
+    private void opt$write(CompoundTag tag, DataOutput output) throws IOException {
+        NbtScratch.write(tag,output);
+    }
+
     // The region code has already copied the compressed sector into a private byte array.
     // This call consumes the stream once, including on corrupt NBT. Close native zlib promptly.
     @Redirect(method="loadChunk", at=@At(value="INVOKE", target=
@@ -31,7 +38,7 @@ abstract class ChunkReadMixin {
     private CompoundTag opt$read(DataInput input) throws IOException {
         if (!(input instanceof DataInputStream source)) return NbtIo.read(input);
         try (source) {
-            return NbtIo.read(source instanceof RegionInput.Source zlib ? zlib.chunk() : source);
+            return NbtScratch.read(source instanceof RegionInput.Source zlib ? zlib.chunk() : source);
         }
     }
 }
