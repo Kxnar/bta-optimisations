@@ -1,0 +1,145 @@
+package fixture;
+
+import java.lang.reflect.Field;
+import java.nio.file.*;
+import java.util.*;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.player.controller.PlayerControllerSP;
+import net.minecraft.core.world.settings.WorldConfiguration;
+import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
+import net.minecraft.core.world.type.*;
+
+public final class Scenario {
+    private static final boolean verify = Boolean.getBoolean("fixture.verify");
+    private static int state, frame, quiet, y;
+    private static long begin, allocated;
+    private static final com.sun.management.ThreadMXBean bean =
+            (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
+    private static boolean bags, reopen;
+    public static int rendered;
+    private static final long[] times = new long[30000];
+
+    static Object field(Object target, String name) throws Exception {
+        Class<?> type = target.getClass();
+        while (type != null) {
+            try {
+                Field f = type.getDeclaredField(name);
+                f.setAccessible(true);
+                return f.get(target);
+            } catch (NoSuchFieldException next) { type = type.getSuperclass(); }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private static boolean pending(Object provider) throws Exception {
+        var prepared = (Map<?,?>)field(provider, "preparedUndecoratedChunks");
+        synchronized (prepared) { if (!prepared.isEmpty()) return true; }
+        var decoration = (Set<?>)field(provider, "positionsToCheckIfCanDecorate");
+        synchronized (decoration) { return !decoration.isEmpty(); }
+    }
+
+    private static String saveQueue() throws Exception {
+        Field queue = ChunkLoaderRegionAsync.class.getDeclaredField("chunksToSave");
+        queue.setAccessible(true);
+        return queue.get(null).getClass().getName();
+    }
+
+    public static void step() {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (state == -1 || mc == null || !mc.running) return;
+        try {
+            if (state == 0) {
+                if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
+                state = -1;
+                Path root = mc.getMinecraftDir().toPath().toRealPath();
+                if (!root.equals(Path.of("").toRealPath()) ||
+                    !Files.readString(root.resolve(".fixture")).equals(System.getProperty("fixture.key")))
+                    throw new IllegalStateException("Not a disposable world");
+                bags = FabricLoader.getInstance().isModLoaded("betterwithbags");
+                reopen = Boolean.getBoolean("fixture.reopen");
+                System.out.println("FIXTURE title ms=" + java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
+                if (verify) {
+                    new Checks().atlas();
+                    new Checks().climate();
+                    new Checks().sound();
+                    new Checks().region();
+                    new Checks().terrain();
+                    List<Throwable> errors = new ArrayList<>();
+                    mc.textureManager.refreshTextures(errors);
+                    if (!errors.isEmpty()) throw new AssertionError(errors.toString());
+                    new Checks().atlas();
+                }
+                mc.displayScreen(null);
+                if (reopen) {
+                    mc.playerController = new PlayerControllerSP(mc);
+                    mc.startWorld("Trial");
+                } else {
+                    WorldConfiguration config = new WorldConfiguration();
+                    config.setWorldName("Trial");
+                    config.setNumericSeed(12345);
+                    if (!Boolean.getBoolean("fixture.overworld"))
+                        config.setWorldTypeGroup(new WorldTypeGroups.Group(WorldTypes.FLAT));
+                    if (verify) {
+                        config.getSpawnerConfig().setPassiveSpawning(false);
+                        config.getSpawnerConfig().setHostileSpawning(false);
+                    }
+                    mc.createAndStartWorld(config);
+                }
+                mc.displayScreen(null);
+                if (Boolean.getBoolean("fixture.overworld")) {
+                    mc.thePlayer.moveTo(8.5, 252, 8.5, 0, 20);
+                    mc.currentWorld.getChunkFromChunkCoords(0, 0);
+                }
+                y = mc.currentWorld.getHeightValue(8, 8);
+                mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
+                mc.renderGlobal.resortChunks(8, y, 8);
+                if (bags) Bags.setup(mc, y, reopen);
+                System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
+                if (verify) new Checks().columns(mc);
+                state = 1;
+                allocated = bean.getCurrentThreadAllocatedBytes();
+                begin = System.nanoTime();
+                return;
+            }
+            if (verify) mc.currentWorld.setWorldTime(0);
+            long now = System.nanoTime();
+            times[frame++] = now - begin;
+            var dirty = (List<?>)field(mc.renderGlobal, "dirtyChunks");
+            if (verify) {
+                Checks.edits(mc, frame);
+                if (frame % 37 == 0) Checks.audit(mc, dirty);
+            }
+            var provider = mc.currentWorld.getChunkProvider();
+            var queue = (List<?>)field(field(provider, "genThread"), "chunkQueueSet");
+            int queued;
+            synchronized (queue) { queued = queue.size(); }
+            int light = mc.currentWorld.getLightingEngine().pendingUpdates();
+            boolean drained = dirty.isEmpty() && queued == 0 && light == 0
+                    && !pending(provider);
+            quiet = drained ? quiet + 1 : 0;
+            if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
+                    saveQueue());
+            if (quiet == 1) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
+            if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d draws=%d %s%n",
+                    frame, dirty.size(), light, queued, rendered, provider.getInfoString());
+            if (quiet >= 180 || frame >= 28000 || now - begin > 60_000_000_000L) {
+                state = -1;
+                if (quiet < 180) throw new AssertionError("backlog at timeout");
+                if (verify) new Checks().scene(mc);
+                if (bags && rendered == 0) throw new AssertionError("no bag rendered");
+                if (bags) Bags.setup(mc, y, true);
+                System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
+                Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
+                System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet
+                        + " draws=" + rendered);
+                mc.shutdown();
+            }
+        } catch (Throwable e) {
+            state = -1;
+            e.printStackTrace();
+            mc.shutdown();
+        }
+    }
+}

@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1, "id": "optfixture", "version": "1.0.0",
+  "name": "Disposable test fixture", "environment": "client",
+  "mixins": ["fixture.mixins.json"]
+}
