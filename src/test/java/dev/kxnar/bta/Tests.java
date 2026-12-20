@@ -40,6 +40,23 @@ public final class Tests {
         ForecastTests.run();
         BaseTerrainTests.run();
         SectionTests.run();
+        var ranges=new Random(971);
+        for (int i=0;i<300000;i++) {
+            double x=ranges.nextInt(64000000)-32000000;
+            double a=x-(i%5==0 ? 0 : ranges.nextDouble()*20);
+            double b=x+(i%3==0 ? 0 : ranges.nextDouble()*20);
+            int mask=ItemGrid.coverage(a,b);
+            assert (mask & ItemGrid.coverage(a,a))!=0;
+            assert (mask & ItemGrid.coverage(b,b))!=0;
+            assert (mask & ItemGrid.coverage(x,x))!=0;
+            assert (ItemGrid.coverage(a,x)&ItemGrid.coverage(x,b))!=0;
+        }
+        assert ItemGrid.coverage(-.001,0)==129;
+        assert ItemGrid.coverage(0,16)==255;
+        assert ItemGrid.coverage(0,Double.NaN)==255;
+        assert ItemGrid.coverage(1,-1)==255;
+        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==255;
+        System.out.println("Conservative moving-item cells and 300,000 signed intervals passed");
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
         ArrayList<Boolean> regular = new ArrayList<>();

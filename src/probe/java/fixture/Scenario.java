@@ -195,7 +195,9 @@ public final class Scenario {
                     PortalCheck.verify(mc, false);
                     CloneCheck.verify(mc);
                     ItemModelsCheck.verify();
+                    DropTrial.run(mc,false);
                 }
+                if (Boolean.getBoolean("fixture.dropTrial")) DropTrial.run(mc,true);
                 if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(mc);
                 if (Boolean.getBoolean("fixture.portalTrial")) PortalCheck.verify(mc, true);
                 if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);

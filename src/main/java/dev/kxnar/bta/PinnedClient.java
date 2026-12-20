@@ -52,6 +52,12 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.equals("ItemMoveMixin") || name.equals("ItemCellMixin") || name.equals("ItemGridMixin")) {
+            if (FabricLoader.getInstance().isModLoaded("halplibe")
+                    || !Boolean.parseBoolean(System.getProperty("btaopt.items","true"))) return false;
+            for (String dependency : List.of("ItemMoveMixin","ItemCellMixin","ItemGridMixin"))
+                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        }
         if (name.equals("CloseMixin") || name.equals("SaveWorkerMixin")) {
             if (Runtime.getRuntime().availableProcessors() < 4 || FabricLoader.getInstance().isModLoaded("halplibe")
                     || (!Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
