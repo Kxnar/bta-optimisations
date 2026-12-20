@@ -88,7 +88,8 @@ def exact(control, mod):
         log = (folder/'game.log').read_text(errors='replace')
         records = re.findall(r'CHECK ([\w-]+) ([0-9a-f]{64})', log)
         labels = {key.split('-')[0] for key, _ in records}
-        required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks'}
+        required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
+                    'readers', 'entities', 'craft', 'uploads'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]

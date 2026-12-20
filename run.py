@@ -17,9 +17,7 @@ def run(args, enabled, source=None):
     if enabled:
         mods.append(MOD)
     if args.legacy:
-        mods.extend([HALP, MENU])
-    if args.legacy:
-        mods.append(LEGACY)
+        mods.extend([HALP, MENU, LEGACY])
     if args.recorder:
         mods.append(args.recorder)
     verify([*mods, *DEPS])
@@ -56,7 +54,7 @@ def run(args, enabled, source=None):
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
-    if result.returncode or 'Minecraft has crashed' in output or 'Shutting Down' not in output or 'FIXTURE complete' not in output:
+    if result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output or 'Shutting Down' not in output or 'FIXTURE complete' not in output:
         raise RuntimeError(game/'game.log')
     if enabled != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
@@ -66,7 +64,12 @@ def run(args, enabled, source=None):
         required = {x+'.class' for x in (
             'AtlasStitcher TextureRegistry RenderGlobal ChunkRendererMultiDraw VertexBuffer '
             'World ChunkProviderThreaded$ChunkGenThread Chunk ChunkGeneratorResult RegionFile '
-            'ChunkLoaderRegionAsync Buffer SoundEntry BiomeRangeLookup').split()}
+            'ChunkLoaderRegionAsync Buffer SoundEntry BiomeRangeLookup ChunkCache '
+            'ChunkLoaderRegion ChunkProviderThreaded ChunkReaderVersion2 ChunkReaderVersion3 '
+            'LightmapHelper PortalHandler RecipeRegistry RecipeSymbol RegionFileCache Texture '
+            'TextureManager').split()}
+        if 'AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output:
+            raise RuntimeError('Missing dirty-selection or upload audit')
         if required - hooks:
             raise RuntimeError(f'Missing transformed targets: {required - hooks}')
     # Keep evidence and disposable saves. Drop duplicate copies of local game resources.
