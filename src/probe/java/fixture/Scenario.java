@@ -45,7 +45,7 @@ public final class Scenario {
     private static java.util.concurrent.locks.Lock writeLock;
     private static Queue<?> writes;
 
-    private static boolean writesIdle() throws Exception {
+    static boolean writesIdle() throws Exception {
         if (writeLock==null) {
             Field lock=ChunkLoaderRegionAsync.class.getDeclaredField("lockChunksToSave");
             Field queue=ChunkLoaderRegionAsync.class.getDeclaredField("chunksToSave");
@@ -238,7 +238,8 @@ public final class Scenario {
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
                 System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);
-                mc.shutdown();
+                if (Boolean.getBoolean("fixture.quitTrial")) QuitTrial.open(mc);
+                else mc.shutdown();
             }
         } catch (Throwable e) {
             state = -1;

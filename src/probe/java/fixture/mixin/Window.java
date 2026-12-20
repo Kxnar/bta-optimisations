@@ -15,4 +15,7 @@ abstract class Window {
     private void beforeSwap(CallbackInfo ci) {
         Scenario.step();
     }
+
+    @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V",shift=At.Shift.AFTER))
+    private void afterSwap(CallbackInfo ci) { fixture.QuitTrial.afterSwap(); }
 }

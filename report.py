@@ -244,12 +244,24 @@ TRIALS = {
 }
 
 
-def compare(paths, portals=False, atlas=False, saves=False, trial=None):
+def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False):
     if trial is not None and trial not in TRIALS:
         raise ValueError('Unknown trial')
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
+        if bool(meta.get('quit_trial')) != quits:
+            raise ValueError('Use --quits only for menu transitions')
+        if quits:
+            log = (folder/'game.log').read_text(errors='replace')
+            result = re.findall(r'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn=true idleTitle=true reopen=(\d+) edits=81',log)
+            if len(result)!=1:
+                raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
+            opened,click,returned,reopen = map(int,result[0])
+            if not (opened>=click>=returned>0 and reopen>0):
+                raise ValueError('Invalid transition timestamps')
+            values.clear()
+            values.update(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
         if bool(meta.get('save_trial')) != saves:
             raise ValueError('Use --saves only for save trials')
         if saves:
@@ -465,6 +477,7 @@ if __name__ == '__main__':
     mode.add_argument('--cross', action='store_true')
     mode.add_argument('--phases', action='store_true')
     mode.add_argument('--meshes', action='store_true')
+    mode.add_argument('--quits', action='store_true')
     mode.add_argument('--closes', action='store_true')
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
@@ -498,4 +511,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.saves, args.trial)
+        compare(paths, args.portals, args.atlases, args.saves, args.trial, args.quits)

@@ -110,6 +110,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.viewTrial=true')
     if args.portal_trial:
         flags.append('-Dfixture.portalTrial=true')
+    if args.quit_trial:
+        flags.append('-Dfixture.quitTrial=true')
     if args.close_trial:
         flags.append('-Dfixture.closeTrial=true')
     if args.lookahead:
@@ -166,7 +168,7 @@ def run(args, enabled, source=None):
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, indirect=args.indirect,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
-                ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
+                ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
@@ -184,6 +186,8 @@ def run(args, enabled, source=None):
         raise RuntimeError(game/'game.log')
     if ((enabled or bool(args.baseline)) and 'RenderMixin' not in disabled) != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
+    if args.quit_trial and ' edits=81' not in output:
+        raise RuntimeError('No completed save-and-quit check')
     if enabled and args.indirect:
         indirect = re.findall(r'INDIRECT draws=(\d+) uploads=(\d+) freed=(\d+)',output)
         if not any(int(n)>int(u)>0 and 0<int(f)<=24 for n,u,f in indirect):
@@ -285,6 +289,7 @@ if __name__ == '__main__':
     p.add_argument('--atlas-source', type=Path, help='seed the cache from a previous disposable run')
     p.add_argument('--view-trial', action='store_true', help='time culling in a stationary view')
     p.add_argument('--portal-trial', action='store_true', help='time seven portal cases in flat terrain')
+    p.add_argument('--quit-trial', action='store_true', help='time pause input through the title swap and verify 81 edits')
     p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
@@ -357,6 +362,10 @@ if __name__ == '__main__':
     if args.portal_trial and (args.close_trial or args.verify or args.trace or args.cross or args.reopen
                               or args.steady or args.mesh_trial or args.upload_trial or args.overworld or args.legacy):
         p.error('Portal trials require ordinary flat runs')
+    if args.quit_trial and (args.rd!=4 or args.overworld or args.verify or args.trace or args.cross or args.reopen
+                            or args.close_trial or args.atlas_trial or args.portal_trial or args.mesh_trial
+                            or args.legacy or args.view_trial or args.steady or tests):
+        p.error('Use --quit-trial on fresh RD 4 flat worlds')
     if args.close_trial and (args.verify or args.trace or args.cross or args.reopen or args.steady
                              or args.density or args.mesh_trial or args.overworld):
         p.error('Use --close-trial on a fresh flat world')
