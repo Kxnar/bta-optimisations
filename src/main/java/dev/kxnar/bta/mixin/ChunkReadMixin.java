@@ -31,6 +31,18 @@ abstract class ChunkReadMixin {
         NbtScratch.write(tag,output);
     }
 
+    @Redirect(method="saveChunk", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getSizeDelta(Ljava/io/File;II)I"), allow=1)
+    private int opt$delta(File dir, int x, int z) {
+        return dev.kxnar.bta.SaveBatch.delta(dir,x,z);
+    }
+
+    @Redirect(method="saveChunk", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/core/world/save/LevelData;setSizeOnDisk(J)V"), allow=1)
+    private void opt$account(net.minecraft.core.world.save.LevelData data, long size) {
+        dev.kxnar.bta.SaveBatch.account(data,size);
+    }
+
     // The region code has already copied the compressed sector into a private byte array.
     // This call consumes the stream once, including on corrupt NBT. Close native zlib promptly.
     @Redirect(method="loadChunk", at=@At(value="INVOKE", target=

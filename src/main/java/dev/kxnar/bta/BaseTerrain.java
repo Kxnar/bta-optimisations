@@ -171,7 +171,7 @@ public final class BaseTerrain {
         if (AUDIT) {
             var original = terrain.generateTerrain(chunk,density);
             if (!((Destination)original).btaopt$exact(ready.blocks,ready.counts))
-                throw new AssertionError("base terrain diverged at " + chunk.pos);
+                throw new AssertionError("base terrain diverged at " + chunk.pos.x + "," + chunk.pos.z);
             int n = CHECKS.incrementAndGet();
             if (n == 1 || n%32 == 0) System.out.println("AUDIT base terrain matches=" + n);
         }

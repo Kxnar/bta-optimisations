@@ -39,15 +39,24 @@ final class SaveTrial {
         var saveThread=(Thread)Scenario.field(queue,"chunkSaveThread");
         var targets=async ? (ChunkLoader)queue : sync;
         long thread=async ? saveThread.getId() : Thread.currentThread().getId();
+        java.lang.reflect.Method waiter=null;
+        if (async && Boolean.getBoolean("btaopt.batch")) {
+            waiter=Class.forName("dev.kxnar.bta.SaveBatch").getMethod("await",
+                    net.minecraft.core.world.World.class,ChunkLoader.class);
+        }
         long old=world.getWorldTime();
         try {
             for (int pass=0;pass<4;pass++) {
                 idle(queue,lock);
                 world.setWorldTime(47921+pass);
                 for (Chunk chunk : chunks) chunk.isTerrainPopulated = (pass&1)==1;
+                long initialSize=world.getLevelData().getSizeOnDisk();
                 long allocated=bean.getThreadAllocatedBytes(thread);
                 long start=System.nanoTime();
-                for (var c : chunks) targets.saveChunk(world,c);
+                if (async) lock.lock();
+                try { for (var c : chunks) targets.saveChunk(world,c); }
+                finally { if (async) lock.unlock(); }
+                if (waiter!=null) waiter.invoke(null,world,queue);
                 if (async) idle(queue,lock);
                 RegionFileCache.flushCache();
                 long dt=System.nanoTime()-start;
@@ -66,6 +75,8 @@ final class SaveTrial {
                         size+=data.length;
                     }
                 }
+                long delta=world.getLevelData().getSizeOnDisk()-initialSize;
+                if (delta!=(pass==0 ? size : 0)) throw new AssertionError("wrong size delta "+delta+" / "+size);
                 var trace=new TerrainCheck();
                 for (var c : chunks) {
                     var loaded=sync.loadChunk(world,c.pos.x,c.pos.z);

@@ -7,7 +7,7 @@
   "injectors": {"defaultRequire": 1},
   "client": [
     "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "TextureMixin", "RenderMixin", "GeneratorMixin",
-    "TickMixin", "RegionMixin", "SaveMixin",
+    "TickMixin", "RegionMixin", "SaveMixin", "SaveWorkerMixin", "CloseMixin",
     "AirMixin", "SlotMixin", "CullMixin", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
     "BiomeMixin", "SoundMixin",
     "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "BlockReadMixin",

@@ -229,6 +229,10 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
         if saves:
             log = (folder/'game.log').read_text(errors='replace')
             series = re.findall(r'SAVES (\d+) (\d+) (\d+) (\d+) ([0-9a-f]{64}) ([0-9a-f]{64})',log)
+            if meta.get('batch') and meta['enabled'] and meta['save_trial']=='async':
+                groups = re.findall(r'AUDIT grouped close chunks=(\d+)',log)
+                if len(groups)<4 or any(int(n)<48 for n in groups[:4]):
+                    raise ValueError('Inactive grouped drain')
             records = [t[3:] for t in series]
             if ([t[0] for t in series] != ['0','1','2','3'] or len(set(t[4] for t in series)) != 4
                     or any(min(map(int,t[1:4]))<=0 for t in series)
@@ -308,7 +312,7 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -387,6 +391,8 @@ def exact(control, mod):
         labels = {key.split('-')[0] for key, _ in records}
         if overworld:
             expected = ['generation-64']
+            if 'parallel-32' in {key for key,_ in records}:
+                expected.append('parallel-32')
             if next(iter(settings))[6]:
                 expected.append('population-25')
             if [key for key,_ in records] != expected:

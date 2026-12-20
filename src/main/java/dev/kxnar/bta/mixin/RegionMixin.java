@@ -38,6 +38,10 @@ abstract class RegionMixin {
     @Redirect(method="getChunkDataOutputStream", at=@At(value="NEW",
             target="(Ljava/io/OutputStream;)Ljava/io/DataOutputStream;"), allow=1)
     private DataOutputStream opt$buffer(OutputStream compressor) {
+        if (compressor instanceof RegionOutput output) {
+            var page=dev.kxnar.bta.SaveBatch.stream(output);
+            if (page!=null) return page;
+        }
         if (opt$pipeline && compressor instanceof RegionOutput region)
             return new DataOutputStream(new RegionPipeline(region));
         return new DataOutputStream(new BufferedOutputStream(compressor, 8192));

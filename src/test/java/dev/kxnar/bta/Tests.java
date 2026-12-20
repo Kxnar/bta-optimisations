@@ -35,6 +35,7 @@ public final class Tests {
         NbtScratchTests.run();
         RegionForecastTests.run();
         PipelineTests.run();
+        CompressionPageTests.run();
         NoiseTests.run();
         ForecastTests.run();
         BaseTerrainTests.run();

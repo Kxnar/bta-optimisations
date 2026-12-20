@@ -23,11 +23,18 @@ abstract class BaseTerrainMixin implements BaseTerrain.Source {
     @Redirect(method="doBlockGeneration", at=@At(value="INVOKE", target=
             "Lnet/minecraft/core/world/generate/chunk/perlin/TerrainGenerator;generateTerrain(Lnet/minecraft/core/world/chunk/Chunk;[D)Lnet/minecraft/core/world/generate/chunk/ChunkGeneratorResult;"), allow=1)
     private ChunkGeneratorResult opt$materialize(TerrainGenerator generator, Chunk chunk, double[] density) {
-        if (chunk instanceof BaseTerrain.Slot slot && slot.btaopt$pending() != null) {
-            var pending = slot.btaopt$pending();
-            slot.btaopt$pending(null);
-            return pending.finish(generator,chunk,density);
+        // The priority caller and ChunkGenThread share this object. generateTerrain()
+        // reseeds one mutable Random before drawing for every cell. Protect both the
+        // fallback and the Java audit. The prepared path uses its own seeded state.
+        if (generator.getClass() != net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGeneratorOverworld.class)
+            return generator.generateTerrain(chunk,density);
+        synchronized (generator) {
+            if (chunk instanceof BaseTerrain.Slot slot && slot.btaopt$pending() != null) {
+                var pending = slot.btaopt$pending();
+                slot.btaopt$pending(null);
+                return pending.finish(generator,chunk,density);
+            }
+            return generator.generateTerrain(chunk,density);
         }
-        return generator.generateTerrain(chunk,density);
     }
 }
