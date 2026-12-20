@@ -9,6 +9,7 @@ import org.lwjgl.opengl.GL41;
 
 public final class MeshTrial {
     public static final boolean ENABLED = Boolean.getBoolean("fixture.meshTrial");
+    public static final boolean TRANSFER=Boolean.getBoolean("fixture.transferTrial");
     public static final boolean PACKED = Boolean.getBoolean("fixture.packedTrial");
     public static boolean bypass, compact, active;
     public static int decisions;
@@ -37,8 +38,8 @@ public final class MeshTrial {
         rng.nextBytes(section.lightData);
         try {
             for (char mode : UploadTrial.ORDER.toCharArray()) {
-                bypass = !PACKED && mode == 'A';
-                compact = PACKED && mode == 'B';
+                bypass = !PACKED && !TRANSFER && mode == 'A';
+                compact = (PACKED || TRANSFER) && mode == 'B';
                 active = true;
                 decisions = 0;
                 committed = 0;
@@ -55,6 +56,11 @@ public final class MeshTrial {
                 GL41.glFinish();
                 System.out.println("MESH-TRIAL " + mode + " " + (System.nanoTime()-start) + " " + bytes + " " + committed);
                 if (bytes == 0 || bypass != (committed == 0)) throw new AssertionError("worker state");
+                if (TRANSFER) {
+                    if (committed<160 || committed>192 || (compact ? decisions!=committed : decisions!=0))
+                        throw new AssertionError("incomplete GPU comparison "+committed+"/"+decisions);
+                    System.out.println("TRANSFER accepted="+decisions);
+                }
                 if (PACKED) {
                     if (decisions!=192 || committed<160 || committed>192) throw new AssertionError("incomplete section trial");
                     System.out.println("PACKED decisions="+decisions+" compact="+compact);

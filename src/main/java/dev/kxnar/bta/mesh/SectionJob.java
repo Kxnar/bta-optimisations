@@ -161,7 +161,8 @@ public final class SectionJob {
     public boolean publish(TessellatorTerrainImpl output) {
         try {
             int bytes = scratch.lane.size();
-            scratch.lane.write(output.data.getBuffer());
+            ByteBuffer target=output.data.getBuffer();
+            if (!PackedUpload.ENABLED || !PackedUpload.stage(scratch.lane,target)) scratch.lane.write(target);
             output.data.vertexCount = bytes / 28;
             if (AUDIT) {
                 ++scratch.accepted;

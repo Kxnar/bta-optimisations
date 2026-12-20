@@ -96,6 +96,10 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.regionTrial=true')
     if args.cursor and enabled:
         flags.append('-Dbtaopt.cursor=true')
+    if (args.gpu_upload or args.gl41) and enabled:
+        flags+=['-Dbtaopt.gpuUpload=true','-Dbtaopt.traceUpload=true']
+    if args.transfer_trial:
+        flags.append('-Dfixture.transferTrial=true')
     if args.uniforms and enabled:
         flags.append('-Dbtaopt.uniforms=true')
     if args.indirect and enabled:
@@ -161,6 +165,8 @@ def run(args, enabled, source=None):
                '--username', 'Fixture', '--uuid', '00000000-0000-0000-0000-000000000001',
                '--width', '854', '--height', '480']
     env = dict(os.environ, XDG_SESSION_TYPE='x11', ALSOFT_DRIVERS='null')
+    if args.gl41:
+        env.update(MESA_GL_VERSION_OVERRIDE='4.1',MESA_GLSL_VERSION_OVERRIDE='410')
     env.pop('WAYLAND_DISPLAY', None)
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
     hashes.update({dep.name:digest(dep) for dep in DEPS})
@@ -176,7 +182,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(protocol=6, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
-                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
+                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, gpu_upload=args.gpu_upload, gl41=args.gl41, transfer_trial=args.transfer_trial, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, angles=args.angles, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
@@ -209,6 +215,16 @@ def run(args, enabled, source=None):
             raise RuntimeError('Missing GPU uniform audit')
     if args.packs and any('FIXTURE shader relink stock='+mode+' passes=64' not in output for mode in ('false','true')):
         raise RuntimeError('Shader reload test did not run')
+    if args.gl41 and ('FIXTURE OpenGL43=false' not in output or enabled
+                      and 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false' not in output):
+        raise RuntimeError('Missing OpenGL 4.1 fallback')
+    if enabled and args.gpu_upload:
+        if args.verify and not args.overworld and 'AUDIT GPU transfer CPU fallback' not in output:
+            raise RuntimeError('Missing reserved-buffer fallback')
+        uploads=re.findall(r'GPUUPLOAD draws=(\d+) bytes=(\d+)/(\d+) checked=(\d+) released=true',output)
+        if not any(int(n)>=16 and int(full)>int(sent)>0 and (not args.verify or checks==n)
+                   for n,sent,full,checks in uploads):
+            raise RuntimeError('Missing compact GPU uploads, readbacks or buffer cleanup')
     if enabled and args.indirect:
         indirect = re.findall(r'INDIRECT draws=(\d+) uploads=(\d+) freed=(\d+)',output)
         if not any(int(n)>int(u)>0 and 0<int(f)<=24 for n,u,f in indirect):
@@ -299,6 +315,9 @@ if __name__ == '__main__':
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--gl41', action='store_true', help='exercise the CPU fallback with Mesa limited to OpenGL 4.1')
+    p.add_argument('--gpu-upload', action='store_true', help='use GL 4.3 expansion of compressed CPU mesh records')
+    p.add_argument('--transfer-trial', action='store_true', help='alternate CPU and GPU expansion of identical mesh records')
     p.add_argument('--cursor', action='store_true', help='test local section probes and empty tile snapshots in B')
     p.add_argument('--uniforms', action='store_true', help='reuse unchanged built-in program values in B')
     p.add_argument('--indirect', action='store_true', help='use ordered resident terrain draw commands in B')
@@ -341,6 +360,12 @@ if __name__ == '__main__':
         args.ordered=args.verify=True
     if args.admit:
         args.batch=True
+    if args.gl41 and (not args.verify or args.overworld or args.legacy or args.gpu_upload or args.transfer_trial):
+        p.error('Use --gl41 with --verify on a clean flat world')
+    if args.transfer_trial:
+        if args.packed_trial or args.legacy:
+            p.error('Use --transfer-trial without --packed-trial or --legacy')
+        args.gpu_upload=args.mesh=args.mesh_trial=True
     if args.packed_trial:
         args.mesh = args.mesh_trial = True
     if args.baseline:

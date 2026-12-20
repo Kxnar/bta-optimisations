@@ -68,6 +68,20 @@ class Report(Isolated):
             'FIXTURE threadBytes=1234567\nFIXTURE complete frames=500 quiet=180\nShutting Down\n')
         return path
 
+    def test_gpu_verification(self):
+        path=self.run_folder('gpu',True)
+        meta=path/'run.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()),gpu_upload=True,verify=True)))
+        log=path/'game.log'
+        line='GPUUPLOAD draws=30 bytes=24000/280000 checked=30 released=true'
+        text=log.read_text()+line+'\n'
+        log.write_text(text)
+        report.read_run(path)
+        for key in ['checked=30','released=true','bytes=24000','draws=30']:
+            log.write_text(text.replace(key,key.split('=')[0]+'=0'))
+            with self.assertRaisesRegex(ValueError,'compact GPU'):
+                report.read_run(path)
+
     def test_route_boundary(self):
         path=self.run_folder('travel',False)
         meta=path/'run.json'

@@ -896,6 +896,7 @@ final class Checks {
         var oldAO = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value;
         var rng = new Random(134513L);
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
+        System.out.println("FIXTURE OpenGL43="+org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
         int[] materials = {Blocks.STONE.id(), Blocks.BASALT.id(), Blocks.GRANITE.id(), Blocks.DIRT.id()};
         var buf = BufferUtils.createByteBuffer(131072);
         int count = 0;
@@ -933,7 +934,23 @@ final class Checks {
                         if (pass == 23) sections.get(13).blocks[55] = (short)Blocks.FLUID_WATER_STILL.id();
                         chunkRenderer.reset();
                         chunkRenderer.setDirty(true);
-                        if (!chunkRenderer.rebuild(true)) throw new AssertionError("mesh failed");
+                        boolean occupied=Boolean.getBoolean("btaopt.gpuUpload") && org.lwjgl.opengl.GL.getCapabilities().OpenGL43 && (pass==9 || pass==17);
+                        int reserved=0;
+                        if (occupied) {
+                            reserved=GL41.glGenBuffers();
+                            GL41.glBindBuffer(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER,reserved);
+                            GL41.glBufferData(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER,64,GL41.GL_STREAM_DRAW);
+                        }
+                        try {
+                            if (!chunkRenderer.rebuild(true)) throw new AssertionError("mesh failed");
+                            if (occupied && GL41.glGetInteger(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER_BINDING)!=reserved)
+                                throw new AssertionError("overwrote reserved shader buffer");
+                        } finally {
+                            if (occupied) {
+                                GL41.glBindBuffer(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER,0);
+                                GL41.glDeleteBuffers(reserved);
+                            }
+                        }
                         reference.reset();
                         reference.setDirty(true);
                         if (!reference.rebuild(true) || reference.emptyBitSet != chunkRenderer.emptyBitSet)

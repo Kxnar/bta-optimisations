@@ -47,6 +47,10 @@ public final class MeshLane {
 
     public int size() { return packed ? first.size()+second.size() : lower.size()+upper.size(); }
 
+    boolean transfer(java.nio.ByteBuffer packet) {
+        return packed && first.transfer(second,packet);
+    }
+
     public int storage() { return packed ? first.storage()+second.storage() : size(); }
 
     public void write(java.nio.ByteBuffer target) {

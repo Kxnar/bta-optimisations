@@ -131,6 +131,43 @@ public final class Section {
         public int size() { return quads*168; }
         public int storage() { return count*Long.BYTES; }
 
+        // Shared unit-face templates followed by three words per flat run or
+        // independently lit face. Each record owns a disjoint output range.
+        boolean transfer(Packed upper,ByteBuffer dst) {
+            if (section!=upper.section || section.shapes.length<2 || section.shapes.length>256) return false;
+            int records=count+upper.count;
+            int start=6+(section.shapes.length-1)*60;
+            int bytes=start*4+records*12;
+            if (bytes>=size()+upper.size() || bytes>dst.remaining()) return false;
+            dst.putInt(section.originX).putInt(section.originY).putInt(section.originZ);
+            dst.putInt(records).putInt(start).putInt(0);
+            for (int n=1;n<section.shapes.length;n++) {
+                Shape shape=section.shapes[n];
+                if (shape==null || shape.faces.size()!=6) return false;
+                for (Face f:shape.faces) {
+                    int bits=0;
+                    for (int i=0;i<4;i++) {
+                        Vertex v=f.corners.get(i);
+                        if ((v.x!=0 && v.x!=1) || (v.y!=0 && v.y!=1) || (v.z!=0 && v.z!=1)) return false;
+                        bits|=((int)v.x | (int)v.y<<1 | (int)v.z<<2)<<(3*i);
+                        dst.putFloat(v.u).putFloat(v.v);
+                    }
+                    dst.putInt(bits).putInt((f.nx&255) | (f.ny&255)<<8 | (f.nz&255)<<16);
+                }
+            }
+            int end=upper.records(dst,records(dst,0));
+            return end==quads+upper.quads && dst.position()==bytes;
+        }
+
+        private int records(ByteBuffer dst,int offset) {
+            for (int i=0;i<count;i++) {
+                long word=faces[i];
+                dst.putLong(word).putInt(offset);
+                offset+=1+(int)((word&RUN)!=0 ? (word&LENGTH)>>>40 : 0);
+            }
+            return offset;
+        }
+
         // The six terrain vertices are [0,1,2,0,2,3]. Use the same four
         // native words for repeated corners instead of copying from the VBO.
         private static void vertex(ByteBuffer dst,int offset,long xy,long zn,long uv,int tail) {

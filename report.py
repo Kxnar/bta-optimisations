@@ -20,6 +20,14 @@ def read_run(folder):
            'Error in chunk gen thread!', 'Exception while attempting to save chunk',
            'Failed to fully write data', 'Uncaught exception in thread')):
         raise ValueError(f'Caught failure during fixture: {folder}')
+    if meta.get('gl41') and ('FIXTURE OpenGL43=false' not in log or meta['enabled']
+            and 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false' not in log):
+        raise ValueError('Missing OpenGL 4.1 fallback')
+    if meta.get('gpu_upload') and meta['enabled']:
+        uploads=re.findall(r'GPUUPLOAD draws=(\d+) bytes=(\d+)/(\d+) checked=(\d+) released=true',log)
+        if not any(int(n)>=16 and int(full)>int(sent)>0 and (not meta.get('verify') or checks==n)
+                   for n,sent,full,checks in uploads):
+            raise ValueError('Missing compact GPU uploads, readbacks or buffer cleanup')
     if meta.get('uniforms') and meta['enabled'] and meta.get('verify'):
         reads=re.findall(r'AUDIT uniforms hits=(\d+) checks=(\d+) matrices=(\d+)',log)
         if not any(int(c)>=512 and int(m)>0 for _,c,m in reads):
@@ -144,6 +152,12 @@ def meshes(folder):
     meta, _ = read_run(folder)
     log = (folder/'game.log').read_text(errors='replace')
     rows = re.findall(r'MESH-TRIAL ([AB]) (\d+) (\d+) (\d+)', log)
+    transfer=bool(meta.get('transfer_trial'))
+    if transfer:
+        actual=re.findall(r'TRANSFER accepted=(\d+)',log)
+        if (not meta.get('gpu_upload') or actual!=[r[3] if r[0]=='B' else '0' for r in rows]
+                or any(not 160<=int(r[3])<=192 for r in rows)):
+            raise ValueError('Incomplete GPU upload comparison')
     compact = bool(meta.get('packed_trial'))
     if compact:
         decisions = re.findall(r'PACKED decisions=192 compact=(true|false)', log)
@@ -152,7 +166,7 @@ def meshes(folder):
     if (not meta.get('mesh_trial') or not meta.get('mesh') or not meta['enabled']
             or ''.join(r[0] for r in rows) != 'ABABBAABBAAB'
             or len({r[2] for r in rows}) != 1 or int(rows[0][2]) == 0
-            or any((compact or r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
+            or any((compact or transfer or r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
         raise ValueError('Worker inactive, unequal upload sizes or incomplete pair')
     print('mode,elapsed_ns,bytes,worker_sections')
     for row in rows:
@@ -386,7 +400,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -450,7 +464,7 @@ def exact(control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
-                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1), bool(meta.get('angles'))))
+                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1), bool(meta.get('angles')), bool(meta.get('gl41'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
