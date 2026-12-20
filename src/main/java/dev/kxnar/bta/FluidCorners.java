@@ -3,6 +3,8 @@ package dev.kxnar.bta;
 import net.minecraft.core.block.*;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.pos.*;
+import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 
 /** Only the current fluid block in the section rebuild owns these samples. */
 public final class FluidCorners {
@@ -18,13 +20,62 @@ public final class FluidCorners {
     private int x,y,z,ready,lit;
     private boolean sampling;
 
-    public void start(BlockLogicFluid fluid,TilePosc cell) {
+    private static final int[] CONTRIBUTION={
+        0xb0b,0x102,0x103,0x104,0x105,0x106,0x107,0x108,
+        0xb0b,0xb0b,0xb0b,0xb0b,0xb0b,0xb0b,0xb0b,0xb0b
+    };
+    private static int planes;
+    private final int[] weights=new int[9];
+    private boolean prepared;
+
+    // Each same-material cell contributes a count and an exact number of
+    // eighths. The largest sum fits in six bits. The final divide and
+    // subtraction still use Java float arithmetic in the original order.
+    private static float heightOf(int total) {
+        return 1.0f-(total&255)*0.125f/(total>>8);
+    }
+
+    private boolean prepare(Block<?> block,ChunkCache cache,TilePosc cell) {
+        if ((x&15)==0 || (x&15)==15 || (z&15)==0 || (z&15)==15 || y<0 || y>=255
+                || y+1>=cache.getHeightBlocks() || !cache.isChunkLoaded(cell)) return false;
+        Chunk chunk=cache.getChunk(cell);
+        if (chunk.getClass()!=Chunk.class) return false;
+        ChunkSection below=chunk.getSection(y>>4),above=chunk.getSection((y+1)>>4);
+        if (below.getClass()!=ChunkSection.class || above.getClass()!=ChunkSection.class
+                || below.blocks==null || below.blocks.length!=4096 || above.blocks!=null && above.blocks.length!=4096
+                || below.data!=null && (below.data.getClass()!=ChunkUnsignedByteArray.class
+                    || below.data.data==null || below.data.data.length!=4096)) return false;
+        int id=block.id();
+        if (id<=0 || Blocks.getBlock(id)!=block || Blocks.getBlock(0)!=Blocks.AIR) return false;
+        int start=((y&15)<<8 | (z&15)<<4 | (x&15))-17;
+        int upper=(start+256)&4095;
+        var metadata=below.data;
+        for (int row=0;row<3;row++) for (int col=0;col<3;col++) {
+            int offset=(row<<4)+col;
+            if ((below.blocks[start+offset]&0x3fff)!=id || above.blocks!=null && (above.blocks[upper+offset]&0x3fff)!=0)
+                return false;
+            weights[row*3+col]=CONTRIBUTION[metadata==null ? 0 : metadata.get((x&15)+col-1,y&15,(z&15)+row-1)&15];
+        }
+        int north=weights[1]+weights[4], south=weights[4]+weights[7];
+        height[0]=heightOf(weights[0]+weights[3]+north);
+        height[1]=heightOf(weights[2]+weights[5]+north);
+        height[2]=heightOf(weights[3]+weights[6]+south);
+        height[3]=heightOf(weights[5]+weights[8]+south);
+        ready=15;
+        if (AUDIT && ++planes==256) System.out.println("AUDIT fluid planes=256");
+        return true;
+    }
+
+    public boolean prepared() { return sampling && prepared; }
+
+    public void start(BlockLogicFluid fluid,Block<?> block,ChunkCache source,TilePosc cell) {
         logic=fluid;
         x=cell.x();
         y=cell.y();
         z=cell.z();
         ready=lit=0;
         sampling=true;
+        prepared=prepare(block,source,cell);
     }
 
     public void finish() { sampling=false; }
@@ -46,7 +97,7 @@ public final class FluidCorners {
 
     public float height(BlockLogicFluid fluid,WorldSource source,TilePosc pos) {
         int i=index(pos);
-        if (fluid!=logic || ready!=15 || sampling || i<0) return fluid.getFluidHeight(source,pos);
+        if (fluid!=logic || ready!=15 || sampling && !prepared || i<0) return fluid.getFluidHeight(source,pos);
         if (AUDIT) {
             if (Float.floatToRawIntBits(height[i])!=Float.floatToRawIntBits(fluid.getFluidHeight(source,pos)))
                 throw new AssertionError("fluid corner");

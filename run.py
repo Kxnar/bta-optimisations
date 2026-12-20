@@ -255,7 +255,7 @@ def run(args, enabled, source=None):
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'exact item queries=256', 'exact mixed queries=256', 'clone tag slots=128', 'indexed draw removals=8',
                              'negative portal chunks=64', 'distant portal chunks=32', 'exact sweep reads=50000', 'exact text widths=256', 'spawn corners=256', 'contiguous biome slices', 'contiguous region payload', 'borrowed light planes=64', 'region array reads=64', 'region array writes=64',
-                             'fluid corners=256', 'fluid lights=256', 'section packets written=64', 'section packets read=64', 'exact light reads=10000', 'interior lighting=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
+                             'fluid planes=256', 'fluid corners=256', 'fluid lights=256', 'section packets written=64', 'section packets read=64', 'exact light reads=10000', 'interior lighting=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
             if not any(0 < int(a) <= int(b)//21 for a,b in re.findall(r'AUDIT mesh sections=.*?transfer=(\d+)/(\d+)',output)):

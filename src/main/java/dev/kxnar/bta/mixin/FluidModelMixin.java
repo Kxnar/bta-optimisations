@@ -23,7 +23,7 @@ abstract class FluidModelMixin {
                 || (fluid.getClass()!=BlockLogicFluidFlowing.class && fluid.getClass()!=BlockLogicFluidStill.class))
             return block.getBoundsFromState(source,pos);
         var corners=((FluidCorners.Source)source).btaopt$corners(true);
-        corners.start(fluid,pos);
+        corners.start(fluid,block,(ChunkCache)source,pos);
         try { return block.getBoundsFromState(source,pos); }
         finally { corners.finish(); }
     }

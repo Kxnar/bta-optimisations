@@ -13,11 +13,10 @@ abstract class FluidBoundsMixin {
             "Lnet/minecraft/core/block/BlockLogicFluid;getFluidHeight(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)F"),
             require=4,allow=4)
     private float opt$sample(BlockLogicFluid fluid,WorldSource source,TilePosc pos) {
+        FluidCorners corners=source instanceof FluidCorners.Source cache ? cache.btaopt$corners(false) : null;
+        if (corners!=null && corners.prepared()) return corners.height(fluid,source,pos);
         float height=fluid.getFluidHeight(source,pos);
-        if (source instanceof FluidCorners.Source cache) {
-            var corners=cache.btaopt$corners(false);
-            if (corners!=null) corners.record(fluid,pos,height);
-        }
+        if (corners!=null) corners.record(fluid,pos,height);
         return height;
     }
 }
