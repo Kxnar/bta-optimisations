@@ -277,6 +277,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'frames': ('frame_trial','FRAMES'),
     'paths': ('path_trial','PATHS'),
     'mixed': ('mixed_trial','MIXED'),
     'deadlines': ('deadline_trial','DEADLINES'),
@@ -509,6 +510,8 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=11:
+            required.add('frames')
         if next(iter(settings))[9]>=8:
             required.add('paths')
         if next(iter(settings))[9]>=7:

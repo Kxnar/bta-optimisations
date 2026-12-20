@@ -240,6 +240,7 @@ public final class Scenario {
                     AngleCheck.run(mc);
                     ContainerCheck.run(mc);
                 }
+                if (verify || Boolean.getBoolean("fixture.frameTrial")) FrameTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.pathTrial")) PathTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.mixedTrial")) MixedTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.deadlineTrial")) ScheduleTrial.run(mc,!verify);
