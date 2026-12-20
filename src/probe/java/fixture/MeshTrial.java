@@ -9,7 +9,9 @@ import org.lwjgl.opengl.GL41;
 
 public final class MeshTrial {
     public static final boolean ENABLED = Boolean.getBoolean("fixture.meshTrial");
-    public static boolean bypass;
+    public static final boolean PACKED = Boolean.getBoolean("fixture.packedTrial");
+    public static boolean bypass, compact, active;
+    public static int decisions;
     public static int committed;
     private MeshTrial() {}
 
@@ -35,7 +37,10 @@ public final class MeshTrial {
         rng.nextBytes(section.lightData);
         try {
             for (char mode : UploadTrial.ORDER.toCharArray()) {
-                bypass = mode == 'A';
+                bypass = !PACKED && mode == 'A';
+                compact = PACKED && mode == 'B';
+                active = true;
+                decisions = 0;
                 committed = 0;
                 long bytes = 0;
                 GL41.glFinish();
@@ -50,9 +55,13 @@ public final class MeshTrial {
                 GL41.glFinish();
                 System.out.println("MESH-TRIAL " + mode + " " + (System.nanoTime()-start) + " " + bytes + " " + committed);
                 if (bytes == 0 || bypass != (committed == 0)) throw new AssertionError("worker state");
+                if (PACKED) {
+                    if (decisions!=192 || committed<160 || committed>192) throw new AssertionError("incomplete section trial");
+                    System.out.println("PACKED decisions="+decisions+" compact="+compact);
+                }
             }
         } finally {
-            bypass = false;
+            active = bypass = compact = false;
             renderer.delete();
             section.blocks = saved;
             section.lightData = illumination;

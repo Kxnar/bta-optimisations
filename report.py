@@ -118,10 +118,15 @@ def meshes(folder):
     meta, _ = read_run(folder)
     log = (folder/'game.log').read_text(errors='replace')
     rows = re.findall(r'MESH-TRIAL ([AB]) (\d+) (\d+) (\d+)', log)
+    compact = bool(meta.get('packed_trial'))
+    if compact:
+        decisions = re.findall(r'PACKED decisions=192 compact=(true|false)', log)
+        if decisions != ['true' if r[0]=='B' else 'false' for r in rows] or any(not 160 <= int(r[3]) <= 192 for r in rows):
+            raise ValueError('Incomplete compact comparison')
     if (not meta.get('mesh_trial') or not meta.get('mesh') or not meta['enabled']
             or ''.join(r[0] for r in rows) != 'ABABBAABBAAB'
             or len({r[2] for r in rows}) != 1 or int(rows[0][2]) == 0
-            or any((r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
+            or any((compact or r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
         raise ValueError('Worker inactive, unequal upload sizes or incomplete pair')
     print('mode,elapsed_ns,bytes,worker_sections')
     for row in rows:

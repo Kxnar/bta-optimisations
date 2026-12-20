@@ -1,6 +1,6 @@
 # Verification on Arch Linux
 
-The [subsequent checks and benchmarks](second-wave.md) cover newer revisions. The original stock comparisons and build counts below refer to the first installed profile.
+The [subsequent checks and benchmarks](second-wave.md) and [atlas, terrain and region tests](third-wave.md) cover newer revisions. The original stock comparisons and build counts below refer to the first installed profile.
 
 ## Reproduce
 

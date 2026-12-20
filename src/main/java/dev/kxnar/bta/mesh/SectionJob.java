@@ -20,6 +20,8 @@ public final class SectionJob {
     public static final boolean ENABLED = AUDIT || (Boolean.parseBoolean(System.getProperty("btaopt.mesh", "true"))
             && Runtime.getRuntime().availableProcessors() >= 4
             && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe"));
+    private static final boolean PACKED = AUDIT || Boolean.parseBoolean(System.getProperty("btaopt.packed","true"));
+    private static boolean compact() { return PACKED; }
     private static final ThreadLocal<Scratch> OWNER = ThreadLocal.withInitial(Scratch::new);
     private static final short[] EMPTY = new short[4096];
     private static final byte[] DARK = new byte[4096];
@@ -136,7 +138,7 @@ public final class SectionJob {
             short[] center = cache.getChunk(pos).getSection(pos.y >> 4).blocks;
             if (center == null || center.length != 4096) return null;
             Section input = job.capture(center);
-            if (input == null || !scratch.lane.build(input) || scratch.lane.size() > capacity) return null;
+            if (input == null || !scratch.lane.build(input,compact()) || scratch.lane.size() > capacity) return null;
             if (AUDIT) job.checkBytes();
             success = true;
             return job;
@@ -166,7 +168,7 @@ public final class SectionJob {
                 scratch.quads += bytes / 168;
                 if (scratch.accepted == 1 || scratch.accepted % 16 == 0)
                     System.out.println("AUDIT mesh sections=" + scratch.accepted + " quads=" + scratch.quads
-                            + " stale=" + scratch.rejected);
+                            + " stale=" + scratch.rejected + " transfer=" + scratch.lane.storage() + "/" + bytes);
             }
             return bytes != 0;
         } finally { scratch.busy = false; }

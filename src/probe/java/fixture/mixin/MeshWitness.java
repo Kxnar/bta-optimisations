@@ -13,6 +13,14 @@ abstract class MeshWitness {
         if (MeshTrial.bypass) cir.setReturnValue(null);
     }
 
+    @Inject(method="compact", at=@At("HEAD"), cancellable=true, require=0, allow=1)
+    private static void pack(CallbackInfoReturnable<Boolean> cir) {
+        if (MeshTrial.PACKED && MeshTrial.active) {
+            MeshTrial.decisions++;
+            cir.setReturnValue(MeshTrial.compact);
+        }
+    }
+
     @Inject(method="publish", at=@At("RETURN"), allow=1)
     private void count(CallbackInfoReturnable<Boolean> cir) { MeshTrial.committed++; }
 }

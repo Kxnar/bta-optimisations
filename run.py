@@ -117,6 +117,8 @@ def run(args, enabled, source=None):
         flags.append('-Dbtaopt.mesh=true')
     if args.bands:
         flags.append('-Dbtaopt.bands=true')
+    if args.packed_trial:
+        flags.append('-Dfixture.packedTrial=true')
     if args.mesh_trial:
         flags.append('-Dfixture.meshTrial=true')
     if args.upload_trial:
@@ -159,7 +161,7 @@ def run(args, enabled, source=None):
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
-                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial,
+                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
                 steady_frames=args.steady_frames, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
@@ -221,6 +223,8 @@ def run(args, enabled, source=None):
                              'exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
+            if not any(0 < int(a) <= int(b)//21 for a,b in re.findall(r'AUDIT mesh sections=.*?transfer=(\d+)/(\d+)',output)):
+                raise RuntimeError('No compact face transfer observed')
             exported = game/'.mixin.out/class/org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang.class'
             if not exported.exists() or b'btaopt$shape' not in exported.read_bytes():
                 raise RuntimeError('Missing compiled model view')
@@ -269,12 +273,15 @@ if __name__ == '__main__':
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
     p.add_argument('--mesh-trial', action='store_true')
+    p.add_argument('--packed-trial', action='store_true', help='compare two mesh worker representations')
     p.add_argument('--upload-trial', action='store_true', help='alternate upload caching on one running client')
     p.add_argument('--trace', action='store_true', help='trace the first 4096 intervals after first clear')
     p.add_argument('--ablate', choices=GROUPS, help='disable one patch group in mod runs')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.packed_trial:
+        args.mesh = args.mesh_trial = True
     if args.baseline:
         args.baseline = args.baseline.resolve()
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
