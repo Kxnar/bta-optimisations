@@ -13,6 +13,11 @@ public final class Requests extends ArrayList<ChunkPos> {
         return ((long)pos.x << 32) | (pos.z & 0xffffffffL);
     }
 
+    @Override public void clear() {
+        super.clear();
+        keys.clear();
+    }
+
     @Override public boolean contains(Object pos) {
         return pos instanceof ChunkPos p ? keys.containsKey(key(p)) : super.contains(pos);
     }

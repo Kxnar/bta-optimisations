@@ -28,22 +28,39 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
         opt$window.prime(x, z);
     }
 
+    @Shadow private boolean running;
+
+    // running is a plain field. Closing publishes a volatile stop request even when
+    // no density work was requested. A thread woken for shutdown must not start a job.
+    @Redirect(method="run", at=@At(value="FIELD", target=
+        "Lnet/minecraft/core/world/chunk/provider/ChunkProviderThreaded$ChunkGenThread;running:Z"), allow=1)
+    private boolean opt$running(ChunkProviderThreaded.ChunkGenThread self) {
+        return !opt$window.closed() && running;
+    }
+
+    @Redirect(method="run", at=@At(value="INVOKE", ordinal=1,
+            target="Ljava/util/ArrayList;isEmpty()Z"), allow=1)
+    private boolean opt$finished(ArrayList<?> jobs) {
+        return opt$window.closed() || jobs.isEmpty();
+    }
+
     // Join stale forecasts before Java declares the worker idle. This keeps them
     // inside the existing drain barrier and leaves no deferred CPU work on close.
     @Redirect(method="run", at=@At(value="INVOKE", ordinal=1,
             target="Ljava/util/concurrent/atomic/AtomicBoolean;set(Z)V"), allow=1)
     private void opt$idle(AtomicBoolean sleeping, boolean state) {
-        if (!NoiseWindow.ENABLED) {
-            sleeping.set(state);
-            return;
-        }
-        opt$window.idle();
+        if (NoiseWindow.ENABLED) opt$window.idle();
         sleeping.set(state);
         // A request queued between the empty check and publication saw sleeping=false.
         // Close that window. Later arrivals see true and use Java's normal interrupt.
         synchronized (chunkQueueSet) {
             if (!chunkQueueSet.isEmpty() || opt$window.closed()) Thread.currentThread().interrupt();
         }
+    }
+
+    @Inject(method="run", at=@At("RETURN"), allow=1)
+    private void opt$discard(CallbackInfo ci) {
+        if (opt$window.closed()) synchronized (chunkQueueSet) { chunkQueueSet.clear(); }
     }
 
     @Inject(method="close", at=@At("HEAD"), allow=1)

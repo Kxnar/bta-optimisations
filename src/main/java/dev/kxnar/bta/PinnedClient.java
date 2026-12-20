@@ -52,7 +52,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
-        if (name.equals("Lights$Cursor") && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
+        if ((name.equals("Lights$Cursor") || name.equals("ItemModelsMixin")) && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if (name.equals("FrustumMixin") && (Boolean.getBoolean("btaopt.disable.CameraMixin")
                 || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.equals("CompiledMixin") && Boolean.getBoolean("btaopt.disable.UvMixin")) return false;

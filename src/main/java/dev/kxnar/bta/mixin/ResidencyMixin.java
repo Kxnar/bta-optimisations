@@ -29,6 +29,34 @@ abstract class ResidencyMixin implements Neighbourhood {
         return opt$local() && lastQueriedChunkPos.equals(x, z) ? lastQueriedChunk : null;
     }
     @Shadow @Final protected Map<ChunkPos,Chunk> loadedChunks;
+    @Shadow @Final protected Map<ChunkPos,Chunk> preparedUndecoratedChunks;
+    @Shadow @Final protected ChunkProviderThreaded.ChunkGenThread genThread;
+
+    // The pinned client closes the provider after entity and chunk unload. The old
+    // terrain thread can still own a region read or generator call at that point.
+    @Inject(method="close", at=@At("RETURN"), allow=1)
+    private void opt$join(CallbackInfo ci) {
+        if (!opt$local() || !(genThread instanceof dev.kxnar.bta.NoiseWindow.Demand demand)
+                || !demand.btaopt$window().closed() || Thread.holdsLock(loadedChunks)
+                || Thread.holdsLock(preparedUndecoratedChunks)) return;
+        boolean interrupted = false;
+        try {
+            while (genThread.isAlive()) {
+                try { genThread.join(); }
+                catch (InterruptedException ex) { interrupted = true; }
+            }
+            // A load already in flight can publish after Java clears this map.
+            // Never discard prepared chunks in a provider still holding residents.
+            synchronized (loadedChunks) {
+                if (!loadedChunks.isEmpty()) return;
+            }
+            synchronized (preparedUndecoratedChunks) {
+                preparedUndecoratedChunks.clear();
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
     @Unique private ChunkPos[] opt$positions;
     @Shadow protected abstract boolean isChunkValid(ChunkPosc pos);
     @Unique private final LongOpenHashSet opt$surrounded = new LongOpenHashSet();

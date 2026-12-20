@@ -617,9 +617,24 @@ final class Checks {
             var cell = new TilePos(8, 213, 8);
             var block = i == 1 ? Blocks.BASALT : Blocks.STONE;
             if (!mc.currentWorld.setBlockTypeNotify(cell, block)) throw new AssertionError("sentinel write failed");
+            var provider = mc.currentWorld.getChunkProvider();
+            var worker = (net.minecraft.core.world.chunk.provider.ChunkProviderThreaded.ChunkGenThread)
+                    Scenario.field(provider, "genThread");
+            // Cover sleeping, active and rapid re-entry. These requests are deliberately
+            // outside the resident area and never published into a live world.
+            if (i != 0) for (int k = 0; k < 48; k++) worker.queueChunk(new ChunkPos(-125-i, 160+k));
             long start = System.nanoTime();
             mc.changeWorld(null);
             long closed = System.nanoTime();
+            var prepared = (Map<?,?>)Scenario.field(provider, "preparedUndecoratedChunks");
+            int retained;
+            synchronized (prepared) { retained = prepared.size(); }
+            var queue = (List<?>)Scenario.field(worker, "chunkQueueSet");
+            int pending;
+            synchronized (queue) { pending = queue.size(); }
+            System.out.println("CLOSE workerAlive=" + worker.isAlive() + " prepared=" + retained + " pending=" + pending);
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")
+                    && (worker.isAlive() || retained != 0 || pending != 0)) throw new AssertionError("worker survived close");
             mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
             mc.startWorld("Trial");
             mc.displayScreen(null);

@@ -136,6 +136,19 @@ public final class Tests {
             if (baseline.size() > 48) assert saves.remove() == baseline.remove();
             assert Arrays.equals(saves.toArray(), baseline.toArray());
         }
+        q.clear();
+        for (var item : ref) assert !q.contains(item);
+        var drawn = new DrawEntries<Object>();
+        var ordered = new ArrayList<Object>();
+        for (int i = 0; i < 50000; i++) {
+            var entry = pool[r.nextInt(pool.length)];
+            if (ordered.contains(entry)) assert drawn.remove(entry) == ordered.remove(entry);
+            else { drawn.add(entry); ordered.add(entry); }
+            assert drawn.size() == ordered.size();
+        }
+        drawn.add(pool[0]); ordered.add(pool[0]);
+        drawn.add(pool[0]); ordered.add(pool[0]);
+        assert drawn.equals(ordered);
         System.out.println("Archive, pixels, tick order and FIFO tests passed");
     }
 }

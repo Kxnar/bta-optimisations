@@ -45,7 +45,6 @@ abstract class CullMixin {
         boolean stable = (Object)frustum instanceof ViewState.Source source && source.btaopt$match(opt$view, partial);
         if (!stable) {
             opt$pending.clear();
-            opt$pending.or(slots);
         } else if (opt$auditFrustum) {
             for (int i = slots.nextSetBit(0); i >= 0; i = slots.nextSetBit(i + 1)) {
                 ChunkRenderer r = chunkRenderers[i];
@@ -56,13 +55,15 @@ abstract class CullMixin {
                 if (++opt$skipped == 10000) System.out.println("AUDIT exact frustum reuses=10000");
             }
         }
-        slots = opt$pending;
+        if (stable) slots = opt$pending;
         // Use the original array index, not renderer ID or rank among nonempty sections.
         for (int i = slots.nextSetBit(0); i >= 0; i = slots.nextSetBit(i + 1)) {
             ChunkRenderer r = chunkRenderers[i];
             if (!r.visible || ((i + cullStep) & 15) == 0) {
                 r.cull(frustum, partial);
-                slots.clear(i);
+                if (stable) slots.clear(i);
+            } else if (!stable) {
+                opt$pending.set(i);
             }
         }
         cullStep++;
