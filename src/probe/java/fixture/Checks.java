@@ -516,6 +516,35 @@ final class Checks {
         report("uploads");
     }
 
+    void spawning(Minecraft mc) throws Exception {
+        var positions = net.minecraft.core.world.SpawnerMobs.class.getDeclaredField("ELIGIBLE_CHUNKS_FOR_SPAWNING");
+        positions.setAccessible(true);
+        var calls = new ArrayList<String>();
+        var config = new net.minecraft.core.world.config.spawning.SpawnerConfig() {
+            @Override public boolean canMobSpawn(net.minecraft.core.util.collection.NamespaceID key) {
+                calls.add(key.toString());
+                return false;
+            }
+        };
+        double previous = mc.thePlayer.x;
+        mc.currentWorld.rand.setSeed(7615231L);
+        try {
+            for (double position : new double[]{8.5, 8.5, -0.01, -48.5, -60, 49, 8.5, 8.5}) {
+                mc.thePlayer.x = position;
+                int n = net.minecraft.core.world.SpawnerMobs.performSpawning(mc.currentWorld, config);
+                if (n != 0) throw new AssertionError("spawning override");
+                for (Object item : (Set<?>)positions.get(null)) {
+                    ChunkPos cell = (ChunkPos)item;
+                    data.writeInt(cell.x); data.writeInt(cell.z);
+                }
+                data.writeLong(mc.currentWorld.rand.nextLong());
+            }
+        } finally { mc.thePlayer.x = previous; }
+        if (calls.isEmpty()) throw new AssertionError("no spawn candidates");
+        for (String name : calls) data.writeUTF(name);
+        report("spawning-" + calls.size());
+    }
+
     void saveBarrier(Minecraft mc) throws Exception {
         var w = mc.currentWorld;
         var root = Files.createDirectory(Path.of("save-barrier")).toFile();

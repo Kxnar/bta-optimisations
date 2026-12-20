@@ -137,11 +137,11 @@ def run(args, enabled, source=None):
         if not args.overworld and ('AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output):
             raise RuntimeError('Missing dirty-selection or upload audit')
         if not args.overworld:
-            required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic'])
+            required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic','SpawnerMobs','IconCoordinate'])
             if not args.legacy:
                 required.add('ChunkSection.class')
             exported = game/'.mixin.out/class/org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang.class'
-            if not exported.exists() or b'btaopt$compiled' not in exported.read_bytes():
+            if not exported.exists() or b'btaopt$shape' not in exported.read_bytes():
                 raise RuntimeError('Missing compiled model view')
             if (output.count('AUDIT rejected stale snapshots=7') != 2 or 'AUDIT mesh sections=32' not in output
                     or 'AUDIT ordered GPU comparisons=48' not in output

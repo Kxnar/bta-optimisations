@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Neighbourhood;
+import dev.kxnar.bta.DecorationCounts;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
 import net.minecraft.client.Minecraft;
@@ -35,6 +36,63 @@ abstract class ResidencyMixin implements Neighbourhood {
     }
 
     @Unique private boolean opt$customChunk;
+    @Unique private final DecorationCounts opt$neighbours = new DecorationCounts();
+    @Unique private int opt$evictedX, opt$evictedZ;
+    @Unique private final ChunkPos[] opt$lastPositions = new ChunkPos[1024];
+
+    // These copies only serve the provider's private last-query key. They are never
+    // passed to decorators and are never mutated, even when the source cursor moves.
+    @Redirect(method={"provideChunk","isChunkLoaded"}, at=@At(value="NEW", target=
+        "(Lnet/minecraft/core/world/pos/ChunkPosc;)Lnet/minecraft/core/world/pos/ChunkPos;"), require=2, allow=2)
+    private ChunkPos opt$key(ChunkPosc cursor) {
+        if (!opt$local() || cursor.getClass() != ChunkPos.class) return new ChunkPos(cursor);
+        int index = (cursor.x() & 31) | (cursor.z() & 31) << 5;
+        var key = opt$lastPositions[index];
+        if (key == null || !key.equals(cursor.x(), cursor.z()))
+            opt$lastPositions[index] = key = new ChunkPos(cursor);
+        return key;
+    }
+
+    @Redirect(method="addChunk", at=@At(value="INVOKE", target=
+            "Ljava/util/Map;put(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;"), allow=1)
+    private Object opt$record(Map<ChunkPos, Chunk> loaded, Object key, Object value) {
+        var pos = (ChunkPos)key;
+        Chunk previous = loaded.put(pos, (Chunk)value);
+        if (previous == null && opt$local()) opt$neighbours.change(pos.x, pos.z, 1);
+        else opt$neighbours.invalidate();
+        return previous;
+    }
+
+    @Redirect(method="tick", at=@At(value="INVOKE",
+            target="Lnet/minecraft/core/world/chunk/Chunk;onUnload()V"), allow=1)
+    private void opt$unloading(Chunk chunk) {
+        opt$evictedX = chunk.pos.x;
+        opt$evictedZ = chunk.pos.z;
+        chunk.onUnload();
+    }
+
+    @Inject(method="handleDecoration", at=@At(value="FIELD", ordinal=0,
+            target="Lnet/minecraft/core/world/chunk/provider/ChunkProviderThreaded;loadedChunks:Ljava/util/Map;"),
+            cancellable=true, allow=1)
+    private void opt$missing(Chunk chunk, CallbackInfoReturnable<Boolean> cir) {
+        if (!opt$local()) return;
+        synchronized (loadedChunks) {
+            var c = chunk.pos;
+            boolean missing = opt$neighbours.incomplete(c.x, c.z, loadedChunks.size());
+            if (opt$audit && missing) {
+                boolean ready = true;
+                for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
+                    if ((x|z) != 0 && !loadedChunks.containsKey(new ChunkPos(c.x+x,c.z+z))) ready = false;
+                }
+                if (ready) throw new AssertionError("missed decoration");
+            }
+            if (missing) cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method="unloadAllChunks", at=@At("RETURN"), allow=1)
+    private void opt$empty(CallbackInfo ci) { opt$neighbours.clear(); }
+
 
     // The first traversal only computes a denominator for the progress listener. With
     // no listener the second traversal alone visits all eligible chunks in stock order.
@@ -62,6 +120,8 @@ abstract class ResidencyMixin implements Neighbourhood {
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Iterator;remove()V", ordinal=1), allow=1)
     private void opt$removed(Iterator<?> entries) {
         entries.remove();
+        if (opt$local()) opt$neighbours.change(opt$evictedX, opt$evictedZ, -1);
+        else opt$neighbours.invalidate();
         opt$positions = null;
         opt$valid = opt$checking = false;
         opt$surrounded.clear();

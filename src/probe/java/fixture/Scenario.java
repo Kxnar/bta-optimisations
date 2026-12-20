@@ -165,6 +165,7 @@ public final class Scenario {
                     new Checks().lighting(mc);
                     new Checks().particles(mc);
                     new Checks().guide();
+                    new Checks().spawning(mc);
                     new Checks().saveBarrier(mc);
                     new Checks().collision(mc);
                     new Checks().bands(mc);

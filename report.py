@@ -263,7 +263,7 @@ def exact(control, mod):
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'particles', 'guide',
-                    'collision', 'bands', 'tables', 'meshes', 'saves'}
+                    'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]

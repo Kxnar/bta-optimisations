@@ -11,7 +11,7 @@ import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 import static dev.kxnar.bta.mesh.Section.*;
 
 /** Convert only the exact, untinted, non-emissive opaque cube path to immutable vertices. */
-final class Cubes {
+public final class Cubes {
     private Cubes() {}
 
     private static final ClassValue<Boolean> ORDINARY = new ClassValue<>() {
@@ -43,14 +43,17 @@ final class Cubes {
         return Math.abs(a) + Math.abs(b) + Math.abs(c) == 1 ? a + b * Y + c * Z : 0;
     }
 
-    static Shape bake(Block<?> block, BlockModel<?> model) {
+    static Shape bake(Block<?> block, BlockModel<?> model, long epoch) {
         if (!opaque(block) || block.emission != 0 || block.isEntityTile() || model == null
                 || model.getClass() != BlockModelGeneric.class || model.block != block) return null;
         var generic = (BlockModelGeneric<?>)model;
         if (generic.forceCullSelf || generic.renderLayer() != 0
                 || generic.staticModel.getClass() != StaticBlockModelMojang.class
                 || !(generic.staticModel instanceof CompiledView source)) return null;
-        var data = source.btaopt$compiled();
+        return source.btaopt$shape(epoch);
+    }
+
+    public static Shape template(org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData data) {
         if (data.elements.length != 1) return null;
         var element = data.elements[0];
         if (element.faces != 6 || element.flip || element.sourceElement.rotation != null

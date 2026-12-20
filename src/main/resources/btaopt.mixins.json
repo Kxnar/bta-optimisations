@@ -14,7 +14,7 @@
     "AnimationMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
     "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "HeaderMixin",
-    "ClimateMixin", "SurfaceMixin", "DensityMixin", "GuideMixin", "PageMixin", "CompiledMixin",
-    "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin"
+    "ClimateMixin", "SurfaceMixin", "DensityMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",
+    "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin", "SpawnMixin"
   ]
 }

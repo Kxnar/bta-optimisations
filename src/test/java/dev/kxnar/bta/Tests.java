@@ -56,6 +56,28 @@ public final class Tests {
             assert expected.equals(layer);
         }
         System.out.println("Particle tick order and compaction passed");
+        var counts = new DecorationCounts();
+        boolean[][] loaded = new boolean[32][32];
+        int total = 0;
+        for (int i = 0; i < 25000; i++) {
+            int cx = r.nextInt(32), cz = r.nextInt(32);
+            int delta = loaded[cx][cz] ? -1 : 1;
+            loaded[cx][cz] = !loaded[cx][cz];
+            counts.change(cx-16, cz-16, delta);
+            total += delta;
+            for (int dx = Math.max(1,cx-1); dx <= Math.min(30,cx+1); dx++)
+                for (int dz = Math.max(1,cz-1); dz <= Math.min(30,cz+1); dz++) {
+                    boolean ready = true;
+                    for (int ox = -1; ox <= 1; ox++) for (int oz = -1; oz <= 1; oz++)
+                        if ((ox|oz) != 0) ready &= loaded[dx+ox][dz+oz];
+                    assert counts.incomplete(dx-16, dz-16, total) != ready;
+                }
+        }
+        counts.invalidate();
+        assert !counts.incomplete(0,0,total);
+        counts.clear();
+        assert counts.incomplete(0,0,0);
+        System.out.println("Decoration counts passed");
         for (var order : List.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
             BufferedImage image = new BufferedImage(157, 109, BufferedImage.TYPE_INT_ARGB);
             for (int i = 0; i < 157; i++) for (int j = 0; j < 109; j++) image.setRGB(i, j, r.nextInt());

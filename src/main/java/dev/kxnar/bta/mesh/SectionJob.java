@@ -2,6 +2,7 @@ package dev.kxnar.bta.mesh;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.block.model.*;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
@@ -22,9 +23,9 @@ public final class SectionJob {
     private static final ThreadLocal<Scratch> OWNER = ThreadLocal.withInitial(Scratch::new);
     private static final short[] EMPTY = new short[4096];
     private static final byte[] DARK = new byte[4096];
-    private static volatile long generation;
+    private static final AtomicLong GENERATION = new AtomicLong();
 
-    public static void invalidate() { generation++; }
+    public static void invalidate() { GENERATION.incrementAndGet(); }
 
     private static final class Scratch {
         final MeshLane lane = new MeshLane();
@@ -53,7 +54,7 @@ public final class SectionJob {
         this.cache = cache;
         this.reuse = reuse;
         this.scratch = scratch;
-        this.epoch = generation;
+        this.epoch = GENERATION.get();
         this.ao = GameSettings.AMBIENT_OCCLUSION.value;
         x = pos.x; y = pos.y; z = pos.z;
     }
@@ -90,24 +91,35 @@ public final class SectionJob {
         return true;
     }
 
-    private Section capture() {
+    private boolean add(int id) {
         var s = scratch;
-        if (!Cubes.air() || !read(false)) return null;
-        Arrays.fill(s.palette, (byte)0);
+        if (s.count >= 255) return false;
+        var block = Blocks.getBlock(id);
+        if (block.id() != id) return false;
+        var model = BlockModelDispatcher.getInstance().getDispatch(block);
+        Section.Shape shape = Cubes.bake(block, model, epoch);
+        if (shape == null) return false;
+        s.ids[++s.count] = id;
+        s.shapes[s.count] = shape;
+        s.palette[id] = (byte)s.count;
+        return true;
+    }
+
+    private Section capture(short[] center) {
+        var s = scratch;
+        if (!Cubes.air()) return null;
+        for (int i = 1; i <= s.count; ++i) s.palette[s.ids[i]] = 0;
         s.count = 0;
+        // Reject common unsupported surfaces before copying the halo. This is only
+        // a fast negative test. Every nonzero cell is checked again in the full pass.
+        for (int i = 4095; i >= 0; i -= 17) {
+            int id = center[i] & 0x3fff;
+            if (id != 0 && s.palette[id] == 0 && !add(id)) return null;
+        }
+        if (!read(false)) return null;
         for (int p = 0; p < Section.SIZE; p++) {
             int id = s.raw[p] & 0x3fff;
-            if (id != 0 && s.palette[id] == 0) {
-                if (s.count >= 255) return null;
-                var block = Blocks.getBlock(id);
-                if (block.id() != id || !Cubes.opaque(block)) return null;
-                var model = BlockModelDispatcher.getInstance().getDispatch(block);
-                Section.Shape shape = Cubes.bake(block, model);
-                if (shape == null) return null;
-                s.ids[++s.count] = id;
-                s.shapes[s.count] = shape;
-                s.palette[id] = (byte)s.count;
-            }
+            if (id != 0 && s.palette[id] == 0 && !add(id)) return null;
             s.cells[p] = s.palette[id];
         }
         return new Section(x, y, z, ao, s.cells, s.lights, Arrays.copyOf(s.shapes, s.count+1));
@@ -121,7 +133,9 @@ public final class SectionJob {
         boolean success = false;
         try {
             var job = new SectionJob(w, cache, pos, reuse, scratch);
-            Section input = job.capture();
+            short[] center = cache.getChunk(pos).getSection(pos.y >> 4).blocks;
+            if (center == null || center.length != 4096) return null;
+            Section input = job.capture(center);
             if (input == null || !scratch.lane.build(input) || scratch.lane.size() > capacity) return null;
             if (AUDIT) job.checkBytes();
             success = true;
@@ -132,7 +146,7 @@ public final class SectionJob {
     }
 
     public boolean valid(World current, TilePos pos, long currentReuse) {
-        boolean ok = world == current && reuse == currentReuse && epoch == generation
+        boolean ok = world == current && reuse == currentReuse && epoch == GENERATION.get()
                 && pos.x == x && pos.y == y && pos.z == z && ao == GameSettings.AMBIENT_OCCLUSION.value
                 && read(true);
         if (!ok) {
