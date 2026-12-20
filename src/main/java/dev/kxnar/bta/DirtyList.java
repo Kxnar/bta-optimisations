@@ -1,56 +1,215 @@
 package dev.kxnar.bta;
 
 import java.util.*;
+import net.minecraft.client.entity.player.PlayerLocal;
+import net.minecraft.client.render.DirtyChunkRendererSorter;
+import net.minecraft.client.render.camera.*;
 import net.minecraft.client.render.terrain.*;
+import net.minecraft.client.option.GameSettings;
 
-/** Ordered list with an identity index. Custom renderers retain their equals semantics. */
-public final class DirtyList extends AbstractList<ChunkRenderer> implements RandomAccess {
-    private final ArrayList<ChunkRenderer> ordered = new ArrayList<>();
-    private final IdentityHashMap<ChunkRenderer, Integer> counts = new IdentityHashMap<>();
+/**
+ * The renderer appends by identity and removes in arbitrary order. Keep 64-entry runs
+ * in insertion order, with stable slots until a run is empty. A removal never moves
+ * the remainder of the world. All traversal, including a forced reset, preserves order.
+ */
+public final class DirtyList extends AbstractList<ChunkRenderer> {
+    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
+    private final IdentityHashMap<ChunkRenderer, Run> membership = new IdentityHashMap<>();
+    private final ArrayList<Run> runs = new ArrayList<>();
+    private final ArrayList<ChunkRenderer> linear = new ArrayList<>();
+    private boolean fallback, flattened;
+    private double x = Double.NaN, y, z;
+    private int radius;
+    private long generation, passes, skipped;
 
-    public int size() { return ordered.size(); }
-    public ChunkRenderer get(int i) { return ordered.get(i); }
+    private static final class Run {
+        final ChunkRenderer[] slots = new ChunkRenderer[64];
+        int tail;
+        long active;
+        long generation = -1;
+        ChunkRenderer best;
+        boolean hasNear;
+    }
+
+    public int size() { return fallback ? linear.size() : membership.size(); }
+
+    private void flatten() {
+        if (fallback || flattened) return;
+        linear.clear();
+        for (Run run : runs)
+            for (long mask = run.active; mask != 0; mask &= mask - 1)
+                linear.add(run.slots[Long.numberOfTrailingZeros(mask)]);
+        flattened = true;
+    }
+
+    private void ordinary() {
+        if (fallback) return;
+        flatten();
+        for (ChunkRenderer r : linear) ((TrackedSlot)r).btaopt$owner(null);
+        runs.clear();
+        membership.clear();
+        fallback = true;
+    }
+
+    public ChunkRenderer get(int i) {
+        flatten();
+        return linear.get(i);
+    }
 
     public boolean contains(Object value) {
-        if (value != null && value.getClass() == ChunkRendererMultiDraw.class)
-            return counts.containsKey(value);
-        return ordered.contains(value);
+        if (!fallback && value != null && value.getClass() == ChunkRendererMultiDraw.class)
+            return membership.containsKey(value);
+        flatten();
+        return linear.contains(value);
     }
 
-    public void add(int i, ChunkRenderer value) {
-        ordered.add(i, value);
-        counts.merge(value, 1, Integer::sum);
+    public void add(int index, ChunkRenderer value) {
+        if (fallback || index != size() || value == null || value.getClass() != ChunkRendererMultiDraw.class
+                || !(value instanceof TrackedSlot slot) || membership.containsKey(value)) {
+            ordinary();
+            linear.add(index, value);
+        } else {
+            if (runs.isEmpty() || runs.get(runs.size()-1).tail == 64) runs.add(new Run());
+            Run run = runs.get(runs.size()-1);
+            run.active |= 1L << run.tail;
+            run.slots[run.tail++] = value;
+            run.generation = -1;
+            membership.put(value, run);
+            slot.btaopt$owner(this);
+            flattened = false;
+        }
         modCount++;
     }
 
-    public ChunkRenderer remove(int i) {
-        ChunkRenderer old = ordered.remove(i);
-        forget(old);
-        modCount++;
+    public ChunkRenderer set(int i, ChunkRenderer value) {
+        ordinary();
+        return linear.set(i, value);
+    }
+
+    public ChunkRenderer remove(int index) {
+        ChunkRenderer old = get(index);
+        if (fallback) {
+            linear.remove(index);
+            modCount++;
+        } else remove(old);
         return old;
     }
 
     public boolean remove(Object value) {
-        int index = ordered.indexOf(value);
-        if (index < 0) return false;
-        remove(index);
+        if (fallback || value == null || value.getClass() != ChunkRendererMultiDraw.class) {
+            ordinary();
+            if (!linear.remove(value)) return false;
+        } else {
+            Run run = membership.remove(value);
+            if (run == null) return false;
+            ((TrackedSlot)value).btaopt$owner(null);
+            for (long mask = run.active; mask != 0; mask &= mask - 1) {
+                int index = Long.numberOfTrailingZeros(mask);
+                if (run.slots[index] != value) continue;
+                run.slots[index] = null;
+                run.active &= ~(1L << index);
+                break;
+            }
+            if (run.active == 0) runs.remove(run);
+            if (run.best == value) {
+                run.best = null;
+                run.generation = -1;
+            }
+            if (flattened) linear.clear();
+            flattened = false;
+        }
+        modCount++;
         return true;
     }
 
-    public ChunkRenderer set(int i, ChunkRenderer value) {
-        ChunkRenderer old = ordered.set(i, value);
-        forget(old);
-        counts.merge(value, 1, Integer::sum);
-        return old;
-    }
-
-    private void forget(ChunkRenderer value) {
-        counts.compute(value, (k, count) -> count == 1 ? null : count - 1);
-    }
-
     public void clear() {
-        ordered.clear();
-        counts.clear();
+        for (ChunkRenderer r : membership.keySet()) ((TrackedSlot)r).btaopt$owner(null);
+        runs.clear();
+        membership.clear();
+        linear.clear();
+        flattened = fallback = false;
         modCount++;
+    }
+
+    public void invalidate(ChunkRenderer renderer) {
+        Run run = membership.get(renderer);
+        if (run != null) run.generation = -1;
+    }
+
+    /** Invoked after BTA has cleared its output buffers and selected the camera. */
+    public boolean select(ICamera camera, DirtyChunkRendererSorter sorter, List<ChunkRenderer> near,
+                          ChunkRenderer[] far) {
+        if (fallback || camera.getClass() != EntityCameraFirstPerson.class
+                || ((EntityCamera)camera).mob.getClass() != PlayerLocal.class) return false;
+        int limit = GameSettings.CHUNK_REBUILDS_PER_FRAME.value;
+        if (limit < 2 || limit > far.length) return false;
+        double cx = camera.getX(1), cy = camera.getY(1), cz = camera.getZ(1);
+        if (!Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) return false;
+        int cutoff = ((EntityCamera)camera).mob.hasNoPhysics() ? 16 : 2048;
+        boolean moved = x != cx || y != cy || z != cz || radius != cutoff;
+        if (moved) {
+            generation++;
+            x = cx;
+            y = cy;
+            z = cz;
+            radius = cutoff;
+        }
+        for (int i = 0; i < runs.size(); i++) {
+            Run run = runs.get(i);
+            boolean refresh = run.generation != generation;
+            // BTA decrements the insertion index and rejects indices <= 0. If slot 1
+            // already beats every far candidate, none can survive the first two tests.
+            if (!refresh && !run.hasNear && far[1] != null && sorter.compare(far[1], run.best) > 0) {
+                if (AUDIT) skipped += Long.bitCount(run.active);
+                continue;
+            }
+            // Don't build priority summaries while the camera is moving.
+            boolean rebuild = refresh && !moved;
+            if (rebuild) {
+                run.hasNear = false;
+                run.best = null;
+            }
+            for (long mask = run.active; mask != 0; mask &= mask - 1) {
+                var r = run.slots[Long.numberOfTrailingZeros(mask)];
+                if (r.distanceToCameraSquared(camera) <= cutoff) {
+                    near.add(r);
+                    if (rebuild) run.hasNear = true;
+                    continue;
+                }
+                if (rebuild && (run.best == null || sorter.compare(run.best, r) < 0)) run.best = r;
+                int at = 0;
+                while (at < limit && (far[at] == null || sorter.compare(far[at], r) <= 0)) at++;
+                if (at >= 2) {
+                    // Stock shifts downward from the high end, repeating the same reference.
+                    for (int j = at-2; j > 0; j--) far[j-1] = far[j];
+                    far[at-1] = r;
+                }
+            }
+            if (rebuild) run.generation = generation;
+        }
+        if (AUDIT) audit(camera, sorter, cutoff, limit, near, far);
+        return true;
+    }
+
+    private void audit(ICamera camera, DirtyChunkRendererSorter sorter, int cutoff, int limit,
+                       List<ChunkRenderer> near, ChunkRenderer[] far) {
+        flatten();
+        ChunkRenderer[] expected = new ChunkRenderer[far.length];
+        int n = 0;
+        for (var r : linear) {
+            if (r.distanceToCameraSquared(camera) <= cutoff) {
+                if (near.get(n++) != r) throw new AssertionError("near order");
+            } else {
+                int i = 0;
+                while (i < limit && (expected[i] == null || sorter.compare(expected[i], r) <= 0)) i++;
+                if (--i <= 0) continue;
+                int j = i;
+                while (--j != 0) expected[j-1] = expected[j];
+                expected[i] = r;
+            }
+        }
+        if (n != near.size() || !Arrays.equals(expected, far)) throw new AssertionError("dirty selection");
+        if (++passes % 500 == 0)
+            System.out.println("AUDIT dirty passes=" + passes + " skipped=" + skipped);
     }
 }

@@ -9,6 +9,9 @@
     "AtlasMixin", "TextureMixin", "RenderMixin", "GeneratorMixin",
     "TickMixin", "RegionMixin", "SaveMixin",
     "AirMixin", "SlotMixin", "CullMixin", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
-    "BiomeMixin", "SoundMixin"
+    "BiomeMixin", "SoundMixin",
+    "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "BlockReadMixin",
+    "AnimationMixin", "LightmapMixin", "TextureLifetimeMixin",
+    "RadiusMixin", "RecipeMixin", "IngredientMixin"
   ]
 }

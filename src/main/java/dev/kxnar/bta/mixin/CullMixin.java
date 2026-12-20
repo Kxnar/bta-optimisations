@@ -30,7 +30,7 @@ abstract class CullMixin {
             opt$candidates = slots;
         }
         BitSet slots = opt$candidates;
-        if (slots == null) return;
+        if (slots == null || slots.cardinality() > chunkRenderers.length / 2) return;
         // Use the original array index, not renderer ID or rank among nonempty sections.
         for (int i = slots.nextSetBit(0); i >= 0; i = slots.nextSetBit(i + 1)) {
             ChunkRenderer r = chunkRenderers[i];

@@ -14,7 +14,9 @@ public final class Tests {
                 set.add(((long)(x+dx) & 0xffffffffL) | ((long)(z+dz) << 32));
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        ArchiveTest.run();
+        StreamTests.run();
         Random r = new Random(12345);
         for (var order : List.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
             BufferedImage image = new BufferedImage(157, 109, BufferedImage.TYPE_INT_ARGB);
@@ -59,6 +61,6 @@ public final class Tests {
             if (baseline.size() > 48) assert saves.remove() == baseline.remove();
             assert Arrays.equals(saves.toArray(), baseline.toArray());
         }
-        System.out.println("Tick order and FIFO tests passed");
+        System.out.println("Archive, pixels, tick order and FIFO tests passed");
     }
 }

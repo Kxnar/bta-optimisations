@@ -11,6 +11,11 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.terrain.*;
 import net.minecraft.client.render.texture.stitcher.*;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.item.*;
+import net.minecraft.core.entity.EntityItem;
+import net.minecraft.core.player.inventory.container.ContainerCrafting;
+import net.minecraft.core.data.registry.recipe.RecipeSymbol;
+import net.minecraft.core.data.registry.recipe.entry.*;
 import net.minecraft.core.util.debug.Debug;
 import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
 import net.minecraft.core.world.chunk.*;
@@ -113,6 +118,162 @@ final class Checks {
         Arrays.fill(bytes, 4096, 8192, (byte)0); // timestamps only
         digest.update(bytes);
         report("region");
+    }
+
+    void recipes() throws Exception {
+        var registry = net.minecraft.core.data.registry.Registries.RECIPES;
+        var recipes = registry.getAllCraftingRecipes();
+        int cases = 0;
+        var index = new IdentityHashMap<Object, Integer>();
+        for (int i = 0; i < recipes.size(); i++) index.put(recipes.get(i), i);
+        for (var entry : recipes) {
+            RecipeSymbol[] symbols;
+            int width;
+            if (entry instanceof RecipeEntryCraftingShaped shaped) {
+                symbols = shaped.getInput();
+                width = shaped.recipeWidth;
+            } else if (entry instanceof RecipeEntryCraftingShapeless shapeless) {
+                symbols = shapeless.getInput().toArray(new RecipeSymbol[0]);
+                width = 3;
+            } else continue;
+            if (symbols == null || width == 0) continue;
+            for (int variant = 0; variant < 4; variant++) {
+                int size = variant == 3 ? 2 : 3;
+                var grid = new ContainerCrafting(null, size, size);
+                var slots = (ItemStack[])Scenario.field(grid, "items");
+                for (int i = 0; i < symbols.length; i++) {
+                    if (symbols[i] == null) continue;
+                    int x = variant == 1 ? width - 1 - i % width : i % width;
+                    int y = i / width;
+                    if (x >= size || y >= size) continue;
+                    var options = symbols[i].resolve();
+                    if (options == null || options.isEmpty()) continue;
+                    var stack = options.get(variant % options.size()).copy();
+                    if (stack.getMetadata() == -1) stack.setMetadata(variant % 2);
+                    if (variant == 2) stack.setCustomName("Fixture");
+                    slots[y*size+x] = stack;
+                }
+                if (variant == 2) slots[0] = new ItemStack(Items.DIAMOND);
+                var match = registry.findMatchingCraftingRecipe(grid);
+                data.writeInt(index.getOrDefault(match, -1));
+                var result = match == null ? null : match.getCraftingResult(grid);
+                data.writeInt(result == null ? -1 : result.itemID);
+                if (result != null) {
+                    data.writeInt(result.stackSize);
+                    data.writeInt(result.getMetadata());
+                }
+                cases++;
+            }
+        }
+        if (cases < 1000) throw new AssertionError("too few recipe checks");
+        report("craft-" + cases);
+    }
+
+    void entities(Minecraft mc) throws Exception {
+        var w = mc.currentWorld;
+        var items = new ArrayList<EntityItem>();
+        for (int x = -3; x <= 3; x++) for (int z = 3; z >= -3; z--) {
+            var chunk = w.getChunkFromChunkCoords(x, z);
+            for (int j = 0; j < 3; j++) {
+                var item = new EntityItem(w, x * 16 + j + 0.25, 8 + j, z * 16 + 4, new ItemStack(Items.DIAMOND));
+                if (!chunk.addEntity(item)) throw new AssertionError("test item");
+                items.add(item);
+            }
+        }
+        var ids = new IdentityHashMap<EntityItem,Integer>();
+        for (int i = 0; i < items.size(); ++i) ids.put(items.get(i), i);
+        for (double cx : new double[]{-47.5, -0.25, 8.5, 100.5}) {
+            for (double r : new double[]{8, 16, 24, 50, 128}) {
+                var found = w.getEntitiesWithinRadius(EntityItem.class, cx, 8, 2, r);
+                data.writeInt(found.size());
+                for (var item : found) data.writeInt(ids.getOrDefault(item, -1));
+            }
+        }
+        for (var item : items) w.getChunkFromChunkCoords(item.chunkCoordX, item.chunkCoordZ).removeEntity(item);
+        report("entities");
+    }
+
+    void reads(Minecraft mc) throws Exception {
+        var names = new it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap<String>();
+        names.put(0, "minecraft:overworld.plains");
+        names.put(2, "not-present");
+        names.put(4, "minecraft:overworld.forest");
+        for (int version : new int[]{2, 3}) {
+            var tag = new com.mojang.nbt.tags.CompoundTag();
+            var sections = new com.mojang.nbt.tags.ListTag();
+            tag.putList("Sections", sections);
+            var section = new com.mojang.nbt.tags.CompoundTag();
+            sections.addTag(section);
+            section.putInt("yPos", 3);
+            byte[] bytes = new byte[512];
+            for (int i = 0; i < bytes.length; i++) bytes[i] = (byte)((i / 13) % 7 - 2);
+            section.putByteArray("BiomeMap", bytes);
+            net.minecraft.core.world.chunk.reader.ChunkReader reader = version == 2
+                    ? new net.minecraft.core.world.chunk.reader.ChunkReaderVersion2(tag)
+                    : new net.minecraft.core.world.chunk.reader.ChunkReaderVersion3(tag);
+            digest.update(reader.getBiomeMap(3, names));
+            digest.update(reader.getBiomeMap(4, names));
+        }
+        File root = new File("region-check");
+        var region = net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -1, 1);
+        if (region != net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -2, 2))
+            throw new AssertionError("region identity");
+        if (region == net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, 0, 1))
+            throw new AssertionError("stale region");
+        net.minecraft.core.world.save.mcregion.RegionFileCache.flushCache();
+        if (region == net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -1, 1))
+            throw new AssertionError("closed region");
+        // No portal may be generated by a lookup in an empty flat world.
+        if (new net.minecraft.core.world.PortalHandler().attemptToTeleportToClosestPortal(mc.currentWorld, mc.thePlayer,
+                null, net.minecraft.core.world.Dimension.OVERWORLD, net.minecraft.core.world.Dimension.NETHER))
+            throw new AssertionError("unexpected portal");
+        report("readers");
+    }
+
+    void uploads(Minecraft mc) throws Exception {
+        var light = mc.worldRenderer.lightmapHelper;
+        var buf = BufferUtils.createByteBuffer(1024);
+        int[] values = new int[256];
+        for (int step : new int[]{0, 0, 1, 1, 2, 0}) {
+            values[255] = 0x00334455 + step;
+            light.setLightmapTextureData(values);
+            buf.clear();
+            GL41.glGetTexImage(GL41.GL_TEXTURE_2D, 0, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, buf);
+            digest.update(buf);
+        }
+        var atlas = TextureRegistry.worldAtlas;
+        var icon = atlas.iconMap.values().stream().filter(i -> i.width == 16 && i.height == 16)
+                .min(Comparator.comparing(i -> i.namespaceId.toString())).orElseThrow();
+        var anim = new net.minecraft.client.render.dynamictexture.DynamicTexture(icon) {
+            public void postInit() {}
+            public void update() {}
+        };
+        anim.initTexture();
+        for (int step : new int[]{0, 0, 1, 2, 2, 0}) {
+            for (int layer = 0; layer < atlas.layerCount; layer++) {
+                var pixels = anim.getImageData(layer);
+                new Random(31L*step + layer).nextBytes(pixels);
+            }
+            mc.textureManager.updateDynamicTexture(anim);
+            for (int layer = 0; layer < atlas.layerCount; layer++) {
+                atlas.bind(atlas.idToLayerMap.get(layer));
+                int max = Math.min(4, GL41.glGetTexParameteri(GL41.GL_TEXTURE_2D, GL41.GL_TEXTURE_MAX_LEVEL));
+                for (int level = 0; level <= max; level++) {
+                    int width = GL41.glGetTexLevelParameteri(GL41.GL_TEXTURE_2D, level, GL41.GL_TEXTURE_WIDTH);
+                    int height = GL41.glGetTexLevelParameteri(GL41.GL_TEXTURE_2D, level, GL41.GL_TEXTURE_HEIGHT);
+                    if (width == 0 || height == 0) break;
+                    int needed = width * height * 4;
+                    if (buf.capacity() < needed) buf = BufferUtils.createByteBuffer(needed);
+                    buf.clear().limit(needed);
+                    GL41.glGetTexImage(GL41.GL_TEXTURE_2D, level, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, buf);
+                    for (int y = 0; y < (16 >> level); ++y) {
+                        int offset = (((icon.iconY >> level) + y) * width + (icon.iconX >> level)) * 4;
+                        digest.update(buf.slice(offset, 64 >> level));
+                    }
+                }
+            }
+        }
+        report("uploads");
     }
 
     void climate() throws Exception {

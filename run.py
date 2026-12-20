@@ -7,18 +7,17 @@ import shutil
 import subprocess
 import tempfile
 import time
-from build import (OUT, INSTANCE, DEPS, MOD, PROBE, BAGS, CATALYST, HALP, MENU,
-                   LEGACY, verify, digest, Path)
+from pathlib import Path
+from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
+                   LEGACY, verify, digest)
 
 
 def run(args, enabled, source=None):
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
-    if args.bags or args.legacy:
+    if args.legacy:
         mods.extend([HALP, MENU])
-    if args.bags:
-        mods.extend([BAGS, CATALYST])
     if args.legacy:
         mods.append(LEGACY)
     if args.recorder:
@@ -40,7 +39,7 @@ def run(args, enabled, source=None):
     if args.overworld:
         flags.append('-Dfixture.overworld=true')
     if args.verify:
-        flags.append('-Dmixin.debug.export=true')
+        flags.extend(['-Dmixin.debug.export=true', '-Dbtaopt.audit=true'])
     if args.recorder:
         flags += ['-Dbta.timing.enabled=true', '-Dbta.timing.output=capture']
     command = ['unshare', '-Urn', 'java', *flags, '-cp', os.pathsep.join(map(str, DEPS)),
@@ -61,6 +60,18 @@ def run(args, enabled, source=None):
         raise RuntimeError(game/'game.log')
     if enabled != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
+    if enabled and args.verify:
+        hooks = {p.name for p in (game/'.mixin.out/class/net/minecraft').rglob('*.class')
+                 if b'opt$' in p.read_bytes()}
+        required = {x+'.class' for x in (
+            'AtlasStitcher TextureRegistry RenderGlobal ChunkRendererMultiDraw VertexBuffer '
+            'World ChunkProviderThreaded$ChunkGenThread Chunk ChunkGeneratorResult RegionFile '
+            'ChunkLoaderRegionAsync Buffer SoundEntry BiomeRangeLookup').split()}
+        if required - hooks:
+            raise RuntimeError(f'Missing transformed targets: {required - hooks}')
+    # Keep evidence and disposable saves. Drop duplicate copies of local game resources.
+    for path in (game/'resources', game/'mods'):
+        shutil.rmtree(path)
     return game
 
 
@@ -70,7 +81,6 @@ if __name__ == '__main__':
     p.add_argument('--order', default='A', help='A = control, B = mod')
     p.add_argument('--cross', action='store_true', help='reopen with the opposite build')
     p.add_argument('--reopen', action='store_true')
-    p.add_argument('--bags', action='store_true')
     p.add_argument('--overworld', action='store_true')
     p.add_argument('--verify', action='store_true')
     p.add_argument('--legacy', action='store_true')

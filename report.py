@@ -7,7 +7,6 @@ import math
 from pathlib import Path
 import re
 from statistics import median
-import sys
 
 
 def read_run(folder):
@@ -16,13 +15,11 @@ def read_run(folder):
     if 'Minecraft has crashed' in log or 'Shutting Down' not in log:
         raise ValueError(f'Unclean exit: {folder}')
     frames = list(map(int, (folder/'frames.txt').read_text().splitlines()))
-    end = re.search(r'FIXTURE complete frames=(\d+) quiet=(\d+) draws=(\d+)', log)
+    end = re.search(r'FIXTURE complete frames=(\d+) quiet=(\d+)', log)
     expected = (2*meta['rd'] + 3)**2
     if not end or len(frames) != int(end[1]) or int(end[2]) != 180 or (
             f'FIXTURE drained Loaded: {expected}, Queued: 0, Undecorated: 0' not in log):
         raise ValueError(f'Backlog or wrong footprint: {folder}')
-    if 'betterwithbags ' in log and (int(end[3]) == 0 or 'bags verified reopen=true' not in log):
-        raise ValueError(f'Bag check failed: {folder}')
     if meta['enabled'] != ('class dev.kxnar.bta.DirtyList' in log and
                            'dev.kxnar.bta.Requests save=dev.kxnar.bta.SaveQueue' in log):
         raise ValueError(f'Wrong patch state: {folder}')
@@ -53,7 +50,9 @@ def compare(paths):
         if m['enabled']:
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             mods.add(deps.pop(name))
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source'])))
+        if m.get('verify'):
+            raise ValueError('Verification runs include extra work')
+        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
     pairs = []
@@ -73,11 +72,28 @@ def compare(paths):
 
 
 def exact(control, mod):
+    variants = []
+    settings = set()
+    for folder in (control, mod):
+        meta, _ = read_run(folder)
+        hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
+        settings.add((meta['rd'], tuple(sorted(hashes.items()))))
+        if not meta.get('verify') or meta.get('source'):
+            raise ValueError('Expected fresh verification runs')
+        variants.append(meta['enabled'])
+    if set(variants) != {True, False} or len(settings) != 1:
+        raise ValueError('Expected a control and a modded build with identical dependencies and distance')
+
     def digests(folder):
         log = (folder/'game.log').read_text(errors='replace')
         records = re.findall(r'CHECK ([\w-]+) ([0-9a-f]{64})', log)
-        if len(records) < 4:
-            raise ValueError('Missing comparison probes')
+        labels = {key.split('-')[0] for key, _ in records}
+        required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks'}
+        if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
+            raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
+        atlases = [v for k,v in records if k.startswith('atlas-')]
+        if len(atlases) != 2 or atlases[0] != atlases[1]:
+            raise ValueError('Atlas changed across restitch')
         records.append(('scene', hashlib.sha256((folder/'scene.png').read_bytes()).hexdigest()))
         return records
     a, b = digests(control), digests(mod)

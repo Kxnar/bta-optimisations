@@ -1,0 +1,42 @@
+package dev.kxnar.bta.mixin;
+
+import java.io.File;
+import java.lang.ref.Reference;
+import java.util.Map;
+import net.minecraft.core.world.save.mcregion.*;
+import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.*;
+
+@Mixin(value=RegionFileCache.class, remap=false)
+abstract class RegionCacheMixin {
+    @Shadow @Final private static Map<File, Reference<RegionFile>> cache;
+    @Unique private static File opt$world;
+    @Unique private static int opt$rx, opt$rz;
+    @Unique private static Reference<RegionFile> opt$last;
+
+    // Both methods run under RegionFileCache's monitor. Share its soft reference,
+    // never a second strong reference that could keep a file open.
+    @Inject(method="loadRegionFileFromCoords", at=@At("HEAD"), cancellable=true, allow=1)
+    private static void opt$recent(File world, int x, int z, CallbackInfoReturnable<RegionFile> cir) {
+        if (world == opt$world && opt$rx == x >> 5 && opt$rz == z >> 5 && opt$last != null) {
+            RegionFile loaded = opt$last.get();
+            if (loaded != null) cir.setReturnValue(loaded);
+        }
+    }
+
+    @Inject(method="loadRegionFileFromCoords", at=@At("RETURN"), require=2, allow=2)
+    private static void opt$remember(File world, int x, int z, CallbackInfoReturnable<RegionFile> cir) {
+        if (world == null || world.getClass() != File.class) return;
+        opt$world = world;
+        opt$rx = x >> 5;
+        opt$rz = z >> 5;
+        opt$last = cache.get(new File(new File(world, "region"), "r." + opt$rx + "." + opt$rz + ".mcr"));
+    }
+
+    @Inject(method="flushCache", at=@At("HEAD"), allow=1)
+    private static void opt$drop(CallbackInfo ci) {
+        opt$world = null;
+        opt$last = null;
+    }
+}

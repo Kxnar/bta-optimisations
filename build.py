@@ -19,8 +19,6 @@ MIXIN = LIB / 'net/fabricmc/sponge-mixin/0.17.0+mixin.0.8.7/sponge-mixin-0.17.0+
 BASE = LIB / 'com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar'
 MOD = OUT / 'libs/bta-optimisations-0.1.0.jar'
 PROBE = OUT / 'probe.jar'
-BAGS = OUT / 'deps/bags.jar'
-CATALYST = OUT / 'deps/catalyst.jar'
 HALP = INSTANCE / 'minecraft/mods/halplibe-6.2.0+8.0.1.jar'
 MENU = INSTANCE / 'minecraft/mods/modmenu-bta-5.0.2.jar'
 LEGACY = INSTANCE / 'minecraft/mods/legacyui-2.1.0-8.0.1.jar'
@@ -28,8 +26,6 @@ PINS = {
     LOADER: 'd498d0279a4a72fbc95b56a9c9f8be4ffc5838d516423ec11f21899abe86e4f9',
     CLIENT: '389f042bfd5c02f2bb282303a679a2371e6d6d8c80c6d7afec0a9f48c749b982',
     MIXIN: 'e7889fcd185e4199052dcbcf0fe2128581cbf8630aea7feb37429667b1ba49a9',
-    BAGS: 'd0cbe5e33d83337a767997c5723895a9996d2a3a78ec16350c36efd63a7d0191',
-    CATALYST: '912febe8bded05aa4bea011dce1ad15f8a781776a6104a2686afb9306c44744a',
     HALP: 'e356322d5ce3fda6631a322347451d5ad85704207870c0937d6193a9bc9f1738',
     MENU: '29f0c4322cebed443e542aa97e892701477e9dacda79fda370f660f2d9c10c33',
     LEGACY: '2f4afb46d30f5bd6c68289fef183ec03eb2172ae9995ace4901d4e40145432e9',
@@ -74,7 +70,7 @@ def compile_set(name, target, extra=()):
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['probe']:
-        compile_set('probe', PROBE, [BAGS, HALP])
+        compile_set('probe', PROBE)
     else:
         compile_set('main', MOD)
         tests = OUT / 'test.jar'

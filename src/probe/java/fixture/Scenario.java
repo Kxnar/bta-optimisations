@@ -3,7 +3,6 @@ package fixture;
 import java.lang.reflect.Field;
 import java.nio.file.*;
 import java.util.*;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScreenMainMenu;
 import net.minecraft.client.player.controller.PlayerControllerSP;
@@ -17,8 +16,7 @@ public final class Scenario {
     private static long begin, allocated;
     private static final com.sun.management.ThreadMXBean bean =
             (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
-    private static boolean bags, reopen;
-    public static int rendered;
+    private static boolean reopen;
     private static final long[] times = new long[30000];
 
     static Object field(Object target, String name) throws Exception {
@@ -57,7 +55,6 @@ public final class Scenario {
                 if (!root.equals(Path.of("").toRealPath()) ||
                     !Files.readString(root.resolve(".fixture")).equals(System.getProperty("fixture.key")))
                     throw new IllegalStateException("Not a disposable world");
-                bags = FabricLoader.getInstance().isModLoaded("betterwithbags");
                 reopen = Boolean.getBoolean("fixture.reopen");
                 System.out.println("FIXTURE title ms=" + java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
                 if (verify) {
@@ -95,7 +92,6 @@ public final class Scenario {
                 y = mc.currentWorld.getHeightValue(8, 8);
                 mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
                 mc.renderGlobal.resortChunks(8, y, 8);
-                if (bags) Bags.setup(mc, y, reopen);
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
                 state = 1;
@@ -122,18 +118,22 @@ public final class Scenario {
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
                     saveQueue());
             if (quiet == 1) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
-            if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d draws=%d %s%n",
-                    frame, dirty.size(), light, queued, rendered, provider.getInfoString());
+            if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d %s%n",
+                    frame, dirty.size(), light, queued, provider.getInfoString());
             if (quiet >= 180 || frame >= 28000 || now - begin > 60_000_000_000L) {
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
-                if (verify) new Checks().scene(mc);
-                if (bags && rendered == 0) throw new AssertionError("no bag rendered");
-                if (bags) Bags.setup(mc, y, true);
+                if (verify) {
+                    new Checks().scene(mc);
+                    TickAudit.verify(mc);
+                    new Checks().uploads(mc);
+                    new Checks().reads(mc);
+                    new Checks().entities(mc);
+                    new Checks().recipes();
+                }
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
-                System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet
-                        + " draws=" + rendered);
+                System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);
                 mc.shutdown();
             }
         } catch (Throwable e) {

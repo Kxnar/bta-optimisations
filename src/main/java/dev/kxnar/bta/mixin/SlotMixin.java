@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.TrackedSlot;
+import dev.kxnar.bta.DirtyList;
 import java.util.BitSet;
 import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
 import org.spongepowered.asm.mixin.*;
@@ -11,6 +12,24 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 abstract class SlotMixin implements TrackedSlot {
     @Unique private BitSet opt$slots;
     @Unique private int opt$slot;
+
+    @Unique private DirtyList opt$owner;
+    @Unique private boolean opt$visible;
+
+    public void btaopt$owner(DirtyList owner) {
+        opt$owner = owner;
+        opt$visible = ((ChunkRendererMultiDraw)(Object)this).visible;
+    }
+
+    @Inject(method="cull", at=@At("RETURN"), allow=1)
+    private void opt$visibility(CallbackInfo ci) {
+        if (opt$owner == null) return;
+        ChunkRendererMultiDraw renderer = (ChunkRendererMultiDraw)(Object)this;
+        if (opt$visible != renderer.visible) {
+            opt$visible = renderer.visible;
+            opt$owner.invalidate(renderer);
+        }
+    }
 
     public void btaopt$track(BitSet slots, int index) {
         opt$slots = slots;
@@ -24,6 +43,10 @@ abstract class SlotMixin implements TrackedSlot {
 
     @Inject(method="reset", at=@At("RETURN"), allow=1)
     private void opt$reset(CallbackInfo ci) {
+        if (opt$owner != null) {
+            opt$visible = false;
+            opt$owner.invalidate((ChunkRendererMultiDraw)(Object)this);
+        }
         // Uncompiled counts as nonempty even with both empty bits set.
         opt$refresh();
     }
