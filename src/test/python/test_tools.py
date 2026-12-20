@@ -99,6 +99,26 @@ class Report(Isolated):
             with self.assertRaises(ValueError):
                 report.cross([a, b])
 
+    def test_portal_trials(self):
+        a, b = self.run_folder('a', False), self.run_folder('b', True)
+        for path in (a,b):
+            meta = path/'run.json'
+            meta.write_text(json.dumps(dict(json.loads(meta.read_text()), portal_trial=True)))
+            with (path/'game.log').open('a') as f:
+                f.write('CHECK portals-7 ' + 'a'*64 + '\n')
+                for n, t in enumerate([100, 4, 3, 5]):
+                    f.write(f'PORTALS {n} {t*1000000}\n')
+        output = StringIO()
+        with redirect_stdout(output):
+            report.compare([a,b], True)
+        self.assertIn('median_ms: 4.000', output.getvalue())
+        with self.assertRaises(ValueError):
+            report.compare([a,b])
+        log = b/'game.log'
+        log.write_text(log.read_text().replace('a'*64, 'b'*64))
+        with self.assertRaises(ValueError):
+            report.compare([a,b], True)
+
     def test_disabled_groups(self):
         a, b, c = self.run_folder('a', False), self.run_folder('b', True), self.run_folder('c', True)
         meta = c/'run.json'
@@ -135,6 +155,13 @@ class Report(Isolated):
         self.assertEqual(metrics['fps'], 1000)
         self.assertEqual(metrics['p99_ms'], 1)
         self.assertEqual(metrics['dirty_samples'], 13)
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), steady_frames=16384)))
+        with self.assertRaisesRegex(ValueError, 'Wrong replay duration'):
+            report.read_run(path)
+        log.write_text(log.read_text().replace('STABLE start=500', 'STABLE start=500 length=16384')
+                      .replace('frames=4776', 'frames=17064'))
+        (path/'frames.txt').write_text(''.join(f'{n * 1000000}\n' for n in range(1, 17065)))
+        self.assertEqual(report.read_run(path)[1]['fps'], 1000)
         log.write_text(log.read_text().replace('start=500', 'start=501'))
         with self.assertRaises(ValueError):
             report.read_run(path)

@@ -72,6 +72,10 @@ def run(args, enabled, source=None):
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     if args.ordered:
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
+    if args.view_trial:
+        flags.append('-Dfixture.viewTrial=true')
+    if args.portal_trial:
+        flags.append('-Dfixture.portalTrial=true')
     if args.close_trial:
         flags.append('-Dfixture.closeTrial=true')
     if args.lookahead:
@@ -91,7 +95,7 @@ def run(args, enabled, source=None):
     disabled = GROUPS.get(args.ablate, '').split() if enabled else []
     flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
     if args.steady:
-        flags.append('-Dfixture.steady=true')
+        flags.extend(['-Dfixture.steady=true', '-Dfixture.steadyFrames='+str(args.steady_frames)])
     if args.density:
         flags.append('-Dfixture.densityBench=true')
     if args.overworld:
@@ -106,13 +110,24 @@ def run(args, enabled, source=None):
                '--width', '854', '--height', '480']
     env = dict(os.environ, XDG_SESSION_TYPE='x11', ALSOFT_DRIVERS='null')
     env.pop('WAYLAND_DISPLAY', None)
+    hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
+    hashes.update({dep.name:digest(dep) for dep in DEPS})
+    baseline = digest(args.baseline) if args.baseline else None
     start = time.monotonic()
-    with (game/'game.log').open('w') as log:
-        result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=160)
-    meta = dict(elapsed=time.monotonic()-start, hashes={m.name:digest(m) for m in [*mods, *DEPS]},
-                enabled=enabled, baseline=digest(args.baseline) if args.baseline else None, rd=args.rd, verify=args.verify, density=args.density, overworld=args.overworld,
-                lookahead=args.lookahead, ordered=args.ordered, close_trial=args.close_trial, pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
-                snapshot=args.snapshot, source=source.name if source else None)
+    try:
+        with (game/'game.log').open('w') as log:
+            result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=160)
+        elapsed = time.monotonic() - start
+    finally:
+        # Retain logs and the fixture world on failures too, without duplicating local game files.
+        for path in (game/'resources', game/'mods'):
+            shutil.rmtree(path)
+    meta = dict(elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+                verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
+                ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial,
+                pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial,
+                upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
+                steady_frames=args.steady_frames, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
@@ -148,6 +163,7 @@ def run(args, enabled, source=None):
                 required.update({'ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'clone tag slots=128', 'indexed draw removals=8',
+                             'negative portal chunks=64',
                              'exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
@@ -160,9 +176,6 @@ def run(args, enabled, source=None):
                 raise RuntimeError('Worker or tick band audit not exercised')
         if required - hooks:
             raise RuntimeError(f'Missing transformed targets: {required - hooks}')
-    # Keep evidence and disposable saves. Drop duplicate copies of local game resources.
-    for path in (game/'resources', game/'mods'):
-        shutil.rmtree(path)
     return game
 
 
@@ -176,13 +189,16 @@ if __name__ == '__main__':
     p.add_argument('--overworld', action='store_true')
     p.add_argument('--verify', action='store_true')
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
-    p.add_argument('--steady', type=Path, help='measure 4096 frames from an existing disposable run folder')
+    p.add_argument('--steady', type=Path, help='replay an existing disposable run folder')
+    p.add_argument('--steady-frames', type=int, default=4096, choices=[4096, 16384])
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
+    p.add_argument('--view-trial', action='store_true', help='time culling in a stationary view')
+    p.add_argument('--portal-trial', action='store_true', help='time seven portal cases in flat terrain')
     p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
-    p.add_argument('--mesh', action='store_true', help='activate the experimental worker on supported sections')
-    p.add_argument('--bands', action='store_true', help='activate the experimental random tick index')
+    p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
+    p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
     p.add_argument('--mesh-trial', action='store_true')
     p.add_argument('--upload-trial', action='store_true', help='alternate upload caching on one running client')
     p.add_argument('--trace', action='store_true', help='trace the first 4096 intervals after first clear')
@@ -197,6 +213,13 @@ if __name__ == '__main__':
             p.error('Use an independent earlier build of the same JAR for timing only')
     if args.ordered and (not args.verify or args.overworld):
         p.error('Use --ordered only for flat verification')
+    if args.view_trial and (args.order != 'B' or args.portal_trial or args.close_trial or args.verify
+                            or args.trace or args.cross or args.reopen or args.steady or args.mesh_trial
+                            or args.density or args.legacy or args.baseline):
+        p.error('View trial requires a standalone --order B run')
+    if args.portal_trial and (args.close_trial or args.verify or args.trace or args.cross or args.reopen
+                              or args.steady or args.mesh_trial or args.upload_trial or args.overworld or args.legacy):
+        p.error('Portal trials require ordinary flat runs')
     if args.close_trial and (args.verify or args.trace or args.cross or args.reopen or args.steady
                              or args.density or args.mesh_trial or args.overworld):
         p.error('Use --close-trial on a fresh flat world')
@@ -210,6 +233,8 @@ if __name__ == '__main__':
         p.error('Trace only fresh processes')
     if args.steady and (args.verify or args.cross or args.reopen or args.density or not args.overworld):
         p.error('Use --steady only with --overworld and fresh measurement processes')
+    if args.steady_frames != 4096 and (not args.steady or args.upload_trial):
+        p.error('Extended windows require --steady without --upload-trial')
     args.snapshot = saved_input(args.steady) if args.steady else None
     if args.steady:
         origin = json.loads((args.steady/'run.json').read_text())

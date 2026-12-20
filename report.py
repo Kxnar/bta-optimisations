@@ -44,11 +44,15 @@ def read_run(folder):
         marker = re.search(r'STABLE start=(\d+)', log)
         start = int(marker[1]) if marker else 0
         details = re.search(r'STABLE ticks=(\d+) dirty=(\d+)', log)
-        if not details or start < 180 or start + 4096 + 180 > len(frames):
+        length = meta.get('steady_frames', 4096)
+        measured = re.search(r'STABLE start=\d+ length=(\d+)', log)
+        if length not in (4096, 16384) or length != (int(measured[1]) if measured else 4096):
+            raise ValueError('Wrong replay duration')
+        if not details or start < 180 or start + length + 180 > len(frames):
             raise ValueError('Incomplete stationary window or missing final drain')
-        window = frames[start-1:start+4096]
+        window = frames[start-1:start+length]
         ms = sorted((b-a)/1e6 for a,b in zip(window, window[1:]))
-        values = dict(fps=4096e9/(window[-1]-window[0]), p50_ms=median(ms), p99_ms=ms[math.ceil(.99*4096)-1],
+        values = dict(fps=length*1e9/(window[-1]-window[0]), p50_ms=median(ms), p99_ms=ms[math.ceil(.99*length)-1],
                       ticks=int(details[1]), dirty_samples=int(details[2]))
     return meta, values
 
@@ -88,6 +92,22 @@ def density(folder):
         print(f'{int(a[1])/1e6:.4f},{int(b[1])/1e6:.4f}')
         diffs.append(100*(int(b[1])/int(a[1])-1))
     print(f'Median change {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
+
+
+def views(folder):
+    meta, _ = read_run(folder)
+    log = (folder/'game.log').read_text(errors='replace')
+    rows = re.findall(r'VIEW-TRIAL ([AB]) (\d+) (\d+) (\d+)', log)
+    if (not meta.get('view_trial') or not meta['enabled']
+            or ''.join(r[0] for r in rows) != 'ABABBAABBAAB'
+            or len({r[2:] for r in rows}) != 1 or int(rows[0][2]) == 0):
+        raise ValueError('Empty or different view, or incomplete trial')
+    print('mode,elapsed_ns,active,visible')
+    for row in rows:
+        print(*row, sep=',')
+    pairs = [sorted(rows[i:i+2]) for i in range(2,len(rows),2)]
+    changes = [100*(int(b[1])/int(a[1])-1) for a,b in pairs]
+    print(f'Median change {median(changes):+.2f}% [{min(changes):+.2f}, {max(changes):+.2f}]')
 
 
 def meshes(folder):
@@ -196,8 +216,24 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths):
+def compare(paths, portals=False):
     rows = [read_run(folder) for folder in paths]
+    reference = None
+    for folder, (meta, values) in zip(paths, rows):
+        if bool(meta.get('portal_trial')) != portals:
+            raise ValueError('Use --portals only for portal trials')
+        if portals:
+            log = (folder/'game.log').read_text(errors='replace')
+            digest = re.findall(r'CHECK portals-7 ([0-9a-f]{64})', log)
+            times = re.findall(r'PORTALS (\d+) (\d+)', log)
+            if (len(digest) != 1 or (reference is not None and digest != reference)
+                    or [n for n, _ in times] != ['0', '1', '2', '3']):
+                raise ValueError('Missing or divergent portal results')
+            reference = digest
+            values.clear()
+            values['median_ms'] = median(int(t)/1e6 for n,t in times[1:])
+            for n,t in times:
+                values['pass_' + n + '_ms'] = int(t)/1e6
     if len(rows) % 2 or not rows:
         raise ValueError('Need complete pairs')
     mods = set()
@@ -214,9 +250,9 @@ def compare(paths):
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
-        if m.get('verify') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
+        if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'),
+        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -268,7 +304,7 @@ def exact(control, mod):
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
-                    'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone'}
+                    'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]
@@ -295,9 +331,13 @@ if __name__ == '__main__':
     mode.add_argument('--closes', action='store_true')
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
+    mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--views', action='store_true')
     args = parser.parse_args()
     paths = [Path(line) for line in args.log.read_text().splitlines() if line.startswith('/')]
-    if args.meshes:
+    if args.views:
+        views(*paths)
+    elif args.meshes:
         meshes(*paths)
     elif args.closes:
         closes(paths)
@@ -314,4 +354,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths)
+        compare(paths, args.portals)

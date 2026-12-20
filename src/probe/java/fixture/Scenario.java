@@ -15,6 +15,7 @@ public final class Scenario {
     private static final boolean verify = Boolean.getBoolean("fixture.verify") && !terrain;
     private static int state, frame, quiet, y;
     private static final boolean steady = Boolean.getBoolean("fixture.steady");
+    private static final int steadyFrames = Integer.getInteger("fixture.steadyFrames", 4096);
     private static int stableStart, stableTicks, dirtySamples;
     private static long begin, allocated;
     private static final com.sun.management.ThreadMXBean bean =
@@ -128,17 +129,18 @@ public final class Scenario {
                     frame, dirty.size(), light, queued, provider.getInfoString());
             if (DrainTrace.enabled && DrainTrace.sample(frame, mc.ticksRan, dirty.size(), light, queued, quiet)
                     && frame < 28000) return;
-            int frameLimit = UploadTrial.ENABLED ? 52000 : 28000;
-            long limit = UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
+            boolean extended = steady && steadyFrames > 4096;
+            int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
+            long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
                     stableTicks = mc.ticksRan;
-                    System.out.println("STABLE start=" + stableStart);
+                    System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
                 }
                 if (stableStart != 0) {
                     int elapsed = frame - stableStart;
-                    int length = UploadTrial.ENABLED ? UploadTrial.WINDOW * UploadTrial.ORDER.length() : 4096;
+                    int length = UploadTrial.ENABLED ? UploadTrial.WINDOW * UploadTrial.ORDER.length() : steadyFrames;
                     if (UploadTrial.ENABLED) UploadTrial.boundary(elapsed, mc.ticksRan, drained);
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
@@ -171,9 +173,12 @@ public final class Scenario {
                     new Checks().collision(mc);
                     new Checks().bands(mc);
                     new Checks().meshes(mc);
+                    PortalCheck.verify(mc, false);
                     CloneCheck.verify(mc);
                     ItemModelsCheck.verify();
                 }
+                if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(mc);
+                if (Boolean.getBoolean("fixture.portalTrial")) PortalCheck.verify(mc, true);
                 if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);
                 if (MeshTrial.ENABLED) MeshTrial.measure(mc);
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
