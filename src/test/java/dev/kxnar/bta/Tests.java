@@ -17,6 +17,7 @@ public final class Tests {
     public static void main(String[] args) throws Exception {
         ArchiveTest.run();
         StreamTests.run();
+        RegionReadTests.run();
         PipelineTests.run();
         NoiseTests.run();
         ForecastTests.run();

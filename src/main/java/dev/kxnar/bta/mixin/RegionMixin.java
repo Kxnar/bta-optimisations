@@ -2,6 +2,8 @@ package dev.kxnar.bta.mixin;
 
 import java.io.*;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.InflaterInputStream;
+import dev.kxnar.bta.RegionInput;
 import dev.kxnar.bta.RegionOutput;
 import dev.kxnar.bta.RegionPipeline;
 import org.spongepowered.asm.mixin.Unique;
@@ -17,6 +19,18 @@ abstract class RegionMixin {
             target="(Ljava/io/OutputStream;)Ljava/util/zip/DeflaterOutputStream;"), allow=1)
     private DeflaterOutputStream opt$compress(OutputStream output) {
         return new RegionOutput(output);
+    }
+
+    @Redirect(method="getChunkDataInputStream", at=@At(value="NEW",
+            target="(Ljava/io/InputStream;)Ljava/util/zip/InflaterInputStream;"), allow=1)
+    private InflaterInputStream opt$inflate(InputStream source) {
+        return new RegionInput(source);
+    }
+
+    @Redirect(method="getChunkDataInputStream", at=@At(value="NEW", ordinal=1,
+            target="(Ljava/io/InputStream;)Ljava/io/DataInputStream;"), allow=1)
+    private DataInputStream opt$chunk(InputStream source) {
+        return new RegionInput.Source(source);
     }
 
     // Batch the many tiny NBT primitive writes before entering native zlib.
