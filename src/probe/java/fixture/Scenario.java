@@ -140,11 +140,14 @@ public final class Scenario {
                 y = mc.currentWorld.getHeightValue(8, 8);
                 mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
                 mc.renderGlobal.resortChunks(8, y, 8);
+                if (RenderRoute.ENABLED) RenderRoute.anchor(y);
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 begin = System.nanoTime();
+                if (Boolean.getBoolean("fixture.jitProfile")) System.out.println("JIT begin="+java.time.Instant.now());
+                if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.start();
                 return;
             }
             if (verify) mc.currentWorld.setWorldTime(0);
@@ -189,9 +192,15 @@ public final class Scenario {
                 frameLimit*=scale;
                 limit*=scale;
             }
+            if (RenderRoute.ENABLED && RenderRoute.advance(mc,frame,quiet,times)) {
+                if (frame>=frameLimit || now-begin>=limit) throw new AssertionError("route timeout");
+                quiet=0;
+                return;
+            }
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
+                    if (TerrainTimers.ENABLED) TerrainTimers.start();
                     stableTicks = mc.ticksRan;
                     System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
                 }
@@ -203,6 +212,7 @@ public final class Scenario {
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
                     if (elapsed == length) {
+                        if (TerrainTimers.ENABLED) TerrainTimers.finish();
                         System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.
                         quiet = 0;
@@ -213,6 +223,7 @@ public final class Scenario {
             if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
                 if (DrainTrace.enabled) DrainTrace.finish();
                 if (PipelineTrace.ENABLED) PipelineTrace.finish();
+                if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.finish();
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
                 System.out.println("FIXTURE idle generation=parked writes=0 pending=0");
@@ -266,6 +277,7 @@ public final class Scenario {
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);
                 if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
+                if (Boolean.getBoolean("fixture.terrainViews")) TerrainViews.run(mc);
                 if (terrain && Boolean.getBoolean("fixture.verify"))
                     System.out.println("FIXTURE OpenGL43="+org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
                 if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(mc);

@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.extensibility.*;
 /** Keep block read instrumentation out of ordinary workloads. */
 public final class ProbeConfig implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target,String mixin) {
+        if (mixin.endsWith(".TerrainWitness")) return Boolean.getBoolean("fixture.renderProfile");
         if (mixin.endsWith(".LegacyClockWitness")) return Boolean.getBoolean("fixture.legacyClock");
         if (mixin.endsWith(".SplitWitness")) return Boolean.getBoolean("fixture.adaptiveTrial");
         if (mixin.endsWith(".RiverWitness")) return Boolean.getBoolean("fixture.verify") && Boolean.getBoolean("fixture.overworld");

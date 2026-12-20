@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.mesh.SectionJob;
+import dev.kxnar.bta.mesh.MeshBatch;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import net.minecraft.core.world.WorldSource;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -24,7 +25,19 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
-abstract class AirMixin extends ChunkRenderer {
+abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate {
+    @Unique private static final boolean opt$resident=dev.kxnar.bta.mesh.Backend.ENABLED;
+    public boolean btaopt$outside(dev.kxnar.bta.ViewState view) {
+        return size.equals(16,16,16) && view.outside(pos.x,pos.y,pos.z);
+    }
+
+    public SectionJob btaopt$snapshot() {
+        if (!opt$resident || terrainRenderer.getClass()!=TerrainRendererMultiDraw.class
+                || getWorld().getClass()!=WorldClient.class || !renderableBlockEntities.isEmpty()
+                || ((pos.x|pos.y|pos.z)&15)!=0 || !size.equals(16,16,16)) return null;
+        return SectionJob.speculate(getWorld(),pos,opt$reuse);
+    }
+
     @Unique private static final short[] opt$zeros = new short[4096];
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
     @Unique private ChunkSection opt$center;
@@ -34,7 +47,7 @@ abstract class AirMixin extends ChunkRenderer {
     @Shadow protected abstract boolean renderBlock(WorldSource source, BlockModel<?> model, TilePos pos);
 
     @Inject(method="reset", at=@At("HEAD"), allow=1)
-    private void opt$invalidate(CallbackInfo ci) { opt$reuse++; }
+    private void opt$invalidate(CallbackInfo ci) { opt$reuse++; if (opt$resident) MeshBatch.owner().cancel(this); }
     @Shadow @Final private TilePos min;
     @Shadow @Final private TilePos max;
     @Shadow @Final private TerrainRendererMultiDraw terrainRenderer;
@@ -60,7 +73,9 @@ abstract class AirMixin extends ChunkRenderer {
         if (!renderableBlockEntities.isEmpty()) return true;
         if (section.blocks != null && !Arrays.equals(section.blocks, opt$zeros)) {
             if (SectionJob.ENABLED && cache.getClass() == ChunkCache.class) {
-                SectionJob ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, TESSELLATOR.data.getBuffer().capacity());
+                int capacity=TESSELLATOR.data.getBuffer().capacity();
+                SectionJob ready=opt$resident ? MeshBatch.owner().take(this,cache,capacity) : null;
+                if (ready==null) ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, TESSELLATOR.data.getBuffer().capacity());
                 if (ready != null && ready.valid(getWorld(), pos, opt$reuse)) {
                     opt$job = ready;
                     max.set(min).add(1, 1, 1);

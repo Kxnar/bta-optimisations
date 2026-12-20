@@ -21,6 +21,7 @@ abstract class CullMixin {
     @Unique private final ViewState opt$view = new ViewState();
     @Unique private static final boolean opt$auditFrustum = Boolean.getBoolean("btaopt.audit");
     @Unique private int opt$skipped;
+    @Unique private static final boolean opt$fast=dev.kxnar.bta.mesh.Backend.ENABLED;
 
     @Inject(method="cull", at=@At("HEAD"), cancellable=true, allow=1)
     private void opt$cull(CameraFrustum frustum, float partial, CallbackInfo ci) {
@@ -38,7 +39,7 @@ abstract class CullMixin {
             opt$candidates = slots;
         }
         BitSet slots = opt$candidates;
-        if (slots == null || slots.cardinality() > chunkRenderers.length / 2) {
+        if (slots == null || !opt$fast && slots.cardinality() > chunkRenderers.length / 2) {
             opt$view.invalidate();
             return;
         }
@@ -60,7 +61,13 @@ abstract class CullMixin {
         for (int i = slots.nextSetBit(0); i >= 0; i = slots.nextSetBit(i + 1)) {
             ChunkRenderer r = chunkRenderers[i];
             if (!r.visible || ((i + cullStep) & 15) == 0) {
-                r.cull(frustum, partial);
+                if (opt$fast && !r.visible && r instanceof dev.kxnar.bta.mesh.MeshBatch.Candidate slot
+                        && slot.btaopt$outside(opt$view)) {
+                    if (opt$auditFrustum) {
+                        r.cull(frustum,partial);
+                        if (r.visible) throw new AssertionError("rejected visible slot "+i);
+                    }
+                } else r.cull(frustum,partial);
                 if (stable) slots.clear(i);
             } else if (!stable) {
                 opt$pending.set(i);

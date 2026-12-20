@@ -21,6 +21,8 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
     private double x = Double.NaN, y, z;
     private int radius;
     private long generation, passes, skipped;
+    private static final boolean CACHE_DISTANCE=dev.kxnar.bta.mesh.Backend.ENABLED;
+    private float[] distance;
 
     private static final class Run {
         final ChunkRenderer[] slots = new ChunkRenderer[64];
@@ -28,6 +30,7 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         long active;
         long generation = -1;
         ChunkRenderer best;
+        float bestDistance;
         boolean hasNear;
     }
 
@@ -146,6 +149,8 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         double cx = camera.getX(1), cy = camera.getY(1), cz = camera.getZ(1);
         if (!Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) return false;
         int cutoff = ((EntityCamera)camera).mob.hasNoPhysics() ? 16 : 2048;
+        boolean cached=CACHE_DISTANCE && sorter.getClass()==DirtyChunkRendererSorter.class;
+        if (cached && (distance==null || distance.length<limit)) distance=new float[limit];
         boolean moved = x != cx || y != cy || z != cz || radius != cutoff;
         if (moved) {
             generation++;
@@ -159,7 +164,9 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
             boolean refresh = run.generation != generation;
             // BTA decrements the insertion index and rejects indices <= 0. If slot 1
             // already beats every far candidate, none can survive the first two tests.
-            if (!refresh && !run.hasNear && far[1] != null && sorter.compare(far[1], run.best) > 0) {
+            if (!refresh && !run.hasNear && far[1] != null && (cached
+                    ? beats(far[1],distance[1],run.best,run.bestDistance)
+                    : sorter.compare(far[1],run.best)>0)) {
                 if (AUDIT) skipped += Long.bitCount(run.active);
                 continue;
             }
@@ -171,9 +178,18 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
             }
             for (long mask = run.active; mask != 0; mask &= mask - 1) {
                 var r = run.slots[Long.numberOfTrailingZeros(mask)];
-                if (r.distanceToCameraSquared(camera) <= cutoff) {
+                float d=r.distanceToCameraSquared(camera);
+                if (d <= cutoff) {
                     near.add(r);
                     if (rebuild) run.hasNear = true;
+                    continue;
+                }
+                if (cached) {
+                    if (rebuild && (run.best==null || beats(r,d,run.best,run.bestDistance))) {
+                        run.best=r;
+                        run.bestDistance=d;
+                    }
+                    insert(far,limit,r,d);
                     continue;
                 }
                 if (rebuild && (run.best == null || sorter.compare(run.best, r) < 0)) run.best = r;
@@ -189,6 +205,26 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         }
         if (AUDIT) audit(camera, sorter, cutoff, limit, near, far);
         return true;
+    }
+
+    // The pinned comparator ranks visibility, then the original float distance,
+    // then the lower renderer id. Equality never wins. Camera and visibility are
+    // stable throughout this scan. Preserve BTA's unusual repeated-reference shift.
+    private static boolean beats(ChunkRenderer a,float da,ChunkRenderer b,float db) {
+        if (a.visible!=b.visible) return a.visible;
+        return da<db || (da==db && a.id<b.id);
+    }
+
+    private void insert(ChunkRenderer[] far,int limit,ChunkRenderer r,float d) {
+        int at=0;
+        while (at<limit && (far[at]==null || !beats(far[at],distance[at],r,d))) at++;
+        if (at<2) return;
+        for (int j=at-2;j>0;j--) {
+            far[j-1]=far[j];
+            distance[j-1]=distance[j];
+        }
+        far[at-1]=r;
+        distance[at-1]=d;
     }
 
     private void audit(ICamera camera, DirtyChunkRendererSorter sorter, int cutoff, int limit,

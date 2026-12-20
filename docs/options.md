@@ -34,3 +34,17 @@ For a problem investigation, individual defaults can be turned off with `-Dbtaop
 Use `-Dbtaopt.disable.CodecMixin=true` to isolate PCM assembly and scratch reuse.
 
 The separate verification driver enables additional assertions and optional test hooks. Leave `btaopt.audit` and trace properties unset for normal play. Never add the probe or timing recorder to a player profile.
+
+## Replacement terrain experiments
+
+See [the renderer notes](renderer.md) for the exact comparison procedure and backend limitations. All of these paths are opt-in.
+
+| Argument | Effect |
+|---|---|
+| `-Dbtaopt.renderer=gl` | Resident terrain on OpenGL 4.5 with shader draw parameters. Requires the pinned shaders and compatible client stack. |
+| `-Dbtaopt.renderer=vulkan` | Require accelerated Zink Vulkan in the disposable full-client experiment. Use the driver for the process-local capability probe. |
+| `-Dbtaopt.greedy=true` | Retain compatible two-dimensional opaque rectangles and use fragment derivatives across repeats. |
+| `-Dbtaopt.directional=true` | Test projected winding of packed cube faces. |
+| `-Dbtaopt.hiz=true` | Build a conservative same-pass depth hierarchy and test the suffix of each eligible list. |
+
+Do not combine the replacement with the earlier `gpuUpload` or `indirect` experiments. The separate native Vulkan replay and timing flags belong to disposable diagnostics only.

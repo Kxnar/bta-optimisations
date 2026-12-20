@@ -15,7 +15,23 @@ public final class ViewState {
     private boolean valid;
     private long x, y, z;
 
-    public void invalidate() { valid = false; }
+    private org.joml.FrustumIntersection planes;
+    private double cx,cy,cz;
+
+    public void bind(org.joml.FrustumIntersection current,double x,double y,double z) {
+        planes=current;
+        cx=x;
+        cy=y;
+        cz=z;
+    }
+
+    public boolean outside(int x,int y,int z) {
+        // ChunkRenderer.setPosInner uses a six-block skirt on both sides.
+        return planes!=null && !planes.testAab((float)(x-6.0-cx),(float)(y-6.0-cy),(float)(z-6.0-cz),
+                (float)(x+22.0-cx),(float)(y+22.0-cy),(float)(z+22.0-cz));
+    }
+
+    public void invalidate() { valid = false; planes=null; }
 
     public boolean match(Matrix4f current, double cx, double cy, double cz) {
         if (!current.isFinite() || !Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) {

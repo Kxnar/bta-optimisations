@@ -86,6 +86,14 @@ public final class PinnedClient implements IMixinConfigPlugin {
             if (FabricLoader.getInstance().isModLoaded("halplibe")
                     || !Boolean.parseBoolean(System.getProperty("btaopt.mixed","true"))) return false;
         }
+        if (name.startsWith("Resident")) {
+            if (!Set.of("gl","vulkan").contains(System.getProperty("btaopt.renderer","stock"))
+                    || FabricLoader.getInstance().isModLoaded("halplibe")
+                    || Boolean.getBoolean("btaopt.indirect") || Boolean.getBoolean("btaopt.gpuUpload")) return false;
+            for (String dependency : List.of("ResidentBatchMixin","ResidentChunksMixin","ResidentProgramMixin",
+                    "ResidentListMixin","ResidentBufferMixin","ResidentWindowMixin","AirMixin","CompiledMixin","UvMixin"))
+                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        }
         if (name.startsWith("Packed")) {
             if (!Boolean.getBoolean("btaopt.gpuUpload") || FabricLoader.getInstance().isModLoaded("halplibe")) return false;
             for (String dependency : List.of("PackedBufferMixin","PackedScopeMixin","PackedWindowMixin","AirMixin"))

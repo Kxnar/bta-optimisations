@@ -15,6 +15,15 @@ public final class MeshLane {
     private Section.Packed first,second;
     private boolean packed;
 
+    boolean whole(Section section) {
+        packed=true;
+        if (first==null) {
+            first=new Section.Packed();
+            second=new Section.Packed();
+        }
+        return local(section,true);
+    }
+
     public boolean build(Section section) {
         return build(section,false);
     }

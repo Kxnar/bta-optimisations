@@ -16,6 +16,7 @@ public final class Tests {
 
     public static void main(String[] args) throws Exception {
         VisibilityTests.run();
+        dev.kxnar.bta.mesh.ResidentTest.run();
         byte[] scratch=PcmPages.packet(8192);
         Arrays.fill(scratch,(byte)41);
         assert PcmPages.packet(8192)==scratch && Arrays.equals(scratch,new byte[8192]);

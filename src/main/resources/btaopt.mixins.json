@@ -8,6 +8,8 @@
   "client": [
     "LanguageMixin", "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "TextureMixin", "RenderMixin", "GeneratorMixin",
     "TickMixin", "PathMixin", "ScheduleMixin", "RegionMixin", "SaveMixin", "SaveWorkerMixin", "SaveAdmissionMixin", "CloseMixin",
+    "ResidentBatchMixin", "ResidentChunksMixin",
+    "ResidentProgramMixin", "ResidentBufferMixin", "ResidentListMixin", "ResidentWindowMixin",
     "PackedScopeMixin", "PackedBufferMixin", "PackedWindowMixin",
     "BuriedMixin", "ModelLightMixin", "ModelDataMixin",
     "AirMixin", "FluidCacheMixin", "FluidBoundsMixin", "FluidModelMixin", "CacheKeysMixin", "SectionWireMixin", "EmptyTilesMixin", "SlotMixin", "CullMixin", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
