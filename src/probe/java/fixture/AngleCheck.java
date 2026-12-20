@@ -6,6 +6,7 @@ import java.awt.image.BufferedImage;
 import java.security.MessageDigest;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.dynamictexture.DynamicTextureCustom;
 import net.minecraft.core.block.*;
 import net.minecraft.core.world.pos.TilePos;
 import org.lwjgl.BufferUtils;
@@ -13,6 +14,23 @@ import org.lwjgl.opengl.GL41;
 
 /** Deterministic camera turns with a supported opaque mesh, glass, glow, slabs and fences. */
 final class AngleCheck {
+    // The angle fixture can sample the edge of this animated atlas tile.
+    // Real loader startup takes a variable number of client ticks. Advance
+    // the live texture through a complete wrap, then compare equal phases.
+    private static DynamicTextureCustom align(Minecraft mc) throws Exception {
+        var live=mc.textureManager.dynamicTextures.values().stream()
+                .filter(t -> "minecraft:block/portal_drift/magenta".equals(t.targetTexture.namespaceId.toString()))
+                .findFirst().orElseThrow();
+        if (!(live instanceof DynamicTextureCustom sprite)) throw new AssertionError("unexpected animation");
+        boolean advanced=false;
+        for (int i=0;i<4096;i++) {
+            mc.textureManager.updateDynamicTexture(sprite);
+            if ((int)Scenario.field(sprite,"currentIndex")!=0) advanced=true;
+            else if (advanced) return sprite;
+        }
+        throw new AssertionError("animation failed to wrap");
+    }
+
     static void run(Minecraft mc) throws Exception {
         var w=mc.currentWorld;
         int width=mc.gameWindow.getWidthPixels(), height=mc.gameWindow.getHeightPixels();
@@ -49,8 +67,14 @@ final class AngleCheck {
                 mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
                 if (System.nanoTime()>end) throw new AssertionError("angle mesh timeout");
             }
-            // Cover a complete rotating visibility cycle before capturing.
-            for (int i=0;i<20;i++) Checks.settle(mc);
+            // Include every frame of the rotating cull cycle, starting at the first
+            // render after the turn, in addition to the last standalone image.
+            for (int i=0;i<20;i++) {
+                Checks.settle(mc);
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                hash.update(pixels);
+            }
+            System.out.println("CHECK turnframes-"+yaw+" "+HexFormat.of().formatHex(hash.digest()));
             if (!dirty.isEmpty() || w.getLightingEngine().pendingUpdates()!=0)
                 throw new AssertionError("angle work left over");
             GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
@@ -66,5 +90,32 @@ final class AngleCheck {
             }
             ImageIO.write(image,"png",new File("angle-"+yaw+".png"));
         }
+
+        var sprite=align(mc);
+        var animation=MessageDigest.getInstance("SHA-256");
+        var pan=MessageDigest.getInstance("SHA-256");
+        var varying=new HashSet<String>();
+        for (int i=1;i<=48;i++) {
+            // Translate on two separate axes while rotating one full revolution.
+            // The last view returns to the same coordinates as the eighth turn.
+            int dx=i<=24 ? i : 48-i;
+            int dz=i<=12 ? i : i<=36 ? 24-i : i-48;
+            float angle=i==48 ? 315 : (315+i*7.5f)%360;
+            mc.thePlayer.moveTo(8.5+dx/16.0,93,8.5+dz/16.0,angle,12);
+            mc.thePlayer.yRotO=angle;
+            mc.thePlayer.xRotO=12;
+            mc.textureManager.updateDynamicTexture(sprite);
+            for (int layer=0;layer<sprite.targetTexture.parentAtlas.layerCount;layer++)
+                animation.update(sprite.getImageData(layer));
+            Checks.settle(mc);
+            GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+            pan.update(pixels.duplicate());
+            hash.update(pixels);
+            varying.add(HexFormat.of().formatHex(hash.digest()));
+        }
+        if (varying.size()!=48 || !dirty.isEmpty() || w.getLightingEngine().pendingUpdates()!=0)
+            throw new AssertionError("incomplete camera motion");
+        System.out.println("CHECK animation-48 "+HexFormat.of().formatHex(animation.digest()));
+        System.out.println("CHECK pan-48 "+HexFormat.of().formatHex(pan.digest()));
     }
 }

@@ -268,6 +268,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'paths': ('path_trial','PATHS'),
     'mixed': ('mixed_trial','MIXED'),
     'deadlines': ('deadline_trial','DEADLINES'),
     'pending': ('pending_trial','PENDING'),
@@ -492,6 +493,8 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=8:
+            required.add('paths')
         if next(iter(settings))[9]>=7:
             required.add('mixed')
         if next(iter(settings))[9]>=6:
@@ -509,6 +512,12 @@ def exact(control, mod):
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         if next(iter(settings))[10]:
+            if next(iter(settings))[9]>=8:
+                turns=[(k,v) for k,v in records if k.startswith('turnframes-')]
+                if ([k for k,_ in turns]!=[f'turnframes-{i*45}' for i in range(8)]
+                        or len(set(v for _,v in turns))!=8 or sum(k=='pan-48' for k,_ in records)!=1
+                        or sum(k=='animation-48' for k,_ in records)!=1):
+                    raise ValueError('Missing instantaneous turns or moving frames')
             if next(iter(settings))[9]>=7:
                 views=[(k,v) for k,v in records if k.startswith('container-')]
                 if ([k for k,_ in views]!=['container-0','container-1','container-2']

@@ -1,0 +1,27 @@
+# Client options
+
+The default profile uses Java 17, BTA 8.0.1 and BTA Fabric Loader 0.18.4-bta.11. It keeps the player's graphics, distance, tick rate and save settings. The mod checks original client class hashes and loaded mod versions before installing mixins. Unknown combinations disable patches. A stock launch uses a separate copy of the fixture with the performance mod absent.
+
+## Experiments
+
+These JVM arguments are all off by default. Add a flag to a separate test instance's Java arguments to try it. Several options depend on a clean client and incompatible or unsupported configurations use the ordinary path.
+
+| Java argument | Scope and reason |
+|---|---|
+| `-Dbtaopt.gpuUpload=true` | Transfer compressed opaque CPU faces and expand to BTA vertices on GL 4.3. Faster in the isolated rebuild test, mixed wall time in fresh worlds. [GPU checks](gpu-upload.md) |
+| `-Dbtaopt.indirect=true` | Reuse unchanged GL draw command buffers. The median replay pair was slower. |
+| `-Dbtaopt.uniforms=true` | Reuse bit-identical built-in shader inputs. No reliable gain in 16,384-frame windows. |
+| `-Dbtaopt.cursor=true` | Reuse local chunk probe coordinates and empty tile snapshots. Fewer allocated bytes, slower warm rebuilds. |
+| `-Dbtaopt.lookahead=true` | Prepare the next pair of density fields. This selects the speculative path instead of concurrent base interpolation. |
+| `-Dbtaopt.readAhead=true` | Try an extra region read and verify compressed input before reuse. Inconsistent elapsed times. |
+| `-Dbtaopt.pipeline=true` | Overlap a page of compression with subsequent serialization. Slower in the first close trial. |
+| `-Dbtaopt.batch=true` | Allow grouped final compression under the existing ownership barrier. The normal writer often finishes before the wait. |
+| `-Dbtaopt.batch=true -Dbtaopt.admit=true` | Try to collect the final local save requests before releasing an uncontested writer lock. Small real-menu sample. |
+
+Use the [client comparisons](client-checks.md) and [terrain and region checks](third-wave.md) for results and limitations. A setting that changes the client JAR, shader pack, area or mod set requires its own validation.
+
+## Isolation
+
+For a problem investigation, individual defaults can be turned off with `-Dbtaopt.NAME=false`. The supported names are `atlas`, `bands`, `baseTerrain`, `fluids`, `items`, `mesh`, `mixed`, `neighbours`, `packed` and `schedule`. Disabling `mixed` removes the three general model hooks. The opaque halo classification belongs to the worker path. Disabling `packed` keeps the worker's expanded output and removes eligibility for compressed GPU transfer. Some fast paths are automatically disabled with HalpLibe or on systems exposing fewer than four CPUs.
+
+The separate verification driver enables additional assertions and optional test hooks. Leave `btaopt.audit` and trace properties unset for normal play. Never add the probe or timing recorder to a player profile.
