@@ -34,6 +34,8 @@ def run(args, enabled, source=None):
     (game/'options.txt').write_text(f'renderDistance:{args.rd}\ndownloadSoundfiles:false\n'
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
+    if args.density:
+        flags.append('-Dfixture.densityBench=true')
     if args.overworld:
         flags.append('-Dfixture.overworld=true')
     if args.verify:
@@ -50,7 +52,7 @@ def run(args, enabled, source=None):
     with (game/'game.log').open('w') as log:
         result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=160)
     meta = dict(elapsed=time.monotonic()-start, hashes={m.name:digest(m) for m in [*mods, *DEPS]},
-                enabled=enabled, rd=args.rd, verify=args.verify, overworld=args.overworld, source=source.name if source else None)
+                enabled=enabled, rd=args.rd, verify=args.verify, density=args.density, overworld=args.overworld, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
@@ -67,9 +69,20 @@ def run(args, enabled, source=None):
             'ChunkLoaderRegionAsync Buffer SoundEntry BiomeRangeLookup ChunkCache '
             'ChunkLoaderRegion ChunkProviderThreaded ChunkReaderVersion2 ChunkReaderVersion3 '
             'LightmapHelper PortalHandler RecipeRegistry RecipeSymbol RegionFileCache Texture '
-            'TextureManager').split()}
-        if 'AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output:
+            'TextureManager LightingEngineLegacy BlockModelDispatcher ParticleEngine '
+            'GuidebookPageManager GuidebookSectionCrafting').split()}
+        if args.overworld:
+            required = {x+'.class' for x in ('ChunkGenerator', 'SurfaceGeneratorOverworld',
+                                              'DensityGeneratorOverworld', 'ChunkProviderThreaded')}
+            if 'AUDIT parallel density verified' not in output and len(os.sched_getaffinity(0)) >= 4:
+                raise RuntimeError('Parallel density audit did not execute')
+        elif not any('AUDIT recycled light updates=' in line and int(line.split('=')[-1]) > 0
+                   for line in output.splitlines()):
+            raise RuntimeError('Lighting pool inactive')
+        if not args.overworld and ('AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output):
             raise RuntimeError('Missing dirty-selection or upload audit')
+        if not args.overworld:
+            required.add('ChunkGenerator.class')
         if required - hooks:
             raise RuntimeError(f'Missing transformed targets: {required - hooks}')
     # Keep evidence and disposable saves. Drop duplicate copies of local game resources.
@@ -86,11 +99,12 @@ if __name__ == '__main__':
     p.add_argument('--reopen', action='store_true')
     p.add_argument('--overworld', action='store_true')
     p.add_argument('--verify', action='store_true')
+    p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
-    if args.overworld and args.verify:
-        p.error('Deterministic edits require the flat test world')
+    if args.density and (args.verify or args.order != 'B' or not args.overworld):
+        p.error('Use --density with --overworld --order B and no audit')
     if not args.order or set(args.order) - set('AB') or not 2 <= args.rd <= 32:
         p.error('Use an A/B order and render distance between 2 and 32')
     for variant in args.order:

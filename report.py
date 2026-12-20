@@ -17,13 +17,16 @@ def read_run(folder):
     frames = list(map(int, (folder/'frames.txt').read_text().splitlines()))
     end = re.search(r'FIXTURE complete frames=(\d+) quiet=(\d+)', log)
     expected = (2*meta['rd'] + 3)**2
-    if not end or len(frames) != int(end[1]) or int(end[2]) != 180 or (
-            f'FIXTURE drained Loaded: {expected}, Queued: 0, Undecorated: 0' not in log):
+    clean = re.findall(r'FIXTURE drained Loaded: (\d+), Queued: (\d+), Undecorated: (\d+)', log)
+    if (not end or len(frames) != int(end[1]) or int(end[2]) != 180 or not clean
+            or clean[-1] != (str(expected), '0', '0') or any(b <= a for a, b in zip(frames, frames[1:]))):
         raise ValueError(f'Backlog or wrong footprint: {folder}')
     if meta['enabled'] != ('class dev.kxnar.bta.DirtyList' in log and
                            'dev.kxnar.bta.Requests save=dev.kxnar.bta.SaveQueue' in log):
         raise ValueError(f'Wrong patch state: {folder}')
     capture = folder/'capture/manifest.json'
+    if any(name.startswith('bta-timing-') for name in meta['hashes']) and not capture.is_file():
+        raise ValueError(f'Missing recorder manifest: {folder}')
     if capture.exists():
         r = json.loads(capture.read_text())
         if not (r['buffer_complete'] and r['export_reached_shutdown_hook'] and not r['rebuild_overlap']
@@ -39,6 +42,43 @@ def read_run(folder):
     return meta, values
 
 
+def cross(paths):
+    if not paths or len(paths) % 2:
+        raise ValueError('Need a fresh world and a reopen per pair')
+    mods, controls = set(), set()
+    for i in range(0, len(paths), 2):
+        fresh, reopen = paths[i:i+2]
+        a, b = (read_run(path)[0] for path in (fresh, reopen))
+        if (a['source'] is not None or b['source'] != fresh.name or a['enabled'] == b['enabled']
+                or not (fresh/'saves/Trial').is_dir() or not (reopen/'saves/Trial').is_dir()):
+            raise ValueError('Invalid cross-build save sequence')
+        for meta in (a, b):
+            jars = meta['hashes'].copy()
+            if meta['enabled']:
+                name, = [n for n in jars if n.startswith('bta-optimisations-')]
+                mods.add(jars.pop(name))
+            controls.add((tuple(sorted(jars.items())), meta['rd'], meta.get('overworld')))
+        print(('Mod to control' if a['enabled'] else 'Control to mod'), 'reopened and drained')
+    if len(mods) != 1 or len(controls) != 1:
+        raise ValueError('Mixed builds or workloads')
+
+
+def density(folder):
+    meta, _ = read_run(folder)
+    log = (folder/'game.log').read_text(errors='replace')
+    rows = re.findall(r'DENSITY ([AB]) (\d+) ([0-9a-f]{64})', log)
+    if (not meta['enabled'] or not meta.get('density') or meta.get('verify')
+            or ''.join(row[0] for row in rows) != 'ABABBAABBAAB' or len({row[2] for row in rows}) != 1):
+        raise ValueError('Invalid serial/parallel trial or different maps')
+    print('serial_ms,parallel_ms')
+    diffs = []
+    for i in range(2, len(rows), 2):
+        a, b = sorted(rows[i:i+2])
+        print(f'{int(a[1])/1e6:.4f},{int(b[1])/1e6:.4f}')
+        diffs.append(100*(int(b[1])/int(a[1])-1))
+    print(f'Median change {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
+
+
 def compare(paths):
     rows = [read_run(folder) for folder in paths]
     if len(rows) % 2 or not rows:
@@ -50,7 +90,7 @@ def compare(paths):
         if m['enabled']:
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             mods.add(deps.pop(name))
-        if m.get('verify'):
+        if m.get('verify') or m.get('density'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld')))
     if len(mods) != 1 or len(controls) != 1:
@@ -77,19 +117,25 @@ def exact(control, mod):
     for folder in (control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
-        settings.add((meta['rd'], tuple(sorted(hashes.items()))))
+        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items()))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
     if set(variants) != {True, False} or len(settings) != 1:
         raise ValueError('Expected a control and a modded build with identical dependencies and distance')
 
+    overworld = next(iter(settings))[1]
+
     def digests(folder):
         log = (folder/'game.log').read_text(errors='replace')
         records = re.findall(r'CHECK ([\w-]+) ([0-9a-f]{64})', log)
         labels = {key.split('-')[0] for key, _ in records}
+        if overworld:
+            if labels != {'generation'} or len(records) != 1 or records[0][0] != 'generation-64':
+                raise ValueError('Missing overworld digest')
+            return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
-                    'readers', 'entities', 'craft', 'uploads'}
+                    'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'particles', 'guide'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]
@@ -107,10 +153,17 @@ def exact(control, mod):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('log', type=Path, help='redirected stdout of run.py')
-    parser.add_argument('--exact', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--exact', action='store_true')
+    mode.add_argument('--density', action='store_true')
+    mode.add_argument('--cross', action='store_true')
     args = parser.parse_args()
     paths = [Path(line) for line in args.log.read_text().splitlines() if line.startswith('/')]
-    if args.exact:
+    if args.cross:
+        cross(paths)
+    elif args.density:
+        density(*paths)
+    elif args.exact:
         exact(*paths)
     else:
         compare(paths)

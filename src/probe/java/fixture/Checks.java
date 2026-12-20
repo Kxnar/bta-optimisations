@@ -8,6 +8,8 @@ import java.security.*;
 import java.util.*;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.guidebook.*;
+import net.minecraft.client.gui.guidebook.crafting.*;
 import net.minecraft.client.render.terrain.*;
 import net.minecraft.client.render.texture.stitcher.*;
 import net.minecraft.core.block.Blocks;
@@ -71,6 +73,147 @@ final class Checks {
         report("atlas-" + count);
     }
 
+    void generation(Minecraft mc) throws Exception {
+        var world = mc.currentWorld;
+        if (!(world.getBiomeProvider() instanceof net.minecraft.core.world.biome.provider.BiomeProviderOverworld))
+            throw new AssertionError("expected the overworld");
+        var generator = new net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld(world);
+        var density = new net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld(world);
+        // The test owns this generator. These chunks never enter the provider or the save.
+        Random positions = new Random(115279);
+        Chunk[] chunks = new Chunk[64];
+        for (int i = 0; i < chunks.length; ++i) {
+            int x = i < 16 ? (i & 3) - 2 : positions.nextInt(3000000) - 1500000;
+            int z = i < 16 ? (i >> 2) - 2 : positions.nextInt(3000000) - 1500000;
+            Chunk c = chunks[i] = generator.generate(x, z);
+            data.writeInt(c.pos.x); data.writeInt(c.pos.z);
+            for (double[] a : new double[][]{c.temperature, c.humidity, c.variety, density.generateDensityMap(c)})
+                for (double v : a) data.writeLong(Double.doubleToRawLongBits(v));
+            for (short value : c.heightMap) data.writeShort(value);
+            data.writeInt(c.averageBlockHeight);
+            for (int j = 0; j < 16; ++j) {
+                var section = c.getSection(j);
+                data.writeBoolean(section.blocks != null);
+                if (section.blocks != null) for (short value : section.blocks) data.writeShort(value);
+                data.writeBoolean(section.lightData != null);
+                if (section.lightData != null) digest.update(section.lightData);
+                digest.update(section.biome);
+            }
+        }
+        report("generation-" + chunks.length);
+        if (Boolean.getBoolean("fixture.densityBench")) {
+            // Isolate the worker on this private generator, without changing the active world.
+            var flag = Arrays.stream(density.getClass().getDeclaredFields())
+                    .filter(f -> f.getName().contains("opt$pair")).findFirst().orElseThrow();
+            flag.setAccessible(true);
+            if (!flag.getBoolean(density) || Boolean.getBoolean("btaopt.audit"))
+                throw new AssertionError("requires an active worker without audit overhead");
+            for (char mode : "ABABBAABBAAB".toCharArray()) {
+                flag.setBoolean(density, mode == 'B');
+                long start = System.nanoTime();
+                double[][] maps = new double[256][];
+                for (int j = 0; j < maps.length; j++) maps[j] = density.generateDensityMap(chunks[j % chunks.length]);
+                long elapsed = System.nanoTime() - start;
+                for (double[] values : maps) for (double v : values) data.writeLong(Double.doubleToRawLongBits(v));
+                System.out.println("DENSITY " + mode + " " + elapsed + " " + HexFormat.of().formatHex(digest.digest()));
+            }
+        }
+    }
+
+    void weather(Minecraft mc) throws Exception {
+        var world = mc.currentWorld;
+        var rng = new Random(768497L);
+        // Swap only private fixture arrays and always restore the exact original references.
+        for (int cx = -2; cx <= 1; cx++) for (int cz = -2; cz <= 1; cz++) {
+            var chunk = world.getChunkFromChunkCoords(cx, cz);
+            short[][] saved = new short[16][];
+            for (int i = 0; i < 16; i++) saved[i] = chunk.getSection(i).blocks;
+            try {
+                for (int i = 0; i < 16; i++) {
+                    var s = chunk.getSection(i);
+                    s.blocks = rng.nextBoolean() ? null : new short[4096];
+                    if (s.blocks != null) for (int k = 0; k < 37; k++)
+                        s.blocks[rng.nextInt(4096)] = (short)(0xc000 | (rng.nextBoolean() ?
+                                Blocks.STONE.id() : Blocks.FLUID_WATER_STILL.id()));
+                }
+                for (int j : new int[]{0, 15}) {
+                    var s = chunk.getSection(j);
+                    if (s.blocks == null) s.blocks = new short[4096];
+                    s.blocks[j << 8] = (short)Blocks.STONE.id();
+                }
+                for (int i = 0; i < 256; i++)
+                    data.writeInt(world.findTopSolidBlock(16 * cx + (i & 15), 16 * cz + (i >> 4)));
+            } finally {
+                for (int i = 0; i < 16; i++) chunk.getSection(i).blocks = saved[i];
+            }
+        }
+        report("weather-4096");
+    }
+
+    void lighting(Minecraft mc) throws Exception {
+        var engine = new net.minecraft.core.world.lighting.LightingEngineLegacy(mc.currentWorld);
+        var boxes = (List<?>)Scenario.field(engine, "lightingToUpdate");
+        Set<Object> identities = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Object> live = Collections.newSetFromMap(new IdentityHashMap<>());
+        var rng = new Random(29982L);
+        int reused = 0;
+        for (int batch = 0; batch < 8; batch++) {
+            for (int j = 0; j < 410; j++) {
+                int x = rng.nextInt(48) - 24, z = rng.nextInt(48) - 24, y = 64 + rng.nextInt(128);
+                var layer = net.minecraft.core.enums.LightLayer.values()[j & 1];
+                engine.scheduleLightingUpdate(layer, x, y, z, x + 1, y, z);
+                engine.scheduleLightingUpdate(layer, x, y - 1, z, x, y, z);
+            }
+            live.clear();
+            data.writeInt(boxes.size());
+            for (Object box : boxes) {
+                if (!live.add(box)) throw new AssertionError("shared live lighting box");
+                if (!identities.add(box)) reused++;
+                data.writeUTF(Scenario.field(box, "layer").toString());
+                for (String name : new String[]{"minX","minY","minZ","maxX","maxY","maxZ"})
+                    data.writeInt((int)Scenario.field(box, name));
+            }
+            while (engine.updatingLighting()) {}
+            if (!boxes.isEmpty()) throw new AssertionError("lighting backlog");
+        }
+        System.out.println("AUDIT recycled light updates=" + reused);
+        report("lighting");
+    }
+
+    void particles(Minecraft mc) throws Exception {
+        var engine = mc.particleEngine;
+        engine.setWorld(mc.currentWorld);
+        ((Random)Scenario.field(engine, "rand")).setSeed(455L);
+        List<Integer> events = new ArrayList<>();
+        class TestParticle extends net.minecraft.client.render.particle.Particle {
+            final int id;
+            int remaining;
+            TestParticle(int id) {
+                super(mc.currentWorld, 0, 20, 0, 0, 0, 0);
+                this.id = id;
+                remaining = 1 + id % 8;
+            }
+            public int getParticleTexture() { return id & 1; }
+            public void init() { events.add(~id); }
+            public void tick() {
+                events.add(id);
+                if (id < 2048 && remaining == 1 && id % 11 == 0) engine.add(new TestParticle(id+2049));
+                removed = --remaining == 0;
+            }
+        }
+        for (int i = 0; i < 2048; i++) engine.add(new TestParticle(i));
+        for (int i = 0; i < 20; i++) {
+            engine.tick();
+            for (var layer : (List<?>[])Scenario.field(engine, "particles")) {
+                data.writeInt(layer.size());
+                for (Object particle : layer) data.writeInt(((TestParticle)particle).id);
+                if (i == 19 && !layer.isEmpty()) throw new AssertionError("particle leak");
+            }
+        }
+        for (int id : events) data.writeInt(id);
+        report("particles-" + events.size());
+    }
+
     void columns(Minecraft mc) throws Exception {
         Random rng = new Random(174110);
         for (int k = 0; k < 80; ++k) {
@@ -114,10 +257,96 @@ final class Checks {
                 }
             }
         } finally { f.close(); }
+        Random rng = new Random(378422L);
+        Map<Integer, byte[]> saved = new TreeMap<>();
+        for (int wave = 0; wave < 4; wave++) {
+            f = new RegionFile(path);
+            try {
+                for (int j = 0; j < 80; j++) {
+                    int slot = (j * 777) & 1023;
+                    if (wave > 0 && rng.nextBoolean()) continue;
+                    byte[] payload = new byte[rng.nextInt(24576) + 1];
+                    rng.nextBytes(payload);
+                    try (var out = f.getChunkDataOutputStream(slot & 31, slot >> 5)) { out.write(payload); }
+                    saved.put(slot, payload);
+                }
+                data.writeInt(f.getSizeDeltaBytes());
+                for (int slot = 0; slot < 1024; slot++) data.writeBoolean(f.chunkExists(slot & 31, slot >> 5));
+                for (var entry : saved.entrySet()) {
+                    int slot = entry.getKey();
+                    try (var input = f.getChunkDataInputStream(slot & 31, slot >> 5)) {
+                        if (!Arrays.equals(entry.getValue(), input.readAllBytes()))
+                            throw new AssertionError("reopened region " + slot);
+                    }
+                }
+            } finally { f.close(); }
+        }
         byte[] bytes = Files.readAllBytes(path.toPath());
         Arrays.fill(bytes, 4096, 8192, (byte)0); // timestamps only
         digest.update(bytes);
         report("region");
+    }
+
+    void guide() throws Exception {
+        GuidebookSections.init();
+        var recipes = net.minecraft.core.data.registry.Registries.RECIPES.getAllCraftingRecipes();
+        var index = new IdentityHashMap<Object,Integer>();
+        for (int i = 0; i < recipes.size(); i++) index.put(recipes.get(i), i);
+        var manager = new GuidebookPageManager();
+        int count = 0;
+        var original = GuidebookPageManager.searchQuery;
+        try {
+            for (String text : new String[]{"", "stone", "s", "st", "u:iron", "r:wood", "#planks",
+                    "@minecraft", "brick!", "not-in-catalog", "stone", ""}) {
+                GuidebookPageManager.searchQuery = text.isEmpty() ? null :
+                        net.minecraft.core.data.registry.recipe.SearchQuery.resolve(text);
+                manager.updatePages();
+                for (var section : GuidebookSections.getSectionList()) data.writeInt(manager.getSectionIndex(section));
+                for (var page : manager.getPages()) {
+                    data.writeInt(manager.getPageIndex(page));
+                    data.writeUTF(page.getClass().getName());
+                    if (!(page instanceof RecipePageCrafting crafting)) continue;
+                    count++;
+                    data.writeInt(crafting.recipes.size());
+                    for (var recipe : crafting.recipes) {
+                        if (recipe instanceof RecipeEntryCraftingGroup group) {
+                            data.writeInt(group.variants.size());
+                            for (var item : group.variants) data.writeInt(index.get(item));
+                        } else {
+                            data.writeInt(-1);
+                            data.writeInt(index.get(recipe));
+                        }
+                    }
+                    data.writeInt(crafting.slots.size());
+                    for (var slot : crafting.slots) {
+                        data.writeInt(slot.x);
+                        data.writeInt(slot.y);
+                        data.writeBoolean(slot.isOutput);
+                    }
+                }
+            }
+            // Exercise changed group keys, duplicate members and reordered members.
+            var group = GuidebookSectionCrafting.class.getDeclaredMethod("consolidateGroups", List.class);
+            group.setAccessible(true);
+            var sample = new ArrayList<>(recipes.subList(0, 16));
+            var first = sample.get(0);
+            var saved = first.consolidationGroup;
+            try {
+                sample.add(first);
+                for (String key : new String[]{"probe", null, "probe", saved}) {
+                    first.consolidationGroup = key;
+                    Collections.reverse(sample);
+                    for (var recipe : (List<?>)group.invoke(null, sample)) {
+                        if (recipe instanceof RecipeEntryCraftingGroup set) {
+                            data.writeInt(set.variants.size());
+                            for (var item : set.variants) data.writeInt(index.get(item));
+                        } else data.writeInt(index.get(recipe));
+                    }
+                }
+            } finally { first.consolidationGroup = saved; }
+        } finally { GuidebookPageManager.searchQuery = original; }
+        if (count == 0) throw new AssertionError("empty guide");
+        report("guide-" + count);
     }
 
     void recipes() throws Exception {
@@ -249,11 +478,22 @@ final class Checks {
             public void update() {}
         };
         anim.initTexture();
+        IconCoordinate inset = new IconCoordinate(atlas, icon.namespaceId);
+        inset.iconX = icon.iconX + 4;
+        inset.iconY = icon.iconY + 4;
+        inset.setDimension(8, 8);
+        var patch = new net.minecraft.client.render.dynamictexture.DynamicTexture(inset) {
+            public void postInit() {}
+            public void update() {}
+        };
+        patch.initTexture();
+        int iteration = 0;
         for (int step : new int[]{0, 0, 1, 2, 2, 0}) {
             for (int layer = 0; layer < atlas.layerCount; layer++) {
                 var pixels = anim.getImageData(layer);
                 new Random(31L*step + layer).nextBytes(pixels);
             }
+            if (++iteration == 2) mc.textureManager.updateDynamicTexture(patch);
             mc.textureManager.updateDynamicTexture(anim);
             for (int layer = 0; layer < atlas.layerCount; layer++) {
                 atlas.bind(atlas.idToLayerMap.get(layer));

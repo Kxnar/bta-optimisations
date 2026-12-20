@@ -14,7 +14,12 @@ public final class TextureUploads {
     private static int lightId, bytes;
     private static long avoided;
 
-    private record Rect(int id, int level, int x, int y, int width, int height) {}
+    private record Rect(int id, int level, int x, int y, int width, int height) {
+        boolean overlaps(Rect other) {
+            return id == other.id && level == other.level && x < other.x + other.width
+                    && other.x < x + width && y < other.y + other.height && other.y < y + height;
+        }
+    }
 
     private TextureUploads() {}
 
@@ -50,6 +55,16 @@ public final class TextureUploads {
                 if (bytes + length > MAX_BYTES || atlas.size() >= MAX_RECORDS) {
                     atlas.clear();
                     bytes = 0;
+                }
+                // Newly encountered rectangles can overwrite older data at the same mip.
+                // Maintain disjoint cached areas so steady-state hits need just one lookup.
+                var entries = atlas.entrySet().iterator();
+                while (entries.hasNext()) {
+                    var entry = entries.next();
+                    if (key.overlaps(entry.getKey())) {
+                        bytes -= entry.getValue().capacity();
+                        entries.remove();
+                    }
                 }
                 bytes += length;
                 atlas.put(key, old);

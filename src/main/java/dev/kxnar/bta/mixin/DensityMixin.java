@@ -1,0 +1,37 @@
+package dev.kxnar.bta.mixin;
+
+import dev.kxnar.bta.NoisePair;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld;
+import net.minecraft.core.world.noise.*;
+import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(value=DensityGeneratorOverworld.class, remap=false)
+abstract class DensityMixin {
+    @Shadow @Final private Noise3D maxLimitNoise;
+    @Unique private boolean opt$pair;
+
+    // Only this constructor creates both independent, fully owned ImprovedPerlin octave banks.
+    @Inject(method="<init>(Lnet/minecraft/core/world/World;)V", at=@At("RETURN"), allow=1)
+    private void opt$vanilla(CallbackInfo ci) {
+        opt$pair = ((Object)this).getClass() == DensityGeneratorOverworld.class
+                && Runtime.getRuntime().availableProcessors() >= 4;
+    }
+
+    @Redirect(method="generateDensityMap", at=@At(value="INVOKE", ordinal=1, target=
+        "Lnet/minecraft/core/world/noise/Noise3D;getRegion([DDDDIIIDDD)[D"), allow=1)
+    private double[] opt$lower(Noise3D noise, double[] out, double x, double y, double z,
+                                int w, int h, int d, double sx, double sy, double sz) {
+        if (opt$pair) return NoisePair.prepare(noise, maxLimitNoise, x, y, z, w, h, d, sx, sy, sz);
+        return noise.getRegion(out, x, y, z, w, h, d, sx, sy, sz);
+    }
+
+    @Redirect(method="generateDensityMap", at=@At(value="INVOKE", ordinal=2, target=
+        "Lnet/minecraft/core/world/noise/Noise3D;getRegion([DDDDIIIDDD)[D"), allow=1)
+    private double[] opt$upper(Noise3D noise, double[] out, double x, double y, double z,
+                                int w, int h, int d, double sx, double sy, double sz) {
+        if (opt$pair) return NoisePair.consume(noise, out, x, y, z, w, h, d, sx, sy, sz);
+        return noise.getRegion(out, x, y, z, w, h, d, sx, sy, sz);
+    }
+}

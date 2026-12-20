@@ -7,6 +7,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
+import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.provider.ChunkProviderThreaded;
 import net.minecraft.core.world.pos.*;
@@ -33,8 +34,20 @@ abstract class ResidencyMixin implements Neighbourhood {
                 && world.getClass() == WorldClient.class && opt$owner == Thread.currentThread();
     }
 
+    @Unique private boolean opt$customChunk;
+
+    // The first traversal only computes a denominator for the progress listener. With
+    // no listener the second traversal alone visits all eligible chunks in stock order.
+    @Redirect(method="saveChunks", at=@At(value="INVOKE", ordinal=0,
+        target="Ljava/util/Collection;iterator()Ljava/util/Iterator;"), allow=1)
+    private Iterator<Chunk> opt$progress(Collection<Chunk> chunks, boolean immediate, ProgressListener progress) {
+        if (progress == null && !opt$customChunk && opt$local()) return Collections.emptyIterator();
+        return chunks.iterator();
+    }
+
     @Inject(method="addChunk", at=@At("HEAD"), allow=1)
-    private void opt$arrival(CallbackInfo ci) {
+    private void opt$arrival(Chunk chunk, CallbackInfo ci) {
+        if (chunk.getClass() != Chunk.class) opt$customChunk = true;
         opt$positions = null;
         opt$valid = opt$checking = false;
     }

@@ -1,6 +1,10 @@
 package dev.kxnar.bta.mixin;
 
 import java.util.Collection;
+import java.util.Arrays;
+import dev.kxnar.bta.ModelLookup;
+import net.minecraft.core.block.Block;
+import net.minecraft.core.world.pos.TilePosc;
 import java.util.List;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.client.render.block.model.*;
@@ -17,6 +21,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
 abstract class AirMixin extends ChunkRenderer {
+    @Unique private static final short[] opt$zeros = new short[4096];
+    @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+    @Unique private ChunkSection opt$center;
     @Shadow @Final private TilePos min;
     @Shadow @Final private TilePos max;
     @Shadow @Final private TerrainRendererMultiDraw terrainRenderer;
@@ -28,15 +35,18 @@ abstract class AirMixin extends ChunkRenderer {
     @Redirect(method="rebuild", at=@At(value="INVOKE",
             target="Lnet/minecraft/core/world/chunk/ChunkCache;allLoaded()Z"), allow=1)
     private boolean opt$check(ChunkCache cache) {
+        opt$center = null;
         if (!cache.allLoaded()) return false;
         if (((Object)this).getClass() != ChunkRendererMultiDraw.class || terrainRenderer.getClass() != TerrainRendererMultiDraw.class
-                || getWorld().getClass() != WorldClient.class || !renderableBlockEntities.isEmpty()
+                || getWorld().getClass() != WorldClient.class
                 || ((min.x | min.y | min.z) & 15) != 0 || min.y < 0 || min.y > 240
                 || !size.equals(16, 16, 16)) return true;
         Chunk chunk = cache.getChunk(min);
         if (chunk.getClass() != Chunk.class) return true;
         ChunkSection section = chunk.getSection(min.y >> 4);
-        if (section.getClass() != ChunkSection.class || section.blocks != null
+        if (section.getClass() != ChunkSection.class) return true;
+        opt$center = section;
+        if (!renderableBlockEntities.isEmpty() || (section.blocks != null && !Arrays.equals(section.blocks, opt$zeros))
                 || Blocks.getBlock(0) != Blocks.AIR || Blocks.AIR.isEntityTile()) return true;
         BlockModel<?> model = BlockModelDispatcher.getInstance().getDispatch(Blocks.AIR);
         if (model != null && model.getClass() == BlockModelEmpty.class && model.renderLayer() == 0) {
@@ -47,8 +57,30 @@ abstract class AirMixin extends ChunkRenderer {
         return true;
     }
 
+    // The outer renderer loop visits exactly one aligned section. Keep neighbours,
+    // tile entities and all model queries on their ordinary, live ChunkCache.
+    @Redirect(method="rebuild", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/core/world/chunk/ChunkCache;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"), allow=1)
+    private Block<?> opt$cell(ChunkCache cache, TilePosc pos) {
+        if (opt$center == null) return cache.getBlockType(pos);
+        short[] cells = opt$center.blocks;
+        int id = cells == null ? 0 : cells[(pos.y() & 15) << 8 | (pos.z() & 15) << 4 | pos.x() & 15] & 0x3fff;
+        Block<?> cell = Blocks.getBlock(id);
+        if (opt$audit && cell != cache.getBlockType(pos)) throw new AssertionError("center lookup");
+        return cell;
+    }
+
+    @Redirect(method="rebuild", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/client/render/block/model/BlockModelDispatcher;getDispatch(Ljava/lang/Object;)Ljava/lang/Object;"), allow=1)
+    private Object opt$model(BlockModelDispatcher dispatcher, Object key) {
+        Block<?> block = (Block<?>)key;
+        if (block != null && (Object)dispatcher instanceof ModelLookup lookup) return lookup.btaopt$model(block);
+        return dispatcher.getDispatch(block);
+    }
+
     @Inject(method="rebuild", at=@At("RETURN"), require=3, allow=3)
     private void opt$restore(boolean priority, CallbackInfoReturnable<Boolean> cir) {
+        opt$center = null;
         if (cir.getReturnValueZ()) max.set(min).add(size);
     }
 

@@ -18,6 +18,41 @@ public final class Tests {
         ArchiveTest.run();
         StreamTests.run();
         Random r = new Random(12345);
+        Sectors sectors = new Sectors(32);
+        ArrayList<Boolean> regular = new ArrayList<>();
+        for (int i = 0; i < 50000; i++) {
+            if (i % 19 == 0) {
+                sectors.add(false); regular.add(false);
+            } else {
+                int k = r.nextInt(regular.size());
+                boolean free = r.nextInt(20) == 0;
+                assert sectors.set(k, free) == regular.set(k, free);
+            }
+            assert sectors.indexOf(true) == regular.indexOf(true);
+        }
+        System.out.println("Region free-sector indices passed");
+        ParticleList<Integer> layer = new ParticleList<>();
+        ArrayList<Integer> expected = new ArrayList<>();
+        for (int pass = 0; pass < 500; pass++) {
+            for (int j = 0; j < 400; j++) { layer.add(j); expected.add(j); }
+            for (int i = 0; i < expected.size(); i++) {
+                assert expected.get(i).equals(layer.get(i));
+                if (r.nextBoolean()) {
+                    assert expected.remove(i).equals(layer.remove(i));
+                    i--;
+                }
+                if (r.nextInt(47) == 0 && !expected.isEmpty()) {
+                    int k = r.nextInt(expected.size());
+                    assert expected.remove(k).equals(layer.remove(k));
+                    layer.add(-1); expected.add(-1);
+                }
+                assert layer.size() == expected.size();
+            }
+            if (pass % 13 == 0) { layer.clear(); expected.clear(); }
+            layer.compact();
+            assert expected.equals(layer);
+        }
+        System.out.println("Particle tick order and compaction passed");
         for (var order : List.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
             BufferedImage image = new BufferedImage(157, 109, BufferedImage.TYPE_INT_ARGB);
             for (int i = 0; i < 157; i++) for (int j = 0; j < 109; j++) image.setRGB(i, j, r.nextInt());

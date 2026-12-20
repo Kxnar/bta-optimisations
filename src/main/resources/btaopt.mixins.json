@@ -12,6 +12,8 @@
     "BiomeMixin", "SoundMixin",
     "WorldMixin", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "RegionCacheMixin", "ChunkReadMixin", "BlockReadMixin",
     "AnimationMixin", "LightmapMixin", "TextureLifetimeMixin",
-    "RadiusMixin", "RecipeMixin", "IngredientMixin"
+    "RadiusMixin", "RecipeMixin", "IngredientMixin",
+    "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "HeaderMixin",
+    "ClimateMixin", "SurfaceMixin", "DensityMixin", "GuideMixin", "PageMixin"
   ]
 }

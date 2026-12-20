@@ -11,7 +11,8 @@ import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
 import net.minecraft.core.world.type.*;
 
 public final class Scenario {
-    private static final boolean verify = Boolean.getBoolean("fixture.verify");
+    private static final boolean terrain = Boolean.getBoolean("fixture.overworld");
+    private static final boolean verify = Boolean.getBoolean("fixture.verify") && !terrain;
     private static int state, frame, quiet, y;
     private static long begin, allocated;
     private static final com.sun.management.ThreadMXBean bean =
@@ -108,11 +109,13 @@ public final class Scenario {
                 if (frame % 37 == 0) Checks.audit(mc, dirty);
             }
             var provider = mc.currentWorld.getChunkProvider();
-            var queue = (List<?>)field(field(provider, "genThread"), "chunkQueueSet");
+            var worker = field(provider, "genThread");
+            var queue = (List<?>)field(worker, "chunkQueueSet");
             int queued;
             synchronized (queue) { queued = queue.size(); }
             int light = mc.currentWorld.getLightingEngine().pendingUpdates();
             boolean drained = dirty.isEmpty() && queued == 0 && light == 0
+                    && ((java.util.concurrent.atomic.AtomicBoolean)field(worker, "sleeping")).get()
                     && !pending(provider);
             quiet = drained ? quiet + 1 : 0;
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
@@ -130,7 +133,13 @@ public final class Scenario {
                     new Checks().reads(mc);
                     new Checks().entities(mc);
                     new Checks().recipes();
+                    new Checks().weather(mc);
+                    new Checks().lighting(mc);
+                    new Checks().particles(mc);
+                    new Checks().guide();
                 }
+                if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
+                    new Checks().generation(mc);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
                 System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);
