@@ -8,6 +8,47 @@ import net.minecraft.core.world.lighting.*;
 
 /** Pop one box at a time so a wall-clock checkpoint cannot hide transient differences. */
 final class LightTrace {
+    /** Repeated sky darkening and emitted light removal, including dirty meshes. */
+    static void trial(Minecraft mc) throws Exception {
+        World world=mc.currentWorld;
+        var engine=new LightingEngineLegacy(world);
+        List<?> dirty=(List<?>)Scenario.field(mc.renderGlobal,"dirtyChunks");
+        int[] keys={-16,-6,0,15};
+        for (int pass=0;pass<4;pass++) {
+            var hash=java.security.MessageDigest.getInstance("SHA-256");
+            if (!dirty.isEmpty() || engine.pendingUpdates()!=0 || world.getLightingEngine().pendingUpdates()!=0)
+                throw new AssertionError("backlog before light trial");
+            org.lwjgl.opengl.GL41.glFinish();
+            long start=System.nanoTime(), deadline=start+20_000_000_000L;
+            for (int repeat=0;repeat<6;repeat++) for (int x : keys) for (int z : keys) {
+                int y=95+(repeat&1);
+                for (LightLayer layer : LightLayer.values()) {
+                    int before=world.getSavedLightValue(layer,x,y,z);
+                    world.setLightValue(layer,x,y,z,before==0 ? 11 : 0);
+                    engine.scheduleLightingUpdate(layer,x-2,y-2,z-2,x+2,y+2,z+2);
+                    while (engine.updatingLighting()) if (System.nanoTime()>deadline)
+                        throw new AssertionError("light timeout");
+                    if (world.getSavedLightValue(layer,x,y,z)!=before || engine.pendingUpdates()!=0)
+                        throw new AssertionError("unsettled light");
+                }
+            }
+            int rebuilds=0;
+            while (!dirty.isEmpty()) {
+                if (++rebuilds>4096 || System.nanoTime()>deadline) throw new AssertionError("dirty mesh timeout");
+                mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
+            }
+            org.lwjgl.opengl.GL41.glFinish();
+            long elapsed=System.nanoTime()-start;
+            if (rebuilds==0 || world.getLightingEngine().pendingUpdates()!=0 || engine.pendingUpdates()!=0)
+                throw new AssertionError("missing work or light left over");
+            for (LightLayer layer : LightLayer.values())
+                for (int x=-30;x<30;x++) for (int z=-30;z<30;z++) for (int y=80;y<112;y++)
+                    hash.update((byte)world.getSavedLightValue(layer,x,y,z));
+            System.out.println("LIGHTWORK "+pass+" "+elapsed+" "+java.util.HexFormat.of().formatHex(hash.digest())
+                    +" rebuildPasses="+rebuilds);
+        }
+    }
+
     static void verify(Minecraft mc) throws Exception {
         Checks trace = new Checks();
         var out = trace.data;

@@ -2,6 +2,7 @@ package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Neighbourhood;
 import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.util.helper.LightIndexHelper;
 import net.minecraft.core.enums.LightLayer;
@@ -45,6 +46,56 @@ abstract class Lights extends LightingEngineLegacy {
                 }
             }
             return world.getSavedLightValue(layer, x, y, z);
+        }
+    }
+
+    // All neighbour tests for one relaxation see the same loaded-check, sky
+    // visibility or emission and saved-light lookups. Fuse only when the pinned
+    // provider would take its immediate hit for every one of them.
+    @Mixin(value=LightUpdate.class, remap=false)
+    static abstract class Neighbours {
+        @Unique private static final boolean opt$check = Boolean.getBoolean("btaopt.audit");
+        @Unique private static int opt$matches;
+
+        @Shadow private static void neighborLightPropagationChanged(LightingEngine engine,World world,
+                LightLayer layer,int x,int y,int z,int value) { throw new AssertionError(); }
+
+        @Redirect(method="performLightUpdate", at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/lighting/LightingEngineLegacy$LightUpdate;neighborLightPropagationChanged(Lnet/minecraft/core/world/lighting/LightingEngine;Lnet/minecraft/core/world/World;Lnet/minecraft/core/enums/LightLayer;IIII)V"),
+            require=6,allow=6)
+        private void opt$neighbour(LightingEngine engine,World world,LightLayer layer,int x,int y,int z,int value) {
+            if (world.getClass()==WorldClient.class && (layer==LightLayer.Sky || layer==LightLayer.Block)
+                    && x>=-32000000 && x<=32000000 && z>=-32000000 && z<=32000000 && y>=0 && y<256
+                    && y<world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
+                var chunk=provider.btaopt$current(x>>4,z>>4);
+                if (chunk!=null && chunk.getClass()==Chunk.class) {
+                    if (world.getWorldType().hasCeiling() && layer==LightLayer.Sky) return;
+                    ChunkSection section=chunk.getSection(y>>4);
+                    if (section.getClass()==ChunkSection.class) {
+                        int pos=(y&15)<<8 | (z&15)<<4 | (x&15);
+                        byte light=section.lightData==null ? 0 : section.lightData[pos];
+                        int actual,expected=value;
+                        if (layer==LightLayer.Sky) {
+                            if (y>=chunk.heightMap[(z&15)<<4 | (x&15)]) expected=15;
+                            actual=LightIndexHelper.skyLightFromIndex(light);
+                        } else {
+                            int id=section.blocks==null ? 0 : section.blocks[pos]&0x3fff;
+                            expected=Math.max(expected,Blocks.lightEmission[Blocks.getBlock(id).id()]);
+                            actual=LightIndexHelper.blockLightFromIndex(light);
+                        }
+                        if (opt$check) {
+                            int target=layer==LightLayer.Sky ? (world.canExistingBlockSeeTheSky(x,y,z) ? 15 : value)
+                                    : Math.max(value,Blocks.lightEmission[world.getBlockId(x,y,z)]);
+                            if (!world.isBlockLoaded(x,y,z) || expected!=target || actual!=world.getSavedLightValue(layer,x,y,z))
+                                throw new AssertionError("neighbour light drift");
+                            if (++opt$matches==1000) System.out.println("AUDIT exact neighbour requests=1000");
+                        }
+                        if (actual!=expected) engine.scheduleLightingUpdate(layer,x,y,z,x,y,z);
+                        return;
+                    }
+                }
+            }
+            neighborLightPropagationChanged(engine,world,layer,x,y,z,value);
         }
     }
 

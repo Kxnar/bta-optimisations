@@ -225,7 +225,7 @@ def phases(paths):
               f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
 
 
-def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False, drops=False):
+def compare(paths, portals=False, atlas=False, terrain=False, regions=False, saves=False, drops=False, lights=False):
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
@@ -250,17 +250,25 @@ def compare(paths, portals=False, atlas=False, terrain=False, regions=False, sav
             values['writer_MB'] = median(int(t[2])/1e6 for t in series[1:])
             for t in series:
                 values['pass_' + t[0] + '_ms'] = int(t[1])/1e6
+        if bool(meta.get('light_trial')) != lights:
+            raise ValueError('Use --light-work only for lighting workloads')
         if bool(meta.get('drop_trial')) != drops:
             raise ValueError('Use --drops only for drop trials')
         if bool(meta.get('terrain_trial')) != terrain:
             raise ValueError('Use --terrain only for terrain trials')
         if bool(meta.get('region_data')) != regions:
             raise ValueError('Use --regions only for region trials')
-        if terrain or regions or drops:
+        if terrain or regions or drops or lights:
             log = (folder/'game.log').read_text(errors='replace')
-            kind = 'TERRAIN' if terrain else 'DROPS' if drops else 'REGIONS'
+            kind = 'TERRAIN' if terrain else 'DROPS' if drops else 'LIGHTWORK' if lights else 'REGIONS'
+            if lights:
+                passes=re.findall(r'LIGHTWORK .*? rebuildPasses=(\d+)',log)
+                if len(passes)!=4 or len(set(passes))!=1 or int(passes[0])<1:
+                    raise ValueError('Mismatched light rebuild passes')
             series = re.findall(kind + r' (\d+) (\d+) ([0-9a-f]{64})',log)
             digests = {r[2] for r in series}
+            if lights:
+                digests={(d,passes[0]) for d in digests}
             if (len(digests) != 1 or [t[0] for t in series] != ['0','1','2','3']
                     or reference is not None and reference != digests):
                 raise ValueError('Incomplete or different '+kind+' trial')
@@ -440,6 +448,7 @@ if __name__ == '__main__':
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
     mode.add_argument('--portals', action='store_true')
+    mode.add_argument('--light-work', action='store_true')
     mode.add_argument('--drops', action='store_true')
     mode.add_argument('--saves', action='store_true')
     mode.add_argument('--regions', action='store_true')
@@ -470,4 +479,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves, args.drops)
+        compare(paths, args.portals, args.atlases, args.terrain, args.regions, args.saves, args.drops, args.light_work)
