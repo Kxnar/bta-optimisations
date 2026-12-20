@@ -143,3 +143,42 @@ python3 report.py build/replay.log
 | 8f8d2db | `e7368d025d0c5d706b3e08ab11570476cf25b5895e3c46780c5e25918b3c746b` | same as 008b19f |
 | Indexed positions | `4449025f978d4bae45cef6deeb114f57c7f7ac3e39127264f4779f30db603f46` | `9bf55af08b2ab2ac4b791bd1856b41d27018e6072a195b5dd471bc74afda5dad` |
 | Local cursor before gating | `6037e433a2b34eb2f1e5813b870a31e3ae2198dd2643c56faae804b7aefc32f3` | same as indexed positions |
+
+## Liquids, packets and storage
+
+Each row below uses three pairs of fresh clients at render distance 4, four passes per client and the warm median. The first four compare against c132cdc. The last compares against c39486c. All measurements use Java 17 and CPUs 0, 2, 4 and 6.
+
+| Work per pass | Build | Order | Median paired change | Range |
+|---|---|---|---:|---:|
+| [8,192 full section packet round trips](surfaces-packets.csv) | 4111d87 | BAABBA | −81.57% | −83.41 to −79.78% |
+| [28 portal searches](surfaces-portals.csv) | 4111d87 | BAABBA | −6.60% | −16.48 to +3.60% |
+| [384 fluid rebuilds, reuse only](surfaces-fluids.csv) | 4111d87 | ABBAAB | +8.40% | −33.81 to +14.63% |
+| [384 fluid rebuilds, weighted corners](plane-fluids.csv) | c39486c | BAABBA | −23.49% | −32.75 to −19.91% |
+| [131,072 pending and region probes](pending-pairs.csv) | f1d7137 | ABBAAB | −79.57% | −80.05 to −79.22% |
+
+- Full section packets use a big-endian short view over the caller's byte array. Absent fields retain existing data when decoding. Validate all lengths before changing a section. Partial updates, short input, packet aliasing and unusual field layouts fall back to Java. The stock comparison covers 256 full and partial cases. A separate test covers all 64 combinations of allocated block, metadata and light fields at four start offsets and replays truncated inputs. Warm main-thread allocation dropped 98.49%, from 135.4 to 2.04 MB. No network transport or server was timed.
+- The portal bound rejects only unfiltered scans after an earlier winner, following Java's priority load and location check. Distance is to the continuous interval of possible column centres on each axis. The 12,000-case bound test checks all 256 column centres. Seven real searches cover an equal-distance tie, a colour miss, stacked destinations, negative coordinates and Nether and Drift portals. All final position, velocity and rotation bits matched. The timing result was mixed.
+- Fluid checks compare ordered vertex buffer bytes for 24 still and flowing water, lava and acid scenes. Include level patches, sixteen metadata values, random light, an ice edge, a vertical seam and mixed depths. The first version reused the four height samples used to find bounds and the repeated vertex light samples. That was slower in two pairs. The second also combines exact counts and eighths in an unobstructed patch. A maximum of 44 contributions fits in a byte. Keep Java's final division, slope, UVs, emission and draw order. In both versions all 2,502,192 bytes agreed on the 24 readbacks at the end of each timed pass. Each pass includes GPU completion. Nether-specific bubble overlays were not exercised.
+- The pending index is local to one unmodified FIFO and the paired world identity. It rechecks positive coordinates, scans misses in original order and drops all hints at enqueue or dequeue. A live recent region uses the same soft reference as the Java cache. The trial holds the real lock with 128 pending objects and a loaded region. Half the queries hit the queue. An extra object for the first coordinate must win on disk. A temporary position change, another world identity, reads before publication, flush, and 129 completed writes were checked. This isolates lookup cost under a large backlog.
+
+### Moving between views
+
+[Three BAABBA pairs](travel.csv) compare f1d7137 with stock using fresh overworlds. The client moves three chunks per leg, first west, then south, east and north. All five stops require a live player in the expected chunk, the right 11×11 resident square, a parked generator and 180 consecutive clear frames. All 30 stops passed. The four legs together took 8.42 s for stock and 7.07 s for the mod at the median. Paired time fell 18.20% [16.02 to 18.93%]. Including initial streaming, p99 frame time fell 22.43% [14.51 to 29.68%]. The first leg alone was slower in one pair. Each move is an instantaneous reposition within loaded terrain. This does not simulate continuous player input or maximum-speed flight.
+
+| Revision | Production SHA-256 | Probe SHA-256 |
+|---|---|---|
+| c132cdc | `5f010b03f371a2d163a9db809e560ab61c2f0a445ac1100bf316380b847c0057` | `9bf55af08b2ab2ac4b791bd1856b41d27018e6072a195b5dd471bc74afda5dad` |
+| 4111d87 | `bb2f1b97ac60677f928bb7368d3d01e9d5a7a4829028bda0d73d81b9da12d92e` | `353a81268f17d7c458b59f549f1454cd6334d5715ea7e373152d5bd7ee42129e` |
+| c39486c | `9928d9b64ef4b782dc0c0be41661fd8e01d2ca3bbbe47a71cd2502ae37031a00` | same as 4111d87 |
+| f1d7137 | `56ee878fde52cec3f7a92e1406aee3106373e5bdd842a056760378e207fbd028` | `cf119ceba2e9ccbd7e3ecb2db510d511b9e1251338669469b0e073ef18400f27` |
+
+```sh
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order BA --angles --packs > build/exact.log
+python3 report.py --exact build/exact.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order BAABBA --overworld --travel > build/travel.log
+python3 report.py build/travel.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order BAABBA --fluid-trial --baseline "$old" > build/fluids.log
+python3 report.py --fluids build/fluids.log
+```
+
+Use the same pattern with `--packet-trial` and `--packets`, `--pending-trial` and `--pending`, or `--portal-trial` and `--portals` for the other isolated tasks.

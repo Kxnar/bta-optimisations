@@ -14,7 +14,7 @@ from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
                    LEGACY, verify, digest)
 
 
-FLAT_TRIALS = ('drop', 'light', 'biome', 'font', 'sweep', 'section', 'packet', 'fluid', 'pending')
+FLAT_TRIALS = ('drop', 'light', 'biome', 'font', 'sweep', 'section', 'packet', 'fluid', 'pending', 'deadline')
 GROUPS = {
     'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin FrustumMixin CameraMixin DrawMixin',
     'view': 'FrustumMixin CameraMixin',
@@ -174,7 +174,7 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=4, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=5, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
@@ -260,7 +260,7 @@ def run(args, enabled, source=None):
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'exact item queries=256', 'exact mixed queries=256', 'clone tag slots=128', 'indexed draw removals=8',
                              'negative portal chunks=64', 'distant portal chunks=32', 'exact sweep reads=50000', 'exact text widths=256', 'spawn corners=256', 'contiguous biome slices', 'contiguous region payload', 'borrowed light planes=64', 'region array reads=64', 'region array writes=64',
-                             'fluid planes=256', 'pending slot hits=64', 'fluid corners=256', 'fluid lights=256', 'section packets written=64', 'section packets read=64', 'exact light reads=10000', 'interior lighting=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
+                             'fluid planes=256', 'ordered deadlines=1000', 'pending slot hits=64', 'fluid corners=256', 'fluid lights=256', 'section packets written=64', 'section packets read=64', 'exact light reads=10000', 'interior lighting=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
             if not any(0 < int(a) <= int(b)//21 for a,b in re.findall(r'AUDIT mesh sections=.*?transfer=(\d+)/(\d+)',output)):
@@ -320,6 +320,7 @@ if __name__ == '__main__':
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
     p.add_argument('--mesh-trial', action='store_true')
+    p.add_argument('--deadline-trial', action='store_true', help='time scheduled ticks with duplicates and callback reentry')
     p.add_argument('--pending-trial', action='store_true', help='measure pending and disk slot probes')
     p.add_argument('--fluid-trial', action='store_true', help='rebuild mixed fluid surfaces through GPU completion')
     p.add_argument('--packet-trial', action='store_true', help='measure whole section packet writes and reads')

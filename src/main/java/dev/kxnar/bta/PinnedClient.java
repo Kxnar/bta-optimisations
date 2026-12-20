@@ -63,6 +63,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
                 || Boolean.getBoolean("btaopt.disable.TextWidthsMixin"))) return false;
         if ((name.equals("CacheKeysMixin") || name.equals("EmptyTilesMixin"))
                 && (!Boolean.getBoolean("btaopt.cursor") || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
+        if (name.equals("ScheduleMixin") && (FabricLoader.getInstance().isModLoaded("halplibe")
+                || !Boolean.parseBoolean(System.getProperty("btaopt.schedule","true")))) return false;
         if (name.equals("SectionWireMixin") && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if (name.startsWith("Fluid")) {
             if (FabricLoader.getInstance().isModLoaded("halplibe")

@@ -254,6 +254,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'deadlines': ('deadline_trial','DEADLINES'),
     'pending': ('pending_trial','PENDING'),
     'fluids': ('fluid_trial','FLUIDS'),
     'packets': ('packet_trial','PACKETS'),
@@ -476,6 +477,8 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=5:
+            required.add('deadlines')
         if next(iter(settings))[9]>=4:
             required.add('pending')
             if 'FIXTURE ordered pending writes=129' not in log:
@@ -494,6 +497,8 @@ def exact(control, mod):
         if len(atlases) != 2 or atlases[0] != atlases[1]:
             raise ValueError('Atlas changed across restitch')
         if next(iter(settings))[4]:
+            if next(iter(settings))[9]>=5 and 'languages' not in labels:
+                raise ValueError('Missing language transitions')
             packs = [v for k,v in records if k.startswith('pack-')]
             if (len(packs) != 7 or len(set(packs[:3] + [atlases[0]])) != 4
                     or packs[3:] != [packs[1], packs[2], atlases[0], atlases[0]]):

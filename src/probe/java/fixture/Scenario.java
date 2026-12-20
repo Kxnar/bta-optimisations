@@ -107,7 +107,10 @@ public final class Scenario {
                     mc.textureManager.refreshTextures(errors);
                     if (!errors.isEmpty()) throw new AssertionError(errors.toString());
                     new Checks().atlas();
-                    if (Boolean.getBoolean("fixture.packs")) PackCheck.verify(mc);
+                    if (Boolean.getBoolean("fixture.packs")) {
+                        PackCheck.verify(mc);
+                        LanguageCheck.verify(mc);
+                    }
                 }
                 mc.displayScreen(null);
                 if (reopen) {
@@ -233,6 +236,7 @@ public final class Scenario {
                     SweepTrial.run(mc,false);
                 }
                 if (Boolean.getBoolean("fixture.angles")) AngleCheck.run(mc);
+                if (verify || Boolean.getBoolean("fixture.deadlineTrial")) ScheduleTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.pendingTrial")) PendingTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(mc,!verify);
                 if (verify || Boolean.getBoolean("fixture.packetTrial")) PacketTrial.run(mc,!verify);

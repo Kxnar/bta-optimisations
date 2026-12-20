@@ -63,6 +63,7 @@ abstract class ResidencyMixin implements Neighbourhood {
     }
     @Unique private ChunkPos[] opt$positions;
     @Shadow protected abstract boolean isChunkValid(ChunkPosc pos);
+    @Unique private final LongOpenHashSet opt$deadlineSquares = new LongOpenHashSet();
     @Unique private final LongOpenHashSet opt$surrounded = new LongOpenHashSet();
     @Unique private final Thread opt$owner = Thread.currentThread();
     @Unique private boolean opt$valid, opt$checking;
@@ -155,6 +156,7 @@ abstract class ResidencyMixin implements Neighbourhood {
         opt$positions = null;
         opt$valid = opt$checking = false;
         opt$surrounded.clear();
+        opt$deadlineSquares.clear();
     }
 
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Iterator;remove()V", ordinal=1), allow=1)
@@ -165,6 +167,7 @@ abstract class ResidencyMixin implements Neighbourhood {
         opt$positions = null;
         opt$valid = opt$checking = false;
         opt$surrounded.clear();
+        opt$deadlineSquares.clear();
     }
 
     // Only the final eviction sweep is elided. Preparation, publication, decoration
@@ -217,14 +220,18 @@ abstract class ResidencyMixin implements Neighbourhood {
     public boolean btaopt$loaded(int x, int z, int maxX, int maxZ) {
         long key = ((long)x << 32) | (z & 0xffffffffL);
         if (!opt$local()) return world.areBlocksLoaded(x << 4, 0, z << 4, maxX << 4, 255, maxZ << 4);
-        if (opt$surrounded.contains(key)) {
+        LongOpenHashSet complete;
+        if (maxX-x==4 && maxZ-z==4) complete=opt$surrounded;
+        else if (maxX-x==1 && maxZ-z==1) complete=opt$deadlineSquares;
+        else return world.areBlocksLoaded(x<<4,0,z<<4,maxX<<4,255,maxZ<<4);
+        if (complete.contains(key)) {
             if (opt$audit && !world.areBlocksLoaded(x << 4, 0, z << 4, maxX << 4, 255, maxZ << 4))
                 throw new AssertionError("invalid neighbourhood");
             // Retain the last-queried chunk side effect of the successful walk.
             return world.isChunkLoaded(maxX, maxZ);
         }
         if (!world.areBlocksLoaded(x << 4, 0, z << 4, maxX << 4, 255, maxZ << 4)) return false;
-        opt$surrounded.add(key);
+        complete.add(key);
         return true;
     }
 }
