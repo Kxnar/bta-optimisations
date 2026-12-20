@@ -14,6 +14,8 @@ public final class Scenario {
     private static final boolean terrain = Boolean.getBoolean("fixture.overworld");
     private static final boolean verify = Boolean.getBoolean("fixture.verify") && !terrain;
     private static int state, frame, quiet, y;
+    private static final boolean steady = Boolean.getBoolean("fixture.steady");
+    private static int stableStart, stableTicks, dirtySamples;
     private static long begin, allocated;
     private static final com.sun.management.ThreadMXBean bean =
             (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
@@ -123,6 +125,24 @@ public final class Scenario {
             if (quiet == 1) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
             if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d %s%n",
                     frame, dirty.size(), light, queued, provider.getInfoString());
+            if (steady && frame < 28000 && now - begin < 60_000_000_000L) {
+                if (stableStart == 0 && quiet >= 180) {
+                    stableStart = frame;
+                    stableTicks = mc.ticksRan;
+                    System.out.println("STABLE start=" + stableStart);
+                }
+                if (stableStart != 0) {
+                    int elapsed = frame - stableStart;
+                    if (elapsed > 0 && elapsed <= 4096 && !drained) dirtySamples++;
+                    if (elapsed < 4096) return;
+                    if (elapsed == 4096) {
+                        System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
+                        // A new continuous clean interval is required after the measurement.
+                        quiet = 0;
+                        return;
+                    }
+                }
+            }
             if (quiet >= 180 || frame >= 28000 || now - begin > 60_000_000_000L) {
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");

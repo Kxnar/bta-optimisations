@@ -72,6 +72,8 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['probe']:
         compile_set('probe', PROBE)
     else:
+        subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'src/test/python'],
+                       cwd=ROOT, check=True)
         compile_set('main', MOD)
         tests = OUT / 'test.jar'
         compile_set('test', tests, [MOD])

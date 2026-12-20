@@ -1,0 +1,136 @@
+"""Exercise the driver checks and Prism staging without starting a game or using real profiles."""
+from contextlib import redirect_stdout
+from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import install
+import report
+import run
+
+
+class Isolated(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+
+class Install(Isolated):
+    def test_minimal_copy_and_no_replacement(self):
+        source, target = self.root/'source', self.root/'destination'
+        loader = source/'libraries/loader.jar'
+        mod = self.root/'standalone.jar'
+        expected = ['mmc-pack.json', 'pathmap.json', 'libraries/loader.jar',
+                    *[f'patches/{p}.json' for p in install.PATCHES], 'minecraft/resources/sounds/sample']
+        unrelated = ['minecraft/saves/test/level.dat', 'minecraft/mods/other.jar',
+                     'minecraft/options.txt', 'instance.cfg', 'accounts.json']
+        for rel in expected + unrelated:
+            (source/rel).parent.mkdir(exist_ok=True, parents=True)
+            (source/rel).write_text(rel)
+        mod.write_text('fixture')
+        with patch.multiple(install, INSTANCE=source, LOADER=loader, MOD=mod, DEPS=[loader]):
+            with redirect_stdout(StringIO()):
+                install.create(target)
+            files = {str(p.relative_to(target)) for p in target.rglob('*') if p.is_file()}
+            self.assertEqual(files, set(expected) | {'instance.cfg', 'minecraft/mods/standalone.jar'})
+            for rel in expected:
+                self.assertEqual((target/rel).read_text(), rel)
+            (target/'instance.cfg').write_text('changed')
+            with self.assertRaises(FileExistsError):
+                install.create(target)
+            self.assertEqual((target/'instance.cfg').read_text(), 'changed')
+            (source/'minecraft/resources/linked').symlink_to(source/'accounts.json')
+            with self.assertRaises(ValueError):
+                install.create(self.root/'linked-destination')
+            self.assertFalse((self.root/'linked-destination').exists())
+            for rel in expected + unrelated:
+                self.assertEqual((source/rel).read_text(), rel)
+
+
+class Report(Isolated):
+    def run_folder(self, name, enabled):
+        path = self.root/name
+        path.mkdir()
+        hashes = {'driver.jar': 'driver'}
+        if enabled:
+            hashes['bta-optimisations-test.jar'] = 'mod'
+        (path/'run.json').write_text(json.dumps(dict(enabled=enabled, rd=4, hashes=hashes,
+                                              source=None, elapsed=12.5, verify=False, overworld=True)))
+        (path/'frames.txt').write_text(''.join(f'{n * 1000000}\n' for n in range(1, 501)))
+        hooks = ('class dev.kxnar.bta.DirtyList\ndev.kxnar.bta.Requests save=dev.kxnar.bta.SaveQueue\n'
+                 if enabled else '')
+        (path/'game.log').write_text(hooks + 'FIXTURE title ms=5000\n'
+            'FIXTURE drained Loaded: 121, Queued: 0, Undecorated: 0 ticks=35\n'
+            'FIXTURE threadBytes=1234567\nFIXTURE complete frames=500 quiet=180\nShutting Down\n')
+        return path
+
+    def test_frame_boundaries(self):
+        path = self.run_folder('a', False)
+        _, metrics = report.read_run(path)
+        self.assertEqual(metrics['drain_ms'], 321)
+        self.assertEqual(metrics['p99_ms'], 1)
+        self.assertEqual(metrics['settled_fps'], 1000)
+        with (path/'game.log').open('a') as log:
+            log.write('FIXTURE drained Loaded: 120, Queued: 0, Undecorated: 0 ticks=36\n')
+        with self.assertRaises(ValueError):
+            report.read_run(path)
+
+    def test_truncation(self):
+        path = self.run_folder('b', True)
+        (path/'frames.txt').write_text('1\n2\n')
+        with self.assertRaises(ValueError):
+            report.read_run(path)
+
+    def test_mixed_builds(self):
+        a, b = self.run_folder('a', False), self.run_folder('b', True)
+        with redirect_stdout(StringIO()):
+            report.compare([b, a])
+            with self.assertRaises(ValueError):
+                report.compare([a, b, b, b])
+            other = self.run_folder('other', True)
+            meta = other/'run.json'
+            meta.write_text(meta.read_text().replace('"mod"', '"changed"'))
+            with self.assertRaises(ValueError):
+                report.compare([a, b, other, a])
+            with self.assertRaises(ValueError):
+                report.cross([a, b])
+
+    def test_steady_boundaries_and_source_identity(self):
+        path = self.run_folder('base-measure', False)
+        with patch.object(run, 'OUT', self.root):
+            with self.assertRaises(ValueError):
+                run.saved_input(path)
+            (path/'.fixture').touch()
+            (path/'saves/Trial').mkdir(parents=True)
+            level = path/'saves/Trial/level.dat'
+            level.write_bytes(b'one')
+            old = run.saved_input(path)
+            level.write_bytes(b'two')
+            self.assertNotEqual(old, run.saved_input(path))
+            (path/'saves/Trial/external').symlink_to(self.root)
+            with self.assertRaises(ValueError):
+                run.saved_input(path)
+        meta = path/'run.json'
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), snapshot=old)))
+        log = path/'game.log'
+        log.write_text(log.read_text().replace('frames=500', 'frames=4776') +
+                       'STABLE start=500\nSTABLE ticks=82 dirty=13\n')
+        (path/'frames.txt').write_text(''.join(f'{n * 1000000}\n' for n in range(1, 4777)))
+        _, metrics = report.read_run(path)
+        self.assertEqual(metrics['fps'], 1000)
+        self.assertEqual(metrics['p99_ms'], 1)
+        self.assertEqual(metrics['dirty_samples'], 13)
+        log.write_text(log.read_text().replace('start=500', 'start=501'))
+        with self.assertRaises(ValueError):
+            report.read_run(path)
+
+    def test_missing_capture(self):
+        b = self.run_folder('b', True)
+        meta = b/'run.json'
+        meta.write_text(meta.read_text().replace('driver.jar', 'bta-timing-0.2.0.jar'))
+        with self.assertRaises(ValueError):
+            report.read_run(b)

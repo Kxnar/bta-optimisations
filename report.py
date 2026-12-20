@@ -39,6 +39,16 @@ def read_run(folder):
                   drain_ms=elapsed/1e6, p99_ms=samples[math.ceil(.99*len(samples))-1],
                   settled_fps=179e9/(frames[-1]-elapsed), main_MB=int(re.search(
                       r'FIXTURE threadBytes=(\d+)', log)[1])/1e6, process_s=meta['elapsed'])
+    if meta.get('snapshot'):
+        marker = re.search(r'STABLE start=(\d+)', log)
+        start = int(marker[1]) if marker else 0
+        details = re.search(r'STABLE ticks=(\d+) dirty=(\d+)', log)
+        if not details or start < 180 or start + 4096 + 180 > len(frames):
+            raise ValueError('Incomplete stationary window or missing final drain')
+        window = frames[start-1:start+4096]
+        ms = sorted((b-a)/1e6 for a,b in zip(window, window[1:]))
+        values = dict(fps=4096e9/(window[-1]-window[0]), p50_ms=median(ms), p99_ms=ms[math.ceil(.99*4096)-1],
+                      ticks=int(details[1]), dirty_samples=int(details[2]))
     return meta, values
 
 
@@ -79,6 +89,22 @@ def density(folder):
     print(f'Median change {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
 
 
+def phases(paths):
+    # A living world can go quiet briefly and then dirty more terrain. Count every
+    # transition and retain both tick counters without treating either as wall time.
+    print('variant,clear_starts,first_tick,stable_tick,frames_to_stable,median_ms,over_50ms')
+    for folder in paths:
+        meta, _ = read_run(folder)
+        if meta.get('verify') or meta.get('density'):
+            raise ValueError('Expected an uninstrumented workload')
+        log = (folder/'game.log').read_text(errors='replace')
+        clean = re.findall(r'FIXTURE drained [^\n]*? ticks=(\d+)', log)
+        frames = list(map(int, (folder/'frames.txt').read_text().splitlines()))
+        intervals = [(b-a)/1e6 for a, b in zip(frames[119:-180], frames[120:-179])]
+        print('B' if meta['enabled'] else 'A', len(clean), clean[0], clean[-1], len(frames)-179,
+              f'{median(intervals):.4f}', sum(t > 50 for t in intervals), sep=',')
+
+
 def compare(paths):
     rows = [read_run(folder) for folder in paths]
     if len(rows) % 2 or not rows:
@@ -92,7 +118,7 @@ def compare(paths):
             mods.add(deps.pop(name))
         if m.get('verify') or m.get('density'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld')))
+        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
     pairs = []
@@ -106,6 +132,9 @@ def compare(paths):
             raise ValueError('Expected AB or BA')
         pairs.append((a[1], b[1]))
     for key in rows[0][1]:
+        if any(a[key] == 0 for a,b in pairs):
+            print(f'{key}: {median(a[key] for a,b in pairs):.3f} -> {median(b[key] for a,b in pairs):.3f}')
+            continue
         diffs = [100*(b[key]/a[key]-1) for a,b in pairs]
         print(f'{key}: {median(a[key] for a,b in pairs):.3f} -> {median(b[key] for a,b in pairs):.3f}, '
               f'paired {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
@@ -157,9 +186,12 @@ if __name__ == '__main__':
     mode.add_argument('--exact', action='store_true')
     mode.add_argument('--density', action='store_true')
     mode.add_argument('--cross', action='store_true')
+    mode.add_argument('--phases', action='store_true')
     args = parser.parse_args()
     paths = [Path(line) for line in args.log.read_text().splitlines() if line.startswith('/')]
-    if args.cross:
+    if args.phases:
+        phases(paths)
+    elif args.cross:
         cross(paths)
     elif args.density:
         density(*paths)

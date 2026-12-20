@@ -2,6 +2,7 @@
 """Create one independent Prism instance without importing accounts, settings or worlds."""
 import shutil
 import tempfile
+from pathlib import Path
 from build import PRISM, INSTANCE, DEPS, MOD, LOADER, verify
 
 PATCHES = ('net.minecraft', 'org.lwjgl', 'custom.jarmod.bta', 'net.fabricmc.fabric-loader')
