@@ -1,0 +1,132 @@
+# Client checks and incremental results
+
+The installed build at revision 92f8a53 was checked with driver 677f773. SHA-256 identifies each artifact below. Each measurement changes one group against the preceding revision. All timing groups use three pairs of fresh clients, in alternating AB or BA order, on CPUs 0, 2, 4 and 6. The isolated tasks use render distance 4. Each client runs four repetitions and contributes the median of the last three. The warmup is kept in the linked CSVs. Percent changes use the median of the within-pair ratios. Negative means less time or allocation.
+
+| Work per repetition | A | B | Paired change | Range |
+|---|---|---|---|---|
+| [65,536 item queries](drop-grid.csv) | 9ef6173 | 6ded72b | −83.53% | −84.92 to −82.77% |
+| [192 lighting changes through GPU completion](lightwork.csv) | 6ded72b | db5b8bc | −4.92% | −8.05 to −3.97% |
+| [6,250,000 biome lookup bytes](biome-slices.csv) | db5b8bc | 10f68f9 | −93.44% | −95.08 to −93.39% |
+| [1,048,576 label widths](text-widths.csv) | 10f68f9 | 2f2b4ed | −66.96% | −69.44 to −65.63% |
+| [96 asynchronous saves](region-payload.csv) | 2f2b4ed | 580aa8e | −0.80% | −6.45 to +6.53% |
+| Save thread allocation in the same test | 2f2b4ed | 580aa8e | −49.56% | −50.20 to −49.55% |
+| [65,536 collision sweeps](sweeps.csv) | 580aa8e | 92f8a53 | −9.42% | −11.55 to −6.22% |
+
+These timings apply to the workloads listed above. Item merging, game ticks and complete frame times have different costs. In particular, save elapsed time was inconclusive. The first collision pass took a median 7.54% longer [−14.70, +12.75]. Title time in the biome comparison fell 8.59% [−8.68, −5.09].
+
+## Behaviour and scope
+
+- **Items.** The grid intersects two-block intervals on all three axes, then uses the current Java bounding boxes. Set bits follow section list order. Moving items remain candidates during nested callbacks. Section edits and unload detach the grid. Mixed queries test all non-items including moving boats and carts. The timed scene holds 512 items and moves one on every eighth query. The correctness scene uses 321 items, section reinsertions, NBT reloads, zero-width queries, vehicle bounds and 28 ticks of real movement, clumping, pickup and expiry. Stock and mod both ended with 94 active drops and 373 sticks in inventory. Hidden writes to public entity lists or bounding boxes by other mods would need invalidation. This path is disabled on external content stacks.
+- **Lighting.** Only an exact hit in the parked provider can combine a neighbour's loaded, sky or emission and saved-light reads. Every scheduled update still enters the original engine. The timing test changes sky and block light across both sides of section boundaries, runs the engine to completion, rebuilds all dirty meshes, calls glFinish and verifies the light bytes. Each repetition used 32 rebuild calls. The separate transient trace matched Java over 1,386 steps.
+- **Biomes and spawns.** The default table has three different temperature/humidity slices among 2,500 combinations of altitude and variety. A slice key names the complete ordered set of active ranges. Compute exact half-open samples using double division, then copy rows into the original lookup. Discard the plan after construction. Gaps, oversized rule sets and unsupported IDs keep the previous path. Tests also cover 64 overlapping rules, the high mask bit, sign and range endpoints. Spawn attempts resolve the live corner ID against the indexed registry. Missing biome data goes through Java's lazy generation. Spawn weights and checks remain live. The veto fixture compared 3,784 decisions and the subsequent RNG state.
+- **Fonts.** Build all 65,535 glyph positions in reverse order to retain the first occurrence, then run the original blacklist. Store up to 256 short immutable text widths per renderer. A font initialization invalidates them. The benchmark cycles recurring labels with changing counters. The fixture covers Unicode fallback, formatting, mutable builders, custom callbacks, hash collisions and replacement glyph sizes. The same label measured 40 and 72 pixels with the two fixture files, then returned to its initial width on removal.
+- **Storage.** Retain private light nibble arrays until NBT serialization consumes the owning compound. The original public serializer still produces independent arrays. Write an ordinary compressed chunk payload of at most 32,763 bytes with its five framing bytes in one call. Preserve the original seek and location and timestamp ordering. Tests cover every possible pair of packed light bytes, reallocation, overwrite, negative region coordinates, region bytes excluding timestamps, file size deltas and reopened chunks. Writer allocation fell from 6.31 to 3.18 MB per repetition. No claim of power-loss durability.
+- **Collision.** Keep the complete Java sweep, including the extra border and every loaded, block, entity and metadata filter. Use direct storage only when the current chunk would be returned immediately. Check 4,096 sweeps against stock with connected fences, slabs, a filter subclass, vehicles, unloaded and height boundaries. Compare box order, all six endpoints and callback order. An independent 20,000-case shape test also runs.
+
+## Integrated verification
+
+The production JAR has 68 configured mixins and 136 class pins. Some hooks depend on the mod set, CPU count or explicitly enabled diagnostics. Probe 677f773 requires 180 consecutive clear samples, including a parked generation thread, no prepared or undecorated work and an empty save queue under the writer lock. It rejects worker failures reported by Java even when the game reaches shutdown. Earlier incremental timings used the original 180-sample drain and each test's own completion barriers.
+
+The clean profile passed 39 stock comparisons with generated directory and ZIP resource packs, including ordered GPU readbacks, seam lighting and the final RGB frame. The default and short overworlds each passed 64 generated chunks, 32 shared-generator checks and an ordered 25-chunk population trace. Timing recorder 0.2.0 verified fresh and reopened saves in both directions. All three same-process closes preserved the sentinel block. No old generation thread, pending requests or prepared chunks survived those closes. A disposable Prism launch activated BTA Fabric 0.18.4-bta.11, the dirty index and both queue hooks. It loaded 121 chunks, confirmed idle and shut down after 1,545 frames. All worlds in these tests were disposable. The null audio driver does not verify physical device onset.
+
+## Binary identities
+
+| Revision | Production SHA-256 | Timing driver SHA-256 |
+|---|---|---|
+| 9ef6173 | `08c252cae8a0726b9a35227f72135b2ad2490eaf8b5c2258c4a8cfb07e4679ad` | `fc20210f4f98668a76d9310577bc926ddbc9c7f80f384c43ca7b5274cf8e6f0c` |
+| 6ded72b | `c0599a838c960d51ce131c0bb80db12470e6a4f976317e3a07baa9242cecf49b` | `72591dc62fddfbe86a1603225f78614806dbc77bbdcb38dab4e2cad6f1b392bb` |
+| db5b8bc | `abb0c0f1474b4f6bc44f0e6a29632098ca88e0143c4c0b86ccbd392ede65750e` | `708e26583c57145581fca27a6e3cff38dda252035d9f1e2aeea20fa436932150` |
+| 10f68f9 | `7230b470b637ac5718feb24244b3f67946a20817dae0315db44d2580b2971e11` | `8367cac843a71a449185796318f928542c27e6bbee040184939d9835c1bde1cc` |
+| 2f2b4ed | `65b09622e70b0e7b2c7c1e5b827737561c04bab66fa644ba45d7c6970478362f` | `f471b92085a640503b72d2579309deee477d8a51827c443677b24a642cdfb0ac` |
+| 580aa8e | `aa5bfde2f47aef4cadf4c32bcd8fa8782c27e678415315421c53d2a0223b53f0` | same as 2f2b4ed |
+| 92f8a53 | `35b60f57057171a0693304cacfe0dc68fa897cb3423cf0f533d3a6a4115ff9d5` | `f666ec31df7171afa40c2549c2c1eb377e0eb5f9435497e90208510e90cfac9c` |
+| 677f773 | same as 92f8a53 | `0778da105a8ac38bd8f0c00d1d30afbaaf857b1b21cf34576996503705b01985` |
+
+## Running the checks
+
+Build the mod and probe as described in [verification](verification.md). Each A/B pair uses one probe JAR. Save A to a separate directory under the original filename, rebuild B, and point `old` at A. All commands below run from the project root. Do not use an existing player world as a fixture.
+
+```sh
+taskset -c 0,2,4,6 python3 run.py --rd 4 --verify --order AB --packs > build/packs.log
+python3 report.py --exact build/packs.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --verify --overworld --population --order BA > build/world.log
+python3 report.py --exact build/world.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --verify --overworld --population --short-world --seed -39153 --order AB > build/low.log
+python3 report.py --exact build/low.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order BAABBA --baseline "$old" --drop-trial > build/drops.log
+python3 report.py --drops build/drops.log
+```
+
+For the other isolated comparisons substitute these options in the last two commands, using the corresponding A and B builds.
+
+| Test | run.py | report.py | Order |
+|---|---|---|---|
+| Neighbour lighting | `--light-trial` | `--light-work` | ABBAAB |
+| Biome tables | `--biome-trial` | `--biomes` | BAABBA |
+| Text widths | `--font-trial` | `--fonts` | ABBAAB |
+| Region output | `--overworld --save-trial async` | `--saves` | ABBAAB |
+| Sweeps | `--sweep-trial` | `--sweeps` | BAABBA |
+
+## GPU command reuse and camera checks
+
+With `-Dbtaopt.indirect=true`, an unchanged terrain list can reuse ordered GL draw commands on GL 4.3 or ARB_multi_draw_indirect. Require at least four draws and a repeat before promoting a list. Bound the resident buffers to 24 with at most 8,192 commands each. Retain all Java visibility and order decisions. Audit mode reads back count, instance count, first vertex and base instance. A world change or window shutdown releases the buffers.
+
+This mode stays **off**. Against 92f8a53 the [three saved-world pairs](indirect-replay.csv) at distance 8 gave a median paired FPS change of −10.44% [−10.52, +37.30] and a p99 frame time change of +10.81% [−19.38, +23.84]. Each run includes 4,096 intervals after initial drain. The order was BAABBA.
+
+In the stock comparison the first indirect build passed 32 checks, with 2,972 indirect draws, 38 uploads and four buffers released. Driver 732b04b adds an eight-view test using real framebuffer reads. It turns 45 degrees per step and edits the wall halfway through. Each view receives twenty renders for the rotating visibility test. With indirect draws enabled, all 40 checks passed, including every RGBA byte in the eight views. The second test exercised 3,255 indirect draws, 58 uploads and four releases. These are settled views. The test does not compare every intermediate frame as the camera moves.
+
+## Save and Quit
+
+The probe opens the pause screen, waits for the rendered menu to swap, then clicks its real Save and Quit button. Timing continues through the first rendered main menu swap and GPU completion. The hidden XWayland window cannot measure physical monitor presentation. The return from the handler and the title boundary both require an idle writer. Every client immediately reopens the same world and checks all 81 edited chunks.
+
+| A → B | Order | Paired click to title | Paired reopen |
+|---|---|---|---|
+| [9ef6173 → b3e460c, defaults](quit-transition.csv) | BAABBA | +15.51% [−5.20, +17.75] | +16.71% [−4.97, +29.17] |
+| [92f8a53 → b3e460c, grouped at wait](quit-batch.csv) | ABBAAB | +2.22% [−5.80, +7.44] | −5.81% [−11.19, −2.76] |
+| [b3e460c → single-region admission prototype](quit-admit.csv) | BAABBA | −2.09% [−3.01, +0.89] | −4.82% [−5.75, +1.15] |
+| [b3e460c → 184ed55, multi-region admission](quit-across.csv) | ABBAAB | −2.55% [−17.07, −0.32] | −17.88% [−24.39, −11.35] |
+
+All 24 clients passed the writer and edit checks. The original grouping at the final wait caught **zero** writes during all three actual button clicks. The writer had already drained them. The optional admission path tries to hold the idle queue lock only through the final local enqueue pass. It releases the lock before waiting. Eligibility, callbacks, serialization order, disk publication order and region cache limits remain with the existing writer. Only deflate workers receive private bytes. Single-region groups covered 30, 44 and 54 of 112 chunks. Multi-region groups covered 87/112, 95/112 and 102/116. Pause opening through title changed by −2.39% [−13.85, +2.98] in the last comparison. A separate asynchronous trial matched stock across four batches of 96 chunks, including raw region bytes except the real-time header, file sizes and reopened content.
+
+Both grouping and admission remain off by default. Three pairs give limited evidence for latency, especially with synchronous disk writes on a shared device. Use `-Dbtaopt.batch=true -Dbtaopt.admit=true` to test both. Neither flag releases session ownership early.
+
+| Revision | Production SHA-256 | Driver SHA-256 |
+|---|---|---|
+| b3e460c | `b7a68587e34cb3013bed20eb0daff9e3e142f64cc16286faad5fb24c3518d4e2` | same as 677f773 |
+| 4edf3af | same as b3e460c | `2066572db42400d6be099fbc754f5b9e2cd3aac712b2dff6d50305a2f0326b8f` |
+| Single-region trial | `4b6af026e8f37457b2e99638fe567696d73b4757720ce860e3c1fc3600e70e26` | same as 4edf3af |
+| 184ed55 | `158cd811593a00ab91dcd50e624a418c1be887d40502c61f2acd1cf424ad4991` | same as 4edf3af |
+| 732b04b | same as 184ed55 | `a8cf4be5b2d9255fb7afc6b0faaeeba6e070dc7567984d6f9dea1bef0e0fe4bd` |
+
+```sh
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order BA --angles --indirect > build/angles.log
+python3 report.py --exact build/angles.log
+taskset -c 0,2,4,6 python3 run.py --rd 4 --order ABBAAB --quit-trial --admit --baseline "$old" > build/quit.log
+python3 report.py --quits build/quit.log
+```
+
+## Default client compared with stock
+
+Revision 732b04b, production binary 184ed55, no optional modes. A is stock with Fabric and the separate probe. B adds the mod. These tests ran on the same Ryzen 7 5700U under XWayland with four logical CPUs, uncapped frames, Java 17, render distance 8, overworld seed 12345 and no preloaded mod atlas cache. Each of the twenty launches ended at 361 loaded chunks with a parked generation worker, no pending requests, lighting, decorations or dirty sections and an empty queue under the save lock. Numbers are per-build medians and the median and range of five within-pair changes. The ratio of medians can differ from the median of ratios.
+
+| Workload | Stock | Mod | Paired change | Range |
+|---|---:|---:|---:|---:|
+| Fresh JVM to title | 12.98 s | 6.19 s | −53.81% | −55.43 to −51.73% |
+| Fresh world after opening to sustained drain | 23.73 s | 21.76 s | −8.99% | −19.03 to +7.69% |
+| Streaming p99 frame interval | 16.44 ms | 14.49 ms | −11.83% | −21.68 to +6.41% |
+| Main thread allocated after world open | 4,092 MB | 2,348 MB | −42.61% | −52.46 to −20.15% |
+| Whole fresh process including shutdown | 39.69 s | 30.51 s | −23.38% | −28.95 to −13.57% |
+| Saved scene FPS | 519.16 | 568.39 | +11.80% | −0.04 to +57.28% |
+| Saved scene median frame interval | 1.545 ms | 1.415 ms | −6.52% | −30.75 to −0.34% |
+| Saved scene p99 frame interval | 9.30 ms | 8.08 ms | −9.42% | −34.10 to +0.74% |
+
+[Fresh clients](combined-fresh.csv) ran BAABBAABBA. Streaming interval statistics skip the initial 120 samples and end at the beginning of 180 clear samples. [Drain phases](combined-phases.csv) include temporary quiet periods. Main thread allocation measures cumulative bytes, not peak memory. [Saved clients](combined-replay.csv) ran ABBAABBAAB. Each copied the same disposable world with input fingerprint `7e2e9253f391afa0a41d3a0dc31d137aa5e7da1cef24007489698411b3ab7531`. After the first drain each measured 4,096 more intervals, then required another full drain. The game kept ticking, so tick counts and changes to the world vary with elapsed time. The last two stock runs were much slower. All runs are included. This fixed scene does not establish performance on other GPUs, multiplayer or sustained travel.
+
+```sh
+taskset -c 0,2,4,6 python3 run.py --rd 8 --overworld --order BAABBAABBA > build/fresh.log
+python3 report.py build/fresh.log
+python3 report.py --phases build/fresh.log
+saved=$(grep '^/' build/fresh.log | sed -n '2p')
+taskset -c 0,2,4,6 python3 run.py --rd 8 --overworld --order ABBAABBAAB --steady "$saved" > build/replay.log
+python3 report.py build/replay.log
+```
