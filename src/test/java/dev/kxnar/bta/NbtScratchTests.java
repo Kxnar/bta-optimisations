@@ -14,6 +14,20 @@ final class NbtScratchTests {
     }
 
     static void run() throws Exception {
+        byte[] raw=new byte[4096], sky=new byte[2048], block=new byte[2048];
+        for (int group=0; group<32; group++) {
+            for (int i=0;i<2048;i++) {
+                int pair=group*2048+i;
+                raw[i*2]=(byte)pair;
+                raw[i*2+1]=(byte)(pair>>>8);
+            }
+            LightPages.separate(raw,sky,block);
+            for (int i=0;i<2048;i++) {
+                assert ((sky[i]&15)<<4 | (block[i]&15))==(raw[2*i]&255);
+                assert ((sky[i]&240) | ((block[i]&240)>>>4))==(raw[2*i+1]&255);
+            }
+        }
+        System.out.println("All 65,536 packed light pairs round-trip exactly");
         var scratch = new NbtScratch();
         var random = new Random(25151);
         var retained = new ArrayList<Object>();

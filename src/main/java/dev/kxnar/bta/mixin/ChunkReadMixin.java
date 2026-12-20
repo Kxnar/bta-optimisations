@@ -5,6 +5,9 @@ import com.mojang.nbt.tags.CompoundTag;
 import java.io.*;
 import dev.kxnar.bta.RegionInput;
 import dev.kxnar.bta.NbtScratch;
+import dev.kxnar.bta.LightPages;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.chunk.Chunk;
 import dev.kxnar.bta.NoiseWindow;
 import dev.kxnar.bta.RegionReadAhead;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
@@ -25,10 +28,16 @@ abstract class ChunkReadMixin {
         return actual;
     }
 
+    @Redirect(method="saveChunk", at=@At(value="INVOKE",target=
+        "Lnet/minecraft/core/world/chunk/ChunkLoaderLegacy;storeChunkInCompound(Lnet/minecraft/core/world/chunk/Chunk;Lnet/minecraft/core/world/World;Lcom/mojang/nbt/tags/CompoundTag;)V"),allow=1)
+    private void opt$store(Chunk chunk,World world,CompoundTag tag) {
+        LightPages.store(chunk,world,tag);
+    }
+
     @Redirect(method="saveChunk", at=@At(value="INVOKE", target=
         "Lcom/mojang/nbt/NbtIo;write(Lcom/mojang/nbt/tags/CompoundTag;Ljava/io/DataOutput;)V"), allow=1)
     private void opt$write(CompoundTag tag, DataOutput output) throws IOException {
-        NbtScratch.write(tag,output);
+        LightPages.write(tag,output);
     }
 
     @Redirect(method="saveChunk", at=@At(value="INVOKE", target=

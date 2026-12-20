@@ -77,7 +77,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if (name.equals("Lights$Neighbours") && (Boolean.getBoolean("btaopt.disable.Lights$Cursor")
                 || !Boolean.parseBoolean(System.getProperty("btaopt.neighbours","true")))) return false;
         if ((name.equals("Lights$Cursor") || name.equals("Lights$Neighbours") || name.equals("ItemModelsMixin") || name.equals("CloneMixin")
-                || name.equals("NbtArrayMixin"))
+                || name.equals("NbtArrayMixin") || name.equals("LightPagesMixin"))
                 && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if (name.equals("FrustumMixin") && (Boolean.getBoolean("btaopt.disable.CameraMixin")
                 || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;

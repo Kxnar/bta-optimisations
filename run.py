@@ -227,7 +227,7 @@ def run(args, enabled, source=None):
                 required.update({'FontRenderer.class','FontFile.class','FontMonospace.class','Entity.class','EntityItem.class','AtlasStitcher$Box.class','ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class', 'CommandClone.class', 'Dispatcher.class',
                                  'CameraFrustum.class', 'EntityCamera.class'})
                 for step in ('exact item models=1000', 'exact item queries=256', 'exact mixed queries=256', 'clone tag slots=128', 'indexed draw removals=8',
-                             'negative portal chunks=64', 'exact text widths=256', 'spawn corners=256', 'contiguous biome slices', 'region array reads=64', 'region array writes=64',
+                             'negative portal chunks=64', 'exact text widths=256', 'spawn corners=256', 'contiguous biome slices', 'contiguous region payload', 'borrowed light planes=64', 'region array reads=64', 'region array writes=64',
                              'exact light reads=10000', 'exact neighbour requests=1000', 'exact frustum reuses=10000', 'bulk region decode verified'):
                     if 'AUDIT ' + step not in output:
                         raise RuntimeError('Missing audit ' + step)
