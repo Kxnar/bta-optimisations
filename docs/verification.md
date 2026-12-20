@@ -1,6 +1,6 @@
 # Verification on Arch Linux
 
-The [integrated checks](client-checks.md), [subsequent checks and benchmarks](second-wave.md) and [atlas, terrain and region tests](third-wave.md) cover newer revisions. The original stock comparisons and build counts below refer to the first installed profile.
+See the [current client report](current.md) for the installed build. The [integrated checks](client-checks.md), [subsequent checks and benchmarks](second-wave.md) and [atlas, terrain and region tests](third-wave.md) cover newer revisions. The original stock comparisons and build counts below refer to the first installed profile.
 
 ## Reproduce
 
