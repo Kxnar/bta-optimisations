@@ -7,6 +7,10 @@ import java.util.*;
 import java.util.zip.*;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.renderer.GLRenderer;
+import net.minecraft.client.render.renderer.Shaders;
+import org.joml.Matrix4f;
+import org.lwjgl.opengl.GL41;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
 import net.minecraft.client.render.texturepack.TexturePackCustom;
 
@@ -30,6 +34,45 @@ final class PackCheck {
         if (TextureRegistry.worldAtlas.colorImage.getRGB(stone.iconX,stone.iconY) != expected)
             throw new AssertionError("wrong pack priority or stale source");
         new Checks().atlas("pack");
+    }
+
+    // Exercise a real unlink and relink with the same Shader object, including fallback to pack sources.
+    private static void relink(boolean stock) throws Exception {
+        Shaders.reload();
+        var program=Shaders.INTERFACE;
+        if (!program.isEnabled()) throw new AssertionError("shader did not relink");
+        if (Boolean.getBoolean("btaopt.uniforms")) {
+            Object table=program.getClass().getMethod("btaopt$uniforms").invoke(program);
+            if ((table!=null)!=stock) throw new AssertionError("shader cache lifetime");
+        }
+        float old=GLRenderer.getAlphaTest();
+        int color=GLRenderer.getColor();
+        var model=new Matrix4f(GLRenderer.modelM4f());
+        int bound=GL41.glGetInteger(GL41.GL_CURRENT_PROGRAM);
+        try {
+            float[] read=new float[16];
+            for (int i=0;i<64;i++) {
+                float alpha=(i/4+1)*0.03125f;
+                GLRenderer.setAlphaTest(alpha);
+                GLRenderer.setColor4i(i/2,255-i/2,127,255);
+                GLRenderer.modelM4f().m30((float)(i/8));
+                GLRenderer.globalSetUniforms(program);
+                GLRenderer.globalSetUniforms(program);
+                GL41.glGetUniformfv(program.id(),program.getUniform("uAlphaTest"),read);
+                if (read[0]!=alpha) throw new AssertionError("stale alpha");
+                GL41.glGetUniformfv(program.id(),program.getUniform("uColor"),read);
+                if (read[0]!=(i/2)/255f || read[1]!=(255-i/2)/255f) throw new AssertionError("stale color");
+                GL41.glGetUniformfv(program.id(),program.getUniform("model"),read);
+                if (read[12]!=(float)(i/8)) throw new AssertionError("stale matrix");
+            }
+        } finally {
+            GLRenderer.modelM4f().set(model);
+            GLRenderer.setAlphaTest(old);
+            GLRenderer.setColor1i(color);
+            GLRenderer.globalSetUniforms(program);
+            GL41.glUseProgram(bound);
+        }
+        System.out.println("FIXTURE shader relink stock="+stock+" passes=64");
     }
 
     static void verify(Minecraft mc) throws Exception {
@@ -64,6 +107,7 @@ final class PackCheck {
             zipped.readTexturePackManifest();
             stack.add(directory);
             refresh(mc,red);
+            relink(false);
             FontTrial.glyphs(mc,40);
             Arrays.fill(metrics,(byte)15);
             Files.write(widths,metrics);
@@ -86,5 +130,6 @@ final class PackCheck {
         }
         refresh(mc,base);
         FontTrial.glyphs(mc,oldWidth);
+        relink(true);
     }
 }

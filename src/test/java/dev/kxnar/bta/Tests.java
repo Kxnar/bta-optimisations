@@ -28,6 +28,25 @@ public final class Tests {
         assert !view.match(projection, Double.MIN_VALUE, 0, 0);
         view.invalidate();
         assert !view.match(projection, Double.MIN_VALUE, 0, 0);
+        var uniforms=new UniformValues();
+        assert !uniforms.repeat(0,0,0,0,0);
+        assert uniforms.repeat(0,0,0,0,0);
+        assert !uniforms.repeat(0,-0.0f,0,0,0);
+        assert !uniforms.repeat(8,1,2,3,4);
+        assert uniforms.repeat(8,1,2,3,4);
+        assert !uniforms.repeat(8,1,2,3,Float.NaN);
+        assert !uniforms.repeat(8,1,2,3,4);
+        for (int i=14;i<17;i++) {
+            var mat=new org.joml.Matrix4f();
+            assert !uniforms.repeat(i,mat);
+            for (int j=0;j<16;j++) {
+                assert uniforms.repeat(i,mat);
+                mat.set(j>>2,j&3,Float.MIN_VALUE);
+                assert !uniforms.repeat(i,mat);
+            }
+            mat.m33(Float.POSITIVE_INFINITY);
+            assert !uniforms.repeat(i,mat) && !uniforms.repeat(i,mat);
+        }
         ArchiveTest.run();
         AtlasTests.run();
         StreamTests.run();
