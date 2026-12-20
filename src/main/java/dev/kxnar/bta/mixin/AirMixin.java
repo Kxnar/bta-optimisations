@@ -1,5 +1,9 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.mesh.SectionJob;
+import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
+import net.minecraft.core.world.WorldSource;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Collection;
 import java.util.Arrays;
 import dev.kxnar.bta.ModelLookup;
@@ -24,6 +28,13 @@ abstract class AirMixin extends ChunkRenderer {
     @Unique private static final short[] opt$zeros = new short[4096];
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
     @Unique private ChunkSection opt$center;
+    @Unique private SectionJob opt$job;
+    @Unique private long opt$reuse;
+    @Shadow @Final private static TessellatorTerrainImpl TESSELLATOR;
+    @Shadow protected abstract boolean renderBlock(WorldSource source, BlockModel<?> model, TilePos pos);
+
+    @Inject(method="reset", at=@At("HEAD"), allow=1)
+    private void opt$invalidate(CallbackInfo ci) { opt$reuse++; }
     @Shadow @Final private TilePos min;
     @Shadow @Final private TilePos max;
     @Shadow @Final private TerrainRendererMultiDraw terrainRenderer;
@@ -46,8 +57,18 @@ abstract class AirMixin extends ChunkRenderer {
         ChunkSection section = chunk.getSection(min.y >> 4);
         if (section.getClass() != ChunkSection.class) return true;
         opt$center = section;
-        if (!renderableBlockEntities.isEmpty() || (section.blocks != null && !Arrays.equals(section.blocks, opt$zeros))
-                || Blocks.getBlock(0) != Blocks.AIR || Blocks.AIR.isEntityTile()) return true;
+        if (!renderableBlockEntities.isEmpty()) return true;
+        if (section.blocks != null && !Arrays.equals(section.blocks, opt$zeros)) {
+            if (SectionJob.ENABLED && cache.getClass() == ChunkCache.class) {
+                SectionJob ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, TESSELLATOR.data.getBuffer().capacity());
+                if (ready != null && ready.valid(getWorld(), pos, opt$reuse)) {
+                    opt$job = ready;
+                    max.set(min).add(1, 1, 1);
+                }
+            }
+            return true;
+        }
+        if (Blocks.getBlock(0) != Blocks.AIR || Blocks.AIR.isEntityTile()) return true;
         BlockModel<?> model = BlockModelDispatcher.getInstance().getDispatch(Blocks.AIR);
         if (model != null && model.getClass() == BlockModelEmpty.class && model.renderLayer() == 0) {
             // One identical no-op cell leaves all tessellator state intact. Stock still deletes
@@ -76,6 +97,17 @@ abstract class AirMixin extends ChunkRenderer {
         Block<?> block = (Block<?>)key;
         if (block != null && (Object)dispatcher instanceof ModelLookup lookup) return lookup.btaopt$model(block);
         return dispatcher.getDispatch(block);
+    }
+
+    // The validated first cell is always layer zero. Retain Java's start/draw, old
+    // geometry deletion, tile bookkeeping, success result and upload point.
+    @Redirect(method="rebuild", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/client/render/terrain/ChunkRendererMultiDraw;renderBlock(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/client/render/block/model/BlockModel;Lnet/minecraft/core/world/pos/TilePos;)Z"), allow=1)
+    private boolean opt$submit(ChunkRendererMultiDraw renderer, WorldSource source, BlockModel<?> model, TilePos cell) {
+        if (opt$job == null) return renderBlock(source, model, cell);
+        SectionJob ready = opt$job;
+        opt$job = null;
+        return ready.publish(TESSELLATOR);
     }
 
     @Inject(method="rebuild", at=@At("RETURN"), require=3, allow=3)

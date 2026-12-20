@@ -18,11 +18,12 @@ def read_run(folder):
     end = re.search(r'FIXTURE complete frames=(\d+) quiet=(\d+)', log)
     expected = (2*meta['rd'] + 3)**2
     clean = re.findall(r'FIXTURE drained Loaded: (\d+), Queued: (\d+), Undecorated: (\d+)', log)
-    if (not end or len(frames) != int(end[1]) or int(end[2]) != 180 or not clean
+    if (not end or len(frames) != int(end[1]) or (int(end[2]) < 180 if meta.get('trace') else int(end[2]) != 180) or not clean
             or clean[-1] != (str(expected), '0', '0') or any(b <= a for a, b in zip(frames, frames[1:]))):
         raise ValueError(f'Backlog or wrong footprint: {folder}')
-    if meta['enabled'] != ('class dev.kxnar.bta.DirtyList' in log and
-                           'dev.kxnar.bta.Requests save=dev.kxnar.bta.SaveQueue' in log):
+    active = meta['enabled'] or bool(meta.get('baseline'))
+    if (active != ('dev.kxnar.bta.Requests save=dev.kxnar.bta.SaveQueue' in log)
+            or (active and meta.get('ablate') != 'render') != ('class dev.kxnar.bta.DirtyList' in log)):
         raise ValueError(f'Wrong patch state: {folder}')
     capture = folder/'capture/manifest.json'
     if any(name.startswith('bta-timing-') for name in meta['hashes']) and not capture.is_file():
@@ -39,7 +40,7 @@ def read_run(folder):
                   drain_ms=elapsed/1e6, p99_ms=samples[math.ceil(.99*len(samples))-1],
                   settled_fps=179e9/(frames[-1]-elapsed), main_MB=int(re.search(
                       r'FIXTURE threadBytes=(\d+)', log)[1])/1e6, process_s=meta['elapsed'])
-    if meta.get('snapshot'):
+    if meta.get('snapshot') and not meta.get('upload_trial'):
         marker = re.search(r'STABLE start=(\d+)', log)
         start = int(marker[1]) if marker else 0
         details = re.search(r'STABLE ticks=(\d+) dirty=(\d+)', log)
@@ -89,6 +90,96 @@ def density(folder):
     print(f'Median change {median(diffs):+.2f}% [{min(diffs):+.2f}, {max(diffs):+.2f}]')
 
 
+def meshes(folder):
+    meta, _ = read_run(folder)
+    log = (folder/'game.log').read_text(errors='replace')
+    rows = re.findall(r'MESH-TRIAL ([AB]) (\d+) (\d+) (\d+)', log)
+    if (not meta.get('mesh_trial') or not meta.get('mesh') or not meta['enabled']
+            or ''.join(r[0] for r in rows) != 'ABABBAABBAAB'
+            or len({r[2] for r in rows}) != 1 or int(rows[0][2]) == 0
+            or any((r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
+        raise ValueError('Worker inactive, unequal upload sizes or incomplete pair')
+    print('mode,elapsed_ns,bytes,worker_sections')
+    for row in rows:
+        print(*row, sep=',')
+    changes = []
+    for i in range(2, len(rows), 2):
+        a,b = sorted(rows[i:i+2])
+        changes.append((int(b[1])/int(a[1])-1)*100)
+    print(f'Median change {median(changes):+.2f}% [{min(changes):+.2f}, {max(changes):+.2f}]')
+
+
+def closes(paths):
+    print('variant,cycle,close_ms,reopen_ms')
+    for folder in paths:
+        meta, _ = read_run(folder)
+        log = (folder/'game.log').read_text(errors='replace')
+        rows = re.findall(r'REOPEN (\d+) (\d+) (\d+)', log)
+        if not meta.get('close_trial') or [row[0] for row in rows] != ['0','1','2']:
+            raise ValueError('Missing same-save reopen')
+        for cycle, close, reopen in rows:
+            print('B' if meta['enabled'] else 'A', cycle, f'{int(close)/1e6:.4f}', f'{int(reopen)/1e6:.4f}', sep=',')
+
+
+def uploads(folder):
+    meta, _ = read_run(folder)
+    log = (folder/'game.log').read_text(errors='replace')
+    rows = re.findall(r'UPLOAD ([AB]) (\d+) (\d+) (\d+) (\d+)', log)
+    if (not meta.get('upload_trial') or not meta.get('snapshot') or not meta['enabled']
+            or ''.join(r[0] for r in rows) != 'ABABBAABBAAB' or any(int(r[2]) == 0 for r in rows)):
+        raise ValueError('Incomplete GPU trial')
+    print('mode,elapsed_ns,calls,dirty,ticks,fps')
+    for mode, t, calls, dirty, ticks in rows:
+        print(mode, t, calls, dirty, ticks, f'{768e9/int(t):.4f}', sep=',')
+    changes = []
+    for i in range(2, len(rows), 2):
+        a,b = sorted(rows[i:i+2])
+        changes.append((int(a[1])/int(b[1])-1)*100)
+    print(f'Median FPS change {median(changes):+.2f}% [{min(changes):+.2f}, {max(changes):+.2f}]')
+
+
+def trace(paths):
+    from collections import Counter
+    found, workloads = set(), set()
+    print('group,first_ms,first_179_fps,quiet_179_fps,next_4096_fps,p99_ms,interruptions,before_stable,grass,fire,fluid,moss,falling,other')
+    for folder in paths:
+        meta, _ = read_run(folder)
+        if not meta.get('trace') or meta.get('source') or meta.get('verify'):
+            raise ValueError('Expected a fresh trace')
+        jars = meta['hashes'].copy()
+        if meta['enabled']:
+            mod, = [name for name in jars if name.startswith('bta-optimisations-')]
+            found.add(jars.pop(mod))
+        workloads.add((meta['rd'], meta.get('overworld'), tuple(sorted(jars.items()))))
+        if len(found) > 1 or len(workloads) > 1:
+            raise ValueError('Mixed builds or workloads')
+        frames = [int(t) for t in (folder/'frames.txt').read_text().splitlines()]
+        log = (folder/'game.log').read_text(errors='replace')
+        marker = re.search(r'TRACE first=(\d+) stable=(\d+) interruptions=(\d+)', log)
+        if not marker:
+            raise ValueError('Missing trace markers')
+        start, stable, count = map(int, marker.groups())
+        reasons = (folder/'interruptions.csv').read_text().splitlines()
+        if (not start or stable < start+179 or start+4096 > len(frames) or stable > len(frames)
+                or count != len(reasons)):
+            raise ValueError('Incomplete trace')
+        totals = Counter()
+        for row in reasons:
+            frame, tick, dirty, light, requests, caller = row.split(',', 5)
+            if int(frame) <= stable:
+                totals['before'] += 1
+            cause = next((label for label in ('Grass','Fire','Fluid','Moss','FallingBlock')
+                          if label in caller), 'other')
+            totals[cause] += 1
+        intervals = sorted((b-a)/1e6 for a,b in zip(frames[start-1:start+4095], frames[start:start+4096]))
+        def fps(first, length):
+            return length * 1e9 / (frames[first-1+length] - frames[first-1])
+        print(meta.get('ablate') or ('full' if meta['enabled'] else 'stock'),
+              f'{frames[start-1]/1e6:.3f}', f'{fps(start,179):.2f}', f'{fps(stable-179,179):.2f}',
+              f'{fps(start,4096):.2f}', f'{intervals[math.ceil(.99*4096)-1]:.4f}', count,
+              *(totals[name] for name in ('before','Grass','Fire','Fluid','Moss','FallingBlock','other')), sep=',')
+
+
 def phases(paths):
     # A living world can go quiet briefly and then dirty more terrain. Count every
     # transition and retain both tick counters without treating either as wall time.
@@ -116,12 +207,19 @@ def compare(paths):
         if m['enabled']:
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             mods.add(deps.pop(name))
-        if m.get('verify') or m.get('density'):
+        elif m.get('baseline'):
+            name, = [name for name in deps if name.startswith('bta-optimisations-')]
+            if deps.pop(name) != m['baseline']:
+                raise ValueError('Wrong baseline JAR')
+        if m.get('verify') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot')))
+        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'),
+                      bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
     pairs = []
+    if rows[0][0].get('baseline'):
+        print('baseline', rows[0][0]['baseline'])
     print('artifact', mods.pop())
     print('variant,' + ','.join(rows[0][1]))
     for m, v in rows:
@@ -146,7 +244,7 @@ def exact(control, mod):
     for folder in (control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
-        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items()))))
+        settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -164,7 +262,8 @@ def exact(control, mod):
                 raise ValueError('Missing overworld digest')
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
-                    'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'particles', 'guide'}
+                    'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'particles', 'guide',
+                    'collision', 'bands', 'tables', 'meshes', 'saves'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         atlases = [v for k,v in records if k.startswith('atlas-')]
@@ -187,9 +286,21 @@ if __name__ == '__main__':
     mode.add_argument('--density', action='store_true')
     mode.add_argument('--cross', action='store_true')
     mode.add_argument('--phases', action='store_true')
+    mode.add_argument('--meshes', action='store_true')
+    mode.add_argument('--closes', action='store_true')
+    mode.add_argument('--uploads', action='store_true')
+    mode.add_argument('--trace', action='store_true')
     args = parser.parse_args()
     paths = [Path(line) for line in args.log.read_text().splitlines() if line.startswith('/')]
-    if args.phases:
+    if args.meshes:
+        meshes(*paths)
+    elif args.closes:
+        closes(paths)
+    elif args.uploads:
+        uploads(*paths)
+    elif args.trace:
+        trace(paths)
+    elif args.phases:
         phases(paths)
     elif args.cross:
         cross(paths)

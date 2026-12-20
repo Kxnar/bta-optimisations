@@ -13,6 +13,15 @@ from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
                    LEGACY, verify, digest)
 
 
+GROUPS = {
+    'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin',
+    'uploads': 'AnimationMixin TextureLifetimeMixin LightmapMixin',
+    'generation': 'ClimateMixin SurfaceMixin DensityMixin TerrainMixin ColumnsMixin',
+    'simulation': 'TickMixin WorldMixin BlockReadMixin WeatherMixin Lights$Recycle RadiusMixin ResidencyMixin ParticleMixin',
+    'startup': 'AtlasMixin TextureMixin BiomeMixin PixelsMixin BlockTablesMixin',
+}
+
+
 def saved_input(folder):
     folder = folder.resolve()
     if (folder.parent != OUT.resolve() or not folder.name.startswith(('base-', 'mod-'))
@@ -36,6 +45,8 @@ def run(args, enabled, source=None):
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
+    elif args.baseline:
+        mods.append(args.baseline)
     if args.legacy:
         mods.extend([HALP, MENU, LEGACY])
     if args.recorder:
@@ -56,6 +67,24 @@ def run(args, enabled, source=None):
     (game/'options.txt').write_text(f'renderDistance:{args.rd}\ndownloadSoundfiles:false\n'
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
+    if args.ordered:
+        flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
+    if args.close_trial:
+        flags.append('-Dfixture.closeTrial=true')
+    if args.pipeline:
+        flags.append('-Dbtaopt.pipeline=true')
+    if args.mesh:
+        flags.append('-Dbtaopt.mesh=true')
+    if args.bands:
+        flags.append('-Dbtaopt.bands=true')
+    if args.mesh_trial:
+        flags.append('-Dfixture.meshTrial=true')
+    if args.upload_trial:
+        flags.append('-Dfixture.uploadTrial=true')
+    if args.trace:
+        flags.append('-Dfixture.trace=true')
+    disabled = GROUPS.get(args.ablate, '').split() if enabled else []
+    flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
     if args.steady:
         flags.append('-Dfixture.steady=true')
     if args.density:
@@ -76,14 +105,15 @@ def run(args, enabled, source=None):
     with (game/'game.log').open('w') as log:
         result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=160)
     meta = dict(elapsed=time.monotonic()-start, hashes={m.name:digest(m) for m in [*mods, *DEPS]},
-                enabled=enabled, rd=args.rd, verify=args.verify, density=args.density, overworld=args.overworld,
+                enabled=enabled, baseline=digest(args.baseline) if args.baseline else None, rd=args.rd, verify=args.verify, density=args.density, overworld=args.overworld,
+                ordered=args.ordered, close_trial=args.close_trial, pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
                 snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
     if result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output or 'Shutting Down' not in output or 'FIXTURE complete' not in output:
         raise RuntimeError(game/'game.log')
-    if enabled != ('class dev.kxnar.bta.DirtyList' in output):
+    if ((enabled or bool(args.baseline)) and 'RenderMixin' not in disabled) != ('class dev.kxnar.bta.DirtyList' in output):
         raise RuntimeError('Unexpected renderer hook state')
     if enabled and args.verify:
         hooks = {p.name for p in (game/'.mixin.out/class/net/minecraft').rglob('*.class')
@@ -107,7 +137,16 @@ def run(args, enabled, source=None):
         if not args.overworld and ('AUDIT dirty passes=500' not in output or 'AUDIT identical uploads=' not in output):
             raise RuntimeError('Missing dirty-selection or upload audit')
         if not args.overworld:
-            required.add('ChunkGenerator.class')
+            required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic'])
+            if not args.legacy:
+                required.add('ChunkSection.class')
+            exported = game/'.mixin.out/class/org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang.class'
+            if not exported.exists() or b'btaopt$compiled' not in exported.read_bytes():
+                raise RuntimeError('Missing compiled model view')
+            if (output.count('AUDIT rejected stale snapshots=7') != 2 or 'AUDIT mesh sections=32' not in output
+                    or 'AUDIT ordered GPU comparisons=48' not in output
+                    or (not args.legacy and 'AUDIT tick band skips=10000' not in output)):
+                raise RuntimeError('Worker or tick band audit not exercised')
         if required - hooks:
             raise RuntimeError(f'Missing transformed targets: {required - hooks}')
     # Keep evidence and disposable saves. Drop duplicate copies of local game resources.
@@ -118,6 +157,7 @@ def run(args, enabled, source=None):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
+    p.add_argument('--baseline', type=Path, help='use a frozen earlier mod JAR as A for paired timing')
     p.add_argument('--rd', type=int, default=8)
     p.add_argument('--order', default='A', help='A = control, B = mod')
     p.add_argument('--cross', action='store_true', help='reopen with the opposite build')
@@ -126,9 +166,36 @@ if __name__ == '__main__':
     p.add_argument('--verify', action='store_true')
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--steady', type=Path, help='measure 4096 frames from an existing disposable run folder')
+    p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
+    p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
+    p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
+    p.add_argument('--mesh', action='store_true', help='activate the experimental worker on supported sections')
+    p.add_argument('--bands', action='store_true', help='activate the experimental random tick index')
+    p.add_argument('--mesh-trial', action='store_true')
+    p.add_argument('--upload-trial', action='store_true', help='alternate upload caching on one running client')
+    p.add_argument('--trace', action='store_true', help='trace the first 4096 intervals after first clear')
+    p.add_argument('--ablate', choices=GROUPS, help='disable one patch group in mod runs')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.baseline:
+        args.baseline = args.baseline.resolve()
+        if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
+                or args.trace or args.baseline.name != MOD.name or args.baseline == MOD or not args.baseline.is_file()):
+            p.error('Use an independent earlier build of the same JAR for timing only')
+    if args.ordered and (not args.verify or args.overworld):
+        p.error('Use --ordered only for flat verification')
+    if args.close_trial and (args.verify or args.trace or args.cross or args.reopen or args.steady
+                             or args.density or args.mesh_trial or args.overworld):
+        p.error('Use --close-trial on a fresh flat world')
+    if args.mesh_trial and (not args.mesh or args.order != 'B' or args.verify or args.overworld):
+        p.error('Use --mesh-trial with --mesh --order B on a flat world')
+    if args.upload_trial and (not args.steady or args.order != 'B'):
+        p.error('Use --upload-trial with --order B and --steady')
+    if args.ablate and not args.trace:
+        p.error('Ablations require --trace')
+    if args.trace and (args.verify or args.density or args.steady or args.reopen or args.cross):
+        p.error('Trace only fresh processes')
     if args.steady and (args.verify or args.cross or args.reopen or args.density or not args.overworld):
         p.error('Use --steady only with --overworld and fresh measurement processes')
     args.snapshot = saved_input(args.steady) if args.steady else None

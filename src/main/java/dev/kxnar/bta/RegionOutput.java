@@ -20,6 +20,14 @@ public final class RegionOutput extends DeflaterOutputStream {
         super(output, acquire());
     }
 
+    /** Never close the backing region buffer after a failed page. Its close publishes. */
+    void abort() {
+        if (released) return;
+        released = true;
+        def.end();
+        def = null;
+    }
+
     @Override public void close() throws IOException {
         if (released) return;
         released = true;

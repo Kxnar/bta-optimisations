@@ -2,17 +2,31 @@ package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.SaveQueue;
 import java.util.*;
+import java.util.concurrent.locks.Lock;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=ChunkLoaderRegionAsync.class, remap=false)
 abstract class SaveMixin {
+    @Shadow @Final private static Lock lockChunksToSave;
     @Shadow @Final @Mutable private static Queue<Chunk> chunksToSave;
     @Shadow @Final @Mutable private static Queue<World> worldsToSave;
     @Shadow @Final @Mutable private static Queue<ChunkLoaderRegion> chunkLoaders;
+
+    // The save thread removes the last chunk BEFORE serialisation and holds the lock
+    // until the write returns. A bare empty check can let changeWorld unload it early.
+    @Inject(method="isSaving", at=@At("HEAD"), cancellable=true, allow=1)
+    private void opt$barrier(CallbackInfoReturnable<Boolean> cir) {
+        if (!lockChunksToSave.tryLock()) {
+            cir.setReturnValue(true);
+            return;
+        }
+        try { cir.setReturnValue(!chunksToSave.isEmpty()); }
+        finally { lockChunksToSave.unlock(); }
+    }
 
     @Inject(method="<clinit>", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/chunk/ChunkLoaderRegionAsync$ChunkSaveThread;start()V"), allow=1)
     private static void opt$queues(CallbackInfo ci) {

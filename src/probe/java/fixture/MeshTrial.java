@@ -1,0 +1,61 @@
+package fixture;
+
+import java.util.Random;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.render.terrain.*;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.world.chunk.ChunkSection;
+import org.lwjgl.opengl.GL41;
+
+public final class MeshTrial {
+    public static final boolean ENABLED = Boolean.getBoolean("fixture.meshTrial");
+    public static boolean bypass;
+    public static int committed;
+    private MeshTrial() {}
+
+    static void measure(Minecraft mc) {
+        var terrain = (TerrainRendererMultiDraw)mc.terrainRenderer;
+        var renderer = (ChunkRendererMultiDraw)terrain.createChunkRenderer(mc.currentWorld,
+                new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), -16, 96, 0, 16);
+        ChunkSection section = mc.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
+        short[] saved = section.blocks;
+        byte[] illumination = section.lightData;
+        var rng = new Random(10981);
+        int[] materials = {Blocks.GRANITE.id(), Blocks.STONE.id(), Blocks.DIRT.id(), Blocks.BASALT.id()};
+        short[][] patterns = new short[8][4096];
+        for (int k = 0; k < patterns.length; k++) {
+            for (int cell = 0; cell < 4096; cell++) {
+                int y = cell >> 8;
+                int height = 5 + ((cell & 15) >> 1) + (cell >> 6 & 3);
+                if (y < height && (k < 4 || rng.nextInt(16) != 0))
+                    patterns[k][cell] = (short)materials[rng.nextInt(materials.length)];
+            }
+        }
+        section.lightData = new byte[4096];
+        rng.nextBytes(section.lightData);
+        try {
+            for (char mode : UploadTrial.ORDER.toCharArray()) {
+                bypass = mode == 'A';
+                committed = 0;
+                long bytes = 0;
+                GL41.glFinish();
+                long start = System.nanoTime();
+                for (int i = 0; i < 192; i++) {
+                    section.blocks = patterns[i % patterns.length];
+                    renderer.reset();
+                    renderer.setDirty(true);
+                    if (!renderer.rebuild(true)) throw new AssertionError("mesh rejected");
+                    for (var entry : renderer.renderListEntries) if (entry != null) bytes += entry.size;
+                }
+                GL41.glFinish();
+                System.out.println("MESH-TRIAL " + mode + " " + (System.nanoTime()-start) + " " + bytes + " " + committed);
+                if (bytes == 0 || bypass != (committed == 0)) throw new AssertionError("worker state");
+            }
+        } finally {
+            bypass = false;
+            renderer.delete();
+            section.blocks = saved;
+            section.lightData = illumination;
+        }
+    }
+}

@@ -3,6 +3,8 @@ package dev.kxnar.bta.mixin;
 import dev.kxnar.bta.*;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.world.World;
+import net.minecraft.core.block.Blocks;
+import org.spongepowered.asm.mixin.Unique;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.util.helper.LightIndexHelper;
 import net.minecraft.core.world.chunk.ChunkSection;
@@ -14,6 +16,8 @@ import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=World.class, remap=false)
 abstract class WorldMixin {
+    @Unique private static final boolean opt$auditBands = Boolean.getBoolean("btaopt.audit");
+    @Unique private int opt$bandChecks;
     @Redirect(method="updateEntityWithOptionalForce", at=@At(value="INVOKE",
             target="Lnet/minecraft/core/world/World;areBlocksLoaded(IIIIII)Z"), allow=1)
     private boolean opt$surrounded(World world, int x, int y, int z, int x1, int y1, int z1) {
@@ -26,6 +30,15 @@ abstract class WorldMixin {
     @Redirect(method="updateBlocksAndPlayCaveSounds", at=@At(value="INVOKE",
             target="Lnet/minecraft/core/world/chunk/Chunk;getBlockId(Lnet/minecraft/core/world/pos/ChunkTilePosc;)I"), allow=1)
     private int opt$tick(Chunk chunk, ChunkTilePosc pos) {
+        if (chunk instanceof TickBands mask && (mask.btaopt$bands() & 1L << (pos.y() >> 2)) == 0
+                && !Blocks.shouldTick[0]) {
+            if (opt$auditBands) {
+                int actual = chunk.getBlockId(pos);
+                if (Blocks.shouldTick[actual]) throw new AssertionError("tick band false negative");
+                if (++opt$bandChecks == 10000) System.out.println("AUDIT tick band skips=10000");
+            }
+            return 0;
+        }
         return Cells.block(chunk, pos);
     }
 

@@ -20,7 +20,7 @@ public final class Scenario {
     private static final com.sun.management.ThreadMXBean bean =
             (com.sun.management.ThreadMXBean)java.lang.management.ManagementFactory.getThreadMXBean();
     private static boolean reopen;
-    private static final long[] times = new long[30000];
+    private static final long[] times = new long[55000];
 
     static Object field(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
@@ -63,6 +63,7 @@ public final class Scenario {
                 if (verify) {
                     new Checks().atlas();
                     new Checks().climate();
+                    new Checks().blockTables();
                     new Checks().sound();
                     new Checks().region();
                     new Checks().terrain();
@@ -125,7 +126,11 @@ public final class Scenario {
             if (quiet == 1) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
             if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d %s%n",
                     frame, dirty.size(), light, queued, provider.getInfoString());
-            if (steady && frame < 28000 && now - begin < 60_000_000_000L) {
+            if (DrainTrace.enabled && DrainTrace.sample(frame, mc.ticksRan, dirty.size(), light, queued, quiet)
+                    && frame < 28000) return;
+            int frameLimit = UploadTrial.ENABLED ? 52000 : 28000;
+            long limit = UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
+            if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
                     stableTicks = mc.ticksRan;
@@ -133,9 +138,11 @@ public final class Scenario {
                 }
                 if (stableStart != 0) {
                     int elapsed = frame - stableStart;
-                    if (elapsed > 0 && elapsed <= 4096 && !drained) dirtySamples++;
-                    if (elapsed < 4096) return;
-                    if (elapsed == 4096) {
+                    int length = UploadTrial.ENABLED ? UploadTrial.WINDOW * UploadTrial.ORDER.length() : 4096;
+                    if (UploadTrial.ENABLED) UploadTrial.boundary(elapsed, mc.ticksRan, drained);
+                    if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
+                    if (elapsed < length) return;
+                    if (elapsed == length) {
                         System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.
                         quiet = 0;
@@ -143,7 +150,8 @@ public final class Scenario {
                     }
                 }
             }
-            if (quiet >= 180 || frame >= 28000 || now - begin > 60_000_000_000L) {
+            if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
+                if (DrainTrace.enabled) DrainTrace.finish();
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
                 if (verify) {
@@ -157,7 +165,13 @@ public final class Scenario {
                     new Checks().lighting(mc);
                     new Checks().particles(mc);
                     new Checks().guide();
+                    new Checks().saveBarrier(mc);
+                    new Checks().collision(mc);
+                    new Checks().bands(mc);
+                    new Checks().meshes(mc);
                 }
+                if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);
+                if (MeshTrial.ENABLED) MeshTrial.measure(mc);
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));

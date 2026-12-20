@@ -1,0 +1,18 @@
+package fixture.mixin;
+
+import fixture.MeshTrial;
+import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Pseudo
+@Mixin(targets="dev.kxnar.bta.mesh.SectionJob", remap=false)
+abstract class MeshWitness {
+    @Inject(method="prepare", at=@At("HEAD"), cancellable=true, allow=1)
+    private static void skip(CallbackInfoReturnable<Object> cir) {
+        if (MeshTrial.bypass) cir.setReturnValue(null);
+    }
+
+    @Inject(method="publish", at=@At("RETURN"), allow=1)
+    private void count(CallbackInfoReturnable<Boolean> cir) { MeshTrial.committed++; }
+}

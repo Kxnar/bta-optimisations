@@ -516,6 +516,166 @@ final class Checks {
         report("uploads");
     }
 
+    void saveBarrier(Minecraft mc) throws Exception {
+        var w = mc.currentWorld;
+        var root = Files.createDirectory(Path.of("save-barrier")).toFile();
+        var loader = new ChunkLoaderRegionAsync(root);
+        var lock = (java.util.concurrent.locks.Lock)Scenario.field(loader, "lockChunksToSave");
+        var held = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            lock.lock();
+            try {
+                held.countDown();
+                if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+                    throw new AssertionError("fixture lock timeout");
+            } catch (InterruptedException e) { throw new AssertionError(e); }
+            finally { lock.unlock(); }
+        });
+        worker.start();
+        try {
+            if (!held.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError();
+            boolean busy = loader.isSaving();
+            System.out.println("AUDIT empty queue with writer locked, busy=" + busy);
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations") && !busy)
+                throw new AssertionError("unprotected last write");
+        } finally { release.countDown(); worker.join(); }
+        Random rng = new Random(256);
+        var written = new ArrayList<Chunk>();
+        for (int i = 0; i < 12; ++i) {
+            var c = new Chunk(w, new ChunkPos(i - 7, 31 + i));
+            c.isTerrainPopulated = true;
+            for (int y = 0; y < 16; ++y) {
+                var section = c.getSection(y);
+                section.blocks = new short[4096];
+                for (int k = 0; k < 4096; k++)
+                    section.blocks[k] = (short)(rng.nextBoolean() ? Blocks.STONE.id() : 0);
+                section.lightData = new byte[4096];
+                rng.nextBytes(section.lightData);
+                Arrays.fill(section.biome, (byte)-1);
+            }
+            c.recalcHeightmapOnly();
+            written.add(c);
+            loader.saveChunk(w, c);
+        }
+        long limit = System.nanoTime() + 20_000_000_000L;
+        while (loader.isSaving()) {
+            if (System.nanoTime() > limit) throw new AssertionError("save backlog");
+            Thread.sleep(1);
+        }
+        // A control may report idle before its last write. Take its actual lock before reading.
+        lock.lock();
+        try {
+            for (var original : written) {
+                var copy = loader.loadChunk(w, original.pos.x, original.pos.z);
+                if (copy == null || !Arrays.equals(copy.heightMap, original.heightMap))
+                    throw new AssertionError("missing region chunk");
+                for (int i = 0; i < 16; i++) {
+                    var actual = copy.getSection(i);
+                    var prior = original.getSection(i);
+                    if (!Arrays.equals(actual.blocks, prior.blocks) || !Arrays.equals(actual.lightData, prior.lightData))
+                        throw new AssertionError("section round trip");
+                    for (short id : actual.blocks) data.writeShort(id);
+                    digest.update(actual.lightData);
+                }
+            }
+        } finally { lock.unlock(); }
+        report("saves-12");
+    }
+
+    static void reopen(Minecraft mc) throws Exception {
+        for (int i = 0; i < 3; i++) {
+            var cell = new TilePos(8, 213, 8);
+            var block = i == 1 ? Blocks.BASALT : Blocks.STONE;
+            if (!mc.currentWorld.setBlockTypeNotify(cell, block)) throw new AssertionError("sentinel write failed");
+            long start = System.nanoTime();
+            mc.changeWorld(null);
+            long closed = System.nanoTime();
+            mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
+            mc.startWorld("Trial");
+            mc.displayScreen(null);
+            if (mc.currentWorld.getBlockType(cell) != block) throw new AssertionError("missing sentinel");
+            System.out.println("REOPEN " + i + " " + (closed-start) + " " + (System.nanoTime()-closed));
+        }
+    }
+
+    void collision(Minecraft mc) throws Exception {
+        var rng = new Random(329713);
+        var pos = new TilePos();
+        var out = new ArrayList<org.joml.primitives.AABBdc>();
+        var types = List.of(Blocks.STONE, Blocks.DIRT, Blocks.BEDROCK, Blocks.GRASS, Blocks.BASALT,
+                Blocks.SLAB_COBBLE_STONE, Blocks.GLASS, Blocks.AIR);
+        for (int i = 0; i < 20000; i++) {
+            int x = rng.nextInt(32)-16, y = rng.nextInt(8), z = rng.nextInt(32)-16;
+            pos.set(x, y, z);
+            double d = switch (i%5) {
+                case 0 -> 1;
+                case 1 -> -1;
+                case 2 -> Math.nextDown(1.0);
+                case 3 -> Math.nextUp(1.0);
+                default -> rng.nextDouble()*4 - 2;
+            };
+            var sweep = new org.joml.primitives.AABBd(x+d, y, z, x+d+1, y+1, z+1);
+            out.clear();
+            types.get((i/5)%types.size()).getCollisionAABBs(mc.currentWorld, pos, sweep, out);
+            data.writeInt(out.size());
+            for (var b : out) {
+                data.writeDouble(b.minX()); data.writeDouble(b.minY()); data.writeDouble(b.minZ());
+                data.writeDouble(b.maxX()); data.writeDouble(b.maxY()); data.writeDouble(b.maxZ());
+            }
+        }
+        report("collision-20000");
+    }
+
+    void bands(Minecraft mc) throws Exception {
+        Chunk sample = new Chunk(mc.currentWorld, new ChunkPos(1024, -1024));
+        java.lang.reflect.Method mask = null;
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")
+                && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe"))
+            mask = sample.getClass().getMethod("btaopt$bands");
+        int ticking = Blocks.GRASS.id();
+        if (!Blocks.shouldTick[ticking]) throw new AssertionError("grass tick flag");
+        sample.onLoad();
+        try {
+            if (mask != null && (long)mask.invoke(sample) != 0) throw new AssertionError("empty bands");
+            for (int i = 0; i < 64; ++i) {
+                int band = i*23 & 63;
+                var section = sample.getSection(band >> 2);
+                var pos = new ChunkSectionTilePos(13, (band & 3)*4, 2);
+                section.setBlockId(pos, ticking);
+                if (mask != null && ((long)mask.invoke(sample) & (1L << band)) == 0)
+                    throw new AssertionError("missed band " + band);
+                data.writeInt(section.getBlockId(pos));
+                section.setBlockId(pos, 0);
+            }
+            sample.onUnload();
+            sample.onLoad();
+            if (mask != null && (long)mask.invoke(sample) != 0) throw new AssertionError("reseed");
+            for (int i = 0; i < 16; i++) {
+                byte[] packet = {1, (byte)(ticking >>> 8), (byte)ticking, 0, 0, 0};
+                var section = sample.getSection(i);
+                int consumed = section.setChunkSectionData(packet, 3, 15, 9, 4, 16, 10, 0);
+                if (mask != null && ((long)mask.invoke(sample) >>> (4*i) & 15L) != 15L)
+                    throw new AssertionError("bulk invalidation");
+                data.writeInt(consumed);
+                data.writeInt(section.getBlockId(new ChunkSectionTilePos(3,15,9)));
+            }
+        } finally { sample.onUnload(); }
+        report("bands");
+    }
+
+    void blockTables() throws Exception {
+        for (int i = 0; i < Blocks.blocksList.length; i++) {
+            data.writeBoolean(Blocks.solid[i]);
+            data.writeInt(Blocks.lightBlock[i]);
+            data.writeBoolean(Blocks.translucent[i]);
+            data.writeBoolean(Blocks.isEntityTile[i]);
+            data.writeInt(Blocks.lightEmission[i]);
+            data.writeBoolean(Blocks.shouldTick[i]);
+        }
+        report("tables-" + Blocks.blocksList.length);
+    }
+
     void climate() throws Exception {
         var map = net.minecraft.core.world.biome.provider.BiomeProviderOverworld.class.getDeclaredField("brm");
         map.setAccessible(true);
@@ -635,6 +795,139 @@ final class Checks {
         GL41.glFinish();
         GL41.glBindFramebuffer(GL41.GL_READ_FRAMEBUFFER, 0);
         GL41.glReadBuffer(GL41.GL_BACK);
+    }
+
+    private static void stale(Minecraft mc, List<ChunkSection> sections, int cx) throws Exception {
+        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")) return;
+        var type = Class.forName("dev.kxnar.bta.mesh.SectionJob");
+        var prepare = type.getMethod("prepare", net.minecraft.core.world.World.class, ChunkCache.class,
+                TilePos.class, long.class, int.class);
+        var valid = type.getMethod("valid", net.minecraft.core.world.World.class, TilePos.class, long.class);
+        var w = mc.currentWorld;
+        var origin = new TilePos(cx*16, 96, -16);
+        var cache = new ChunkCache(w, new TilePos(origin).sub(1,1,1), new TilePos(origin).add(17,17,17), true);
+        var center = sections.get(13);
+        var west = sections.get(4);
+        for (int change = 0; change < 7; change++) {
+            Object job = prepare.invoke(null, w, cache, origin, 11L, 2097152);
+            if (job == null) throw new AssertionError("mesh capture inactive");
+            var ao = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION;
+            var original = ao.value;
+            var current = new TilePos(origin);
+            try {
+                if (change == 0) center.blocks[123] ^= 1;
+                if (change == 1) west.lightData[15] ^= 0x40;
+                if (change == 2) ao.value = !original;
+                if (change == 3) current.x += 16;
+                if (change == 4) type.getMethod("invalidate").invoke(null);
+                if ((boolean)valid.invoke(job, change == 5 ? null : w, current, change == 6 ? 12L : 11L))
+                    throw new AssertionError("stale result accepted " + change);
+            } finally {
+                if (change == 0) center.blocks[123] ^= 1;
+                if (change == 1) west.lightData[15] ^= 0x40;
+                ao.value = original;
+            }
+        }
+        System.out.println("AUDIT rejected stale snapshots=7");
+    }
+
+    private static byte[] readVertices(VertexBuffer.Entry<?> entry, ByteBuffer buf) {
+        if (entry == null) return new byte[0];
+        byte[] bytes = new byte[Math.toIntExact(entry.size)];
+        for (int offset = 0; offset < bytes.length; offset += buf.capacity()) {
+            buf.clear().limit(Math.min(buf.capacity(), bytes.length - offset));
+            GL41.glGetBufferSubData(GL41.GL_ARRAY_BUFFER, entry.position + offset, buf);
+            buf.get(bytes, offset, buf.remaining());
+        }
+        return bytes;
+    }
+
+    void meshes(Minecraft mc) throws Exception {
+        var renderer = (TerrainRendererMultiDraw)mc.terrainRenderer;
+        var world = mc.currentWorld;
+        var oldAO = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value;
+        var rng = new Random(134513L);
+        int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
+        int[] materials = {Blocks.STONE.id(), Blocks.BASALT.id(), Blocks.GRANITE.id(), Blocks.DIRT.id()};
+        var buf = BufferUtils.createByteBuffer(131072);
+        int count = 0;
+        try {
+            for (int cx : new int[]{-1, 0}) {
+                var chunkRenderer = (ChunkRendererMultiDraw)renderer.createChunkRenderer(world,
+                        new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), cx*16, 96, -16, 16);
+                // An ordinary subclass uses BTA's complete synchronous traversal. Both renderers
+                // share the same live model objects, including their per-JVM HashMap face order.
+                var reference = new ChunkRendererMultiDraw(renderer, world,
+                        new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), cx*16, 96, -16, 16) {};
+                List<ChunkSection> sections = new ArrayList<>();
+                List<short[]> old = new ArrayList<>();
+                List<byte[]> lights = new ArrayList<>();
+                for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) {
+                    var section = world.getChunkFromChunkCoords(cx+dx, -1+dz).getSection(6+dy);
+                    sections.add(section);
+                    old.add(section.blocks);
+                    lights.add(section.lightData);
+                }
+                try {
+                    for (int pass = 0; pass < 24; pass++) {
+                        net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value = (pass & 1) == 0;
+                        for (var section : sections) {
+                            section.blocks = new short[4096];
+                            section.lightData = new byte[4096];
+                            rng.nextBytes(section.lightData);
+                            for (int cell = 0; cell < 4096; cell++) {
+                                if (rng.nextInt(100) < (pass < 2 ? 100 : 4 + pass*4))
+                                    section.blocks[cell] = (short)(materials[rng.nextInt(materials.length)] | 0x4000);
+                            }
+                        }
+                        if (pass == 6) stale(mc, sections, cx);
+                        if (pass == 22) sections.get(13).blocks[10] = (short)Blocks.GLASS.id();
+                        if (pass == 23) sections.get(13).blocks[55] = (short)Blocks.FLUID_WATER_STILL.id();
+                        chunkRenderer.reset();
+                        chunkRenderer.setDirty(true);
+                        if (!chunkRenderer.rebuild(true)) throw new AssertionError("mesh failed");
+                        reference.reset();
+                        reference.setDirty(true);
+                        if (!reference.rebuild(true) || reference.emptyBitSet != chunkRenderer.emptyBitSet)
+                            throw new AssertionError("reference pass mismatch");
+                        data.writeByte(chunkRenderer.emptyBitSet);
+                        GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, renderer.vertexBuffer.getVbo());
+                        for (int layer = 0; layer < 2; layer++) {
+                            var bytes = readVertices(chunkRenderer.renderListEntries[layer], buf);
+                            var expected = readVertices(reference.renderListEntries[layer], buf);
+                            int diff = Arrays.mismatch(bytes, expected);
+                            if (diff != -1 || bytes.length % 168 != 0)
+                                throw new AssertionError("ordered GPU mismatch case " + count + " pass " + layer + " byte " + diff);
+                            data.writeInt(bytes.length);
+                            // Compare cross-process face membership in addition to the strict
+                            // byte-for-byte test above. Never reorder the uploaded vertices.
+                            if (Boolean.getBoolean("fixture.orderedMeshes")) digest.update(bytes);
+                            else {
+                                byte[][] quads = new byte[bytes.length/168][];
+                                for (int q = 0; q < quads.length; q++)
+                                    quads[q] = Arrays.copyOfRange(bytes, q*168, (q+1)*168);
+                                Arrays.sort(quads, Arrays::compareUnsigned);
+                                for (byte[] quad : quads) digest.update(quad);
+                            }
+                        }
+                        count++;
+                    }
+                } finally {
+                    reference.delete();
+                    chunkRenderer.delete();
+                    for (int i = 0; i < sections.size(); i++) {
+                        sections.get(i).blocks = old.get(i);
+                        sections.get(i).lightData = lights.get(i);
+                    }
+                }
+            }
+        } finally {
+            net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value = oldAO;
+            GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, previous);
+        }
+        System.out.println("AUDIT ordered GPU comparisons=" + count + " crossJvmOrder=" +
+                Boolean.getBoolean("fixture.orderedMeshes"));
+        report("meshes-" + count);
     }
 
     void scene(Minecraft mc) throws Exception {

@@ -17,7 +17,9 @@ public final class Tests {
     public static void main(String[] args) throws Exception {
         ArchiveTest.run();
         StreamTests.run();
+        PipelineTests.run();
         NoiseTests.run();
+        SectionTests.run();
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
         ArrayList<Boolean> regular = new ArrayList<>();

@@ -52,6 +52,13 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.equals("BandsMixin") || name.equals("BandWritesMixin")) {
+            if (!Boolean.getBoolean("btaopt.audit") && !Boolean.parseBoolean(System.getProperty("btaopt.bands", "true"))) return false;
+            if (Boolean.getBoolean("btaopt.disable.BandsMixin")
+                    || Boolean.getBoolean("btaopt.disable.BandWritesMixin")) return false;
+            // External writers of raw section storage or live ticking flags require a full scan.
+            if (FabricLoader.getInstance().isModLoaded("halplibe")) return false;
+        }
         return verified && !Boolean.getBoolean("btaopt.disable." + name);
     }
 

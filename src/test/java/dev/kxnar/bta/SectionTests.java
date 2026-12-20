@@ -1,0 +1,59 @@
+package dev.kxnar.bta;
+
+import dev.kxnar.bta.mesh.*;
+import java.nio.ByteBuffer;
+import java.util.*;
+import static dev.kxnar.bta.mesh.Section.*;
+
+final class SectionTests {
+    static void run() {
+        var random = new Random(313);
+        var mask = new boolean[16384];
+        mask[144] = true;
+        var chunk = new short[4096];
+        for (int bits = 0; bits < 16; bits++) {
+            Arrays.fill(chunk, (short)32);
+            for (int group = 0; group < 4; group++)
+                if ((bits & 1 << group) != 0) chunk[group*1024 + random.nextInt(1024)] = (short)(144 | 0xc000);
+            assert TickBands.flags(chunk, mask) == bits;
+        }
+        assert TickBands.flags(null, mask) == 0;
+        MeshLane lane = new MeshLane();
+        var single = new Output();
+        var joined = ByteBuffer.allocate(2097152);
+        var corners = List.of(new Vertex(0,0,0,0,1), new Vertex(1,0,0,1,1),
+                new Vertex(1,1,0,1,0), new Vertex(0,1,0,0,0));
+        int[] steps = {-Y,Y,-Z,Z,-1,1};
+        List<Face> faces = new ArrayList<>();
+        for (int step : steps) {
+            int left = Math.abs(step) == 1 ? Z : 1;
+            int up = Math.abs(step) == Y ? Z : Y;
+            faces.add(new Face(step, up, left, (byte)0, (byte)127, (byte)0, corners));
+        }
+        var shapes = new Shape[256];
+        var shape = new Shape(true, faces);
+        for (int pass = 0; pass <= 64; pass++) {
+            byte[] cells = new byte[SIZE], light = new byte[SIZE];
+            random.nextBytes(light);
+            for (int p = 0; p < cells.length; p++)
+                if (random.nextInt(64) < pass) cells[p] = (byte)255;
+            int expected = 0;
+            for (int y = 1; y <= 16; y++) for (int z = 1; z <= 16; z++) for (int x = 1; x <= 16; x++) {
+                int p = Y*y + Z*z + x;
+                if (cells[p] != 0) for (int d : steps) if (cells[p+d] == 0) expected++;
+            }
+            shapes[255] = shape;
+            var section = new Section(-16, 96, 16, (pass&1) == 0, cells, light, shapes);
+            Arrays.fill(cells, (byte)0);
+            Arrays.fill(light, (byte)0);
+            shapes[255] = null;
+            if (!section.mesh(0, 16, single) || single.size() != expected*168) throw new AssertionError("face count");
+            // The zero-capacity handoff can reject a job while the prior one returns to idle.
+            if (!lane.build(section) && !lane.build(section)) throw new AssertionError("mesh worker busy");
+            joined.clear();
+            lane.write(joined);
+            if (joined.flip().mismatch(single.view()) != -1) throw new AssertionError("mesh merge order");
+        }
+        System.out.println("Tick bands, immutable snapshots, exact face counts and split ordering passed");
+    }
+}
