@@ -2,6 +2,11 @@ package dev.kxnar.bta;
 
 import java.io.*;
 import java.util.Queue;
+import java.util.concurrent.locks.Lock;
+import net.minecraft.client.render.LoadingScreenRenderer;
+import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
+import net.minecraft.core.world.ProgressListener;
+import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.save.LevelStorageClientSP;
@@ -19,6 +24,16 @@ public final class SaveBatch {
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit") || Boolean.getBoolean("btaopt.traceBatch");
     private static final AtomicReference<Drain> CLOSING = new AtomicReference<>();
     private static final ThreadLocal<SaveBatch> ACTIVE = new ThreadLocal<>();
+    private static final ThreadLocal<World> FINAL_SAVE=new ThreadLocal<>();
+    private static Lock lock;
+    private static java.util.Map<?,?> regions;
+    public static void registerCache(java.util.Map<?,?> cache) { regions=cache; }
+
+    // If every remaining request is a miss, can the Java cache accommodate
+    // them without flushing and closing any outstanding region stream?
+    static boolean space(int files,int pending) {
+        return files>=0 && pending>=0 && pending<=LIMIT && files<=256-pending;
+    }
     private static Queue<Chunk> chunks;
     private static Queue<World> worlds;
     private static Queue<ChunkLoaderRegion> loaders;
@@ -49,10 +64,42 @@ public final class SaveBatch {
     }
 
     // Before Thread.start(). The worker is the sole reader of these references.
-    public static void register(Queue<Chunk> c, Queue<World> w, Queue<ChunkLoaderRegion> l) {
+    public static void register(Queue<Chunk> c, Queue<World> w, Queue<ChunkLoaderRegion> l, Lock writerLock) {
+        lock=writerLock;
         chunks=c;
         worlds=w;
         loaders=l;
+    }
+
+    public static void finalSave(WorldClient world,ProgressListener progress) {
+        if (!Boolean.getBoolean("btaopt.admit") || FINAL_SAVE.get()!=null || world.getClass()!=WorldClient.class
+                || progress==null || progress.getClass()!=LoadingScreenRenderer.class
+                || world.getLevelStorage().getClass()!=LevelStorageClientSP.class) {
+            world.saveWorldIndirectly(progress);
+            return;
+        }
+        FINAL_SAVE.set(world);
+        try { world.saveWorldIndirectly(progress); }
+        finally { FINAL_SAVE.remove(); }
+    }
+
+    // Only while the main thread has stopped ticking and the previous save is
+    // complete. Submit the original eligible chunks as a single lock interval.
+    // The progress callbacks and Java's three queues remain in original order.
+    public static boolean admit(World world,ChunkProvider provider,boolean immediate,ProgressListener progress) {
+        if (!immediate || FINAL_SAVE.get()!=world || provider.getClass()!=ChunkProviderThreadedClient.class
+                || progress==null || progress.getClass()!=LoadingScreenRenderer.class || lock==null || !lock.tryLock())
+            return provider.saveChunks(immediate,progress);
+        if (!chunks.isEmpty()) {
+            lock.unlock();
+            return provider.saveChunks(immediate,progress);
+        }
+        FINAL_SAVE.remove();
+        try {
+            boolean result=provider.saveChunks(true,progress);
+            if (AUDIT) System.out.println("AUDIT admitted close chunks="+chunks.size());
+            return result;
+        } finally { lock.unlock(); }
     }
 
     public static boolean await(World world, ChunkLoader loader) {
@@ -80,23 +127,27 @@ public final class SaveBatch {
         return true;
     }
 
-    private static boolean next(ChunkLoaderRegion loader, Drain scope, Chunk first) {
+    private static boolean next(ChunkLoaderRegion loader, Drain scope, Chunk first,int pending) {
         World world=scope.world;
         if (worlds.peek()!=world || loaders.peek()!=loader || CLOSING.get()!=scope) return false;
         var c = chunks.peek();
-        return c!=null && (first.pos.x>>5)==(c.pos.x>>5) && (first.pos.z>>5)==(c.pos.z>>5)
-                && plain(world,c);
+        if (!plain(world,c)) return false;
+        if ((first.pos.x>>5)==(c.pos.x>>5) && (first.pos.z>>5)==(c.pos.z>>5)) return true;
+        // The first check precedes opening any stream. Recheck immediately
+        // before consuming another entry under the cache monitor.
+        return pending==0 || regions!=null && Thread.holdsLock(RegionFileCache.class)
+                && space(regions.size(),LIMIT-pending);
     }
 
     public static void write(ChunkLoaderRegion loader, World world, Chunk first) throws IOException {
         Drain scope=CLOSING.get();
         if (scope==null || world!=scope.world || chunks==null || loader.getClass()!=ChunkLoaderRegion.class
-                || !plain(world,first) || !next(loader,scope,first)) {
+                || !plain(world,first) || !next(loader,scope,first,0)) {
             loader.saveChunk(world,first);
             return;
         }
         // Cache eviction and close must not replace the file between opening its
-        // stream and publishing it. Each group touches one file and no tile/entity callbacks.
+        // stream and publishing it. No group can trigger a mid-group flush or tile/entity callbacks.
         synchronized (RegionFileCache.class) {
             var batch = new SaveBatch(scope);
             ACTIVE.set(batch);
@@ -107,7 +158,7 @@ public final class SaveBatch {
                     batch.current=entry;
                     batch.entries[batch.count++]=entry;
                     loader.saveChunk(world,chunk);
-                    if (entry.level==null || batch.count==LIMIT || !next(loader,scope,first)) break;
+                    if (entry.level==null || batch.count==LIMIT || !next(loader,scope,first,batch.count)) break;
                     chunk=chunks.remove();
                     worlds.remove();
                     loaders.remove();

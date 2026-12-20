@@ -87,6 +87,23 @@ class Report(Isolated):
             with self.assertRaisesRegex(ValueError, 'region writes'):
                 report.compare(paths,saves=True)
 
+    def test_quit_barrier(self):
+        paths=[self.run_folder('old',False),self.run_folder('new',True)]
+        for path in paths:
+            meta=path/'run.json'
+            meta.write_text(json.dumps(dict(json.loads(meta.read_text()),quit_trial=True)))
+            with (path/'game.log').open('a') as log:
+                log.write('QUIT open=100 click=80 return=50 idleReturn=true idleTitle=true reopen=150 edits=81\n')
+        with redirect_stdout(StringIO()):
+            report.compare(paths,quits=True)
+        log=paths[1]/'game.log'
+        original=log.read_text()
+        for target,value in [('idleTitle=true','idleTitle=false'),('idleReturn=true','idleReturn=false'),
+                            ('edits=81','edits=80'),('click=80','click=40')]:
+            log.write_text(original.replace(target,value))
+            with self.assertRaises(ValueError):
+                report.compare(paths,quits=True)
+
     def test_strict_drain_and_worker_failure(self):
         path=self.run_folder('strict',True)
         meta=path/'run.json'

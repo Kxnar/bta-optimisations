@@ -358,7 +358,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('indirect',False),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')

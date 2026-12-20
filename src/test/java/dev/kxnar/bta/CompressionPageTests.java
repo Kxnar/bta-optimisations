@@ -6,6 +6,11 @@ import java.util.zip.DeflaterOutputStream;
 
 final class CompressionPageTests {
     static void run() throws Exception {
+        for (int open=0;open<=256;open++) for (int extra=1;extra<=3;extra++) {
+            boolean flush=false;
+            for (int i=0;i<extra;i++) if (open+i>=256) flush=true;
+            assert SaveBatch.space(open,extra)!=flush;
+        }
         Thread owner=Thread.currentThread();
         Random rng=new Random(7265);
         List<Integer> commits=new ArrayList<>();

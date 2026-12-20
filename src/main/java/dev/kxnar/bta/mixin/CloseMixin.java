@@ -11,6 +11,12 @@ import org.spongepowered.asm.mixin.injection.*;
 abstract class CloseMixin {
     @Shadow public WorldClient currentWorld;
     @Redirect(method="changeWorld(Lnet/minecraft/client/world/WorldClient;Ljava/lang/String;Lnet/minecraft/core/entity/player/Player;)V",
+            at=@At(value="INVOKE",ordinal=0,target="Lnet/minecraft/client/world/WorldClient;saveWorldIndirectly(Lnet/minecraft/core/world/ProgressListener;)V"),allow=1)
+    private void opt$finalSave(WorldClient world,net.minecraft.core.world.ProgressListener progress) {
+        SaveBatch.finalSave(world,progress);
+    }
+
+    @Redirect(method="changeWorld(Lnet/minecraft/client/world/WorldClient;Ljava/lang/String;Lnet/minecraft/core/entity/player/Player;)V",
             at=@At(value="INVOKE", target="Lnet/minecraft/core/world/chunk/ChunkLoader;isSaving()Z"), allow=1)
     private boolean opt$drain(ChunkLoader loader) {
         return SaveBatch.await(currentWorld,loader);

@@ -91,6 +91,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.regionTrial=true')
     if args.indirect and enabled:
         flags.extend(['-Dbtaopt.indirect=true', '-Dbtaopt.traceIndirect=true'])
+    if args.admit and enabled:
+        flags.append('-Dbtaopt.admit=true')
     if args.batch and enabled:
         flags.extend(['-Dbtaopt.batch=true', '-Dbtaopt.traceBatch=true'])
     if args.save_trial:
@@ -165,7 +167,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(protocol=2, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
-                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, indirect=args.indirect,
+                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
@@ -277,6 +279,7 @@ if __name__ == '__main__':
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
     p.add_argument('--indirect', action='store_true', help='use ordered resident terrain draw commands in B')
+    p.add_argument('--admit', action='store_true', help='let the final save enqueue under one uncontested lock')
     p.add_argument('--batch', action='store_true', help='compress adjacent plain chunks during final drain in B')
     p.add_argument('--save-trial', choices=['sync','async'], help='time region saves, then verify files and reloads')
     p.add_argument('--region-trial', type=Path, help='time FIFO loading of copied region files')
@@ -306,6 +309,8 @@ if __name__ == '__main__':
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.admit:
+        args.batch=True
     if args.packed_trial:
         args.mesh = args.mesh_trial = True
     if args.baseline:

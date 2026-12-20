@@ -66,10 +66,10 @@ public final class PinnedClient implements IMixinConfigPlugin {
             for (String dependency : List.of("IndirectListMixin","IndirectWindowMixin","IndirectWorldMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
-        if (name.equals("CloseMixin") || name.equals("SaveWorkerMixin")) {
+        if (name.equals("CloseMixin") || name.equals("SaveWorkerMixin") || name.equals("SaveAdmissionMixin")) {
             if (Runtime.getRuntime().availableProcessors() < 4 || FabricLoader.getInstance().isModLoaded("halplibe")
                     || (!Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
-            for (String dependency : List.of("SaveMixin","SaveWorkerMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
+            for (String dependency : List.of("SaveMixin","SaveWorkerMixin","SaveAdmissionMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
         if (name.equals("BaseTerrainMixin") && (Runtime.getRuntime().availableProcessors() < 4

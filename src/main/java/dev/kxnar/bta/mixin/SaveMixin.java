@@ -36,7 +36,7 @@ abstract class SaveMixin {
             chunksToSave = new SaveQueue<>(Chunk.class);
             worldsToSave = new ArrayDeque<>();
             chunkLoaders = new ArrayDeque<>();
-            dev.kxnar.bta.SaveBatch.register(chunksToSave,worldsToSave,chunkLoaders);
+            dev.kxnar.bta.SaveBatch.register(chunksToSave,worldsToSave,chunkLoaders,lockChunksToSave);
         }
     }
 }

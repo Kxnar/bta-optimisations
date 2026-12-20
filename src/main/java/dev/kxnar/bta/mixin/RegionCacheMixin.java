@@ -15,6 +15,9 @@ abstract class RegionCacheMixin {
     @Unique private static int opt$rx, opt$rz;
     @Unique private static Reference<RegionFile> opt$last;
 
+    @Inject(method="<clinit>",at=@At("RETURN"),allow=1)
+    private static void opt$size(CallbackInfo ci) { dev.kxnar.bta.SaveBatch.registerCache(cache); }
+
     // Both methods run under RegionFileCache's monitor. Share its soft reference,
     // never a second strong reference that could keep a file open.
     @Inject(method="loadRegionFileFromCoords", at=@At("HEAD"), cancellable=true, allow=1)
