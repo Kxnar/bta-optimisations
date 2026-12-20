@@ -240,6 +240,7 @@ def phases(paths):
 TRIALS = {
     'terrain': ('terrain_trial', 'TERRAIN'),
     'regions': ('region_data', 'REGIONS'),
+    'sections': ('section_trial','SECTIONS'),
     'sweeps': ('sweep_trial', 'SWEEPS'),
     'fonts': ('font_trial', 'TEXT'),
     'biomes': ('biome_trial', 'BIOMES'),
@@ -307,6 +308,11 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             reference = digests
             title = values['title_ms']
             values.clear()
+            if trial == 'sections':
+                allocations=re.findall(r'SECTIONS .*? allocated=(\d+)',log)
+                if len(allocations)!=4 or min(map(int,allocations))<=0:
+                    raise ValueError('Missing section allocations')
+                values['main_MB']=median(int(n)/1e6 for n in allocations[1:])
             if trial == 'biomes':
                 values['title_ms'] = title
             values['median_ms'] = median(int(t)/1e6 for n,t,d in series[1:])
@@ -362,7 +368,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
         if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
-                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
+                      m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')

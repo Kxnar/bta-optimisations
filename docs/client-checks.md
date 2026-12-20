@@ -130,3 +130,16 @@ saved=$(grep '^/' build/fresh.log | sed -n '2p')
 taskset -c 0,2,4,6 python3 run.py --rd 8 --overworld --order ABBAABBAAB --steady "$saved" > build/replay.log
 python3 report.py build/replay.log
 ```
+
+## Repeated shader, light and section work
+
+- Revision 008b19f adds opt-in reuse of built-in shader uniforms with `-Dbtaopt.uniforms=true`. Preserve all argument computations and recheck each float bit, including signed zero. Invalidate the whole table on unlink. Pack shaders, post-processing programs and shader subclasses retain live setters. The stock comparison with `--angles --packs --uniforms` passed 47 checks. The first 512 sampled skips included 169 matrices. Explicit shader reloads with a pack and after removing it each checked 64 sequences of GPU alpha, colour and matrix reads.
+- Revision 8f8d2db uses one interior section during the read-only part of a light relaxation. The centre and six neighbours must all fit in that section. The fallback remains active at boundaries and during generation. In the controlled audit 10,000 neighbour samples matched the stock accessor, along with the block and sky decisions. All 40 stock comparisons with eight angles passed. In [three ABBAAB lighting pairs](stencil.csv) against 008b19f, median paired time changed by −2.46% [−3.81, +10.88]. This was inconclusive.
+- The local section experiment reuses one detached probe position for a stock provider and an empty snapshot for an empty renderable tile list. A sign is added, checked across three rebuilds and removed. Both tested versions passed the 40 stock comparisons and sign checks. In [the first test](cache-pairs.csv), indexed positions and empty sets reduced allocation 70.18% and **increased** elapsed time 14.21% [+1.66, +15.53]. The [single cursor](cache-cursor.csv) reduced allocation 68.47% and increased elapsed time 5.73% [+5.69, +19.86]. Each pass rebuilt 32,768 empty sections with alternating priority and a GPU completion barrier, against 8f8d2db. The first version was discarded. The second is off by default and can be checked with `--cursor` or `-Dbtaopt.cursor=true`.
+
+| Trial | Production SHA-256 | Driver SHA-256 |
+|---|---|---|
+| 008b19f | `8e6739b4c2739da95c88a3f394aceda9bf9bb4900a156ec4e0cc1bc3dee33d3e` | `00f869fdbdf1e09dfa66a57e3839a5a9b405e52765dcf3ed501fe65c6c72dc22` |
+| 8f8d2db | `e7368d025d0c5d706b3e08ab11570476cf25b5895e3c46780c5e25918b3c746b` | same as 008b19f |
+| Indexed positions | `4449025f978d4bae45cef6deeb114f57c7f7ac3e39127264f4779f30db603f46` | `9bf55af08b2ab2ac4b791bd1856b41d27018e6072a195b5dd471bc74afda5dad` |
+| Local cursor before gating | `6037e433a2b34eb2f1e5813b870a31e3ae2198dd2643c56faae804b7aefc32f3` | same as indexed positions |

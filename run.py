@@ -14,7 +14,7 @@ from build import (OUT, INSTANCE, DEPS, MOD, PROBE, HALP, MENU,
                    LEGACY, verify, digest)
 
 
-FLAT_TRIALS = ('drop', 'light', 'biome', 'font', 'sweep')
+FLAT_TRIALS = ('drop', 'light', 'biome', 'font', 'sweep', 'section')
 GROUPS = {
     'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin FrustumMixin CameraMixin DrawMixin',
     'view': 'FrustumMixin CameraMixin',
@@ -91,6 +91,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.population=true')
     if args.region_trial:
         flags.append('-Dfixture.regionTrial=true')
+    if args.cursor and enabled:
+        flags.append('-Dbtaopt.cursor=true')
     if args.uniforms and enabled:
         flags.append('-Dbtaopt.uniforms=true')
     if args.indirect and enabled:
@@ -171,7 +173,7 @@ def run(args, enabled, source=None):
             shutil.rmtree(path)
     meta = dict(protocol=2, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
-                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
+                read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, angles=args.angles, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
@@ -194,6 +196,8 @@ def run(args, enabled, source=None):
         raise RuntimeError('Unexpected renderer hook state')
     if args.quit_trial and ' edits=81' not in output:
         raise RuntimeError('No completed save-and-quit check')
+    if enabled and args.cursor and args.verify and not args.overworld and 'AUDIT empty tile sets=1000' not in output:
+        raise RuntimeError('No empty tile snapshot checks')
     if enabled and args.uniforms and args.verify:
         reads=re.findall(r'AUDIT uniforms hits=(\d+) checks=(\d+) matrices=(\d+)',output)
         if not any(int(c)>=512 and int(m)>0 for _,c,m in reads):
@@ -289,6 +293,7 @@ if __name__ == '__main__':
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
+    p.add_argument('--cursor', action='store_true', help='test local section probes and empty tile snapshots in B')
     p.add_argument('--uniforms', action='store_true', help='reuse unchanged built-in program values in B')
     p.add_argument('--indirect', action='store_true', help='use ordered resident terrain draw commands in B')
     p.add_argument('--admit', action='store_true', help='let the final save enqueue under one uncontested lock')
@@ -309,6 +314,7 @@ if __name__ == '__main__':
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
     p.add_argument('--mesh-trial', action='store_true')
+    p.add_argument('--section-trial', action='store_true', help='measure empty section probes and tile snapshots')
     p.add_argument('--sweep-trial', action='store_true', help='measure block and entity collision sweeps')
     p.add_argument('--font-trial', action='store_true', help='measure recurring and changing HUD label widths')
     p.add_argument('--biome-trial', action='store_true', help='time creating exact overworld biome tables')

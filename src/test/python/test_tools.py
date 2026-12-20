@@ -126,13 +126,17 @@ class Report(Isolated):
                 meta.write_text(json.dumps(dict(json.loads(meta.read_text()),**{field:True})))
                 with (path/'game.log').open('a') as log:
                     for n in range(4):
-                        log.write(f'{kind} {n} 5000 {"c"*64} rebuildPasses=32\n')
+                        log.write(f'{kind} {n} 5000 {"c"*64} rebuildPasses=32 allocated=1500\n')
             with redirect_stdout(StringIO()):
                 report.compare(paths,trial=name)
             with self.assertRaises(ValueError):
                 report.compare(paths)
             log=paths[1]/'game.log'
             original=log.read_text()
+            if kind=='SECTIONS':
+                log.write_text(original.replace(' allocated=1500','',1))
+                with self.assertRaisesRegex(ValueError,'allocations'):
+                    report.compare(paths,trial=name)
             if kind=='LIGHTWORK':
                 log.write_text(original.replace('rebuildPasses=32','rebuildPasses=16'))
                 with self.assertRaises(ValueError):
