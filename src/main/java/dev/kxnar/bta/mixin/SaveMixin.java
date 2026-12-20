@@ -20,6 +20,7 @@ abstract class SaveMixin {
 
     @Inject(method="chunkExists",at=@At("HEAD"),cancellable=true,allow=1)
     private void opt$exists(World world,int x,int z,CallbackInfoReturnable<Boolean> cir) {
+        dev.kxnar.bta.FinalWrites.await();
         if (!(chunksToSave instanceof SaveQueue<?> queue)) return;
         boolean pending;
         lockChunksToSave.lock();
@@ -32,7 +33,7 @@ abstract class SaveMixin {
     // until the write returns. A bare empty check can let changeWorld unload it early.
     @Inject(method="isSaving", at=@At("HEAD"), cancellable=true, allow=1)
     private void opt$barrier(CallbackInfoReturnable<Boolean> cir) {
-        if (!lockChunksToSave.tryLock()) {
+        if (dev.kxnar.bta.FinalWrites.busy() || !lockChunksToSave.tryLock()) {
             cir.setReturnValue(true);
             return;
         }

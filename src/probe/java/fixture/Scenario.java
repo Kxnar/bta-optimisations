@@ -67,6 +67,8 @@ public final class Scenario {
         return queue.get(null).getClass().getName();
     }
 
+    public static boolean active() { return state==1; }
+
     public static void step() {
         Minecraft mc = Minecraft.getMinecraft();
         if (state == -1 || mc == null || !mc.running) return;
@@ -114,6 +116,7 @@ public final class Scenario {
                     }
                 }
                 mc.displayScreen(null);
+                if (Lifecycle.ENABLED) Lifecycle.start();
                 if (PipelineTrace.ENABLED) PipelineTrace.begin();
                 if (reopen) {
                     mc.playerController = new PlayerControllerSP(mc);
@@ -133,15 +136,20 @@ public final class Scenario {
                     mc.createAndStartWorld(config);
                 }
                 mc.displayScreen(null);
-                if (Boolean.getBoolean("fixture.overworld")) {
-                    mc.thePlayer.moveTo(8.5, 252, 8.5, 0, 20);
-                    mc.currentWorld.getChunkFromChunkCoords(0, 0);
+                if (Boolean.getBoolean("fixture.nativeSpawn")) {
+                    y=(int)mc.thePlayer.y;
+                } else {
+                    if (Boolean.getBoolean("fixture.overworld")) {
+                        mc.thePlayer.moveTo(8.5, 252, 8.5, 0, 20);
+                        mc.currentWorld.getChunkFromChunkCoords(0, 0);
+                    }
+                    y = mc.currentWorld.getHeightValue(8, 8);
+                    mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
+                    mc.renderGlobal.resortChunks(8, y, 8);
                 }
-                y = mc.currentWorld.getHeightValue(8, 8);
-                mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
-                mc.renderGlobal.resortChunks(8, y, 8);
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
+                if (Lifecycle.ENABLED) Lifecycle.entered(mc);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 begin = System.nanoTime();
@@ -211,6 +219,7 @@ public final class Scenario {
                 }
             }
             if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
+                if (Lifecycle.ENABLED) Lifecycle.finish();
                 if (DrainTrace.enabled) DrainTrace.finish();
                 if (PipelineTrace.ENABLED) PipelineTrace.finish();
                 state = -1;
@@ -262,6 +271,9 @@ public final class Scenario {
                 if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(mc);
                 if (Boolean.getBoolean("fixture.portalTrial")) PortalCheck.verify(mc, true);
                 if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);
+                if (Boolean.getBoolean("fixture.checkExit"))
+                    System.out.println("FIXTURE stock exit edits="+QuitTrial.edits(mc,true));
+                if (Boolean.getBoolean("fixture.dimensions")) TransitionCheck.run(mc);
                 if (MeshTrial.ENABLED) MeshTrial.measure(mc);
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);

@@ -19,11 +19,13 @@ import org.spongepowered.asm.mixin.injection.*;
 abstract class ChunkReadMixin {
     @Redirect(method="loadChunk", at=@At(value="INVOKE", target=
         "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkInputStream(Ljava/io/File;II)Ljava/io/DataInputStream;"), allow=1)
-    private DataInputStream opt$forecast(File dir, int x, int z) {
+    private DataInputStream opt$forecast(File dir, int x, int z,World world,int cx,int cz) {
         DataInputStream actual = RegionFileCache.getChunkInputStream(dir,x,z);
         if (RegionReadAhead.ENABLED && Thread.currentThread() instanceof NoiseWindow.Demand demand) {
             RegionInput.Source source = actual instanceof RegionInput.Source zlib ? zlib : null;
             demand.btaopt$reads().advance(dir,x,z,source,source == null ? null : demand.btaopt$next());
+        } else if (actual instanceof RegionInput.Source source) {
+            dev.kxnar.bta.SpawnReads.forecast(world,dir,x,z,source);
         }
         return actual;
     }

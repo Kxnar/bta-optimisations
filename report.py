@@ -404,6 +404,31 @@ def memory(folder, meta, values, samples):
     values['replay_MiB'] = median(middle)/1024
 
 
+def lifecycle_values(meta, values, log):
+    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
+        raise ValueError('Separate storage checks and diagnostic launches from lifecycle timing')
+    titles=re.findall(r'LIFE title_ms=(\d+)',log)
+    records=re.findall(r'LIFE first_ns=(\d+) near_ns=(\d+) settle_ns=(\d+) swaps=(\d+) missing_3x3=(\d+) no_draw=(\d+)',log)
+    if len(titles)!=1 or len(records)!=1:
+        raise ValueError('Missing menu or world presentation')
+    first,near,settle,frames,holes,empty=map(int,records[0])
+    if not (0<first<=near<=settle and 0<=holes<frames and 0<=empty<frames):
+        raise ValueError('Impossible lifecycle evidence')
+    values.update(title_ms=int(titles[0]),first_ms=first/1e6,near_ms=near/1e6,
+                  settle_ms=settle/1e6,missing_3x3=holes,no_draw=empty,process_s=meta['elapsed'])
+    meshes=re.findall(r'no_draw=\d+ incomplete_mesh=(\d+)',log)
+    if meshes:
+        values['incomplete_mesh']=int(meshes[0])
+    if meta.get('quit_trial'):
+        records=re.findall(r'LIFE last_write_ns=(\d+) click_reopened_ns=(\d+)',log)
+        if len(records)!=1:
+            raise ValueError('Missing commit or immediate reopen')
+        write,total=map(int,records[0])
+        if not 0<write<=total or total/1e6<values['click_title_ms']+values['reopen_ms']:
+            raise ValueError('Invalid write or reopen ordering')
+        values.update(last_write_ms=write/1e6,click_reopened_ms=total/1e6)
+
+
 def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False, samples=None):
     if trial is not None and trial not in TRIALS:
         raise ValueError('Unknown trial')
@@ -414,7 +439,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             raise ValueError('Use --quits only for menu transitions')
         if quits:
             log = (folder/'game.log').read_text(errors='replace')
-            result = re.findall(r'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn=true idleTitle=true reopen=(\d+) edits=81',log)
+            idle=r'(?:true|false)' if meta.get('lifecycle') else 'true'
+            result = re.findall(rf'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn={idle} idleTitle={idle} reopen=(\d+) edits=81',log)
             if len(result)!=1:
                 raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
             opened,click,returned,reopen = map(int,result[0])
@@ -422,6 +448,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
                 raise ValueError('Invalid transition timestamps')
             values.clear()
             values.update(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
+        if meta.get('lifecycle'):
+            lifecycle_values(meta,values,(folder/'game.log').read_text(errors='replace'))
         if bool(meta.get('save_trial')) != saves:
             raise ValueError('Use --saves only for save trials')
         if saves:
@@ -526,7 +554,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
                 raise ValueError('Wrong baseline JAR')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
+        controls.add((tuple(sorted(deps.items())), bool(m.get('lifecycle')), bool(m.get('native_spawn')),
+                      tuple(sorted(m.get('prepared',{}).items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))

@@ -9,7 +9,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / 'build'
+OUT = Path(os.environ.get('BTA_BUILD_DIR', ROOT / 'build')).resolve()
 PRISM = Path(os.environ.get('PRISM', Path.home()/'.local/share/PrismLauncher'))
 LIB = PRISM / 'libraries'
 INSTANCE = PRISM / 'instances' / os.environ.get('BTA_SOURCE', 'BTA-Legacy-Reborn')

@@ -14,8 +14,16 @@ public final class QuitTrial {
     private static long opened,clicked,returned,deadline;
     private static boolean idleOnReturn;
     private static Thread generator;
+    private static net.minecraft.core.world.chunk.ChunkLoader loader;
 
-    private static int edits(Minecraft mc,boolean read) {
+    public static boolean failWrite() {
+        return phase>=3 && Boolean.getBoolean("fixture.writeFault")
+                && Thread.currentThread().getName().equals("BTA region close");
+    }
+
+    static boolean leaving() { return phase>=3 && phase<=5; }
+
+    static int edits(Minecraft mc,boolean read) {
         int count=0;
         for (int x=-4;x<=4;x++) for (int z=-4;z<=4;z++) {
             var pos=new TilePos(x*16+8,208+((x+3*z)&7),z*16+8);
@@ -31,6 +39,7 @@ public final class QuitTrial {
     public static void open(Minecraft mc) throws Exception {
         if (!ENABLED || phase!=0) throw new AssertionError("unexpected quit test");
         generator=(Thread)Scenario.field(mc.currentWorld.getChunkProvider(),"genThread");
+        loader=mc.currentWorld.getLevelStorage().getChunkLoader(mc.currentWorld.dimension);
         if (edits(mc,false)!=81) throw new AssertionError("edit count");
         GL41.glFinish();
         deadline=System.nanoTime()+30_000_000_000L;
@@ -59,7 +68,7 @@ public final class QuitTrial {
                 clicked=System.nanoTime();
                 pause.mouseClicked(x,y,0);
                 returned=System.nanoTime();
-                idleOnReturn=Scenario.writesIdle() && !generator.isAlive();
+                idleOnReturn=Scenario.writesIdle() && !loader.isSaving() && !generator.isAlive();
                 if (!(mc.currentScreen instanceof ScreenMainMenu) || mc.currentWorld!=null)
                     throw new AssertionError("save and quit did not reach menu");
                 phase=4;
@@ -69,16 +78,37 @@ public final class QuitTrial {
                 long title=System.nanoTime();
                 if (!(mc.currentScreen instanceof ScreenMainMenu) || mc.currentWorld!=null)
                     throw new AssertionError("wrong title frame");
-                boolean idle=Scenario.writesIdle() && !generator.isAlive();
-                generator.join(5000);
-                while (!Scenario.writesIdle() && System.nanoTime()<deadline) Thread.sleep(1);
-                if (generator.isAlive() || !Scenario.writesIdle()) throw new AssertionError("background close");
+                if (Lifecycle.ENABLED) Lifecycle.verifyQuit();
+                boolean idle=Scenario.writesIdle() && !loader.isSaving() && !generator.isAlive();
+                if (!Lifecycle.ENABLED) generator.join(5000);
+                while (!Lifecycle.ENABLED && (!Scenario.writesIdle() || loader.isSaving()) && System.nanoTime()<deadline) Thread.sleep(1);
+                if (generator.isAlive() || !Lifecycle.ENABLED && !Scenario.writesIdle()) throw new AssertionError("background close");
+                if (Boolean.getBoolean("fixture.writeFault")) {
+                    try {
+                        mc.startWorld("Trial");
+                        throw new AssertionError("failed publication allowed reopen");
+                    } catch (IllegalStateException failure) {
+                        if (!"Final region write failed".equals(failure.getMessage())) throw failure;
+                        System.out.println("FIXTURE failed write blocked reopen");
+                    }
+                    mc.shutdown();
+                    return;
+                }
+                if (Boolean.getBoolean("fixture.exitAtMenu")) {
+                    System.out.println("FIXTURE shutdown from menu");
+                    mc.shutdown();
+                    return;
+                }
                 long start=System.nanoTime();
                 mc.playerController=new PlayerControllerSP(mc);
                 mc.startWorld("Trial");
                 mc.displayScreen(null);
                 int count=edits(mc,true);
                 long end=System.nanoTime();
+                if (Lifecycle.ENABLED) {
+                    if (Lifecycle.lastWrite<clicked) throw new AssertionError("no committed final writes");
+                    System.out.println("LIFE last_write_ns="+(Lifecycle.lastWrite-clicked)+" click_reopened_ns="+(end-clicked));
+                }
                 System.out.println("QUIT open="+(title-opened)+" click="+(title-clicked)+" return="+(returned-clicked)
                         +" idleReturn="+idleOnReturn+" idleTitle="+idle+" reopen="+(end-start)+" edits="+count);
                 mc.shutdown();

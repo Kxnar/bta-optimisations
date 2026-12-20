@@ -155,6 +155,11 @@ abstract class ResidencyMixin implements Neighbourhood {
         }
     }
 
+    @Redirect(method="unloadAllChunks",at=@At(value="INVOKE",target="Ljava/lang/System;gc()V"),allow=1)
+    private void opt$collect() {
+        if (!opt$local() || Boolean.getBoolean("btaopt.disable.SessionMixin")) System.gc();
+    }
+
     @Inject(method="unloadAllChunks", at=@At("RETURN"), allow=1)
     private void opt$empty(CallbackInfo ci) { opt$neighbours.clear(); }
 

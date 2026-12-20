@@ -14,6 +14,12 @@ import paulscode.sound.codecs.CodecJOrbis;
 
 @Mixin(value=CodecJOrbis.class,remap=false)
 abstract class CodecMixin {
+    @Redirect(method="openInputStream",at=@At(value="INVOKE",target=
+            "Ljava/net/URLConnection;getInputStream()Ljava/io/InputStream;"),allow=1)
+    private java.io.InputStream opt$source(java.net.URLConnection conn) throws java.io.IOException {
+        return dev.kxnar.bta.PreparedAudio.open(conn);
+    }
+
     @Shadow private AudioFormat audioFormat;
     @Shadow private byte[] readBytes() { throw new AssertionError(); }
     @Shadow private boolean endOfStream(boolean set,boolean value) { throw new AssertionError(); }

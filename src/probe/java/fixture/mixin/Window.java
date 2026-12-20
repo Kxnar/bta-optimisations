@@ -13,9 +13,10 @@ abstract class Window {
 
     @Inject(method="update", at=@At(value="INVOKE", target="Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"))
     private void beforeSwap(CallbackInfo ci) {
-        Scenario.step();
+        if (!fixture.Lifecycle.ENABLED || Scenario.active()) Scenario.step();
     }
 
     @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V",shift=At.Shift.AFTER))
-    private void afterSwap(CallbackInfo ci) { fixture.QuitTrial.afterSwap(); }
+    private void afterSwap(CallbackInfo ci) { if (fixture.Lifecycle.ENABLED) fixture.Lifecycle.swap();
+        fixture.QuitTrial.afterSwap(); }
 }

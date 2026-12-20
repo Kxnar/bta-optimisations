@@ -72,7 +72,7 @@ public final class SaveBatch {
     }
 
     public static void finalSave(WorldClient world,ProgressListener progress) {
-        if (!Boolean.getBoolean("btaopt.admit") || FINAL_SAVE.get()!=null || world.getClass()!=WorldClient.class
+        if ((!Boolean.getBoolean("btaopt.admit") && !FinalWrites.requested(world)) || FINAL_SAVE.get()!=null || world.getClass()!=WorldClient.class
                 || progress==null || progress.getClass()!=LoadingScreenRenderer.class
                 || world.getLevelStorage().getClass()!=LevelStorageClientSP.class) {
             world.saveWorldIndirectly(progress);
@@ -97,12 +97,28 @@ public final class SaveBatch {
         FINAL_SAVE.remove();
         try {
             boolean result=provider.saveChunks(true,progress);
+            FinalWrites.admit(world,chunks.size());
             if (AUDIT) System.out.println("AUDIT admitted close chunks="+chunks.size());
             return result;
         } finally { lock.unlock(); }
     }
 
     public static boolean await(World world, ChunkLoader loader) {
+        if (FinalWrites.requested(world) && lock!=null && loader.getClass()==ChunkLoaderRegionAsync.class) {
+            // Wait for capture, including a last chunk already removed from the queue.
+            // Publication has its own fence, joined on any conflicting storage operation.
+            boolean interrupted=false;
+            try {
+                while (true) {
+                    lock.lock();
+                    try { if (chunks.isEmpty()) return false; }
+                    finally { lock.unlock(); }
+                    try { Thread.sleep(1L); }
+                    catch (InterruptedException ex) { interrupted=true; }
+                }
+            } finally { if (interrupted) Thread.currentThread().interrupt(); }
+        }
+        if (!Boolean.getBoolean("btaopt.batch") && !AUDIT) return loader.isSaving();
         var scope=new Drain(world);
         if (loader.getClass()!=ChunkLoaderRegionAsync.class || world==null ||
                 world.getClass()!=WorldClient.class || world.getLevelStorage().getClass()!=LevelStorageClientSP.class
@@ -140,6 +156,7 @@ public final class SaveBatch {
     }
 
     public static void write(ChunkLoaderRegion loader, World world, Chunk first) throws IOException {
+        if (FinalWrites.capture(loader,world,first)) return;
         Drain scope=CLOSING.get();
         if (scope==null || world!=scope.world || chunks==null || loader.getClass()!=ChunkLoaderRegion.class
                 || !plain(world,first) || !next(loader,scope,first,0)) {
@@ -198,6 +215,7 @@ public final class SaveBatch {
     }
 
     public static int delta(File dir,int x,int z) {
+        if (FinalWrites.capturing()) return 0;
         SaveBatch batch=ACTIVE.get();
         if (batch==null || batch.current.page==null) return RegionFileCache.getSizeDelta(dir,x,z);
         Entry entry=batch.current;
@@ -208,6 +226,7 @@ public final class SaveBatch {
     }
 
     public static void account(LevelData data,long size) {
+        if (FinalWrites.account(data)) return;
         SaveBatch batch=ACTIVE.get();
         if (batch==null || batch.current.directory==null) data.setSizeOnDisk(size);
         else batch.current.level=data;

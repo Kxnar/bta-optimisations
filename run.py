@@ -74,6 +74,11 @@ def run(args, enabled, source=None):
         directory.mkdir()
         target = directory/'atlas-v1.bin'
         shutil.copyfile(args.atlas_source, target)
+        if args.lifecycle:
+            for name, expected in args.prepared.items():
+                shutil.copyfile(args.atlas_source.parent/name, directory/name)
+                if digest(directory/name) != expected:
+                    raise RuntimeError('Prepared cache changed')
         if digest(target) != args.atlas_input:
             raise RuntimeError('Atlas input changed')
     if source:
@@ -84,6 +89,18 @@ def run(args, enabled, source=None):
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     flags.append('-Dfixture.distance='+str(args.rd))
+    if args.lifecycle:
+        flags.append('-Dfixture.lifecycle=true')
+    if args.native_spawn:
+        flags.append('-Dfixture.nativeSpawn=true')
+    if args.check_exit:
+        flags.append('-Dfixture.checkExit=true')
+    if args.dimensions:
+        flags.append('-Dfixture.dimensions=true')
+    if args.write_fault:
+        flags.append('-Dfixture.writeFault=true')
+    if args.exit_at_menu:
+        flags.append('-Dfixture.exitAtMenu=true')
     if args.travel:
         flags.append('-Dfixture.travel=true')
     if args.angles:
@@ -206,7 +223,7 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=13, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
+    meta = dict(protocol=13, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
                 visibility=args.visibility, pace_uploads=args.pace_uploads, pipeline_trace=args.pipeline_trace,
                 travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
@@ -224,6 +241,16 @@ def run(args, enabled, source=None):
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
+    if args.write_fault:
+        if 'fixture timestamp fault' not in output or 'FIXTURE failed write blocked reopen' not in output:
+            raise RuntimeError('Expected failed final write and blocked reopen')
+        output=output.replace('Failed to fully write data','injected fault')
+    if args.dimensions and 'FIXTURE dimension round trip marker intact' not in output:
+        raise RuntimeError('Missing dimension return')
+    if args.check_exit and 'FIXTURE stock exit edits=81' not in output:
+        raise RuntimeError('Stock failed to read 81 exit edits')
+    if args.exit_at_menu and 'FIXTURE shutdown from menu' not in output:
+        raise RuntimeError('Missing immediate shutdown')
     if (result.returncode or 'FabricLoader/Mixin/ERROR' in output or 'Minecraft has crashed' in output
             or 'Shutting Down' not in output or 'FIXTURE complete' not in output
             or 'FIXTURE idle generation=parked writes=0 pending=0' not in output
@@ -236,7 +263,9 @@ def run(args, enabled, source=None):
         raise RuntimeError('Unexpected renderer hook state')
     if (args.pending_trial or args.verify and not args.overworld) and 'FIXTURE ordered pending writes=129' not in output:
         raise RuntimeError('Incomplete queued writes')
-    if args.quit_trial and ' edits=81' not in output:
+    if args.lifecycle and ('LIFE first_ns=' not in output or 'LIFE title_ms=' not in output):
+        raise RuntimeError('Missing lifecycle observation')
+    if args.quit_trial and not (args.write_fault or args.exit_at_menu) and ' edits=81' not in output:
         raise RuntimeError('No completed save-and-quit check')
     if enabled and args.gpu_terrain:
         from report import terrain_dispatch
@@ -347,6 +376,11 @@ def run(args, enabled, source=None):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--baseline', type=Path, help='use a frozen earlier mod JAR as A for paired timing')
+    p.add_argument('--native-spawn',action='store_true',help='keep the actual spawn or saved player coordinates')
+    p.add_argument('--dimensions',action='store_true',help='visit the Nether and return in a disposable world')
+    p.add_argument('--write-fault',action='store_true',help='inject a failed timestamp write in the disposable final queue')
+    p.add_argument('--exit-at-menu',action='store_true',help='shut down at the first presented menu after quit')
+    p.add_argument('--lifecycle',action='store_true',help='observe presented menu, terrain and committed saves')
     p.add_argument('--travel', action='store_true', help='five fully drained overworld stops at RD 4')
     p.add_argument('--rd', type=int, default=8)
     p.add_argument('--order', default='A', help='A = control, B = mod')
@@ -479,9 +513,10 @@ if __name__ == '__main__':
                              or args.view_trial or args.close_trial or args.portal_trial or args.mesh_trial
                              or args.cross or args.reopen or args.steady):
         p.error('Use --atlas-trial in an ordinary flat run')
+    args.prepared = {}
     args.atlas_input = None
     if args.atlas_source:
-        if not (args.atlas_trial or args.verify):
+        if not (args.atlas_trial or args.verify or args.lifecycle):
             p.error('Only atlas trials and verification accept cached input')
         folder = args.atlas_source.resolve()
         saved_input(folder)
@@ -490,6 +525,12 @@ if __name__ == '__main__':
             p.error('Expected an unlinked atlas cache in a fixture')
         args.atlas_source = cache
         args.atlas_input = digest(cache)
+        if args.lifecycle:
+            for blob in cache.parent.glob('*.bin'):
+                if re.fullmatch(r'(?:pcm-[0-7]|menu-(?:[0-9]|[12][0-9]|3[01]))[.]bin',blob.name):
+                    if blob.resolve()!=blob or not blob.is_file() or blob.stat().st_size>(12<<20)+44:
+                        p.error('Invalid prepared file')
+                    args.prepared[blob.name] = digest(blob)
     if args.ordered and (not args.verify or args.overworld):
         p.error('Use --ordered only for flat verification')
     tests = sum(getattr(args, name+'_trial') for name in FLAT_TRIALS)
@@ -506,6 +547,14 @@ if __name__ == '__main__':
     if args.portal_trial and (args.close_trial or args.verify or args.trace or args.cross or args.reopen
                               or args.steady or args.mesh_trial or args.upload_trial or args.overworld or args.legacy):
         p.error('Portal trials require ordinary flat runs')
+    args.check_exit=False
+    if args.native_spawn and (not args.lifecycle or not args.overworld or args.verify or args.travel or args.moving_replay):
+        p.error('Use --native-spawn with ordinary overworld lifecycle launches')
+    if (args.write_fault or args.exit_at_menu) and (not args.quit_trial or not args.lifecycle or args.order!='B'
+            or args.write_fault and args.exit_at_menu):
+        p.error('Use a single lifecycle quit variant in a disposable B run')
+    if args.dimensions and (args.quit_trial or args.verify or args.steady or args.travel):
+        p.error('Use a standalone dimension check')
     if args.quit_trial and (args.rd!=4 or args.overworld or args.verify or args.trace or args.cross or args.reopen
                             or args.close_trial or args.atlas_trial or args.portal_trial or args.mesh_trial
                             or args.legacy or args.view_trial or args.steady or tests):
@@ -542,5 +591,10 @@ if __name__ == '__main__':
         p.error('Use an A/B order and render distance between 2 and 32')
     for variant in args.order:
         fresh = run(args, variant == 'B', args.steady)
-        if args.reopen or args.cross:
+        if args.exit_at_menu:
+            args.quit_trial=args.exit_at_menu=False
+            args.check_exit=True
+            args.baseline=None
+            run(args,False,fresh)
+        elif args.reopen or args.cross:
             run(args, (variant == 'B') != args.cross, fresh)

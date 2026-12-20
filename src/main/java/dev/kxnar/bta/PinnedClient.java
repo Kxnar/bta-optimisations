@@ -53,6 +53,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if ((name.equals("SessionMixin") || name.equals("WorldKeysMixin") || name.equals("BackgroundMixin")
+                || name.equals("PreloadMixin")) && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if ((name.equals("VisibilityMixin") || name.equals("ParticleClipMixin") || name.equals("ParticleProgramMixin"))
                 && (!Boolean.getBoolean("btaopt.visibility") || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.startsWith("ProbeMixin$") && (!Boolean.getBoolean("btaopt.probes")
@@ -96,9 +98,12 @@ public final class PinnedClient implements IMixinConfigPlugin {
             for (String dependency : List.of("IndirectListMixin","IndirectWindowMixin","IndirectWorldMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
-        if (name.equals("CloseMixin") || name.equals("SaveWorkerMixin") || name.equals("SaveAdmissionMixin")) {
+        if (name.startsWith("FinalSaveMixin$") || name.equals("CloseMixin") || name.equals("SaveWorkerMixin") || name.equals("SaveAdmissionMixin")) {
             if (Runtime.getRuntime().availableProcessors() < 4 || FabricLoader.getInstance().isModLoaded("halplibe")
-                    || (!Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
+                    || Boolean.getBoolean("btaopt.disable.finalWrites") && (name.startsWith("FinalSaveMixin$")
+                    || !Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
+            for (String part : List.of("Pause","Frame","Receipt","Read","Lock","Delete","Flush","Client"))
+                if (Boolean.getBoolean("btaopt.disable.FinalSaveMixin$"+part)) return false;
             for (String dependency : List.of("SaveMixin","SaveWorkerMixin","SaveAdmissionMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
