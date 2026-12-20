@@ -163,6 +163,7 @@ public final class Scenario {
                     new Checks().recipes();
                     new Checks().weather(mc);
                     new Checks().lighting(mc);
+                    LightTrace.verify(mc);
                     new Checks().particles(mc);
                     new Checks().guide();
                     new Checks().spawning(mc);

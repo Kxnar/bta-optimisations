@@ -1,5 +1,9 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.Neighbourhood;
+import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.util.helper.LightIndexHelper;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.lighting.*;
@@ -10,6 +14,39 @@ import org.spongepowered.asm.mixin.injection.*;
 // class is never instantiated. Only the nested static mixin gets applied to the engine.
 abstract class Lights extends LightingEngineLegacy {
     private Lights(World world) { super(world); }
+
+    @Mixin(value=LightUpdate.class, remap=false)
+    static abstract class Cursor {
+        @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+        @Unique private static int opt$reads;
+
+        @Redirect(method="performLightUpdate", at=@At(value="INVOKE", target=
+            "Lnet/minecraft/core/world/World;getSavedLightValue(Lnet/minecraft/core/enums/LightLayer;III)I"),
+            require=7, allow=7)
+        private int opt$read(World world, LightLayer layer, int x, int y, int z) {
+            if (world.getClass() == WorldClient.class && layer != null && y >= 0 && y < 256
+                    && x >= -32000000 && x <= 32000000 && z >= -32000000 && z <= 32000000
+                    && y < world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
+                Chunk chunk = provider.btaopt$current(x >> 4, z >> 4);
+                if (chunk != null && chunk.getClass() == Chunk.class) {
+                    ChunkSection section = chunk.getSection(y >> 4);
+                    if (section.getClass() == ChunkSection.class) {
+                        byte[] values = section.lightData;
+                        byte pair = values == null ? 0 : values[(y & 15) << 8 | (z & 15) << 4 | (x & 15)];
+                        int value = layer == LightLayer.Sky ? LightIndexHelper.skyLightFromIndex(pair)
+                                                          : LightIndexHelper.blockLightFromIndex(pair);
+                        if (opt$audit) {
+                            if (world.getSavedLightValue(layer, x, y, z) != value)
+                                throw new AssertionError("light cursor drift");
+                            if (++opt$reads == 10000) System.out.println("AUDIT exact light reads=10000");
+                        }
+                        return value;
+                    }
+                }
+            }
+            return world.getSavedLightValue(layer, x, y, z);
+        }
+    }
 
     @Mixin(value=LightingEngineLegacy.class, remap=false)
     static abstract class Recycle {

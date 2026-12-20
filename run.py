@@ -17,7 +17,7 @@ GROUPS = {
     'render': 'RenderMixin SlotMixin CullMixin AirMixin ModelMixin VertexMixin',
     'uploads': 'AnimationMixin TextureLifetimeMixin LightmapMixin',
     'generation': 'ClimateMixin SurfaceMixin DensityMixin TerrainMixin ColumnsMixin',
-    'simulation': 'TickMixin WorldMixin BlockReadMixin WeatherMixin Lights$Recycle RadiusMixin ResidencyMixin ParticleMixin',
+    'simulation': 'TickMixin WorldMixin BlockReadMixin WeatherMixin Lights$Recycle Lights$Cursor RadiusMixin ResidencyMixin ParticleMixin',
     'startup': 'AtlasMixin TextureMixin BiomeMixin PixelsMixin BlockTablesMixin',
 }
 
@@ -141,7 +141,11 @@ def run(args, enabled, source=None):
         if not args.overworld:
             required.update(x+'.class' for x in ['ChunkGenerator','Blocks','BlockLogic','SpawnerMobs','IconCoordinate'])
             if not args.legacy:
-                required.add('ChunkSection.class')
+                required.update({'ChunkSection.class', 'LightingEngineLegacy$LightUpdate.class',
+                                 'CameraFrustum.class', 'EntityCamera.class'})
+                for step in ('exact light reads=10000', 'exact frustum reuses=10000', 'bulk region decode verified'):
+                    if 'AUDIT ' + step not in output:
+                        raise RuntimeError('Missing audit ' + step)
             exported = game/'.mixin.out/class/org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang.class'
             if not exported.exists() or b'btaopt$shape' not in exported.read_bytes():
                 raise RuntimeError('Missing compiled model view')

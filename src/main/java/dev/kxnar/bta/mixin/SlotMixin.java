@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
 abstract class SlotMixin implements TrackedSlot {
-    @Unique private BitSet opt$slots;
+    @Unique private BitSet opt$slots, opt$pending;
     @Unique private int opt$slot;
 
     @Unique private DirtyList opt$owner;
@@ -31,14 +31,18 @@ abstract class SlotMixin implements TrackedSlot {
         }
     }
 
-    public void btaopt$track(BitSet slots, int index) {
+    public void btaopt$track(BitSet slots, BitSet pending, int index) {
         opt$slots = slots;
+        opt$pending = pending;
         opt$slot = index;
         opt$refresh();
     }
 
     @Unique private void opt$refresh() {
-        if (opt$slots != null) opt$slots.set(opt$slot, !((ChunkRendererMultiDraw)(Object)this).isEmpty());
+        if (opt$slots == null) return;
+        boolean active = !((ChunkRendererMultiDraw)(Object)this).isEmpty();
+        opt$slots.set(opt$slot, active);
+        opt$pending.set(opt$slot, active);
     }
 
     @Inject(method="reset", at=@At("RETURN"), allow=1)

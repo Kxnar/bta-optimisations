@@ -20,6 +20,14 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 abstract class ResidencyMixin implements Neighbourhood {
     @Shadow @Final protected World world;
     @Shadow protected ChunkPos chunkOver;
+    @Shadow protected ChunkPos lastQueriedChunkPos;
+    @Shadow protected Chunk lastQueriedChunk;
+
+    // In the pinned provider isChunkLoaded and provideChunk both return immediately
+    // on this exact key. Do not remember a second result across neighbouring reads.
+    public Chunk btaopt$current(int x, int z) {
+        return opt$local() && lastQueriedChunkPos.equals(x, z) ? lastQueriedChunk : null;
+    }
     @Shadow @Final protected Map<ChunkPos,Chunk> loadedChunks;
     @Unique private ChunkPos[] opt$positions;
     @Shadow protected abstract boolean isChunkValid(ChunkPosc pos);

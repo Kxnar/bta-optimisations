@@ -15,6 +15,19 @@ public final class Tests {
     }
 
     public static void main(String[] args) throws Exception {
+        var view = new ViewState();
+        var projection = new org.joml.Matrix4f();
+        assert !view.match(projection, 0, 0, 0);
+        assert view.match(projection, 0, 0, 0);
+        assert !view.match(projection, -0.0, 0, 0);
+        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
+        projection.m12(Float.MIN_VALUE);
+        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
+        assert view.match(projection, Double.MIN_VALUE, 0, 0);
+        assert !view.match(projection, Double.NaN, 0, 0);
+        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
+        view.invalidate();
+        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
         ArchiveTest.run();
         StreamTests.run();
         RegionReadTests.run();

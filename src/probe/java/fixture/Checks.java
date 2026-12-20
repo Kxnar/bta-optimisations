@@ -28,7 +28,7 @@ import org.lwjgl.opengl.GL41;
 
 final class Checks {
     private final MessageDigest digest;
-    private final DataOutputStream data;
+    final DataOutputStream data;
 
     Checks() throws Exception {
         digest = MessageDigest.getInstance("SHA-256");

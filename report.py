@@ -262,7 +262,7 @@ def exact(control, mod):
                 raise ValueError('Missing overworld digest')
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
-                    'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'particles', 'guide',
+                    'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning'}
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
