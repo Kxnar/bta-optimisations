@@ -218,6 +218,7 @@ public final class Scenario {
                     FontTrial.verify(mc);
                     SweepTrial.run(mc,false);
                 }
+                if (Boolean.getBoolean("fixture.angles")) AngleCheck.run(mc);
                 if (Boolean.getBoolean("fixture.sweepTrial")) SweepTrial.run(mc,true);
                 if (Boolean.getBoolean("fixture.fontTrial")) FontTrial.trial(mc);
                 if (Boolean.getBoolean("fixture.biomeTrial")) BiomeTrial.run();

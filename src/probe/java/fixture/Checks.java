@@ -822,7 +822,7 @@ final class Checks {
     }
 
     // Same final-frame preparation as the visual oracle. No benchmark runs these steps.
-    private static void settle(Minecraft mc) {
+    static void settle(Minecraft mc) {
         mc.currentWorld.setWorldTime(0);
         mc.currentWorld.updateSkyBrightness();
         mc.currentWorld.updateSeasonAndLight();

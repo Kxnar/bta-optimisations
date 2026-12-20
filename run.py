@@ -83,6 +83,8 @@ def run(args, enabled, source=None):
     (game/'options.txt').write_text(f'renderDistance:{args.rd}\ndownloadSoundfiles:false\n'
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
+    if args.angles:
+        flags.append('-Dfixture.angles=true')
     if args.ordered:
         flags.extend(['-XX:+UnlockExperimentalVMOptions', '-XX:hashCode=2', '-Dfixture.orderedMeshes=true'])
     if args.population:
@@ -170,7 +172,7 @@ def run(args, enabled, source=None):
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
-                ordered=args.ordered, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
+                ordered=args.ordered, angles=args.angles, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
@@ -274,6 +276,7 @@ if __name__ == '__main__':
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--steady', type=Path, help='replay an existing disposable run folder')
     p.add_argument('--steady-frames', type=int, default=4096, choices=[4096, 16384])
+    p.add_argument('--angles',action='store_true',help='compare eight deterministic camera turns with edited terrain')
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
     p.add_argument('--lookahead', action='store_true', help='prepare the next queued pair of density fields')
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
@@ -309,6 +312,8 @@ if __name__ == '__main__':
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.angles:
+        args.ordered=args.verify=True
     if args.admit:
         args.batch=True
     if args.packed_trial:

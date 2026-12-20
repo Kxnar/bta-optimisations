@@ -422,7 +422,7 @@ def exact(control, mod):
         meta, _ = read_run(folder)
         hashes = {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
-                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1)))
+                      bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1), bool(meta.get('angles'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -451,6 +451,10 @@ def exact(control, mod):
             required.update(('glyphs','sweeps','drops'))
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
+        if next(iter(settings))[10]:
+            angles=[(k,v) for k,v in records if k.startswith('angle-')]
+            if [k for k,_ in angles]!=[f'angle-{i*45}' for i in range(8)] or len(set(v for _,v in angles))!=8:
+                raise ValueError('Incomplete turn coverage')
         atlases = [v for k,v in records if k.startswith('atlas-')]
         if len(atlases) != 2 or atlases[0] != atlases[1]:
             raise ValueError('Atlas changed across restitch')
