@@ -97,7 +97,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
             for (String dependency : List.of("SaveMixin","SaveWorkerMixin","SaveAdmissionMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
-        if (name.equals("BaseTerrainMixin") && (Runtime.getRuntime().availableProcessors() < 4
+        if (name.equals("TerrainPagesMixin") && (!Boolean.getBoolean("btaopt.terrainCache")
+                || Boolean.getBoolean("btaopt.disable.BaseTerrainMixin"))) return false;
+        if ((name.equals("BaseTerrainMixin") || name.equals("TerrainPagesMixin")) && (Runtime.getRuntime().availableProcessors() < 4
                 || FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.lookahead")
                 || Boolean.getBoolean("btaopt.disable.TerrainMixin") || Boolean.getBoolean("btaopt.disable.DensityMixin")
                 || !Boolean.parseBoolean(System.getProperty("btaopt.baseTerrain","true")))) return false;

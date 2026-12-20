@@ -114,6 +114,10 @@ def run(args, enabled, source=None):
         flags.append('-Dbtaopt.readAhead=true')
     if args.terrain_trial:
         flags.append('-Dfixture.terrainTrial=true')
+    if args.repeat_terrain:
+        flags.append('-Dfixture.repeatTerrain=true')
+    if args.terrain_cache and enabled:
+        flags.append('-Dbtaopt.terrainCache=true')
     if args.short_world:
         flags.append('-Dfixture.shortWorld=true')
     flags.append('-Dfixture.seed='+str(args.seed))
@@ -180,7 +184,8 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=8, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=9, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+                terrain_cache=args.terrain_cache, repeat_terrain=args.repeat_terrain,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, gpu_upload=args.gpu_upload, gl41=args.gl41, transfer_trial=args.transfer_trial, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
@@ -247,6 +252,8 @@ def run(args, enabled, source=None):
         if args.overworld:
             if 'CHECK parallel-32' not in output:
                 raise RuntimeError('Missing generator concurrency test')
+            if args.terrain_cache and 'AUDIT shared terrain hits=32' not in output:
+                raise RuntimeError('Inactive terrain cache')
             required = {x+'.class' for x in ('ChunkGenerator', 'SurfaceGeneratorOverworld',
                                               'DensityGeneratorOverworld', 'ChunkProviderThreaded')}
             if not args.legacy and not args.lookahead and len(os.sched_getaffinity(0)) >= 4:
@@ -327,6 +334,8 @@ if __name__ == '__main__':
     p.add_argument('--region-trial', type=Path, help='time FIFO loading of copied region files')
     p.add_argument('--read-ahead', action='store_true', help='allow one speculative saved-sector read in B')
     p.add_argument('--terrain-trial', action='store_true', help='time four batches of private full chunks')
+    p.add_argument('--repeat-terrain', action='store_true', help='repeat eight positions within each terrain trial')
+    p.add_argument('--terrain-cache', action='store_true', help='allow eight private unlit terrain results per generator in B')
     p.add_argument('--short-world', action='store_true', help='use the 128-block default generator')
     p.add_argument('--seed', type=int, default=12345)
     p.add_argument('--packs', action='store_true', help='test generated packs under --verify')
@@ -387,6 +396,10 @@ if __name__ == '__main__':
         p.error('Terrain trials require a fresh overworld')
     if args.population and not (args.verify and args.overworld):
         p.error('Population trace requires overworld verification')
+    if args.repeat_terrain and not args.terrain_trial:
+        p.error('Repeated terrain requires --terrain-trial')
+    if args.terrain_cache and (not args.overworld or args.legacy or args.lookahead or len(os.sched_getaffinity(0))<4):
+        p.error('Terrain cache requires the clean overworld base worker with four CPUs')
     if (args.short_world or args.seed != 12345) and not (args.overworld and (args.verify or args.terrain_trial)):
         p.error('Only generation checks or terrain trials accept alternative worlds')
     if not -(1 << 63) <= args.seed < (1 << 63) or args.seed == 0:

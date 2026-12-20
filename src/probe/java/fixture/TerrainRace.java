@@ -9,6 +9,40 @@ import net.minecraft.core.world.generate.chunk.perlin.overworld.*;
 
 /** Model priority and worker calls on the same generator, without publishing any chunk. */
 final class TerrainRace {
+    // Generate two copies at the same position, then overwrite every
+    // published block array. A third request must still be pristine.
+    private static void repeated(Minecraft mc,ExecutorService pool,boolean parallel) throws Exception {
+        var generator=new ChunkGeneratorOverworld(mc.currentWorld);
+        var trace=new TerrainCheck();
+        for (int i=0;i<24;i++) {
+            int x=-617+i*97,z=101-i*61;
+            Chunk left,right;
+            if (parallel) {
+                var start=new CyclicBarrier(2);
+                var a=pool.submit(()->{start.await(5,TimeUnit.SECONDS);return generator.generate(x,z);});
+                var b=pool.submit(()->{start.await(5,TimeUnit.SECONDS);return generator.generate(x,z);});
+                left=a.get(10,TimeUnit.SECONDS);
+                right=b.get(10,TimeUnit.SECONDS);
+            } else {
+                left=generator.generate(x,z);
+                right=generator.generate(x,z);
+            }
+            trace.state(left);
+            for (int section=0;section<16;section++) {
+                short[] blocks=left.getSection(section).blocks;
+                if (blocks==null) continue;
+                if (blocks==right.getSection(section).blocks) throw new AssertionError("shared published section");
+                Arrays.fill(blocks,(short)0);
+            }
+            Arrays.fill(left.temperature,Double.NaN);
+            Arrays.fill(left.humidity,Double.NaN);
+            trace.state(right);
+            trace.state(generator.generate(x,z));
+        }
+        trace.state(generator.generate(-617,101)); // revisit after eviction
+        System.out.println("CHECK reuse-73 "+trace.finish());
+    }
+
     static void check(Minecraft mc) throws Exception {
         var world=mc.currentWorld;
         var serial=new ChunkGeneratorOverworld(world);
@@ -36,6 +70,7 @@ final class TerrainRace {
             String reference=oracle.finish();
             if (parallel && !reference.equals(actual.finish())) throw new AssertionError("shared generator drift");
             System.out.println("CHECK parallel-32 "+reference);
+            repeated(mc,pool,parallel);
 
             // Exercise the pinned Java method directly with no mixin on this call.
             // Record how often the single generator's Random interleaves. Never publish it.

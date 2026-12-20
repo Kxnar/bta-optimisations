@@ -94,6 +94,8 @@ final class TerrainCheck {
         var axes = new int[192];
         var rng = new Random(11235);
         for (int i=0;i<axes.length;i++) axes[i] = rng.nextInt(400000)-200000;
+        if (Boolean.getBoolean("fixture.repeatTerrain"))
+            for (int i=16;i<axes.length;i++) axes[i]=axes[i%16];
         String expected = null;
         for (int pass=0; pass<4; ++pass) {
             long start=System.nanoTime();

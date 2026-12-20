@@ -10,6 +10,9 @@ import org.spongepowered.asm.mixin.injection.*;
 @Mixin(value=ChunkGeneratorPerlin.class, remap=false)
 abstract class BaseTerrainMixin implements BaseTerrain.Source {
     @Shadow @Final private TerrainGenerator terrainGenerator;
+    @Unique private final BaseTerrain.Pages opt$pages=Boolean.getBoolean("btaopt.terrainCache")
+            ? new BaseTerrain.Pages() : null;
+    public BaseTerrain.Pages btaopt$pages() { return opt$pages; }
     public TerrainGenerator btaopt$generator() { return terrainGenerator; }
 
     @Redirect(method="doBlockGeneration", at=@At(value="INVOKE", target=

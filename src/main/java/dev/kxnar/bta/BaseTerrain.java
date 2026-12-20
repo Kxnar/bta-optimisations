@@ -15,7 +15,11 @@ import net.minecraft.core.world.type.*;
 
 /** A single borrowed lane for unpublished terrain. The caller fills biomes in the meantime. */
 public final class BaseTerrain {
-    public interface Source { TerrainGenerator btaopt$generator(); }
+    public interface Source {
+        TerrainGenerator btaopt$generator();
+        Pages btaopt$pages();
+    }
+    public interface Overlay { void btaopt$share(); }
     public interface Isolated {}
     public interface Slot {
         BaseTerrain btaopt$pending();
@@ -27,6 +31,7 @@ public final class BaseTerrain {
     }
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     private static final AtomicInteger CHECKS = new AtomicInteger();
+    private static final AtomicInteger HITS = new AtomicInteger();
     private static final ThreadLocal<WorldType> FROZEN = new ThreadLocal<>();
     private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(0,1,5,TimeUnit.SECONDS,
             new SynchronousQueue<>(), job -> {
@@ -117,17 +122,69 @@ public final class BaseTerrain {
         }
     }
 
+    /**
+     * One small ring per generator. Entries own the inputs to the density
+     * operation and its unpublished result, never a loaded chunk, light array
+     * or decoration. Only the ring operation holds the monitor. The two
+     * callers can wait on the same computation outside the lock.
+     */
+    public static final class Pages {
+        private record Page(Layout layout,DensityGenerator generator,double[] heat,double[] humidity,
+                            CompletableFuture<Layers> layers) {
+            boolean matches(Layout key,DensityGenerator source,Chunk chunk) {
+                return generator==source && layout.equals(key) && !layers.isCompletedExceptionally()
+                        && Arrays.equals(heat,chunk.temperature) && Arrays.equals(humidity,chunk.humidity);
+            }
+        }
+
+        private final Page[] pages=new Page[8];
+        private int next;
+
+        private static boolean valid(double[] values) {
+            if (values==null || values.length!=256) return false;
+            for (double value:values) if (!Double.isFinite(value)) return false;
+            return true;
+        }
+
+        private synchronized CompletableFuture<Layers> request(Layout layout,DensityGenerator generator,Chunk chunk) {
+            for (Page page:pages) {
+                if (page!=null && page.matches(layout,generator,chunk)) {
+                    if (AUDIT && HITS.incrementAndGet()==32) System.out.println("AUDIT shared terrain hits=32");
+                    return page.layers;
+                }
+            }
+            // The executor accepts only a single active job with no queue.
+            // A rejection leaves both the ring and the original job intact.
+            var future=submit(layout,generator,chunk);
+            for (int i=0;i<pages.length;i++) {
+                int slot=(next+i)%pages.length;
+                Page old=pages[slot];
+                if (old!=null && !old.layers.isDone()) continue;
+                pages[slot]=new Page(layout,generator,chunk.temperature.clone(),chunk.humidity.clone(),future);
+                next=(slot+1)%pages.length;
+                break;
+            }
+            return future;
+        }
+    }
+
     private final Layout layout;
     private final DensityGenerator generator;
     private final CompletableFuture<Layers> future;
+    private final boolean shared;
     private Layers ready;
 
-    private BaseTerrain(Layout layout, DensityGenerator generator, Chunk chunk) {
+    private BaseTerrain(Layout layout, DensityGenerator generator, Chunk chunk, Pages pages) {
         this.layout = layout;
         this.generator = generator;
+        shared=pages!=null && Pages.valid(chunk.temperature) && Pages.valid(chunk.humidity);
+        future=shared ? pages.request(layout,generator,chunk) : submit(layout,generator,chunk);
+    }
+
+    private static CompletableFuture<Layers> submit(Layout layout,DensityGenerator generator,Chunk chunk) {
         // The pinned density method reads only position, temperature and humidity.
         // All three are complete. The caller writes separate section biome arrays.
-        future = CompletableFuture.supplyAsync(() -> {
+        return CompletableFuture.supplyAsync(() -> {
             FROZEN.set(layout.type);
             try { return new Layers(layout,generator.generateDensityMap(chunk)); }
             finally { FROZEN.remove(); }
@@ -145,7 +202,7 @@ public final class BaseTerrain {
         if (density.getClass() != DensityGeneratorOverworld.class || !(density instanceof Isolated)) return;
         Layout layout = Layout.read(world,chunk);
         if (layout == null) return;
-        try { slot.btaopt$pending(new BaseTerrain(layout,density,chunk)); }
+        try { slot.btaopt$pending(new BaseTerrain(layout,density,chunk,binding.btaopt$pages())); }
         catch (RejectedExecutionException busy) { /* Nothing queued. Java runs both stages. */ }
     }
 
@@ -175,7 +232,9 @@ public final class BaseTerrain {
             int n = CHECKS.incrementAndGet();
             if (n == 1 || n%32 == 0) System.out.println("AUDIT base terrain matches=" + n);
         }
+        if (shared && !(result instanceof Overlay)) return terrain.generateTerrain(chunk,density);
         output.btaopt$install(ready.blocks, ready.counts);
+        if (shared) ((Overlay)result).btaopt$share();
         return result;
     }
 }
