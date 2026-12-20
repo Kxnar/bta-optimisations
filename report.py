@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Summarise fresh-process pairs, rejecting incomplete or mismatched runs."""
 import argparse
+import csv
 from contextlib import redirect_stdout
 from io import StringIO
 import hashlib
@@ -8,7 +9,29 @@ import json
 import math
 from pathlib import Path
 import re
+import zlib
 from statistics import median
+
+
+def terrain_dispatch(meta,log):
+    rows=re.findall(r'GPUTERRAIN calls=(\d+) matched=(\d+) rejected=(\d+) bytes=(\d+)/(\d+) ns=(\d+) released=(true|false)',log)
+    if len(rows)!=1:
+        raise ValueError('Missing compute shutdown')
+    n,matched,rejected,posted,received,elapsed=map(int,rows[0][:6])
+    if meta.get('gl41'):
+        if any((n,matched,rejected,posted,received,elapsed)) or rows[0][-1]!='false':
+            raise ValueError('Unexpected compute context on GL 4.1')
+        return
+    if rows[0][-1]!='true' or n!=matched+rejected or 'GPU terrain disabled' in log:
+        raise ValueError('Incomplete GPU generation')
+    if meta.get('terrain_fault'):
+        if (n,matched,rejected)!=(1,0,1) or 'GPU terrain mismatch' not in log:
+            raise ValueError('Injected mismatch not rejected')
+    elif rejected or 'GPU terrain mismatch' in log or (not meta.get('source') and matched<1):
+        raise ValueError('Missing or mismatched GPU generation')
+    height=128 if meta.get('short_world') else 256
+    if posted!=n*(32+25*(height//8+1)*8) or received!=n*height*256*(12 if meta.get('verify') else 4):
+        raise ValueError('Incomplete GPU transfers')
 
 
 def read_run(folder):
@@ -16,6 +39,21 @@ def read_run(folder):
     log = (folder/'game.log').read_text(errors='replace')
     if meta.get('protocol',1)>=2 and 'FIXTURE idle generation=parked writes=0 pending=0' not in log:
         raise ValueError(f'Missing idle confirmation: {folder}')
+    if meta['enabled'] and meta.get('gpu_terrain'):
+        terrain_dispatch(meta,log)
+    if meta.get('moving_replay'):
+        if (not meta.get('snapshot') or meta.get('steady_frames')!=16384 or meta['rd']!=8
+                or re.findall(r'ROUTE covered=361 frame=(\d+)',log)!=['512','8192','16384']):
+            raise ValueError('Incomplete moving replay')
+        if meta.get('gpu_terrain') and meta['enabled'] and 'GPUTERRAIN calls=0 ' in log:
+            raise ValueError('No generation in moving replay')
+    if meta.get('legacy_clock') and 'CHECK legacyhud-3 ' not in log:
+        raise ValueError('Missing LegacyUI fade comparisons')
+    if meta.get('pipeline_trace') and 'PIPELINE first_ns=' not in log:
+        raise ValueError('Missing pipeline trace')
+    if meta.get('protocol',1)>=12 and meta.get('verify') and not meta.get('overworld'):
+        if 'CHECK pcm-' not in log or meta['enabled'] and 'AUDIT PCM bytes=' not in log:
+            raise ValueError('Missing preload verification')
     if meta.get('verify') and meta['enabled']:
         if meta.get('terrain_cache') and 'AUDIT shared terrain hits=32' not in log:
             raise ValueError('Missing shared terrain jobs')
@@ -167,6 +205,11 @@ def meshes(folder):
         if (not meta.get('gpu_upload') or actual!=[r[3] if r[0]=='B' else '0' for r in rows]
                 or any(not 160<=int(r[3])<=192 for r in rows)):
             raise ValueError('Incomplete GPU upload comparison')
+    adaptive=bool(meta.get('adaptive_trial'))
+    if adaptive:
+        decisions=re.findall(r'SPLIT decisions=192 adaptive=(true|false)',log)
+        if decisions!=['true' if r[0]=='B' else 'false' for r in rows] or any(int(r[3])!=192 for r in rows):
+            raise ValueError('Incomplete split comparison')
     compact = bool(meta.get('packed_trial'))
     if compact:
         decisions = re.findall(r'PACKED decisions=192 compact=(true|false)', log)
@@ -175,7 +218,7 @@ def meshes(folder):
     if (not meta.get('mesh_trial') or not meta.get('mesh') or not meta['enabled']
             or ''.join(r[0] for r in rows) != 'ABABBAABBAAB'
             or len({r[2] for r in rows}) != 1 or int(rows[0][2]) == 0
-            or any((compact or transfer or r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
+            or any((adaptive or compact or transfer or r[0] == 'B') != (int(r[3]) > 0) for r in rows)):
         raise ValueError('Worker inactive, unequal upload sizes or incomplete pair')
     print('mode,elapsed_ns,bytes,worker_sections')
     for row in rows:
@@ -258,6 +301,27 @@ def trace(paths):
               *(totals[name] for name in ('before','Grass','Fire','Fluid','Moss','FallingBlock','other')), sep=',')
 
 
+def pipeline(paths):
+    keys = ('first_ns frame built retry priority build_p95_ns build_max_ns submitted '
+            'draw_p95_ns draw_max_ns reset superseded undrawn bytes max_stage max_frame '
+            'requests request_age_ns prepared prepared_age_ns').split()
+    if not paths:
+        raise ValueError('No pipeline samples')
+    print('variant', *keys, sep=',')
+    for folder in paths:
+        meta, _ = read_run(folder)
+        log = (folder/'game.log').read_text(errors='replace')
+        rows = re.findall(r'PIPELINE (.+)', log)
+        if not meta.get('pipeline_trace') or len(rows) != 1:
+            raise ValueError('Expected one pipeline summary')
+        values = dict((k,int(v)) for k,v in re.findall(r'([a-z_0-9]+)=(\d+)', rows[0]))
+        if (list(values) != keys or not all(values[k] for k in ('first_ns','frame','built','submitted','bytes'))
+                or values['max_stage'] > values['max_frame'] or values['max_frame'] > values['bytes']
+                or values['build_p95_ns'] > values['build_max_ns'] or values['draw_p95_ns'] > values['draw_max_ns']):
+            raise ValueError('Incomplete pipeline summary')
+        print('B' if meta['enabled'] else 'A', *values.values(), sep=',')
+
+
 def phases(paths):
     # A living world can go quiet briefly and then dirty more terrain. Count every
     # transition and retain both tick counters without treating either as wall time.
@@ -293,7 +357,54 @@ TRIALS = {
 }
 
 
-def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False):
+def process_samples(path, folders):
+    """Match the sidecar by disposable directory, never by partial launch order."""
+    observations = {folder.name: [] for folder in folders}
+    if len(observations) != len(folders):
+        raise ValueError('Duplicate run folder')
+    with path.open(newline='') as stream:
+        for row in csv.DictReader(stream):
+            name = row['folder']
+            if name not in observations:
+                raise ValueError('Foreign process samples')
+            seconds, rss, peak = float(row['seconds']), int(row['jvm_rss_kib']), int(row['jvm_hwm_kib'])
+            series = observations[name]
+            if (not math.isfinite(seconds) or seconds < 0 or rss <= 0 or peak <= 0
+                    or series and seconds <= series[-1][0]):
+                raise ValueError('Invalid process sample')
+            series.append((seconds, rss, peak))
+    if any(len(series)<2 for series in observations.values()):
+        raise ValueError('Missing process samples')
+    return observations
+
+
+def memory(folder, meta, values, samples):
+    # Linux high-water observations include native and mapped pages. A sample
+    # cannot detect further growth after the last observation before exit.
+    if samples[-1][0] < meta['elapsed'] - 2:
+        raise ValueError('Truncated process sampling')
+    values['hwm_MiB'] = max(peak for _,_,peak in samples) / 1024
+    if not meta.get('snapshot'):
+        return
+    log = (folder/'game.log').read_text(errors='replace')
+    def timestamp(marker):
+        match = re.search(r'^\[(\d+):(\d+):(\d+)\].*?'+marker+r'(\d+)', log, re.M)
+        if not match:
+            raise ValueError('Missing replay time')
+        h,m,s,n = map(int,match.groups())
+        return 3600*h + 60*m + s, n
+    title, uptime = timestamp('FIXTURE title ms=')
+    replay, _ = timestamp('STABLE start=')
+    begin = uptime/1000 + (replay-title)%86400
+    duration = meta['steady_frames']/values['fps']
+    # Whole-second log clock and first sample up to half a second after launch.
+    middle = [rss for t,rss,_ in samples if begin+3 <= t <= begin+duration-3]
+    if not middle:
+        raise ValueError('No interior replay samples')
+    values['replay_MiB'] = median(middle)/1024
+
+
+def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False, samples=None):
     if trial is not None and trial not in TRIALS:
         raise ValueError('Unknown trial')
     rows = [read_run(folder) for folder in paths]
@@ -393,6 +504,10 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             values['median_ms'] = median(int(t)/1e6 for n,t in times[1:])
             for n,t in times:
                 values['pass_' + n + '_ms'] = int(t)/1e6
+    if samples:
+        observations = process_samples(samples, paths)
+        for folder, (meta, values) in zip(paths, rows):
+            memory(folder, meta, values, observations[folder.name])
     if len(rows) % 2 or not rows:
         raise ValueError('Need complete pairs')
     mods = set()
@@ -409,11 +524,11 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
-        if m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
+        if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
-                      bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
+                      bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')
@@ -470,6 +585,38 @@ def lighting_trial(paths):
             print(f'{test} vs {base} {key}: {median(changes):+.2f}% [{min(changes):+.2f}, {max(changes):+.2f}]')
 
 
+def population_save(folder):
+    """Read the 25 decorated-area slots after shutdown, including all tag bytes."""
+    path = folder/'saves/Trial/dimensions/0/region/r.-20.13.mcr'
+    digest = hashlib.sha256()
+    occupied = {0, 1}
+    with path.open('rb') as region:
+        header = region.read(8192)
+        if len(header) != 8192:
+            raise ValueError('Missing population region header')
+        for x in range(-615, -610):
+            for z in range(425, 430):
+                slot = 4*((z%32)*32 + x%32)
+                start = int.from_bytes(header[slot:slot+3], 'big')
+                sectors = header[slot+3]
+                locations = range(start, start+sectors)
+                if not sectors or not occupied.isdisjoint(locations):
+                    raise ValueError('Invalid or overlapping population slot')
+                occupied.update(locations)
+                region.seek(start*4096)
+                raw = region.read(sectors*4096)
+                n = int.from_bytes(raw[:4], 'big')
+                if len(raw)!=sectors*4096 or n<2 or n+4>len(raw) or raw[4]!=2:
+                    raise ValueError('Incomplete population slot')
+                inflater = zlib.decompressobj()
+                payload = inflater.decompress(raw[5:4+n], 4*1024*1024)
+                if not payload or not inflater.eof or inflater.unused_data:
+                    raise ValueError('Incomplete or excessive population NBT')
+                digest.update(len(payload).to_bytes(4,'big'))
+                digest.update(payload)
+    return digest.hexdigest()
+
+
 def exact(control, mod):
     variants = []
     settings = set()
@@ -498,12 +645,19 @@ def exact(control, mod):
                 expected.append('parallel-32')
             if next(iter(settings))[9]>=9:
                 expected.append('reuse-73')
+            if next(iter(settings))[9]>=13:
+                expected.extend(('rivers-90','boundary-30'))
             if next(iter(settings))[6]:
                 if next(iter(settings))[9]>=10:
                     expected.append('overlay-writes')
                 expected.append('population-25')
             if [key for key,_ in records] != expected:
                 raise ValueError('Missing overworld digest')
+            if json.loads((folder/'run.json').read_text()).get('population_save'):
+                draws = re.findall(r'FIXTURE population item draws=(\d+)', log)
+                if len(draws)!=1 or int(draws[0])%4:
+                    raise ValueError('Missing item random trace')
+                records.append(('saved-25-draws-'+draws[0], population_save(folder)))
             return records
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
@@ -531,6 +685,8 @@ def exact(control, mod):
         if required - labels or 'FIXTURE complete' not in log or 'Shutting Down' not in log:
             raise ValueError(f'Missing comparison probes or unclean exit: {required - labels}')
         if next(iter(settings))[10]:
+            if next(iter(settings))[9]>=13 and 'billboards' not in labels:
+                raise ValueError('Missing billboard frames')
             if next(iter(settings))[9]>=8:
                 turns=[(k,v) for k,v in records if k.startswith('turnframes-')]
                 if ([k for k,_ in turns]!=[f'turnframes-{i*45}' for i in range(8)]
@@ -568,9 +724,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('log', type=Path, help='redirected stdout of run.py')
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--samples', type=Path, help='include matching Linux sidecar samples')
     mode.add_argument('--exact', action='store_true')
     mode.add_argument('--density', action='store_true')
     mode.add_argument('--cross', action='store_true')
+    mode.add_argument('--pipeline', action='store_true')
     mode.add_argument('--phases', action='store_true')
     mode.add_argument('--meshes', action='store_true')
     mode.add_argument('--quits', action='store_true')
@@ -598,6 +756,8 @@ if __name__ == '__main__':
         uploads(*paths)
     elif args.trace:
         trace(paths)
+    elif args.pipeline:
+        pipeline(paths)
     elif args.phases:
         phases(paths)
     elif args.cross:
@@ -607,4 +767,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.saves, args.trial, args.quits)
+        compare(paths, args.portals, args.atlases, args.saves, args.trial, args.quits, args.samples)

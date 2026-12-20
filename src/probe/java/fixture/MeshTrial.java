@@ -10,6 +10,7 @@ import org.lwjgl.opengl.GL41;
 public final class MeshTrial {
     public static final boolean ENABLED = Boolean.getBoolean("fixture.meshTrial");
     public static final boolean TRANSFER=Boolean.getBoolean("fixture.transferTrial");
+    public static final boolean ADAPTIVE=Boolean.getBoolean("fixture.adaptiveTrial");
     public static final boolean PACKED = Boolean.getBoolean("fixture.packedTrial");
     public static boolean bypass, compact, active;
     public static int decisions;
@@ -38,8 +39,8 @@ public final class MeshTrial {
         rng.nextBytes(section.lightData);
         try {
             for (char mode : UploadTrial.ORDER.toCharArray()) {
-                bypass = !PACKED && !TRANSFER && mode == 'A';
-                compact = (PACKED || TRANSFER) && mode == 'B';
+                bypass = !ADAPTIVE && !PACKED && !TRANSFER && mode == 'A';
+                compact = (ADAPTIVE || PACKED || TRANSFER) && mode == 'B';
                 active = true;
                 decisions = 0;
                 committed = 0;
@@ -60,6 +61,10 @@ public final class MeshTrial {
                     if (committed<160 || committed>192 || (compact ? decisions!=committed : decisions!=0))
                         throw new AssertionError("incomplete GPU comparison "+committed+"/"+decisions);
                     System.out.println("TRANSFER accepted="+decisions);
+                }
+                if (ADAPTIVE) {
+                    if (committed!=192 || decisions!=192) throw new AssertionError("missing adaptive job");
+                    System.out.println("SPLIT decisions="+decisions+" adaptive="+compact);
                 }
                 if (PACKED) {
                     if (decisions!=192 || committed<160 || committed>192) throw new AssertionError("incomplete section trial");

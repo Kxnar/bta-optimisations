@@ -360,3 +360,72 @@ class Report(Isolated):
         meta.write_text(meta.read_text().replace('driver.jar', 'bta-timing-0.2.0.jar'))
         with self.assertRaises(ValueError):
             report.read_run(b)
+
+
+class ComputeResults(unittest.TestCase):
+    def test_compute_validation(self):
+        meta=dict(verify=True)
+        line='GPUTERRAIN calls=3 matched=3 rejected=0 bytes=19896/2359296 ns=917300 released=true'
+        report.terrain_dispatch(meta,line)
+        for invalid in ('',line+'\n'+line,line.replace('19896','19895'),line.replace('matched=3','matched=2'),
+                        line.replace('true','false'),line+'\nGPU terrain mismatch'):
+            with self.assertRaises(ValueError):
+                report.terrain_dispatch(meta,invalid)
+        with self.assertRaises(ValueError):
+            report.terrain_dispatch(dict(meta,gl41=True),line)
+
+    def test_compute_fallback(self):
+        line='GPUTERRAIN calls=0 matched=0 rejected=0 bytes=0/0 ns=0 released=false'
+        report.terrain_dispatch(dict(gl41=True),line)
+        with self.assertRaises(ValueError):
+            report.terrain_dispatch(dict(verify=True),line)
+        injected='GPU terrain mismatch\nGPUTERRAIN calls=1 matched=0 rejected=1 bytes=6632/786432 ns=600 released=true'
+        report.terrain_dispatch(dict(verify=True,terrain_fault=True),injected)
+        with self.assertRaises(ValueError):
+            report.terrain_dispatch(dict(verify=True),injected)
+
+
+class ResidentSamples(Isolated):
+    def test_link_samples_to_launch(self):
+        path = self.root/'samples.csv'
+        path.write_text('folder,seconds,jvm_rss_kib,jvm_hwm_kib\nmod-one,0,1,2\nmod-one,1,4,6\n')
+        self.assertEqual(report.process_samples(path,[self.root/'mod-one'])['mod-one'][-1],(1,4,6))
+        for names in (['mod-two'], ['mod-one','mod-two'], ['mod-one','mod-one']):
+            with self.assertRaises(ValueError):
+                report.process_samples(path,[self.root/n for n in names])
+
+    def test_midnight_replay(self):
+        (self.root/'game.log').write_text('[23:59:59] FIXTURE title ms=5000\n[00:00:04] STABLE start=42\n')
+        values = dict(fps=512)
+        report.memory(self.root,dict(snapshot='source',steady_frames=4096,elapsed=23),values,
+                      [(0,1024,2048),(10,1024,8192),(13,3072,8192),(15,5120,8192),(22,2048,8192)])
+        self.assertEqual((values['hwm_MiB'],values['replay_MiB']),(8,4))
+
+
+class PopulationSave(Isolated):
+    def test_all_slots_and_bytes(self):
+        import zlib
+        region = self.root/'saves/Trial/dimensions/0/region/r.-20.13.mcr'
+        region.parent.mkdir(parents=True)
+        data = bytearray(27*4096)
+        slots = []
+        def write(index, payload):
+            raw = zlib.compress(payload)
+            pos = index*4096
+            data[pos:pos+5+len(raw)] = (1+len(raw)).to_bytes(4, 'big') + b'\x02' + raw
+        for x in range(-615,-610):
+            for z in range(425,430):
+                slot = 4*((z%32)*32+x%32)
+                slots.append(slot)
+                start = len(slots)+1
+                data[slot:slot+4] = start.to_bytes(3,'big')+b'\x01'
+                write(start,b'unchanged')
+        region.write_bytes(data)
+        before = report.population_save(self.root)
+        write(26,b'changed')
+        region.write_bytes(data)
+        self.assertNotEqual(before,report.population_save(self.root))
+        data[slots[-1]:slots[-1]+4] = data[slots[0]:slots[0]+4]
+        region.write_bytes(data)
+        with self.assertRaises(ValueError):
+            report.population_save(self.root)

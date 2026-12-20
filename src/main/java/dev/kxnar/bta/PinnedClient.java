@@ -4,7 +4,8 @@ import java.io.InputStream;
 import java.security.MessageDigest;
 import java.util.*;
 import net.fabricmc.loader.api.FabricLoader;
-import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.*;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.extensibility.*;
 
 /** Prism merges the client with Beta, so check original class bytes, not the merged jar. */
@@ -52,6 +53,10 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if ((name.equals("VisibilityMixin") || name.equals("ParticleClipMixin") || name.equals("ParticleProgramMixin"))
+                && (!Boolean.getBoolean("btaopt.visibility") || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
+        if (name.startsWith("ProbeMixin$") && (!Boolean.getBoolean("btaopt.probes")
+                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.equals("ItemMoveMixin") || name.equals("ItemCellMixin") || name.equals("ItemGridMixin")) {
             if (FabricLoader.getInstance().isModLoaded("halplibe")
                     || !Boolean.parseBoolean(System.getProperty("btaopt.items","true"))) return false;
@@ -97,6 +102,10 @@ public final class PinnedClient implements IMixinConfigPlugin {
             for (String dependency : List.of("SaveMixin","SaveWorkerMixin","SaveAdmissionMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
                 if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
         }
+        if (name.equals("TerrainWindowMixin") && (!Boolean.getBoolean("btaopt.gpuTerrain")
+                || FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.lookahead")
+                || !Boolean.parseBoolean(System.getProperty("btaopt.baseTerrain","true"))
+                || Runtime.getRuntime().availableProcessors()<4)) return false;
         if (name.equals("TerrainPagesMixin") && (!Boolean.getBoolean("btaopt.terrainCache")
                 || Boolean.getBoolean("btaopt.disable.BaseTerrainMixin"))) return false;
         if ((name.equals("BaseTerrainMixin") || name.equals("TerrainPagesMixin")) && (Runtime.getRuntime().availableProcessors() < 4
@@ -129,6 +138,24 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public String getRefMapperConfig() { return null; }
     public List<String> getMixins() { return null; }
     public void acceptTargets(Set<String> own, Set<String> others) {}
-    public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
+    public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {
+        // Mixin's NEW injector handles constructors, not primitive NEWARRAY.
+        // Substitute only the private packet scratch allocation with the same
+        // stack signature. An unexpected instruction layout keeps the allocator.
+        if (!mixin.endsWith(".CodecMixin") || !name.equals("paulscode.sound.codecs.CodecJOrbis")) return;
+        for (var method:node.methods) {
+            if (!method.name.equals("decodeCurrentPacket") || !method.desc.equals("()[B")) continue;
+            for (var op:method.instructions) {
+                if (op instanceof IntInsnNode alloc && op.getOpcode()==Opcodes.NEWARRAY && alloc.operand==Opcodes.T_BYTE
+                        && op.getPrevious() instanceof FieldInsnNode field && field.getOpcode()==Opcodes.GETFIELD
+                        && field.owner.equals(node.name) && field.name.equals("convertedBufferSize") && field.desc.equals("I")
+                        && op.getNext() instanceof VarInsnNode store && store.getOpcode()==Opcodes.ASTORE && store.var==1) {
+                    method.instructions.set(op,new MethodInsnNode(Opcodes.INVOKESTATIC,
+                            "dev/kxnar/bta/PcmPages","packet","(I)[B",false));
+                    return;
+                }
+            }
+        }
+    }
     public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
 }

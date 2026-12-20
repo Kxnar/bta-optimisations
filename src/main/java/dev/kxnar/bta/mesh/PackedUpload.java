@@ -14,6 +14,8 @@ public final class PackedUpload {
     private static final int LIMIT=2097152;
     private static final ThreadLocal<PackedUpload> LOCAL=ThreadLocal.withInitial(PackedUpload::new);
 
+    private static final boolean PACE=Boolean.getBoolean("btaopt.paceUploads");
+    private long fence,busy;
     private int depth,program,commands,alignment;
     private boolean attempted,failed;
     private ByteBuffer packet,readback;
@@ -74,6 +76,15 @@ public final class PackedUpload {
         int bytes=lane.size();
         if (state.depth!=1 || state.pending!=null || bytes<32768 || bytes>LIMIT
                 || dst.position()!=0 || dst.remaining()<bytes || !state.initialise()) return false;
+        // Never defer publication. If our last dispatch is still in flight, use
+        // the ordinary CPU expansion and GL upload at the same insertion point.
+        if (PACE && state.fence!=0) {
+            int status=glClientWaitSync(state.fence,0,0L);
+            if (status==GL_TIMEOUT_EXPIRED) { state.busy++; return false; }
+            glDeleteSync(state.fence);
+            state.fence=0;
+            if (status==GL_WAIT_FAILED) { state.failed=true; return false; }
+        }
         if (!lane.transfer(state.packet.clear())) return false;
         state.packet.flip();
         state.target=dst;
@@ -134,6 +145,7 @@ public final class PackedUpload {
             }
             checked++;
         }
+        if (PACE) fence=glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE,0);
         submitted++;
         compressed+=packet.remaining();
         expanded+=bytes;
@@ -142,6 +154,8 @@ public final class PackedUpload {
 
     public static void release() {
         var state=LOCAL.get();
+        if (state.fence!=0) glDeleteSync(state.fence);
+        if (PACE && (TRACE || AUDIT)) System.out.println("GPUUPLOAD busy="+state.busy);
         if (state.commands!=0) glDeleteBuffers(state.commands);
         if (state.program!=0) glDeleteProgram(state.program);
         if (TRACE || AUDIT) System.out.println("GPUUPLOAD draws="+state.submitted+" bytes="+state.compressed+

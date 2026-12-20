@@ -148,20 +148,40 @@ def run(args, enabled, source=None):
             flags.append(f'-Dfixture.{name}Trial=true')
     if args.packed_trial:
         flags.append('-Dfixture.packedTrial=true')
+    if (args.adaptive or args.adaptive_trial) and enabled:
+        flags.append("-Dbtaopt.adaptive=true")
+    if args.adaptive_trial:
+        flags.append("-Dfixture.adaptiveTrial=true")
     if args.mesh_trial:
         flags.append('-Dfixture.meshTrial=true')
     if args.upload_trial:
         flags.append('-Dfixture.uploadTrial=true')
+    if args.probes and enabled:
+        flags.append("-Dbtaopt.probes=true")
+    if args.gpu_terrain and enabled:
+        flags.append("-Dbtaopt.gpuTerrain=true")
+        if args.terrain_fault:
+            flags.append("-Dbtaopt.injectTerrainMismatch=true")
+    if args.visibility and enabled:
+        flags.append("-Dbtaopt.visibility=true")
+    if args.pace_uploads and enabled:
+        flags.append("-Dbtaopt.paceUploads=true")
+    if args.pipeline_trace:
+        flags.append("-Dfixture.pipelineTrace=true")
     if args.trace:
         flags.append('-Dfixture.trace=true')
     disabled = GROUPS.get(args.ablate, '').split() if enabled else []
     flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
+    if args.moving_replay:
+        flags.append("-Dfixture.movingReplay=true")
     if args.steady:
         flags.extend(['-Dfixture.steady=true', '-Dfixture.steadyFrames='+str(args.steady_frames)])
     if args.density:
         flags.append('-Dfixture.densityBench=true')
     if args.overworld:
         flags.append('-Dfixture.overworld=true')
+    if args.verify and args.legacy and not args.overworld:
+        flags.append("-Dfixture.legacyClock=true")
     if args.verify:
         flags.extend(['-Dmixin.debug.export=true', '-Dbtaopt.audit=true'])
     if args.recorder:
@@ -186,18 +206,21 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=11, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=13, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
+                probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
+                visibility=args.visibility, pace_uploads=args.pace_uploads, pipeline_trace=args.pipeline_trace,
+                travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 light_bounds=args.light_bounds,
                 terrain_cache=args.terrain_cache, repeat_terrain=args.repeat_terrain,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, gpu_upload=args.gpu_upload, gl41=args.gl41, transfer_trial=args.transfer_trial, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
-                population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
+                population=args.population, population_save=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,
                 packs=args.packs, atlas_trial=args.atlas_trial, atlas_input=args.atlas_input,
                 ordered=args.ordered, angles=args.angles, view_trial=args.view_trial, portal_trial=args.portal_trial, close_trial=args.close_trial, quit_trial=args.quit_trial,
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
-                steady_frames=args.steady_frames, snapshot=args.snapshot, source=source.name if source else None)
+                steady_frames=args.steady_frames, moving_replay=args.moving_replay, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
@@ -215,6 +238,14 @@ def run(args, enabled, source=None):
         raise RuntimeError('Incomplete queued writes')
     if args.quit_trial and ' edits=81' not in output:
         raise RuntimeError('No completed save-and-quit check')
+    if enabled and args.gpu_terrain:
+        from report import terrain_dispatch
+        terrain_dispatch(meta,output)
+    if enabled and args.probes and args.verify and 'AUDIT resident probes=1000' not in output:
+        raise RuntimeError('Missing resident probe checks')
+    if enabled and args.visibility and args.angles and ('AUDIT graph rejections=1000' not in output
+            or 'AUDIT clipped billboards=' not in output):
+        raise RuntimeError('Missing visibility checks')
     if enabled and args.light_bounds and args.verify and 'AUDIT disjoint light updates=10000' not in output:
         raise RuntimeError('Inactive lighting bounds')
     if enabled and args.cursor and args.verify and not args.overworld and 'AUDIT empty tile sets=1000' not in output:
@@ -223,6 +254,10 @@ def run(args, enabled, source=None):
         reads=re.findall(r'AUDIT uniforms hits=(\d+) checks=(\d+) matrices=(\d+)',output)
         if not any(int(c)>=512 and int(m)>0 for _,c,m in reads):
             raise RuntimeError('Missing GPU uniform audit')
+    if enabled and args.verify and not args.overworld:
+        codec=game/'.mixin.out/class/paulscode/sound/codecs/CodecJOrbis.class'
+        if not codec.exists() or b'dev/kxnar/bta/PcmPages' not in codec.read_bytes() or 'AUDIT PCM bytes=' not in output:
+            raise RuntimeError('Missing decoder hooks')
     if args.packs and any('FIXTURE shader relink stock='+mode+' passes=64' not in output for mode in ('false','true')):
         raise RuntimeError('Shader reload test did not run')
     if args.gl41 and ('FIXTURE OpenGL43=false' not in output or enabled
@@ -321,6 +356,7 @@ if __name__ == '__main__':
     p.add_argument('--verify', action='store_true')
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--steady', type=Path, help='replay an existing disposable run folder')
+    p.add_argument('--moving-replay',action='store_true',help='enter fresh columns twice in the long RD8 replay')
     p.add_argument('--steady-frames', type=int, default=4096, choices=[4096, 16384])
     p.add_argument('--angles',action='store_true',help='compare eight deterministic camera turns with edited terrain')
     p.add_argument('--ordered', action='store_true', help='fix JVM identity hashing for cross-process vertex order tests')
@@ -328,6 +364,11 @@ if __name__ == '__main__':
     p.add_argument('--pipeline', action='store_true', help='overlap NBT serialization with compression')
     p.add_argument('--population', action='store_true', help='check ordered decoration in a remote 5x5 area')
     p.add_argument('--gl41', action='store_true', help='exercise the CPU fallback with Mesa limited to OpenGL 4.1')
+    p.add_argument('--gpu-terrain',action='store_true',help='verify GL base interpolation on the private worker')
+    p.add_argument('--terrain-fault',action='store_true',help='corrupt one private GPU result during verification')
+    p.add_argument('--probes',action='store_true',help='test single-lookup tick and light admission')
+    p.add_argument('--visibility',action='store_true',help='test shared frustum parents and stock billboard clipping')
+    p.add_argument('--pace-uploads',action='store_true',help='use CPU expansion while the prior compute upload is busy')
     p.add_argument('--gpu-upload', action='store_true', help='use GL 4.3 expansion of compressed CPU mesh records')
     p.add_argument('--transfer-trial', action='store_true', help='alternate CPU and GPU expansion of identical mesh records')
     p.add_argument('--cursor', action='store_true', help='test local section probes and empty tile snapshots in B')
@@ -353,6 +394,8 @@ if __name__ == '__main__':
     p.add_argument('--close-trial', action='store_true', help='save and reopen the same world three times')
     p.add_argument('--mesh', action='store_true', help='explicitly enable the supported section worker')
     p.add_argument('--bands', action='store_true', help='explicitly enable the random tick index')
+    p.add_argument('--adaptive',action='store_true',help='adapt section work to exposed surface counts')
+    p.add_argument('--adaptive-trial',action='store_true',help='compare fixed and surface-weighted splits')
     p.add_argument('--mesh-trial', action='store_true')
     p.add_argument('--frame-trial', action='store_true', help='time CPU animation frame copies and blends')
     p.add_argument('--path-trial', action='store_true', help='test live Java path searches across heterogeneous columns')
@@ -369,18 +412,35 @@ if __name__ == '__main__':
     p.add_argument('--drop-trial', action='store_true', help='time ordered item queries with moves in a dense section')
     p.add_argument('--packed-trial', action='store_true', help='compare two mesh worker representations')
     p.add_argument('--upload-trial', action='store_true', help='alternate upload caching on one running client')
+    p.add_argument('--pipeline-trace', action='store_true', help='diagnostic dirty-to-first-draw ages and bytes')
     p.add_argument('--trace', action='store_true', help='trace the first 4096 intervals after first clear')
     p.add_argument('--ablate', choices=GROUPS, help='disable one patch group in mod runs')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.pipeline_trace and (args.verify or args.angles or args.indirect or args.close_trial or args.quit_trial):
+        p.error('Use --pipeline-trace with ordinary direct-draw runs')
     if args.angles:
         args.ordered=args.verify=True
+    if args.pace_uploads:
+        args.gpu_upload=True
     if args.admit:
         args.batch=True
-    if args.gl41 and (not args.verify or args.overworld or args.legacy or args.gpu_upload or args.transfer_trial):
-        p.error('Use --gl41 with --verify on a clean flat world')
+    if args.terrain_fault and not (args.verify and args.gpu_terrain and not args.gl41):
+        p.error('Use --terrain-fault with --verify --gpu-terrain')
+    if args.gpu_terrain and (not args.overworld or args.legacy or args.lookahead or args.terrain_cache):
+        p.error('Use --gpu-terrain in a clean overworld without speculative or shared pages')
+    if args.visibility and args.legacy:
+        p.error('Use --visibility on a clean stack')
+    if args.gl41 and (not args.verify or (args.overworld and not args.gpu_terrain) or args.legacy or args.gpu_upload or args.transfer_trial):
+        p.error('Use --gl41 with --verify on a clean flat world or with --gpu-terrain')
+    if args.adaptive_trial:
+        if args.packed_trial or args.gpu_upload or args.transfer_trial or args.legacy:
+            p.error('Use --adaptive-trial on a clean CPU mesher')
+        args.mesh=args.mesh_trial=True
     if args.transfer_trial:
+        if args.pace_uploads:
+            p.error('Transfer trials require all eligible GPU dispatches')
         if args.packed_trial or args.legacy:
             p.error('Use --transfer-trial without --packed-trial or --legacy')
         args.gpu_upload=args.mesh=args.mesh_trial=True
@@ -467,6 +527,8 @@ if __name__ == '__main__':
         p.error('Trace only fresh processes')
     if args.steady and (args.verify or args.cross or args.reopen or args.density or not args.overworld):
         p.error('Use --steady only with --overworld and fresh measurement processes')
+    if args.moving_replay and (not args.steady or args.steady_frames!=16384 or args.rd!=8 or args.upload_trial):
+        p.error('Use --moving-replay with --steady at RD8 for 16384 intervals')
     if args.steady_frames != 4096 and (not args.steady or args.upload_trial):
         p.error('Extended windows require --steady without --upload-trial')
     args.snapshot = saved_input(args.steady) if args.steady else None

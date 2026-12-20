@@ -40,6 +40,29 @@ final class AudioCheck {
     static void verify(Minecraft mc) throws Exception {
         var system=SoundEngine.getSoundSystem();
         if (system==null || !"null".equals(System.getenv("ALSOFT_DRIVERS"))) throw new AssertionError("isolated mixer required");
+        waitFor(system);
+        // The two long preloads exercise hundreds of page appends, including the final null page.
+        var decoded=new TreeMap<String,SoundBuffer>();
+        synchronized (SoundSystemConfig.THREAD_SYNC) {
+            var lib=Scenario.field(system,"soundLibrary");
+            var buffers=(Map<?,?>)Scenario.field(lib,"bufferMap");
+            buffers.forEach((key,value)->{
+                if (value instanceof SoundBuffer pcm && pcm.audioData!=null && pcm.audioData.length>=524288)
+                    decoded.put(key.toString(),pcm);
+            });
+        }
+        var pages=new Checks();
+        int bytes=0;
+        for (var entry:decoded.entrySet()) {
+            SoundBuffer sound=entry.getValue();
+            pages.data.writeUTF(entry.getKey());
+            pages.data.writeUTF(sound.audioFormat.toString());
+            pages.data.writeInt(sound.audioData.length);
+            pages.data.write(sound.audioData);
+            bytes+=sound.audioData.length;
+        }
+        if (bytes<10_000_000) throw new AssertionError("missing long preloads "+bytes);
+        pages.report("pcm-"+decoded.size()+"-"+bytes);
         var entries=new TreeMap<String,SoundEntry>();
         for (var event:SoundRepository.SOUNDS.getAllEvents()) for (var entry:event.getEntryBag().getEntries()) {
             if (entry.type==SoundEntry.Type.FILE && !entry.shouldStream && entry.name.endsWith(".ogg")
@@ -69,6 +92,23 @@ final class AudioCheck {
                     trace.data.writeInt(pcm.audioData.length);
                     trace.data.write(pcm.audioData);
                 }
+                var codec=new paulscode.sound.codecs.CodecJOrbis();
+                int at=0;
+                try {
+                    if (!codec.initialize(entry.getURL())) throw new AssertionError("stream initialization");
+                    for (int reads=0;!codec.endOfStream();reads++) {
+                        if (reads>4096) throw new AssertionError("stalled decoder");
+                        SoundBuffer page=codec.read();
+                        trace.data.writeInt(page==null ? -1 : page.audioData.length);
+                        if (page!=null) {
+                            int end=at+page.audioData.length;
+                            if (end>pcm.audioData.length || !Arrays.equals(page.audioData,0,end-at,pcm.audioData,at,end))
+                                throw new AssertionError("stream page disagrees with preload");
+                            at=end;
+                        }
+                    }
+                    if (at!=pcm.audioData.length) throw new AssertionError("incomplete streaming audio");
+                } finally { codec.cleanup(); }
                 engine.preload(entry);
                 String id="fixture-buffer-"+ids.size();
                 ids.add(id);

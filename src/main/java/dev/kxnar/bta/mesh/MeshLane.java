@@ -10,6 +10,7 @@ public final class MeshLane {
                 thread.setDaemon(true);
                 return thread;
             });
+    private static final boolean ADAPT=Boolean.getBoolean("btaopt.adaptive");
     private Section.Output lower,upper;
     private Section.Packed first,second;
     private boolean packed;
@@ -30,19 +31,27 @@ public final class MeshLane {
         }
         Section.Output destination = upper;
         Section.Packed records = second;
+        int cut=ADAPT ? section.split() : 8;
+        if (cut==16) return local(section,compact);
         try {
-            job = CompletableFuture.supplyAsync(() -> compact ? section.pack(8,16,records)
-                    : section.mesh(8,16,destination), WORKER);
+            job = CompletableFuture.supplyAsync(() -> compact ? section.pack(cut,16,records)
+                    : section.mesh(cut,16,destination), WORKER);
         } catch (RejectedExecutionException busy) {
-            return false;
+            return ADAPT && local(section,compact);
         }
         boolean local, remote;
         try {
-            local = compact ? section.pack(0,8,first) : section.mesh(0,8,lower);
+            local = compact ? section.pack(0,cut,first) : section.mesh(0,cut,lower);
         } finally {
             remote = job.join();
         }
         return local && remote;
+    }
+
+    private boolean local(Section section,boolean compact) {
+        // Reset both outputs, even for fully enclosed sections following a large job.
+        return compact ? section.pack(0,16,first) && section.pack(16,16,second)
+                       : section.mesh(0,16,lower) && section.mesh(16,16,upper);
     }
 
     public int size() { return packed ? first.size()+second.size() : lower.size()+upper.size(); }

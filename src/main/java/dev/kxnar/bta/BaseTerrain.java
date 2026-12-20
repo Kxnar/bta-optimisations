@@ -83,8 +83,12 @@ public final class BaseTerrain {
         final int[] counts = new int[16];
         final double[] density;
 
-        Layers(Layout layout, double[] density) {
-            this.density = density;
+        Layers(double[] density) { this.density=density; }
+
+        Layers(Layout layout, double[] density) { this(layout,density,null,null); }
+
+        Layers(Layout layout,double[] density,long[] values,int[] rolls) {
+            this(density);
             int stride = layout.height / 8 + 1;
             if (density.length != stride * 25) throw new IllegalArgumentException("density size");
             FloorRandom rng = new FloorRandom(layout.x * 341873128712L + layout.z * 132897987541L);
@@ -105,7 +109,12 @@ public final class BaseTerrain {
                             double value = a, delta = (b-a)*0.25;
                             int cell = ((y & 15)<<8) + (bz<<6) + bx*4 + lx;
                             for (int lz=0; lz<4; ++lz, cell+=16, value+=delta) {
-                                int id = y <= layout.bottom+rng.next() ? layout.floor
+                                int roll=rng.next();
+                                if (values!=null) {
+                                    values[section*4096+cell]=Double.doubleToRawLongBits(value);
+                                    rolls[section*4096+cell]=roll;
+                                }
+                                int id = y <= layout.bottom+roll ? layout.floor
                                         : value > 0 ? layout.rock : y < layout.ocean ? layout.water : 0;
                                 if (id == 0) continue;
                                 if (blocks[section] == null) blocks[section] = new short[4096];
@@ -186,7 +195,10 @@ public final class BaseTerrain {
         // All three are complete. The caller writes separate section biome arrays.
         return CompletableFuture.supplyAsync(() -> {
             FROZEN.set(layout.type);
-            try { return new Layers(layout,generator.generateDensityMap(chunk)); }
+            try {
+                var density=generator.generateDensityMap(chunk);
+                return GpuTerrain.ENABLED ? GpuTerrain.compute(layout,density) : new Layers(layout,density);
+            }
             finally { FROZEN.remove(); }
         }, WORKER);
     }

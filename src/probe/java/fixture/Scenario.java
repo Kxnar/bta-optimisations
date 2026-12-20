@@ -114,6 +114,7 @@ public final class Scenario {
                     }
                 }
                 mc.displayScreen(null);
+                if (PipelineTrace.ENABLED) PipelineTrace.begin();
                 if (reopen) {
                     mc.playerController = new PlayerControllerSP(mc);
                     mc.startWorld("Trial");
@@ -159,6 +160,7 @@ public final class Scenario {
             var queue = (List<?>)field(worker, "chunkQueueSet");
             int queued;
             synchronized (queue) { queued = queue.size(); }
+            if (PipelineTrace.ENABLED) PipelineTrace.sample(queue,provider);
             int light = mc.currentWorld.getLightingEngine().pendingUpdates();
             boolean drained = dirty.isEmpty() && queued == 0 && light == 0
                     && ((java.util.concurrent.atomic.AtomicBoolean)field(worker, "sleeping")).get()
@@ -195,6 +197,7 @@ public final class Scenario {
                 }
                 if (stableStart != 0) {
                     int elapsed = frame - stableStart;
+                    if (MovingReplay.ENABLED) MovingReplay.step(mc,provider,elapsed);
                     int length = UploadTrial.ENABLED ? UploadTrial.WINDOW * UploadTrial.ORDER.length() : steadyFrames;
                     if (UploadTrial.ENABLED) UploadTrial.boundary(elapsed, mc.ticksRan, drained);
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
@@ -209,11 +212,13 @@ public final class Scenario {
             }
             if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
                 if (DrainTrace.enabled) DrainTrace.finish();
+                if (PipelineTrace.ENABLED) PipelineTrace.finish();
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
                 System.out.println("FIXTURE idle generation=parked writes=0 pending=0");
                 if (verify) {
-                    new Checks().scene(mc);
+                    if (Boolean.getBoolean("fixture.legacyClock")) LegacyClock.scene(mc);
+                    else new Checks().scene(mc);
                     TickAudit.verify(mc);
                     new Checks().uploads(mc);
                     new Checks().reads(mc);
@@ -238,6 +243,7 @@ public final class Scenario {
                 }
                 if (Boolean.getBoolean("fixture.angles")) {
                     AngleCheck.run(mc);
+                    ParticleFrames.check(mc);
                     ContainerCheck.run(mc);
                 }
                 if (verify || Boolean.getBoolean("fixture.frameTrial")) FrameTrial.run(mc,!verify);
@@ -260,7 +266,10 @@ public final class Scenario {
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);
                 if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
+                if (terrain && Boolean.getBoolean("fixture.verify"))
+                    System.out.println("FIXTURE OpenGL43="+org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
                 if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(mc);
+                if (terrain && Boolean.getBoolean("fixture.verify")) TerrainStages.run(mc);
                 if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(mc);
                 if (System.getProperty("fixture.saves")!=null) SaveTrial.run(mc,"async".equals(System.getProperty("fixture.saves")));
                 if (Boolean.getBoolean("fixture.regionTrial")) RegionTrial.run(mc);

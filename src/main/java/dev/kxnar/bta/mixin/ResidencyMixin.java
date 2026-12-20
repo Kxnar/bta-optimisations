@@ -32,6 +32,30 @@ abstract class ResidencyMixin implements Neighbourhood {
         return current != null && current.world == world && current.isAtLocation(x,z)
                 && demand.btaopt$parked() ? current : null;
     }
+    @Unique private final ChunkPos opt$query=new ChunkPos();
+    @Unique private int opt$probes;
+
+    // isChunkLoaded performs containsKey then get on a hit. Its positive result
+    // also updates the provider's last query, which the caller may immediately use.
+    public boolean btaopt$probe(int x,int z) {
+        if (!opt$local() || !(genThread instanceof dev.kxnar.bta.NoiseWindow.Demand demand)
+                || !demand.btaopt$parked() || loadedChunks.getClass()!=it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap.class)
+            return world.isChunkLoaded(x,z);
+        if (lastQueriedChunkPos.equals(x,z)) return true;
+        opt$query.set(x,z);
+        Chunk hit;
+        synchronized (loadedChunks) {
+            hit=loadedChunks.get(opt$query);
+            if (opt$audit && (hit!=null)!=loadedChunks.containsKey(new ChunkPos(x,z)))
+                throw new AssertionError("resident lookup");
+        }
+        if (opt$audit && ++opt$probes==1000) System.out.println("AUDIT resident probes=1000");
+        if (hit==null) return false;
+        lastQueriedChunkPos=opt$key(opt$query);
+        lastQueriedChunk=hit;
+        return true;
+    }
+
     @Shadow @Final protected Map<ChunkPos,Chunk> loadedChunks;
     @Shadow @Final protected Map<ChunkPos,Chunk> preparedUndecoratedChunks;
     @Shadow @Final protected ChunkProviderThreaded.ChunkGenThread genThread;

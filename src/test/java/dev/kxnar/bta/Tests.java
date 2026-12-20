@@ -15,6 +15,21 @@ public final class Tests {
     }
 
     public static void main(String[] args) throws Exception {
+        VisibilityTests.run();
+        byte[] scratch=PcmPages.packet(8192);
+        Arrays.fill(scratch,(byte)41);
+        assert PcmPages.packet(8192)==scratch && Arrays.equals(scratch,new byte[8192]);
+        assert PcmPages.packet(8193)!=scratch;
+        assert PcmPages.packet(262145)!=PcmPages.packet(262145);
+        var pages=new PcmPages();
+        pages.add(null);
+        assert pages.length()==-1 && pages.join()==null;
+        pages.add(new byte[0]);
+        assert pages.length()==0 && pages.join().length==0;
+        pages.add(new byte[]{1,2});
+        pages.add(null);
+        pages.add(new byte[]{3});
+        assert Arrays.equals(pages.join(),new byte[]{1,2,3});
         var view = new ViewState();
         var projection = new org.joml.Matrix4f();
         assert !view.match(projection, 0, 0, 0);

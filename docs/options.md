@@ -8,6 +8,11 @@ These JVM arguments are all off by default. Add a flag to a separate test instan
 
 | Java argument | Scope and reason |
 |---|---|
+| `-Dbtaopt.adaptive=true` | Estimate surface work, split across complete horizontal planes and run small sections on the caller. Mixed results across three clients. |
+| `-Dbtaopt.paceUploads=true` | With `gpuUpload`, use ordinary CPU expansion if the preceding dispatch fence is still busy. Never defers a rebuild. |
+| `-Dbtaopt.visibility=true` | Share conservative frustum rejections across nearby boxes and clip wholly rear-facing instances of the pinned particle shader after callbacks. |
+| `-Dbtaopt.probes=true` | Combine the loaded-map membership test and lookup for local random ticks and light scheduling. Inconclusive warm lighting times and slower first passes. |
+| `-Dbtaopt.gpuTerrain=true` | [Experimental Linux base terrain](client-phase.md) on a private GL 4.3 context with shader int64. Always computes and checks a CPU reference. Independent of mesh upload. |
 | `-Dbtaopt.gpuUpload=true` | Transfer compressed opaque CPU faces and expand to BTA vertices on GL 4.3. Faster in the isolated rebuild test, mixed wall time in fresh worlds. [GPU checks](gpu-upload.md) |
 | `-Dbtaopt.indirect=true` | Reuse unchanged GL draw command buffers. The median replay pair was slower. |
 | `-Dbtaopt.uniforms=true` | Reuse bit-identical built-in shader inputs. No reliable gain in 16,384-frame windows. |
@@ -25,5 +30,7 @@ Use the [client comparisons](client-checks.md) and [terrain and region checks](t
 ## Isolation
 
 For a problem investigation, individual defaults can be turned off with `-Dbtaopt.NAME=false`. The supported names are `atlas`, `bands`, `baseTerrain`, `fluids`, `items`, `mesh`, `mixed`, `neighbours`, `packed` and `schedule`. Disabling `mixed` removes the three general model hooks. The opaque halo classification belongs to the worker path. Disabling `packed` keeps the worker's expanded output and removes eligibility for compressed GPU transfer. Some fast paths are automatically disabled with HalpLibe or on systems exposing fewer than four CPUs.
+
+Use `-Dbtaopt.disable.CodecMixin=true` to isolate PCM assembly and scratch reuse.
 
 The separate verification driver enables additional assertions and optional test hooks. Leave `btaopt.audit` and trace properties unset for normal play. Never add the probe or timing recorder to a player profile.

@@ -28,6 +28,7 @@ def sectors(folder):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('folder', type=Path)
+    p.add_argument('--connectivity', action='store_true', help='check section reachability on a rectangular overworld replay')
     args = p.parse_args()
     print('snapshot', saved_input(args.folder), flush=True)
     cp = [OUT/'test.jar', MOD, *DEPS]
@@ -37,4 +38,4 @@ if __name__ == '__main__':
         chunks.extend(struct.pack('>I', len(data)))
         chunks.extend(data)
     subprocess.run(['java', '-Xms512m', '-Xmx2g', '-cp', os.pathsep.join(map(str, cp)),
-                    'dev.kxnar.bta.ReadBench'], input=chunks, check=True)
+                    'dev.kxnar.bta.SectionGraphCheck' if args.connectivity else 'dev.kxnar.bta.ReadBench'], input=chunks, check=True)

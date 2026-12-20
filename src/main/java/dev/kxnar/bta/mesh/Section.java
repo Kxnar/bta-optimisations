@@ -37,6 +37,33 @@ public final class Section {
         }
     }
 
+    // Estimate actual surface work after halo rejection. Use a single owner for tiny
+    // sections and split other work at a complete Y plane to preserve emission order.
+    int split() {
+        int count=0;
+        for (int y=0;y<16;y++) for (int z=0;z<16;z++)
+            count+=Integer.bitCount(surface((y+1)*Z+z+1));
+        if (count<256) return 16;
+        int before=0;
+        for (int y=0;y<16;y++) {
+            int after=before;
+            for (int z=0;z<16;z++) after+=Integer.bitCount(surface((y+1)*Z+z+1));
+            if (after*2>=count) {
+                int cut=after+before<=count ? y+1 : y;
+                return cut==0 ? 16 : cut;
+            }
+            before=after;
+        }
+        return 16;
+    }
+
+    private int surface(int row) {
+        int here=filled[row];
+        int buried=(here>>>1) & (here<<1) & filled[row-Z] & filled[row+Z]
+                & filled[row-1] & filled[row+1];
+        return here & ~buried & 0x1fffe;
+    }
+
     private boolean solid(int p) { return cells[p] != 0; }
 
     // The input contract restricts these faces to unrotated, opaque unit cubes next to
@@ -252,10 +279,7 @@ public final class Section {
     private boolean walk(int first,int end,Output out,Packed packed) {
         for (int y = first; y < end; y++) for (int z = 0; z < 16; z++) {
             int row = (y + 1) * Z + z + 1;
-            int here = filled[row];
-            int buried = (here >>> 1) & (here << 1) & filled[row - Z] & filled[row + Z]
-                    & filled[row - 1] & filled[row + 1];
-            int visible = here & ~buried & 0x1fffe;
+            int visible=surface(row);
             while (visible != 0) {
                 int bit = Integer.numberOfTrailingZeros(visible);
                 visible &= visible - 1;

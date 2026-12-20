@@ -10,6 +10,15 @@ public final class PopulationShadow implements AutoCloseable {
     private static final ThreadLocal<PopulationShadow> CURRENT=new ThreadLocal<>();
     private final IdentityHashMap<ChunkSection,Map<Integer,Integer>> changed=new IdentityHashMap<>();
     private final Checks order;
+    private final Random items=new Random(260757);
+    private int itemDraws;
+
+    public static double itemRandom() {
+        var trace=CURRENT.get();
+        if (trace==null) return Math.random();
+        trace.itemDraws++;
+        return trace.items.nextDouble();
+    }
     private int writes,reads,overwrites;
 
     PopulationShadow() throws Exception {
@@ -65,6 +74,7 @@ public final class PopulationShadow implements AutoCloseable {
         }
         if (writes<100 || reads<10 || changed.size()<2) throw new AssertionError("empty population trace");
         System.out.println("FIXTURE population writes="+writes+" overwrites="+overwrites+" reads="+reads+" sections="+changed.size());
+        System.out.println("FIXTURE population item draws="+itemDraws);
         order.report("overlay-writes");
     }
 }

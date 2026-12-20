@@ -62,6 +62,8 @@ final class TerrainCheck {
         var provider = w.getChunkProvider();
         int ox = -613, oz = 427;
         provider.setCurrentChunkOver(new ChunkPos(ox,oz));
+        // TicksOnUnload is part of the saved payload. Begin both remote edits at the same time.
+        w.setWorldTime(75000L);
         w.rand.setSeed(764895);
         try (var overlay=new PopulationShadow()) {
             populate(trace,w,ox,oz);
