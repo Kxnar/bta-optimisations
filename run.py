@@ -174,7 +174,7 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=5, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
+    meta = dict(protocol=6, travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
                 verify=args.verify, density=args.density, overworld=args.overworld, lookahead=args.lookahead,
                 read_ahead=args.read_ahead, region_data=args.region_data, save_trial=args.save_trial, batch=args.batch, cursor=args.cursor, uniforms=args.uniforms, indirect=args.indirect, admit=args.admit,
                 population=args.population, terrain_trial=args.terrain_trial, short_world=args.short_world, seed=args.seed,

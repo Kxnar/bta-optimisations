@@ -182,3 +182,23 @@ python3 report.py --fluids build/fluids.log
 ```
 
 Use the same pattern with `--packet-trial` and `--packets`, `--pending-trial` and `--pending`, or `--portal-trial` and `--portals` for the other isolated tasks.
+
+## Scheduled updates and languages
+
+Production bb8fe50 (`fd1b30c03cad050c664fb1c91a45bc3909d157ba7e25fc5daa0a7976d7ffe3dd`) keeps Java's original two scheduled-tick sets. Entry construction still advances the tie counter, including on duplicates. A plain membership insertion also answers the duplicate test. Java reads the earliest deadline before removal and decides whether it can run. Removing that exact tree head preserves callback reentry. Complete 2×2 neighbourhoods use a separate positive cache, invalidated on eviction and unload.
+
+Driver `3f4d1c04c87f6f6c37a61692f250e08fb309f9287627425728734645e0f94484` checked the callback trace for 4,096 positions. It covered immediate updates, duplicates with different delays, unloaded positions, a second block at the same position, future deadlines, the 1,000-entry boundary, forced drain and a callback scheduling itself. The [32,768-position timing trial](deadlines.csv) against f1d7137 used BAABBA. Each client ran four times and retained the last three for its median. Median paired time changed by −11.75% [−36.84, +28.72%]. The sign varied across runs. Use `--deadline-trial` and `--deadlines` for that test.
+
+The combined `--angles --packs` run passed 52 stock comparisons. The language component selected a directory, its changed translation and a ZIP, returning to English each time. Texture generation did not advance. A miss across 13 generated archives left 13 file descriptors open in stock and zero with the mod when measured immediately afterwards through Linux procfs. A matched Language object already closes its ZIP. The new scope closes skipped archives on advance, return and exception. It retains no translation snapshot.
+
+The initial scheduler mixin failed to bind to the intended overload. Explicit descriptors corrected the launch. An immediate-tick fixture also initially targeted a block moved by the clone test. The fixture now requires an empty cell above that structure. Neither failed run was included in the timing data.
+
+## Client matrix and mixer
+
+Probe `8431eb83ae878dd9af14766e27f4d2d4f4a242f9175e7712d3d1f0302848e796` adds actual Paulscode and OpenAL Soft checks on bb8fe50. The first probe attempted to remove a stream after draining the command queue. The decoder had not finished initialising and its worker failed. That run was rejected. The replacement waits for stream completion under the library's stream list lock and requires the worker to remain alive. No audio settings on the user's system are changed.
+
+Four short OGG effects were preloaded twice. Playback retained the same decoded SoundBuffer and OpenAL handle for each file. The mixer check hashes decoded PCM, pitch and source volume. A separate streaming source played a short OGG to completion without entering the resident maps. Stock and mod matched with the null output device. This does not test physical speaker latency or full-length music transitions.
+
+The clean profile passed 53 stock comparisons, including the pack and camera sequences. A separate pair with HalpLibe, Mod Menu and LegacyUI passed 37 comparisons with ordered meshes. Both standard and short overworld tests checked 64 generated chunks, concurrent generation and a 25-chunk population sequence. The timing recorder confirmed save reopen in both directions, and the in-process close test passed three cycles with the same-save marker. There is no dedicated server or live multiplayer measurement in these results.
+
+Enabling indirect draws, per-program uniforms and the section cursor together also passed all 53 checks. These options are independent of the default performance numbers.

@@ -101,6 +101,7 @@ public final class Scenario {
                     new Checks().climate();
                     new Checks().blockTables();
                     new Checks().sound();
+                    AudioCheck.verify(mc);
                     new Checks().region();
                     new Checks().terrain();
                     List<Throwable> errors = new ArrayList<>();

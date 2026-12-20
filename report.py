@@ -477,6 +477,8 @@ def exact(control, mod):
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
+        if next(iter(settings))[9]>=6:
+            required.add('mixer')
         if next(iter(settings))[9]>=5:
             required.add('deadlines')
         if next(iter(settings))[9]>=4:
