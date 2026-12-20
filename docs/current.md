@@ -1,6 +1,6 @@
 # Installed client verification
 
-The [next client phase](client-phase.md) has its own source build, validation and timings. The installed profile and the observations below still refer to the earlier build.
+The [GPU client phase](client-phase.md) and [client lifecycle work](lifecycle.md) have separate source builds and timings. The installed profile and the observations below still refer to the earlier build.
 
 Build `31eabfc` uses Java 17, Better than Adventure! 8.0.1 and BTA Fabric Loader 0.18.4-bta.11. The production archive contains 181 mod classes and three resources. There are 157 class pins and 92 configured client mixins. Optional and compatibility guards select a subset at launch. The [port map](port.md) explains the scope and [options](options.md) lists experiments that remain off.
 

@@ -1,6 +1,7 @@
 package dev.kxnar.bta;
 
 import java.io.*;
+import java.util.Arrays;
 import java.util.concurrent.*;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.*;
@@ -15,6 +16,7 @@ public final class FinalWrites {
     public interface Region {
         void btaopt$publish(int x,int z,byte[] encoded);
     }
+    private static final int MAX_PAGE = 262144;
     private static final ThreadPoolExecutor COMPRESS=new ThreadPoolExecutor(2,2,3,TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(),task -> {
                 var t=new Thread(null,task,"BTA final deflate",0L,false);
@@ -26,6 +28,7 @@ public final class FinalWrites {
     private static final ThreadLocal<Snapshot> CAPTURE=new ThreadLocal<>();
     private static final ThreadLocal<Snapshot> PUBLISH=new ThreadLocal<>();
     private static final ThreadLocal<World> MENU=new ThreadLocal<>();
+    private static final ThreadLocal<byte[]> SCRATCH=ThreadLocal.withInitial(() -> new byte[MAX_PAGE]);
     // Accessed only under ChunkLoaderRegionAsync.lockChunksToSave.
     private static World closing;
     private static int remaining;
@@ -55,8 +58,9 @@ public final class FinalWrites {
             await();
             return false;
         }
-        if (--remaining==0) closing=null;
-        var frame=new Snapshot(world.getLevelStorage(),chunk.pos.x,chunk.pos.z);
+        boolean last = --remaining==0;
+        if (last) closing=null;
+        var frame=new Snapshot(world.getLevelStorage(),chunk.pos.x,chunk.pos.z,SCRATCH.get());
         CAPTURE.set(frame);
         try {
             loader.saveChunk(world,chunk);
@@ -64,7 +68,10 @@ public final class FinalWrites {
             if (!frame.accounted) FENCE.fail(new IOException("Incomplete NBT at "+frame.x+", "+frame.z));
         } catch (Exception error) {
             FENCE.fail(error);
-        } finally { CAPTURE.remove(); }
+        } finally {
+            CAPTURE.remove();
+            if (last) SaveBatch.signalCaptureDone();
+        }
         return true;
     }
 
@@ -73,7 +80,7 @@ public final class FinalWrites {
         if (frame==null) return RegionFileCache.getChunkOutputStream(dir,x,z);
         if (frame.directory!=null || frame.x!=x || frame.z!=z) throw new IllegalStateException("nested save");
         frame.directory=dir;
-        return new DataOutputStream(new BufferedOutputStream(frame,8192));
+        return new DataOutputStream(frame);
     }
     public static boolean capturing() { return CAPTURE.get()!=null; }
 
@@ -103,35 +110,63 @@ public final class FinalWrites {
     private static final class Snapshot extends OutputStream implements WriteFence.Write {
         private final LevelStorage storage;
         private final int x,z;
-        private final ByteArrayOutputStream bytes=new ByteArrayOutputStream(131072);
+        private byte[] scratch;
+        private int count;
+        private byte[] payload;
         private CompletableFuture<byte[]> compressed;
         private File directory;
         private LevelData level;
         private DataOutputStream direct;
         private boolean sealed,accounted,committed;
 
-        Snapshot(LevelStorage storage,int x,int z) {
+        Snapshot(LevelStorage storage,int x,int z,byte[] scratch) {
             this.storage=storage;
             this.x=x;
             this.z=z;
+            this.scratch=scratch;
         }
 
         // Cap each queued page at 256 KiB. On overflow drain older pages and
         // continue into the original compressor without serializing callbacks twice.
-        private OutputStream sink(int n) throws IOException {
-            if (direct==null && n>262144-bytes.size()) {
-                await();
-                storage.checkSessionLock();
-                direct=RegionFileCache.getChunkOutputStream(directory,x,z);
-                bytes.writeTo(direct);
-            }
-            return direct==null ? bytes : direct;
+        private void spill() throws IOException {
+            await();
+            storage.checkSessionLock();
+            direct=RegionFileCache.getChunkOutputStream(directory,x,z);
+            if (count>0) direct.write(scratch,0,count);
+            scratch=null;
+            count=0;
         }
 
-        @Override public void write(int b) throws IOException { sink(1).write(b); }
-        @Override public void write(byte[] b,int off,int len) throws IOException { sink(len).write(b,off,len); }
+        @Override public void write(int b) throws IOException {
+            if (direct==null) {
+                if (count<MAX_PAGE) {
+                    scratch[count++]=(byte)b;
+                    return;
+                }
+                spill();
+            }
+            direct.write(b);
+        }
+
+        @Override public void write(byte[] b,int off,int len) throws IOException {
+            if (len<=0) return;
+            if (direct==null) {
+                if (len<=MAX_PAGE-count) {
+                    System.arraycopy(b,off,scratch,count,len);
+                    count+=len;
+                    return;
+                }
+                spill();
+            }
+            direct.write(b,off,len);
+        }
+
         @Override public void close() throws IOException {
             if (direct!=null) finish(direct);
+            else if (!sealed) {
+                payload=Arrays.copyOf(scratch,count);
+                scratch=null;
+            }
             sealed=true;
         }
 
@@ -148,7 +183,7 @@ public final class FinalWrites {
 
         private byte[] compress() {
             var packed=new ByteArrayOutputStream(8192);
-            try (var out=new RegionOutput(packed)) { bytes.writeTo(out); }
+            try (var out=new RegionOutput(packed)) { out.write(payload,0,payload.length); }
             catch (IOException error) { throw new UncheckedIOException(error); }
             return packed.toByteArray();
         }

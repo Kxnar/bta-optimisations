@@ -9,7 +9,17 @@ import java.util.zip.CRC32C;
 
 /** Direct-mapped disk slots. Collisions are misses. No object deserialization or path keys. */
 public final class PreparedFile {
+    public static final class SourceKey {
+        private final byte[] raw;
+        private final int hash;
+        public SourceKey(byte[] raw) { this.raw = raw; this.hash = Arrays.hashCode(raw); }
+        @Override public int hashCode() { return hash; }
+        @Override public boolean equals(Object o) {
+            return o instanceof SourceKey k && hash == k.hash && Arrays.equals(raw, k.raw);
+        }
+    }
     private static final int MAGIC=0x42545001;
+    private static final java.util.concurrent.atomic.AtomicInteger DIGESTS=new java.util.concurrent.atomic.AtomicInteger();
     private final byte[] key;
     private final Path directory, file;
     private final int limit;
@@ -19,7 +29,15 @@ public final class PreparedFile {
             var hash=MessageDigest.getInstance("SHA-256");
             hash.update((Runtime.version()+"/"+System.getProperty("java.vendor")+"/"+format+"\0")
                     .getBytes(StandardCharsets.UTF_8));
-            key=hash.digest(source);
+            // Feed only the first two large inputs in slices so HotSpot also sees
+            // the update loop during startup. Every source byte is hashed exactly once.
+            if (source.length>16384 && DIGESTS.get()<2 && DIGESTS.incrementAndGet()<=2) {
+                for (int off=0; off<source.length; off+=256)
+                    hash.update(source,off,Math.min(256,source.length-off));
+                key=hash.digest();
+            } else {
+                key=hash.digest(source);
+            }
         } catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
         directory=game.resolve(".bta-optimisations");
         int slot=key[0] & (audio ? 7 : 31);
@@ -47,6 +65,8 @@ public final class PreparedFile {
             }
         } catch (IOException | SecurityException ignored) { return null; }
     }
+
+    public byte[] keyCopy() { return key.clone(); }
 
     public void write(byte[] bytes) {
         if (bytes==null || bytes.length==0 || bytes.length>limit) return;

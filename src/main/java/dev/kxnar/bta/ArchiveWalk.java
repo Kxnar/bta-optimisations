@@ -8,12 +8,18 @@ import java.util.Map;
 /** One private zip directory per outer recursive enumeration. Never cache paths or images. */
 public final class ArchiveWalk implements AutoCloseable {
     private static final ThreadLocal<ArchiveWalk> CURRENT = new ThreadLocal<>();
+    private static final AutoCloseable NOOP = () -> {};
     private final ArchiveWalk previous = CURRENT.get();
     private FileSystem archive;
     private String root;
 
     public ArchiveWalk() {
         CURRENT.set(this);
+    }
+
+    /** Reuse an active outer walk if present, otherwise open a new scope. */
+    public static AutoCloseable join() {
+        return CURRENT.get() != null ? NOOP : new ArchiveWalk();
     }
 
     public static FileSystem open(URI uri, Map<String, ?> options) throws IOException {

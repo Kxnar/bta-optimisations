@@ -10,7 +10,8 @@ import org.lwjgl.opengl.GL41;
 /** Time actual pause input through rendering and swapping the first complete title frame. */
 public final class QuitTrial {
     private static final boolean ENABLED=Boolean.getBoolean("fixture.quitTrial");
-    private static int phase;
+    private static volatile int phase;
+    private static final java.util.concurrent.atomic.AtomicBoolean failed=new java.util.concurrent.atomic.AtomicBoolean();
     private static long opened,clicked,returned,deadline;
     private static boolean idleOnReturn;
     private static Thread generator;
@@ -18,7 +19,7 @@ public final class QuitTrial {
 
     public static boolean failWrite() {
         return phase>=3 && Boolean.getBoolean("fixture.writeFault")
-                && Thread.currentThread().getName().equals("BTA region close");
+                && Thread.currentThread().getName().equals("BTA region close") && failed.compareAndSet(false,true);
     }
 
     static boolean leaving() { return phase>=3 && phase<=5; }
@@ -91,11 +92,18 @@ public final class QuitTrial {
                         if (!"Final region write failed".equals(failure.getMessage())) throw failure;
                         System.out.println("FIXTURE failed write blocked reopen");
                     }
+                    try {
+                        mc.getSaveFormat().deleteSave("Trial");
+                        throw new AssertionError("failed publication allowed deletion");
+                    } catch (IllegalStateException failure) {
+                        if (!"Final region write failed".equals(failure.getMessage())) throw failure;
+                        System.out.println("FIXTURE failed write blocked deletion");
+                    }
                     mc.shutdown();
                     return;
                 }
                 if (Boolean.getBoolean("fixture.exitAtMenu")) {
-                    System.out.println("FIXTURE shutdown from menu");
+                    System.out.println("FIXTURE shutdown from menu click_ns="+clicked+" menu_ns="+title);
                     mc.shutdown();
                     return;
                 }

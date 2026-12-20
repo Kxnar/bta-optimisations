@@ -5,6 +5,7 @@ import hashlib
 import os
 import re
 import secrets
+import select
 import shutil
 import subprocess
 import tempfile
@@ -44,6 +45,38 @@ def saved_input(folder):
             digest.update(path.relative_to(saved).as_posix().encode() + b'\0')
             digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()
+
+
+def wait_for_exit(command, game, env, log):
+    # subprocess.run(timeout=...) may sleep for 50 ms after a child exits.
+    # Use a Linux process descriptor for the dedicated shutdown measurement.
+    with subprocess.Popen(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT) as child:
+        try:
+            fd = os.pidfd_open(child.pid)
+            try:
+                poller = select.poll()
+                poller.register(fd, select.POLLIN)
+                if not poller.poll(160_000):
+                    raise subprocess.TimeoutExpired(command, 160)
+                end = time.monotonic_ns()
+            finally:
+                os.close(fd)
+        except BaseException:
+            child.kill()
+            raise
+        child.wait()
+    return child, end
+
+
+def exit_times(output, start, end):
+    # OpenJDK 17 nanoTime and CPython monotonic_ns both use CLOCK_MONOTONIC on Linux.
+    markers = re.findall(r'FIXTURE shutdown from menu click_ns=(\d+) menu_ns=(\d+)', output)
+    if len(markers) != 1 or 'Picked up JAVA_TOOL_OPTIONS' in output:
+        raise ValueError('Expected one unprofiled menu exit')
+    clicked, menu = map(int, markers[0])
+    if not start < clicked <= menu < end:
+        raise ValueError('Inconsistent process and presentation clocks')
+    return dict(click_exit_ms=(end-clicked)/1e6, menu_exit_ms=(end-menu)/1e6)
 
 
 def run(args, enabled, source=None):
@@ -191,7 +224,7 @@ def run(args, enabled, source=None):
     flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
     if args.moving_replay:
         flags.append("-Dfixture.movingReplay=true")
-    if args.steady:
+    if args.steady or args.after_create:
         flags.extend(['-Dfixture.steady=true', '-Dfixture.steadyFrames='+str(args.steady_frames)])
     if args.density:
         flags.append('-Dfixture.densityBench=true')
@@ -214,16 +247,20 @@ def run(args, enabled, source=None):
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
     hashes.update({dep.name:digest(dep) for dep in DEPS})
     baseline = digest(args.baseline) if args.baseline else None
-    start = time.monotonic()
+    start = time.monotonic_ns()
     try:
         with (game/'game.log').open('w') as log:
-            result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=280 if args.travel else 160*max(1,(args.rd**2+63)//64))
-        elapsed = time.monotonic() - start
+            if args.exit_at_menu:
+                result, end = wait_for_exit(command, game, env, log)
+            else:
+                result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=280 if args.travel else 160*max(1,(args.rd**2+63)//64))
+                end = time.monotonic_ns()
+        elapsed = (end-start)/1e9
     finally:
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=13, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
+    meta = dict(protocol=14, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
                 visibility=args.visibility, pace_uploads=args.pace_uploads, pipeline_trace=args.pipeline_trace,
                 travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
@@ -237,12 +274,18 @@ def run(args, enabled, source=None):
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
-                steady_frames=args.steady_frames, moving_replay=args.moving_replay, snapshot=args.snapshot, source=source.name if source else None)
-    (game/'run.json').write_text(json.dumps(meta, indent=2))
+                steady_frames=args.steady_frames, after_create=args.after_create, moving_replay=args.moving_replay,
+                snapshot=args.snapshot, source=source.name if source else None)
     output = (game/'game.log').read_text(errors='replace')
+    if args.exit_at_menu and not result.returncode:
+        meta.update(exit_times(output, start, end))
+        print('EXIT', 'B' if enabled else 'A', f"click_exit_ms={meta['click_exit_ms']:.4f}",
+              f"menu_exit_ms={meta['menu_exit_ms']:.4f}", flush=True)
+    (game/'run.json').write_text(json.dumps(meta, indent=2))
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
     if args.write_fault:
-        if 'fixture timestamp fault' not in output or 'FIXTURE failed write blocked reopen' not in output:
+        if ('fixture timestamp fault' not in output or 'FIXTURE failed write blocked reopen' not in output
+                or 'FIXTURE failed write blocked deletion' not in output or not (game/'saves/Trial/level.dat').is_file()):
             raise RuntimeError('Expected failed final write and blocked reopen')
         output=output.replace('Failed to fully write data','injected fault')
     if args.dimensions and 'FIXTURE dimension round trip marker intact' not in output:
@@ -390,6 +433,7 @@ if __name__ == '__main__':
     p.add_argument('--verify', action='store_true')
     p.add_argument('--density', action='store_true', help='time serial and parallel noise on a private generator')
     p.add_argument('--steady', type=Path, help='replay an existing disposable run folder')
+    p.add_argument('--after-create', action='store_true', help='sample steady frames at native spawn after the first drain')
     p.add_argument('--moving-replay',action='store_true',help='enter fresh columns twice in the long RD8 replay')
     p.add_argument('--steady-frames', type=int, default=4096, choices=[4096, 16384])
     p.add_argument('--angles',action='store_true',help='compare eight deterministic camera turns with edited terrain')
@@ -550,9 +594,9 @@ if __name__ == '__main__':
     args.check_exit=False
     if args.native_spawn and (not args.lifecycle or not args.overworld or args.verify or args.travel or args.moving_replay):
         p.error('Use --native-spawn with ordinary overworld lifecycle launches')
-    if (args.write_fault or args.exit_at_menu) and (not args.quit_trial or not args.lifecycle or args.order!='B'
-            or args.write_fault and args.exit_at_menu):
-        p.error('Use a single lifecycle quit variant in a disposable B run')
+    if (args.write_fault or args.exit_at_menu) and (not args.quit_trial or not args.lifecycle
+            or args.write_fault and (args.exit_at_menu or args.order!='B')):
+        p.error('Use a lifecycle quit run and inject a write fault only on a single B run')
     if args.dimensions and (args.quit_trial or args.verify or args.steady or args.travel):
         p.error('Use a standalone dimension check')
     if args.quit_trial and (args.rd!=4 or args.overworld or args.verify or args.trace or args.cross or args.reopen
@@ -578,8 +622,11 @@ if __name__ == '__main__':
         p.error('Use --steady only with --overworld and fresh measurement processes')
     if args.moving_replay and (not args.steady or args.steady_frames!=16384 or args.rd!=8 or args.upload_trial):
         p.error('Use --moving-replay with --steady at RD8 for 16384 intervals')
-    if args.steady_frames != 4096 and (not args.steady or args.upload_trial):
-        p.error('Extended windows require --steady without --upload-trial')
+    if args.after_create and (not args.native_spawn or args.steady or args.trace or args.cross or args.reopen
+                              or args.dimensions or args.density or args.save_trial or args.terrain_trial):
+        p.error('Use --after-create with a fresh --native-spawn lifecycle launch')
+    if args.steady_frames != 4096 and (not (args.steady or args.after_create) or args.upload_trial):
+        p.error('Extended windows require --steady or --after-create without --upload-trial')
     args.snapshot = saved_input(args.steady) if args.steady else None
     if args.steady:
         origin = json.loads((args.steady/'run.json').read_text())
@@ -592,9 +639,10 @@ if __name__ == '__main__':
     for variant in args.order:
         fresh = run(args, variant == 'B', args.steady)
         if args.exit_at_menu:
-            args.quit_trial=args.exit_at_menu=False
-            args.check_exit=True
-            args.baseline=None
-            run(args,False,fresh)
+            check = argparse.Namespace(**vars(args))
+            check.quit_trial=check.exit_at_menu=False
+            check.check_exit=True
+            check.baseline=None
+            run(check,False,fresh)
         elif args.reopen or args.cross:
             run(args, (variant == 'B') != args.cross, fresh)

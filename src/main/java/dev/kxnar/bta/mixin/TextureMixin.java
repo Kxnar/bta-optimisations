@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.ArchiveWalk;
 import java.io.IOException;
 import java.net.URI;
@@ -11,6 +13,15 @@ import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=TextureRegistry.class, remap=false)
 abstract class TextureMixin {
+    @WrapMethod(method="init")
+    private static void opt$initWalk(Operation<Void> original) {
+        try (ArchiveWalk ignored = new ArchiveWalk()) {
+            original.call();
+        } catch (IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     @Redirect(method="getFilesAndSubFiles", at=@At(value="INVOKE", target=
         "Ljava/nio/file/FileSystems;newFileSystem(Ljava/net/URI;Ljava/util/Map;)Ljava/nio/file/FileSystem;"), allow=1)
     private static FileSystem opt$open(URI uri, Map<String, ?> options) throws IOException {

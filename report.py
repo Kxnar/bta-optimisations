@@ -125,7 +125,10 @@ def read_run(folder):
             if step:
                 values[f'leg{step}_ms']=(ns-points[step-1][4])/1e6
         values['travel_ms']=(points[-1][4]-points[0][4])/1e6
-    if meta.get('snapshot') and not meta.get('upload_trial'):
+    if meta.get('after_create') and (not meta.get('native_spawn') or not meta.get('lifecycle')
+                                      or meta.get('snapshot') or meta.get('source')):
+        raise ValueError('Expected a fresh world at native spawn')
+    if (meta.get('snapshot') or meta.get('after_create')) and not meta.get('upload_trial'):
         marker = re.search(r'STABLE start=(\d+)', log)
         start = int(marker[1]) if marker else 0
         details = re.search(r'STABLE ticks=(\d+) dirty=(\d+)', log)
@@ -139,6 +142,13 @@ def read_run(folder):
         ms = sorted((b-a)/1e6 for a,b in zip(window, window[1:]))
         values = dict(fps=length*1e9/(window[-1]-window[0]), p50_ms=median(ms), p99_ms=ms[math.ceil(.99*length)-1],
                       ticks=int(details[1]), dirty_samples=int(details[2]))
+        if meta.get("lifecycle"):
+            if meta.get("after_create"):
+                values['first_drain_fps'] = 179e9/(frames[start-1]-frames[start-180])
+            quarter=length//4
+            for q in (0,3):
+                begin=q*quarter
+                values[f"q{q}_ms"]=(window[begin+quarter]-window[begin])/(quarter*1e6)
     return meta, values
 
 
@@ -429,9 +439,35 @@ def lifecycle_values(meta, values, log):
         values.update(last_write_ms=write/1e6,click_reopened_ms=total/1e6)
 
 
-def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False, samples=None):
+def exit_pair(fresh, reopened):
+    meta, _ = read_run(fresh)
+    check, _ = read_run(reopened)
+    if (not meta.get('exit_at_menu') or not meta.get('quit_trial') or meta.get('source')
+            or not meta.get('lifecycle') or meta.get('write_fault') or check.get('enabled')
+            or check.get('baseline') or check.get('source') != fresh.name
+            or check['rd'] != meta['rd'] or not check.get('lifecycle')
+            or check['hashes'] != {k:v for k,v in meta['hashes'].items() if not k.startswith('bta-optimisations-')}):
+        raise ValueError('Expected a menu shutdown followed by the same save in stock')
+    log = (fresh/'game.log').read_text(errors='replace')
+    marker = re.findall(r'FIXTURE shutdown from menu click_ns=(\d+) menu_ns=(\d+)', log)
+    after = (reopened/'game.log').read_text(errors='replace')
+    if (len(marker) != 1 or 'Picked up JAVA_TOOL_OPTIONS' in log
+            or after.count('FIXTURE stock exit edits=81') != 1):
+        raise ValueError('Missing unprofiled exit or stock marker checks')
+    clicked, menu = map(int, marker[0])
+    total, tail = meta['click_exit_ms'], meta['menu_exit_ms']
+    if not (0 < tail < total < 1000*meta['elapsed'] and math.isclose(total-tail, (menu-clicked)/1e6)):
+        raise ValueError('Invalid exit timing')
+    return meta, dict(click_title_ms=total-tail, menu_exit_ms=tail, click_exit_ms=total, process_s=meta['elapsed'])
+
+
+def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=False, samples=None, exits=False):
     if trial is not None and trial not in TRIALS:
         raise ValueError('Unknown trial')
+    if exits:
+        if not paths or len(paths)%4:
+            raise ValueError('Need complete pairs with stock reopens')
+        return paired([exit_pair(a, b) for a, b in zip(paths[::2], paths[1::2])])
     rows = [read_run(folder) for folder in paths]
     reference = None
     for folder, (meta, values) in zip(paths, rows):
@@ -536,6 +572,10 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
         observations = process_samples(samples, paths)
         for folder, (meta, values) in zip(paths, rows):
             memory(folder, meta, values, observations[folder.name])
+    paired(rows)
+
+
+def paired(rows):
     if len(rows) % 2 or not rows:
         raise ValueError('Need complete pairs')
     mods = set()
@@ -554,7 +594,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
                 raise ValueError('Wrong baseline JAR')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), bool(m.get('lifecycle')), bool(m.get('native_spawn')),
+        controls.add((tuple(sorted(deps.items())), bool(m.get('lifecycle')), bool(m.get('native_spawn')), bool(m.get('after_create')),
                       tuple(sorted(m.get('prepared',{}).items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
@@ -691,6 +731,8 @@ def exact(control, mod):
         required = {'atlas', 'region', 'terrain', 'columns', 'vbo', 'seams', 'biomes', 'sound', 'ticks',
                     'readers', 'entities', 'craft', 'uploads', 'weather', 'lighting', 'propagation', 'particles', 'guide',
                     'collision', 'bands', 'tables', 'meshes', 'saves', 'spawning', 'items', 'clone', 'portals'}
+        if next(iter(settings))[9]>=14:
+            required.add('worldreads')
         if next(iter(settings))[9]>=2:
             required.update(('glyphs','sweeps','drops'))
         if next(iter(settings))[9]>=11:
@@ -761,6 +803,7 @@ if __name__ == '__main__':
     mode.add_argument('--phases', action='store_true')
     mode.add_argument('--meshes', action='store_true')
     mode.add_argument('--quits', action='store_true')
+    mode.add_argument('--exits', action='store_true', help='measure quit to process exit with stock reopens')
     mode.add_argument('--closes', action='store_true')
     mode.add_argument('--uploads', action='store_true')
     mode.add_argument('--trace', action='store_true')
@@ -796,4 +839,4 @@ if __name__ == '__main__':
     elif args.exact:
         exact(*paths)
     else:
-        compare(paths, args.portals, args.atlases, args.saves, args.trial, args.quits, args.samples)
+        compare(paths, args.portals, args.atlases, args.saves, args.trial, args.quits, args.samples, args.exits)

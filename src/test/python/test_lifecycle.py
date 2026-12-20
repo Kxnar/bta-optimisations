@@ -1,5 +1,6 @@
 import unittest
 from report import lifecycle_values
+from run import exit_times
 
 
 class LifecycleReports(unittest.TestCase):
@@ -33,3 +34,11 @@ class LifecycleReports(unittest.TestCase):
                 self.check(self.sample, **{name:True})
         with self.assertRaises(ValueError):
             self.check('Picked up JAVA_TOOL_OPTIONS: -XX:StartFlightRecording\n'+self.sample)
+
+    def test_process_exit_clock(self):
+        row = 'FIXTURE shutdown from menu click_ns=3000000 menu_ns=7000000\n'
+        self.assertEqual(exit_times(row, 100, 12000000), dict(click_exit_ms=9, menu_exit_ms=5))
+        for bad in (row*2, '', row.replace('3000000', '8000000'),
+                    row.replace('7000000', '12000001'), 'Picked up JAVA_TOOL_OPTIONS\n'+row):
+            with self.assertRaises(ValueError):
+                exit_times(bad, 100, 12000000)

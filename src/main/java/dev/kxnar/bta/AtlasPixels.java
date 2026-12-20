@@ -76,10 +76,14 @@ public final class AtlasPixels {
         // Only local JDK streams. Custom mod streams may observe reads or return partial data.
         if (cache == null || stream == null || stream.getClass().getClassLoader() != null)
             return original.read(stream);
-        return cache.decode(stream, original);
+        return cache.decode(stream, original, PngFast.defaultPack());
     }
 
     BufferedImage decode(InputStream stream, Decoder original) throws IOException {
+        return decode(stream, original, false);
+    }
+
+    BufferedImage decode(InputStream stream, Decoder original, boolean fastPng) throws IOException {
         // Retain the prefix for oversized input and failures. Only the original decoder
         // consumes the stream on those paths and owns its usual close operation.
         int expected;
@@ -116,6 +120,18 @@ public final class AtlasPixels {
                 if (!known.matches(original.read(input))) throw new AssertionError("cached atlas pixel drift");
             } else input.close();
             return known.image();
+        }
+        PngFast.Image fast = fastPng ? PngFast.decode(raw) : null;
+        if (fast != null && (long)fast.width() * fast.height() <= MAX_PIXELS) {
+            Pixels data = new Pixels(fast.width(), fast.height(), fast.argb());
+            if (AUDIT) {
+                if (!data.matches(original.read(input))) throw new AssertionError("fast atlas pixel drift");
+            } else input.close();
+            if (remember(key, data)) {
+                changed = true;
+                decoded++;
+            }
+            return data.image();
         }
         var image = original.read(input);
         if (image != null && image.getClass() == BufferedImage.class

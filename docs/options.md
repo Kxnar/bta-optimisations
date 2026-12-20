@@ -20,7 +20,7 @@ These JVM arguments are all off by default. Add a flag to a separate test instan
 | `-Dbtaopt.lightBounds=true` | Rule out disjoint light updates before testing for a merge. Two of three pairs were slower. |
 | `-Dbtaopt.terrainCache=true` | Reuse eight unlit bases per standard overworld generator. Most normal requests visit a position only once. Requires the base terrain worker. |
 | `-Dbtaopt.lookahead=true` | Prepare the next pair of density fields. This selects the speculative path instead of concurrent base interpolation. |
-| `-Dbtaopt.readAhead=true` | Try an extra region read and verify compressed input before reuse. Inconsistent elapsed times. |
+| `-Dbtaopt.readAhead=true` | Try an extra region read during travel. Saved entry already verifies one predicted sector at a time. |
 | `-Dbtaopt.pipeline=true` | Overlap a page of compression with subsequent serialization. Slower in the first close trial. |
 | `-Dbtaopt.batch=true` | Allow grouped final compression under the existing ownership barrier. The normal writer often finishes before the wait. |
 | `-Dbtaopt.batch=true -Dbtaopt.admit=true` | Try to collect the final local save requests before releasing an uncontested writer lock. Small real-menu sample. |
@@ -28,6 +28,17 @@ These JVM arguments are all off by default. Add a flag to a separate test instan
 Use the [client comparisons](client-checks.md) and [terrain and region checks](third-wave.md) for results and limitations. A setting that changes the client JAR, shader pack, area or mod set requires its own validation.
 
 ## Isolation
+
+[Local lifecycle](lifecycle.md) covers the default single-player changes. The following switches isolate individual paths during testing.
+
+| Switch | Effect |
+|---|---|
+| `-Dbtaopt.disable.finalWrites=true` | Wait for ordinary save publication before leaving through the pause menu. |
+| `-Dbtaopt.disable.spawnReads=true` | Disable the saved-entry sector forecast. |
+| `-Dbtaopt.disable.fastSurface=true` | Use the pinned surface pass with the earlier local biome shortcut. |
+| `-Dbtaopt.disable.ViewerMixin=true` | Run preview-world block queries through the ordinary world methods. |
+| `-Dbtaopt.disable.PreloadMixin=true` | Decode preloaded effects without the disk PCM cache. |
+| `-Dbtaopt.disable.BackgroundMixin=true` | Use the game's menu image decoder without the prepared background caches. |
 
 For a problem investigation, individual defaults can be turned off with `-Dbtaopt.NAME=false`. The supported names are `atlas`, `bands`, `baseTerrain`, `fluids`, `items`, `mesh`, `mixed`, `neighbours`, `packed` and `schedule`. Disabling `mixed` removes the three general model hooks. The opaque halo classification belongs to the worker path. Disabling `packed` keeps the worker's expanded output and removes eligibility for compressed GPU transfer. Some fast paths are automatically disabled with HalpLibe or on systems exposing fewer than four CPUs.
 

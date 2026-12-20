@@ -26,6 +26,7 @@ public final class SaveBatch {
     private static final ThreadLocal<SaveBatch> ACTIVE = new ThreadLocal<>();
     private static final ThreadLocal<World> FINAL_SAVE=new ThreadLocal<>();
     private static Lock lock;
+    private static java.util.concurrent.locks.Condition captured;
     private static java.util.Map<?,?> regions;
     public static void registerCache(java.util.Map<?,?> cache) { regions=cache; }
 
@@ -66,9 +67,14 @@ public final class SaveBatch {
     // Before Thread.start(). The worker is the sole reader of these references.
     public static void register(Queue<Chunk> c, Queue<World> w, Queue<ChunkLoaderRegion> l, Lock writerLock) {
         lock=writerLock;
+        captured=writerLock.newCondition();
         chunks=c;
         worlds=w;
         loaders=l;
+    }
+
+    static void signalCaptureDone() {
+        if (captured!=null) captured.signalAll();
     }
 
     public static void finalSave(WorldClient world,ProgressListener progress) {
@@ -108,15 +114,17 @@ public final class SaveBatch {
             // Wait for capture, including a last chunk already removed from the queue.
             // Publication has its own fence, joined on any conflicting storage operation.
             boolean interrupted=false;
+            lock.lock();
             try {
-                while (true) {
-                    lock.lock();
-                    try { if (chunks.isEmpty()) return false; }
-                    finally { lock.unlock(); }
-                    try { Thread.sleep(1L); }
+                while (!chunks.isEmpty()) {
+                    try { captured.await(1L, java.util.concurrent.TimeUnit.MILLISECONDS); }
                     catch (InterruptedException ex) { interrupted=true; }
                 }
-            } finally { if (interrupted) Thread.currentThread().interrupt(); }
+                return false;
+            } finally {
+                lock.unlock();
+                if (interrupted) Thread.currentThread().interrupt();
+            }
         }
         if (!Boolean.getBoolean("btaopt.batch") && !AUDIT) return loader.isSaving();
         var scope=new Drain(world);

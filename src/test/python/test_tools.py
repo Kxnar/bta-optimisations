@@ -68,6 +68,32 @@ class Report(Isolated):
             'FIXTURE threadBytes=1234567\nFIXTURE complete frames=500 quiet=180\nShutting Down\n')
         return path
 
+    def test_exit_requires_same_save_and_all_markers(self):
+        paths = []
+        for enabled in (False, True):
+            root = self.run_folder('quit-'+str(enabled), enabled)
+            check = self.run_folder('read-'+str(enabled), False)
+            paths.extend((root, check))
+            for path, settings, row in (
+                    (root, dict(exit_at_menu=True, quit_trial=True, click_exit_ms=8, menu_exit_ms=5),
+                     'FIXTURE shutdown from menu click_ns=1000000 menu_ns=4000000'),
+                    (check, dict(source=root.name), 'FIXTURE stock exit edits=81')):
+                meta = path/'run.json'
+                meta.write_text(json.dumps(dict(json.loads(meta.read_text()), lifecycle=True, **settings)))
+                with (path/'game.log').open('a') as log:
+                    log.write(row+'\n')
+        with redirect_stdout(StringIO()) as result:
+            report.compare(paths, exits=True)
+        self.assertIn('click_exit_ms: 8.000 -> 8.000', result.getvalue())
+        with self.assertRaises(ValueError):
+            report.compare(paths[:-1], exits=True)
+        with self.assertRaises(ValueError):
+            report.compare([paths[0], paths[3], paths[2], paths[1]], exits=True)
+        log = paths[-1]/'game.log'
+        log.write_text(log.read_text().replace('edits=81','edits=80'))
+        with self.assertRaises(ValueError):
+            report.compare(paths, exits=True)
+
     def test_gpu_verification(self):
         path=self.run_folder('gpu',True)
         meta=path/'run.json'
@@ -343,6 +369,25 @@ class Report(Isolated):
         self.assertEqual(metrics['fps'], 1000)
         self.assertEqual(metrics['p99_ms'], 1)
         self.assertEqual(metrics['dirty_samples'], 13)
+        self.assertNotIn('q0_ms', metrics)
+        meta.write_text(json.dumps(dict(json.loads(meta.read_text()), lifecycle=True)))
+        # Two step changes at the exact replay boundaries. Ignore the clear frames
+        # that precede and follow the 4,096 measured intervals.
+        times = [n + min(max(n-500, 0), 1024) + 2*min(max(n-3572, 0), 1024)
+                 for n in range(1, 4777)]
+        (path/'frames.txt').write_text(''.join(f'{n * 1000000}\n' for n in times))
+        _, metrics = report.read_run(path)
+        self.assertEqual(metrics['q0_ms'], 2)
+        self.assertEqual(metrics['q3_ms'], 3)
+        saved_meta = json.loads(meta.read_text())
+        meta.write_text(json.dumps(dict(saved_meta, after_create=True, native_spawn=True)))
+        with self.assertRaisesRegex(ValueError, 'fresh world'):
+            report.read_run(path)
+        meta.write_text(json.dumps(dict(saved_meta, after_create=True, native_spawn=True, snapshot=None)))
+        _, metrics = report.read_run(path)
+        self.assertEqual(metrics['first_drain_fps'], 1000)
+        self.assertEqual(metrics['q3_ms'], 3)
+        meta.write_text(json.dumps(saved_meta))
         meta.write_text(json.dumps(dict(json.loads(meta.read_text()), steady_frames=16384)))
         with self.assertRaisesRegex(ValueError, 'Wrong replay duration'):
             report.read_run(path)

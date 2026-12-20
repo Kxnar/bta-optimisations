@@ -242,6 +242,7 @@ public final class Scenario {
                     new Checks().saveBarrier(mc);
                     new Checks().collision(mc);
                     new Checks().bands(mc);
+                    WorldReadCheck.run(mc);
                     new Checks().meshes(mc);
                     PortalCheck.verify(mc, false);
                     CloneCheck.verify(mc);
