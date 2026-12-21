@@ -3,6 +3,7 @@ package dev.kxnar.bta;
 import java.util.*;
 import net.minecraft.core.entity.Entity;
 import net.minecraft.core.entity.EntityItem;
+import net.minecraft.core.entity.vehicle.EntityBoat;
 import org.joml.primitives.AABBd;
 
 /**
@@ -24,6 +25,9 @@ public final class ItemGrid {
     private final Thread owner=Thread.currentThread();
     private volatile boolean escaped;
     private int checks, mixed;
+    private int emptyMask;
+    private long revision,emptyRevision=-1;
+    private boolean emptyItemsOnly;
 
     private ItemGrid(List<Entity> entities) {
         source=entities;
@@ -34,15 +38,19 @@ public final class ItemGrid {
     }
 
     public static ItemGrid build(List<Entity> entities) {
-        if (entities.getClass()!=ArrayList.class || entities.size()<48 || entities.size()>2048) return null;
+        return build(entities,false);
+    }
+
+    public static ItemGrid build(List<Entity> entities,boolean boats) {
+        if (entities.getClass()!=ArrayList.class || entities.size()<(boats?8:48) || entities.size()>2048) return null;
         var grid=new ItemGrid(entities);
         for (int i=0;i<entities.size();++i) {
             Entity e=entities.get(i);
-            if (e!=null && !(e instanceof EntityItem)) {
+            if (!boats && e!=null && !(e instanceof EntityItem)) {
                 grid.others[i>>>6]|=1L<<i;
                 continue;
             }
-            if (e==null || e.getClass()!=EntityItem.class || !(e instanceof Member member)
+            if (e==null || e.getClass()!=(boats?EntityBoat.class:EntityItem.class) || !(e instanceof Member member)
                     || !member.btaopt$attach(grid,i)) {
                 grid.drop();
                 return null;
@@ -69,6 +77,7 @@ public final class ItemGrid {
     public void moving(int index) {
         // Include a moving object even when a nested callback examines a transient box.
         if (Thread.currentThread()!=owner) { escaped=true; return; }
+        revision++;
         moving[index>>>6] |= 1L<<index;
     }
 
@@ -78,6 +87,7 @@ public final class ItemGrid {
         long bit=1L<<index;
         int cells=coverage(box.minX,box.maxX) | coverage(box.minY,box.maxY)<<8 | coverage(box.minZ,box.maxZ)<<16;
         int change=masks[index]^cells;
+        if (change!=0 || (moving[word]&bit)!=0) revision++;
         while (change!=0) {
             axes[24*word+Integer.numberOfTrailingZeros(change)]^=bit;
             change&=change-1;
@@ -99,15 +109,26 @@ public final class ItemGrid {
         if (escaped || source!=entities || source.size()!=masks.length || Thread.currentThread()!=owner) return false;
         int x=coverage(box.minX,box.maxX), y=coverage(box.minY,box.maxY), z=coverage(box.minZ,box.maxZ);
         int start=out.size();
+        int mask=x | y<<8 | z<<16;
+        // Cache a proof that no occupied cells overlap. A miss on exact
+        // coordinates within occupied cells cannot be reused after motion.
+        boolean empty=true;
+        if (emptyRevision!=revision || emptyItemsOnly!=itemsOnly || (mask&~emptyMask)!=0)
         for (int word=0;word<moving.length;word++) {
             int base=word*24;
             long bits=union(base,x) & union(base+8,y) & union(base+16,z) | moving[word];
             if (!itemsOnly) bits|=others[word];
+            if (bits!=0) empty=false;
             while (bits!=0) {
                 Entity e=source.get((word<<6)+Long.numberOfTrailingZeros(bits));
                 if (e!=exclude && e.bb.intersectsAABB(box)) out.add(e);
                 bits&=bits-1;
             }
+        }
+        if (empty) {
+            emptyMask=mask;
+            emptyItemsOnly=itemsOnly;
+            emptyRevision=revision;
         }
         if (AUDIT) {
             for (Entity e : source) {

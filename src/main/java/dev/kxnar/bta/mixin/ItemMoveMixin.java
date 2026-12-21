@@ -8,12 +8,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=Entity.class, remap=false)
 abstract class ItemMoveMixin {
-    @Inject(method={"move","setPos","load"}, at=@At("HEAD"), require=3, allow=3)
+    @Inject(method={"move","setPos","load","setSize"}, at=@At("HEAD"), require=4, allow=4)
     private void opt$enter(CallbackInfo ci) {
         if ((Object)this instanceof ItemGrid.Member member) member.btaopt$moving();
     }
 
-    @Inject(method={"move","setPos","load"}, at=@At("RETURN"), require=3)
+    @Inject(method={"move","setPos","load","setSize"}, at=@At("RETURN"), require=4)
     private void opt$exit(CallbackInfo ci) {
         if ((Object)this instanceof ItemGrid.Member member) member.btaopt$moved();
     }

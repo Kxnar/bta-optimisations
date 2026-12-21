@@ -16,6 +16,7 @@ public final class Tests {
 
     public static void main(String[] args) throws Exception {
         VulkanAudit.run();
+        EngineTests.run();
         VisibilityTests.run();
         LifecycleTests.run();
         NeonLifecycleTests.run();

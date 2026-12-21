@@ -24,6 +24,7 @@ abstract class Lights extends LightingEngineLegacy {
         @Unique private static int opt$stencils;
         @Unique private ChunkSection opt$interior;
         @Unique private boolean opt$sky;
+        @Unique private int opt$sectionY;
 
         // The first read precedes the block and sky tests. The following six precede
         // the first mutation, listener or recursive schedule. Never cross a section
@@ -41,7 +42,7 @@ abstract class Lights extends LightingEngineLegacy {
             require=6,allow=6)
         private int opt$adjacent(World world, LightLayer layer, int x, int y, int z) {
             ChunkSection section=opt$interior;
-            if (section==null) return opt$read(world,layer,x,y,z,false);
+            if (section==null || opt$sectionY!=(y>>4)) return opt$read(world,layer,x,y,z,false);
             if (opt$audit && ++opt$stencils==10000) System.out.println("AUDIT interior lighting=10000");
             return opt$packed(section,world,layer,x,y,z);
         }
@@ -75,11 +76,17 @@ abstract class Lights extends LightingEngineLegacy {
                     && x>=-32000000 && x<=32000000 && z>=-32000000 && z<=32000000
                     && y<world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
                 Chunk chunk=provider.btaopt$current(x>>4,z>>4);
+                // Crossing a column changes Java's last-query cursor. Use its
+                // ordinary positive probe first. A miss is zero for an in-bounds cell.
+                if (chunk==null && !centre) {
+                    if (!provider.btaopt$probe(x>>4,z>>4)) return 0;
+                    chunk=provider.btaopt$current(x>>4,z>>4);
+                }
                 if (chunk!=null && chunk.getClass()==Chunk.class) {
                     ChunkSection section=chunk.getSection(y>>4);
                     if (section.getClass()==ChunkSection.class) {
-                        if (centre && (x&15)>0 && (x&15)<15 && (y&15)>0 && (y&15)<15 && (z&15)>0 && (z&15)<15
-                                && y+1<world.getHeightBlocks()) {
+                        if (centre && (x&15)>0 && (x&15)<15 && (z&15)>0 && (z&15)<15) {
+                            opt$sectionY=y>>4;
                             opt$interior=section;
                             opt$sky=layer==LightLayer.Sky && y>=chunk.heightMap[(z&15)<<4 | (x&15)];
                         }
@@ -182,6 +189,14 @@ abstract class Lights extends LightingEngineLegacy {
 
     @Mixin(value=LightingEngineLegacy.class, remap=false)
     static abstract class Recycle {
+        @Shadow @Final @Mutable private java.util.List<LightUpdate> lightingToUpdate;
+
+        @Inject(method="<init>",at=@At("RETURN"),allow=1)
+        private void opt$stack(World world,org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+            if (Boolean.getBoolean("btaopt.packedLights") && world.getClass()==WorldClient.class
+                    && lightingToUpdate.isEmpty()) lightingToUpdate=new dev.kxnar.bta.LightStack.Queue();
+        }
+
         @Unique private final Thread opt$ownerThread = Thread.currentThread();
         @Unique private final LightUpdate[][] opt$spares = new LightUpdate[2][256];
         @Unique private final int[] opt$counts = new int[2];

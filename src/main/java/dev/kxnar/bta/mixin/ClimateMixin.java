@@ -15,6 +15,16 @@ import org.spongepowered.asm.mixin.injection.*;
 @Mixin(value=ChunkGenerator.class, remap=false)
 abstract class ClimateMixin {
     @Shadow @Final protected World world;
+    @Unique private static final boolean opt$parallelSky=Runtime.getRuntime().availableProcessors()>=4
+            && !Boolean.getBoolean("btaopt.disable.initialSky")
+            && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe");
+
+    @Redirect(method="generate",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/chunk/Chunk;recalcHeightmapAndLightmap()V"),allow=1)
+    private void opt$sky(Chunk chunk) {
+        if (!opt$parallelSky || world.getClass()!=WorldClient.class || !dev.kxnar.bta.Columns.initial(chunk))
+            chunk.recalcHeightmapAndLightmap();
+    }
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     @Inject(method="generate", at=@At(value="INVOKE", ordinal=3, target=

@@ -1,11 +1,65 @@
 package dev.kxnar.bta;
 
 import net.minecraft.core.util.helper.LightIndexHelper;
+import java.util.concurrent.*;
+import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.ChunkSection;
+import net.minecraft.core.block.Blocks;
 
 /** BTA's height probe begins at block 254. The sky pass instead starts at 255 and excludes 0. */
 public final class Columns {
     private Columns() {}
+    private static final ThreadPoolExecutor SKY=new ThreadPoolExecutor(0,1,3,TimeUnit.SECONDS,
+            new SynchronousQueue<>(),r->{
+                var t=new Thread(null,r,"BTA initial skylight",0,false);
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** Only at the last step of ChunkGenerator.generate, before the new chunk
+     * escapes. Block arrays are frozen through the join. Live relights and
+     * any pre-existing light bytes stay on the normal path. */
+    public static boolean initial(Chunk chunk) {
+        if (chunk.getClass()!=Chunk.class || chunk.isLoaded || chunk.world.getWorldType().hasCeiling()) return false;
+        short[][] cells=new short[16][];
+        for (int i=0;i<16;i++) {
+            var section=chunk.getSection(i);
+            if (section.getClass()!=ChunkSection.class || section.lightData!=null) return false;
+            cells[i]=section.blocks;
+        }
+        int[] opacity=Blocks.lightBlock;
+        CompletableFuture<byte[][]> work;
+        try { work=CompletableFuture.supplyAsync(()->initialSky(cells,opacity),SKY); }
+        catch (RejectedExecutionException busy) { return false; }
+        try { chunk.recalcHeightmapOnly(); }
+        finally { work.join(); }
+        var result=work.join();
+        for (int i=0;i<16;i++) chunk.getSection(i).lightData=result[i];
+        chunk.isModified=true;
+        return true;
+    }
+
+    static byte[][] initialSky(short[][] cells,int[] opacity) {
+        byte[][] result=new byte[16][];
+        int top=15;
+        while (top>0 && cells[top]==null && opacity[0]==0) {
+            byte[] page=new byte[4096];
+            java.util.Arrays.fill(page,(byte)0xf0);
+            result[top--]=page;
+        }
+        for (int column=0;column<256;column++) {
+            int level=15;
+            for (int y=16*top+15;y>0;y--) {
+                int section=y>>4,offset=(y&15)<<8|column;
+                short[] blocks=cells[section];
+                level-=opacity[blocks==null?0:blocks[offset]&0x3fff];
+                if (level<=0) break;
+                if (result[section]==null) result[section]=new byte[4096];
+                result[section][offset]=(byte)(level<<4);
+            }
+        }
+        return result;
+    }
 
     public static int heights(ChunkSection[] sections, int[] opacity, short[] heights) {
         int total = 0;

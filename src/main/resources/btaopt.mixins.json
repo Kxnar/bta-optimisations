@@ -20,7 +20,7 @@
     "ProgramMixin", "UniformMixin", "AnimationMixin", "FrameMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
     "ParticleMixin", "VisibilityMixin", "ParticleClipMixin", "ParticleProgramMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "Lights$Neighbours", "Lights$Bounds", "HeaderMixin",
-    "ClimateMixin", "TerrainWindowMixin", "BaseTerrainMixin", "TerrainPagesMixin", "SurfaceMixin", "PerlinMixin", "DensityMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",
+    "ClimateMixin", "TerrainWindowMixin", "BaseTerrainMixin", "TerrainPagesMixin", "SurfaceMixin", "PerlinMixin", "DensityMixin", "DecorationMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",
     "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin", "SweepMixin", "SpawnMixin", "CameraMixin", "FrustumMixin", "ItemModelsMixin", "ItemCellMixin", "ItemMoveMixin", "ItemGridMixin", "DrawMixin", "IndirectListMixin", "IndirectWindowMixin", "IndirectWorldMixin", "CloneMixin"
   ]
 }

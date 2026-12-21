@@ -107,5 +107,7 @@ if __name__ == '__main__':
         compile_set('main', MOD, vulkan=sys.argv[1:]==['vulkan'])
         tests = OUT / 'test.jar'
         compile_set('test', tests, [MOD])
-        subprocess.run(['java', '-ea', '-cp', os.pathsep.join(map(str, [tests, MOD, *DEPS])),
-                        'dev.kxnar.bta.Tests'], check=True)
+        # Initializing the pinned lighting engine can create a Log4J file.
+        with tempfile.TemporaryDirectory(dir=OUT) as work:
+            subprocess.run(['java', '-ea', '-cp', os.pathsep.join(str(p.resolve()) for p in [tests, MOD, *DEPS]),
+                            'dev.kxnar.bta.Tests'], cwd=work, check=True)

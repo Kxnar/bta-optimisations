@@ -40,6 +40,14 @@ public final class Cubes {
         static final byte UNKNOWN = 0, CUBE = 1, OPAQUE_BASE = 2, OPAQUE_SUB = 3, OTHER = 4, AIR_LIKE = 5;
         private long epoch = Long.MIN_VALUE;
         private boolean airOk;
+        // The mixed and opaque paths bake the same immutable face records.
+        // Intern only for this atlas epoch and only on the model owner.
+        private final java.util.HashMap<Face,Face> faces=new java.util.HashMap<>();
+        private Face share(Face face) {
+            if (faces.size()>=8192) return face;
+            Face previous=faces.putIfAbsent(face,face);
+            return previous==null?face:previous;
+        }
         final byte[] kind = new byte[16384];
         final Shape[] shapes = new Shape[16384];
         final BlockModel<?>[] models = new BlockModel<?>[16384];
@@ -48,6 +56,7 @@ public final class Cubes {
 
         public boolean ready(long current) {
             if (epoch != current) {
+                faces.clear();
                 java.util.Arrays.fill(kind, UNKNOWN);
                 java.util.Arrays.fill(shapes, null);
                 java.util.Arrays.fill(models, null);
@@ -181,7 +190,7 @@ public final class Cubes {
                 vertices.add(new Vertex((float)v.x(), (float)v.y(), (float)v.z(),
                         (float)icon.getSubIconU(uv.x()), (float)icon.getSubIconV(uv.y())));
             }
-            faces.add(new Face(step, a, b, (byte)(n.x()*127f), (byte)(n.y()*127f), (byte)(n.z()*127f), vertices));
+            faces.add(cache().share(new Face(step, a, b, (byte)(n.x()*127f), (byte)(n.y()*127f), (byte)(n.z()*127f), vertices)));
         }
         return new Shape(data.data.ambientOcclusion, faces);
     }
@@ -219,7 +228,7 @@ public final class Cubes {
                 int tint = element.tintIndices[f];
                 if (tint >= 0) anyTint = true;
                 Face face = new Face(step, a, b, (byte)(n.x()*127f), (byte)(n.y()*127f), (byte)(n.z()*127f), vertices);
-                list.add(new MixedEmitter.FastFace(face, direction, tint));
+                list.add(new MixedEmitter.FastFace(cache().share(face), direction, tint));
             }
         }
         return list.isEmpty() || list.size() > 24 ? null
