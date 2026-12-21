@@ -22,6 +22,7 @@ def engine_scene(m, values, log, deps, jar, vk, rss):
         raise ValueError('Expected disposable, unprofiled worlds')
     controls={k:v for k,v in m.items() if k not in ('elapsed','hashes')}
     # Old protocol 14 runs predate these switches and use their false defaults.
+    controls.setdefault('route_cycles',1)
     for flag in ('stock_frame','early_present','cargo','dense_scene'):
         controls.setdefault(flag,False)
     counters=dict(re.findall(r'([a-z_]+)=(\d+)',vk))

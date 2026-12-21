@@ -31,6 +31,15 @@ class FrameProfile(unittest.TestCase):
         self.assertEqual([r['gpu_ns'] for r in data if r['stage']=='whole_gpu'],[50,50])
         self.assertTrue(all(r['early'] for r in data))
 
+    def test_sustained_motion_requires_every_turn(self):
+        manifest=self.folder/'run.json'
+        meta=json.loads(manifest.read_text())
+        meta['route_cycles']=8
+        manifest.write_text(json.dumps(meta))
+        with self.assertRaises(ValueError):
+            self.read(self.log)
+        self.assertTrue(all(r['frames']==8192 for r in self.read(self.log.replace('1024','8192'))))
+
     def test_invalid(self):
         for a,b in [('samples=1024','samples=1023'), ('stage=opaque','stage=tiles'), ('worlds=2050','worlds=0'),
                     ('FRAME_WINDOW phase=2','FRAME_WINDOW phase=1'), ('remaining=0','remaining=42')]:

@@ -7,7 +7,8 @@ import net.minecraft.client.Minecraft;
  * any newly dirty sections. Never pause the clock or service work out of band. */
 final class RenderRoute {
     static final boolean ENABLED=Boolean.getBoolean("fixture.renderRoute");
-    static final int N=1024;
+    private static final int TURN=1024;
+    static final int N=TURN*Integer.getInteger("fixture.routeCycles",1);
     private static int first,ticks;
     private static double height;
     private static int recentres;
@@ -59,8 +60,11 @@ final class RenderRoute {
             ticks=mc.ticksRan;
         }
         if (i>=N && i<2*N) {
-            double angle=(i-N)*2*Math.PI/N;
-            mc.thePlayer.moveTo(8.5+5*Math.sin(angle),height,8.5+5*Math.cos(angle),360f*(i-N)/N,20);
+            // Repeat exactly the same positions and angles, including the
+            // starting pose. Keep the rotation speed unchanged.
+            int j=(i-N)%TURN;
+            double angle=j*2*Math.PI/TURN;
+            mc.thePlayer.moveTo(8.5+5*Math.sin(angle),height,8.5+5*Math.cos(angle),360f*j/TURN,20);
         }
         if (i==2*N) {
             if (TerrainTimers.ENABLED) TerrainTimers.finish();

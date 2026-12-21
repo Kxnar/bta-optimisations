@@ -186,7 +186,9 @@ def run(args, enabled, source=None):
     if args.hud_trial: flags.append('-Dfixture.hudTrial=true')
     if args.early_present: flags.append('-Dbtaopt.earlyPresent=true')
     if args.stock_frame: flags.append('-Dbtaopt.frameRenderer=false')
-    if args.render_route: flags.append('-Dfixture.renderRoute=true')
+    if args.render_route:
+        flags.append('-Dfixture.renderRoute=true')
+        if args.route_cycles!=1: flags.append('-Dfixture.routeCycles='+str(args.route_cycles))
     if args.render_profile:
         flags.append('-Dfixture.renderProfile=true')
     if args.jit_profile:
@@ -362,7 +364,7 @@ def run(args, enabled, source=None):
                 vk_cull=args.vk_cull and enabled,vk_profile=args.vk_profile,vk_inline=args.vk_inline,frame_streaming=args.frame_streaming,
                 packed_lights=args.packed_lights,immediate=args.immediate,single_rebuild=args.single_rebuild,
                 greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
-                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
+                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,route_cycles=args.route_cycles,
                 render_profile=args.render_profile,jit_profile=args.jit_profile,
                 legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
@@ -565,6 +567,7 @@ if __name__ == '__main__':
     p.add_argument('--cargo',action='store_true',help='also save and verify one sign and boat in every edited chunk')
     p.add_argument('--early-present',action='store_true',help='submit uncapped world frames after the screenshot listener')
     p.add_argument('--stock-frame',action='store_true',help='keep the Vulkan backend but use the original BTA frame traversal')
+    p.add_argument('--route-cycles',type=int,default=1,choices=(1,4,8),help='repeat the same 1024-frame turn with an equal stationary window')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
     p.add_argument('--jit-profile',action='store_true',help='separate JFR and HotSpot diagnostic launch')
@@ -673,6 +676,8 @@ if __name__ == '__main__':
     if args.terrain_views: args.angles=True
     if args.hud_trial and not args.all_effects:
         p.error('Use --hud-trial with --all-effects')
+    if args.route_cycles!=1 and not args.render_route:
+        p.error('Use --route-cycles with --render-route')
     if args.dense_scene and not args.render_route:
         p.error('Use --dense-scene with --render-route')
     if args.cargo and (not args.quit_trial or args.write_fault):

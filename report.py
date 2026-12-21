@@ -262,7 +262,11 @@ def read_run(folder):
                 values[f"q{q}_ms"]=(window[begin+quarter]-window[begin])/(quarter*1e6)
     if meta.get('render_route'):
         rows=re.findall(r'RENDER_ROUTE (stationary|moving) n=(\d+) start=(\d+) ticks=(\d+) ns=(\d+) p50=(\d+) p95=(\d+) p99=(\d+) worst=(\d+)',log)
-        if [row[0] for row in rows]!=['stationary','moving'] or int(rows[1][2])-int(rows[0][2])!=1024:
+        cycles=meta.get('route_cycles',1)
+        if cycles not in (1,4,8):
+            raise ValueError('Unexpected number of turns')
+        length=1024*cycles
+        if [row[0] for row in rows]!=['stationary','moving'] or int(rows[1][2])-int(rows[0][2])!=length:
             raise ValueError('Missing matched route windows')
         values=dict(title_ms=values['title_ms'],process_s=values['process_s'],
                     first_ms=frames[0]/1e6,drain_ms=frames[int(rows[0][2])-180]/1e6)
@@ -270,7 +274,7 @@ def read_run(folder):
             n,start,ticks,total,*tails=map(int,row)
             window=frames[start-1:start+n]
             dt=sorted(b-a for a,b in zip(window,window[1:]))
-            if (n!=1024 or start<180 or ticks<1 or len(dt)!=n or sum(dt)!=total
+            if (n!=length or start<180 or ticks<1 or len(dt)!=n or sum(dt)!=total
                     or [dt[n//2],dt[math.ceil(.95*n)-1],dt[math.ceil(.99*n)-1],dt[-1]]!=tails):
                 raise ValueError('Unverified frame intervals')
             values[name+'_fps']=n*1e9/total

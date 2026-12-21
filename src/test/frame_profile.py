@@ -36,11 +36,11 @@ def rows(folder):
     for window in profile:
         phase=window['phase']
         n=int(window['frames'])
-        if n<1 or meta.get('render_route') and n!=1024:
+        if n<1 or meta.get('render_route') and n!=1024*meta.get('route_cycles',1):
             raise ValueError('Invalid window length')
         common=dict(jar=jar,probe=meta['hashes']['probe.jar'],rd=meta['rd'],frames=n,
                     scene='travel' if meta.get('travel') else 'dense' if meta.get('dense_scene')
-                    else 'saved' if meta.get('steady') else 'flat',
+                    else 'saved' if meta.get('snapshot') else 'flat',
                     window='stream' if meta.get('travel') else 'stationary' if phase=='1' else 'moving',
                     early=int(frame.get('early',0))>0)
         stages=[p for p in passes if p['phase']==phase]
