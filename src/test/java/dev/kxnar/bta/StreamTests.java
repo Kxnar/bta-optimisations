@@ -31,6 +31,22 @@ final class StreamTests {
                 assert "simulated".equals(expectedFailure.getMessage());
             }
         }
+        // Staging cannot omit one differing height, or trust stale input.
+        for (int n=0;n<4096;n++) {
+            short[] surface=new short[256];
+            Arrays.fill(surface,(short)(n%256));
+            for (int k=0;k<n%257;k++) surface[rng.nextInt(256)]=(short)rng.nextInt(256);
+            var plan=new ColumnStage(surface);
+            assert plan.matches(surface);
+            for (int x=1;x<15;x++) for (int z=1;z<15;z++) {
+                int i=x+16*z;
+                boolean edge=surface[i]!=surface[i+1] || surface[i]!=surface[i-1] ||
+                        surface[i]!=surface[i+16] || surface[i]!=surface[i-16];
+                assert edge==((plan.rows(x)&(1<<z))!=0);
+            }
+            surface[rng.nextInt(256)]++;
+            assert !plan.matches(surface);
+        }
         var gaps = new GapIndex();
         var live = new TreeMap<Long,Long>();
         for (int test = 0; test < 100000; test++) {

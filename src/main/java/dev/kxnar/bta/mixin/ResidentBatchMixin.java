@@ -27,6 +27,7 @@ abstract class ResidentBatchMixin {
 
     @Inject(method="setWorld",at=@At("HEAD"),allow=1)
     private void opt$beginScene(CallbackInfo ci) {
+        MeshBatch.owner().reset();
         opt$initialMeshes=MeshBatch.owner().accepted();
         opt$largeBacklog=false;
     }

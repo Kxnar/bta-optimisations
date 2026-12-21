@@ -56,6 +56,7 @@ public final class SectionJob {
     private final boolean ao;
     private final World world;
     private ChunkCache cache;
+    int lease;
     private java.util.concurrent.FutureTask<Boolean> future;
 
     private Chunk chunk(int dx,int dz) {

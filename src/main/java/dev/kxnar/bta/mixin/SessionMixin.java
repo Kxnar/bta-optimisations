@@ -20,9 +20,11 @@ abstract class SessionMixin {
     @Inject(method="run",at=@At(value="INVOKE",target=
             "Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
     private void opt$advance(CallbackInfo ci) {
-        if (dev.kxnar.bta.FrameStream.INSERT && !isGamePaused && thePlayer!=null
-                && !currentWorld.isClientSide && currentWorld.getChunkProvider() instanceof dev.kxnar.bta.FrameStream stream)
+        if (isGamePaused || thePlayer==null || currentWorld.isClientSide) return;
+        var provider=currentWorld.getChunkProvider();
+        if (dev.kxnar.bta.FrameStream.INSERT && provider instanceof dev.kxnar.bta.FrameStream stream)
             stream.btaopt$publish();
+        else if (provider instanceof dev.kxnar.bta.StreamProvider local) local.frame();
     }
 
 

@@ -39,7 +39,54 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     }
     private final Hooks hooks=(Hooks)(Object)this;
     private final Neighbourhood hints=(Neighbourhood)(Object)this;
-    private long commits,evictions,loads;
+    private long commits,evictions;
+    private volatile long loads;
+    private long stagedThrough,staged,visualReads;
+    private final Chunk[] incoming=new Chunk[FrameStream.MAX_COLUMNS];
+    private static final boolean STAGE=!FrameStream.INSERT && !Boolean.getBoolean("btaopt.disable.columnStage");
+
+    /** Acquire a bounded batch for presentation preparation only. No
+     * world access, callback or membership change is permitted here.
+     * Publication still follows the provider map's actual order at tick. */
+    public void frame() {
+        if (!STAGE || stagedThrough==loads || !owns()) return;
+        int size=0;
+        long start=System.nanoTime();
+        synchronized (preparedUndecoratedChunks) {
+            long end=loads;
+            for (Chunk c:preparedUndecoratedChunks.values()) {
+                if (c.world!=world || c.getClass()!=Chunk.class || !(c instanceof ColumnStage.Slot slot)
+                        || slot.btaopt$plan()!=null) continue;
+                if (size==incoming.length) { end=-1; break; }
+                incoming[size++]=c;
+            }
+            stagedThrough=end;
+        }
+        try {
+            for (int i=0;i<size;i++) {
+                Chunk c=incoming[i];
+                if (i!=0 && System.nanoTime()-start>=FrameStream.INSERT_NS) {
+                    stagedThrough=-1;
+                    break;
+                }
+                SharedLight.accept(c);
+                ((ColumnStage.Slot)c).btaopt$plan(new ColumnStage(c.heightMap));
+                staged++;
+            }
+        } finally { Arrays.fill(incoming,0,size,null); }
+    }
+
+    /** Only the mesh snapshotter may read staged data. The real 3x3x3
+     * section neighbourhood is re-read before publication. */
+    public Chunk visual(ChunkPos key) {
+        if (!STAGE || !owns()) return null;
+        synchronized (preparedUndecoratedChunks) {
+            Chunk c=preparedUndecoratedChunks.get(key);
+            if (!(c instanceof ColumnStage.Slot slot) || slot.btaopt$plan()==null) return null;
+            visualReads++;
+            return c;
+        }
+    }
     private volatile Throwable failure;
     // Cave generation probes the biome of a *loaded* column. Pair its
     // membership test with its own read even if the owner evicts between
@@ -236,12 +283,14 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     }
 
     @Override public void close() {
+        if (owns()) dev.kxnar.bta.mesh.MeshBatch.owner().reset();
         super.close();
         if (ahead!=null) {
             ahead.close();
             ahead=null;
         }
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
+        System.out.println("COLUMN_STAGE staged="+staged+" mesh_reads="+visualReads+" "+ColumnStage.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
                 " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads);
     }

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Columns;
+import dev.kxnar.bta.ColumnStage;
 import dev.kxnar.bta.Neighbourhood;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.enums.LightLayer;
@@ -15,7 +16,33 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=Chunk.class, remap=false)
-abstract class ColumnsMixin implements BaseTerrain.Slot {
+abstract class ColumnsMixin implements BaseTerrain.Slot, ColumnStage.Slot {
+    @Unique private ColumnStage opt$plan;
+    public ColumnStage btaopt$plan() { return opt$plan; }
+    public void btaopt$plan(ColumnStage plan) { opt$plan=plan; }
+
+    @Inject(method="checkForLightGaps",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$preparedGaps(CallbackInfo ci) {
+        var plan=opt$plan;
+        if (plan==null) return;
+        opt$plan=null;
+        Chunk c=(Chunk)(Object)this;
+        if (!plan.claim(c)) return;
+        ci.cancel();
+        for (int x=0;x<16;x++) {
+            if (x==0 || x==15) {
+                for (int z=0;z<16;z++) lightGaps(x,z);
+                continue;
+            }
+            lightGaps(x,0);
+            // Touch z=1 even when entirely flat, to restore the last
+            // successful provider query after the previous edge.
+            for (int mask=plan.rows(x)|2;mask!=0;mask&=mask-1)
+                opt$gaps(c,x,Integer.numberOfTrailingZeros(mask));
+            lightGaps(x,15);
+        }
+    }
+
     @Unique private BaseTerrain opt$job;
     public BaseTerrain btaopt$pending() { return opt$job; }
     public void btaopt$pending(BaseTerrain task) { opt$job = task; }

@@ -29,6 +29,11 @@ public final class MeshBatch {
     private final ArrayDeque<SectionJob.Scratch> available=new ArrayDeque<>();
     private final ChunkPos cursor=new ChunkPos();
     private int next;
+    // Reserve at most two slots for future-visible neighbours. A result
+    // never travels to another world or survives renderer reuse.
+    private final IdentityHashMap<Object,SectionJob> staged=new IdentityHashMap<>();
+    private boolean ahead;
+    private long prebuilt,consumed;
     long submitted,used,cancelled,peak,waitNs;
     static final boolean TIMED=Boolean.getBoolean("btaopt.vkProfile");
     public long waitTime() { return waitNs; }
@@ -45,7 +50,13 @@ public final class MeshBatch {
         if (available.size()<WINDOW) available.push(scratch);
     }
 
-    Chunk peek(Residents source,int x,int z) { return source.btaopt$peek(cursor.set(x,z)); }
+    Chunk peek(Residents source,int x,int z) {
+        Chunk resident=source.btaopt$peek(cursor.set(x,z));
+        if (resident!=null || staged.size()>=2 || !((Object)source instanceof dev.kxnar.bta.StreamProvider provider)) return resident;
+        Chunk incoming=provider.visual(cursor);
+        if (incoming!=null) ahead=true;
+        return incoming;
+    }
 
     FutureTask<Boolean> submit(Section input,MeshLane lane) {
         var task=new FutureTask<Boolean>(() -> lane.whole(input));
@@ -55,14 +66,19 @@ public final class MeshBatch {
     }
 
     private void offer(ChunkRenderer renderer) {
-        if (pending.size()>=WINDOW || renderer==null || renderer.getClass()!=ChunkRendererMultiDraw.class || !renderer.isDirty()
-                || pending.containsKey(renderer) || rejected.contains(renderer)
+        if (pending.size()+staged.size()>=WINDOW || renderer==null || renderer.getClass()!=ChunkRendererMultiDraw.class || !renderer.isDirty()
+                || pending.containsKey(renderer) || staged.containsKey(renderer) || rejected.contains(renderer)
                 || !(renderer instanceof Candidate candidate)) return;
+        ahead=false;
         var job=candidate.btaopt$snapshot();
         if (job!=null) {
-            pending.put(renderer,job);
+            if (ahead) {
+                job.lease=96;
+                staged.put(renderer,job);
+                prebuilt++;
+            } else pending.put(renderer,job);
             submitted++;
-            peak=Math.max(peak,pending.size());
+            peak=Math.max(peak,pending.size()+staged.size());
         } else {
             rejected.add(renderer);
         }
@@ -83,18 +99,42 @@ public final class MeshBatch {
 
     public void cancel(Object renderer) {
         SectionJob job=pending.remove(renderer);
+        if (job==null && !staged.isEmpty()) job=staged.remove(renderer);
         if (job!=null) { job.discard(); cancelled++; }
     }
 
     public SectionJob take(Object renderer,net.minecraft.core.world.chunk.ChunkCache actual,int capacity) {
         SectionJob job=pending.remove(renderer);
+        if (job==null && !staged.isEmpty()) job=staged.remove(renderer);
         if (job==null) return null;
-        if (job.resolve(actual,capacity)) { used++; return job; }
+        if (job.resolve(actual,capacity)) {
+            if (job.lease>0) consumed++;
+            used++;
+            return job;
+        }
         cancelled++;
         return null;
     }
 
+    public void reset() {
+        for (SectionJob job:staged.values()) job.discard();
+        cancelled+=staged.size();
+        staged.clear();
+        finish();
+    }
+
     public void finish() {
+        if (!staged.isEmpty()) {
+            var it=staged.values().iterator();
+            while (it.hasNext()) {
+                SectionJob job=it.next();
+                if (--job.lease==0) {
+                    it.remove();
+                    job.discard();
+                    cancelled++;
+                }
+            }
+        }
         next=0;
         rejected.clear();
         if (pending.isEmpty()) return;
@@ -104,6 +144,7 @@ public final class MeshBatch {
     }
 
     public String stats() {
-        return " jobs="+submitted+" used="+used+" cancelled="+cancelled+" peak="+peak+" pending="+pending.size();
+        return " jobs="+submitted+" used="+used+" cancelled="+cancelled+" peak="+peak+" pending="+(pending.size()+staged.size())
+                +" prebuilt="+prebuilt+" consumed="+consumed;
     }
 }
