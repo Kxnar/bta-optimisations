@@ -21,12 +21,20 @@ class VulkanPair(unittest.TestCase):
             for filename in ('base','candidate','probe.jar'):
                 (folder/filename).write_text(filename)
             for name,body in (
-                    ('flock','for arg in "$@"; do case "$arg" in */base|*/candidate) echo "$arg";; esac; done'),
+                    ('desktop','''set -eu
+[[ /proc/self/fd/0 -ef "$BTA_BUILD_DIR/lock" ]]
+if flock -n "$BTA_BUILD_DIR/lock" true; then exit 1; fi
+for arg in "$@"; do case "$arg" in */base|*/candidate) echo "$arg";; esac; done'''),
                     ('python3','shift 2; cat "$@"')):
                 launcher=folder/name
                 launcher.write_text('#!/bin/bash\n'+body+'\n')
                 launcher.chmod(0o700)
-            driver=Path(matrix.__file__).with_name('engine-pair.sh')
+            script=Path(matrix.__file__).with_name('engine-pair.sh').read_text()
+            self.assertEqual(script.count('/home/kenar/.local/bin/agent-gui'),1)
+            self.assertEqual(script.count('/tmp/bta-opt-bench-20261220.lock'),1)
+            driver=folder/'pair.sh'
+            driver.write_text(script.replace('/home/kenar/.local/bin/agent-gui',str(folder/'desktop'))
+                                    .replace('/tmp/bta-opt-bench-20261220.lock',str(folder/'lock')))
             a,b=folder/'base',folder/'candidate'
             env=dict(os.environ,PATH=str(folder)+os.pathsep+os.environ['PATH'],BTA_BUILD_DIR=str(folder))
             result=subprocess.run(['bash',driver,a,b],env=env,check=True,capture_output=True,text=True)
