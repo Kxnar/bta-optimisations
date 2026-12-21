@@ -8,6 +8,10 @@ These JVM arguments are all off by default. Add a flag to a separate test instan
 
 | Java argument | Scope and reason |
 |---|---|
+| `-Dbtaopt.frameStreaming=true` | **Disposable saves only.** Publish up to six prepared columns per frame. The changed moment of admission can affect simulation. [Tests and limits](engine.md) |
+| `-Dbtaopt.packedLights=true` | Pack the older entries in the light queue. The active merge window and processing order stay intact. |
+| `-Dbtaopt.immediate=true` | Try combining compatible consecutive triangle lists. No merges occurred in the measured scenes. |
+| `-Dbtaopt.vkProfile=true` | Collect Vulkan submission, acquire, presentation and device timestamps on supported queues. Use separate diagnostic runs. |
 | `-Dbtaopt.adaptive=true` | Estimate surface work, split across complete horizontal planes and run small sections on the caller. Mixed results across three clients. |
 | `-Dbtaopt.paceUploads=true` | With `gpuUpload`, use ordinary CPU expansion if the preceding dispatch fence is still busy. Never defers a rebuild. |
 | `-Dbtaopt.visibility=true` | Share conservative frustum rejections across nearby boxes and clip wholly rear-facing instances of the pinned particle shader after callbacks. |
@@ -64,3 +68,9 @@ See [the renderer notes](renderer.md) for the exact comparison procedure and bac
 | `-Dbtaopt.hiz=true` | Build a depth hierarchy from current opaque draws. GL tests the suffix of eligible lists. Vulkan compute tests later lists against the existing depth attachment. |
 
 Do not combine the replacement with the earlier `gpuUpload` or `indirect` experiments. The separate native Vulkan replay and timing flags belong to disposable diagnostics only.
+
+## Isolating engine changes
+
+Use `-Dbtaopt.disable.burst=true` to limit dirty selection to one pass and `-Dbtaopt.disable.detach=true` to wait for final chunk capture on quit. Disabling detach also disables the detached batch's Linux file flush. The ordinary write barrier still applies. The Vulkan controls `-Dbtaopt.disable.streamCache=true` and `-Dbtaopt.disable.shaderCache=true` turn off reuse of small streams and compiled shader stages respectively. For the previous inline compute behavior, combine `-Dbtaopt.disable.groupCompute=true` with `-Dbtaopt.computeMinimum=0`.
+
+The [engine report](engine.md) covers the class sharing experiment. Its archives belong to the disposable benchmark only.
