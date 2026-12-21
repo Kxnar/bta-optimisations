@@ -82,7 +82,9 @@ final class TerrainViews {
                         mc.displayScreen(screen);
                         if (!(mc.renderer instanceof net.minecraft.client.render.shader.PhotoModeRenderer photo))
                             throw new AssertionError("photo renderer");
-                        for (int effect=0;effect<2;effect++) {
+                        int effects=Boolean.getBoolean("fixture.allEffects") ?
+                                net.minecraft.client.render.shader.PhotoModeRenderer.shaders.length : 2;
+                        for (int effect=0;effect<effects;effect++) {
                             if (effect!=0) photo.next();
                             // MobRenderer.getLimbPitch uses tickCount + partialTick.
                             // No simulation runs inside this render-only fixture.
@@ -98,6 +100,41 @@ final class TerrainViews {
                         mc.displayScreen(null);
                     }
                     if (mc.renderer!=renderer) throw new AssertionError("photo restore");
+                }
+            }
+            if (Boolean.getBoolean("fixture.allEffects")) {
+                // Freeze only the diagnostic renderer inputs. Precipitation's UVs
+                // use WorldRenderer.tick, independent of the world clock.
+                var timer=net.minecraft.client.render.WorldRenderer.class.getDeclaredField("tick");
+                timer.setAccessible(true);
+                int saved=timer.getInt(mc.worldRenderer);
+                var wm=w.getWeatherManager();
+                var current=wm.getCurrentWeather();
+                var next=wm.getNextWeather();
+                var previous=wm.getLastWeather();
+                long duration=wm.getWeatherDuration();
+                float strength=wm.getWeatherIntensity(),power=wm.getWeatherPower();
+                var variants=List.of(net.minecraft.core.world.weather.Weathers.OVERWORLD_CLEAR,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_RAIN,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_SNOW,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_FOG);
+                try {
+                    mc.thePlayer.moveTo(4.5,118,4.5,0,-12);
+                    mc.thePlayer.yRotO=0;
+                    mc.thePlayer.xRotO=-12;
+                    timer.setInt(mc.worldRenderer,137);
+                    for (int i=0;i<variants.size();i++) {
+                        wm.overrideWeather(variants.get(i),next,1200L,1,1);
+                        Checks.settle(mc);
+                        GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                        save(pixels,width,height,"weather-view-"+i);
+                        hash.update(pixels);
+                        System.out.println("CHECK weather-view-"+i+" "+HexFormat.of().formatHex(hash.digest()));
+                    }
+                } finally {
+                    timer.setInt(mc.worldRenderer,saved);
+                    wm.overrideWeather(previous,next,duration,strength,power);
+                    wm.overrideWeather(current,next,duration,strength,power);
                 }
             }
         } finally { GameSettings.FOV.value=original; }

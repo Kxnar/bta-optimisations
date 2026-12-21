@@ -318,7 +318,7 @@ public final class Commands {
             Texture from=i==0?a.rgba:a.z,to=i==0?b.rgba:b.z;
             if (from==null || to==null) continue;
             need(from!=to,"overlapping blit");
-            from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); to.layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); to.transfer(0,Math.min(u,u1),Math.min(v,v1),Math.abs(u1-u),Math.abs(v1-v));
             try (var s=MemoryStack.stackPush()) {
                 var region=VkImageBlit.calloc(1,s);
                 var rect=region.get(0);
@@ -489,7 +489,11 @@ public final class Commands {
         return -1;
     }
     public static void uniformBlockBinding(int id,int index,int binding) { if (index>=0) programs.get(id).bindings[index]=binding; }
-    static ByteBuffer params() { return programs.get(program).data; }
+    static ByteBuffer params() {
+        Program p=programs.get(program);
+        p.uploaded=-1;
+        return p.data;
+    }
     public static void uniform1f(int i,float x) { if(i>=0)params().putFloat(i,x); }
     public static void uniform2f(int i,float x,float y) { if(i>=0)params().putFloat(i,x).putFloat(i+4,y); }
     public static void uniform3f(int i,float x,float y,float z) { if(i>=0)params().putFloat(i,x).putFloat(i+4,y).putFloat(i+8,z); }

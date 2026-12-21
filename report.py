@@ -34,14 +34,36 @@ def terrain_dispatch(meta,log):
         raise ValueError('Incomplete GPU transfers')
 
 
+def vulkan_trace(folder):
+    initialized=(folder/'init.log').read_text()
+    classes=set(re.findall(r"Initializing 'org/lwjgl/opengl/([^']+)'",initialized))
+    allowed={'Display','DisplayMode','EventQueue','GlobalLock'}
+    if 'Display' not in classes or classes-allowed:
+        raise ValueError(f'Incomplete trace or unexpected OpenGL initialization: {sorted(classes)}')
+
+
 def resident(meta,log):
     backend=meta.get('renderer')
     if not backend:
         return
     if backend in ('vulkan','direct'):
-        if ('VULKAN_ONLY api=none' not in log or 'RESIDENT backend=' in log
-                or not re.search(r'VULKAN_EXIT presents=[1-9]\d* draws=[1-9]\d* terrain=[1-9]\d*',log)):
+        exits=re.findall(r'VULKAN_EXIT presents=(\d+) draws=(\d+) terrain=(\d+) indexed=(\d+) first=(\d+) '
+                         r'upload=(\d+) peak=(\d+) remaining=(\d+) waits_ns=\d+ readbacks=(\d+) pipelines=(\d+)',log)
+        first=re.findall(r'VULKAN_TERRAIN first=(\d+) commands=[1-9]\d*',log)
+        if (log.count('VULKAN_ONLY api=none')!=1 or 'RESIDENT backend=' in log or 'VK_LIVE ' in log
+                or not re.search(r'VK_SWAPCHAIN \d+x\d+ images=[1-9]\d*',log)
+                or not re.search(r'VULKAN_FIRST draws=[1-9]\d*',log)
+                or len(exits)!=1 or first!=[exits[0][4]] or 'Validation Error' in log or 'VUID-' in log):
             raise ValueError('Missing direct Vulkan client coverage')
+        presents,draws,terrain,indexed,start,upload,peak,remaining,reads,pipelines=map(int,exits[0])
+        if (presents<=start or draws<terrain or indexed>terrain or remaining
+                or not min(terrain,upload,peak,pipelines) or meta.get('terrain_views') and not reads):
+            raise ValueError('Incomplete Vulkan work or leaked allocation')
+        jobs=re.findall(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
+        for row in jobs:
+            submitted,used,cancelled,high,pending=map(int,row)
+            if pending or high>6 or submitted!=used+cancelled:
+                raise ValueError('Incomplete Vulkan mesh batch')
         return
     if meta.get('native_replay'):
         if not re.search(r'VULKAN_NATIVE device=.* draws=[1-9]\d* changed=[1-9]\d* ',log) or 'VULKAN_COMPARE pixels=' not in log:
@@ -83,6 +105,8 @@ def read_run(folder):
     meta = json.loads((folder/'run.json').read_text())
     log = (folder/'game.log').read_text(errors='replace')
     resident(meta,log)
+    if meta.get('verify') and meta.get('renderer') in ('direct','vulkan'):
+        vulkan_trace(folder)
     if meta.get('render_profile') and 'TERRAIN_TIMERS opaque=' not in log:
         raise ValueError('Missing terrain timer samples')
     if meta.get('protocol',1)>=2 and 'FIXTURE idle generation=parked writes=0 pending=0' not in log:
@@ -697,7 +721,7 @@ def exact(control, mod):
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
                       bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1),
                       bool(meta.get('angles')), bool(meta.get('gl41')), bool(meta.get('terrain_cache')),
-                      bool(meta.get('light_bounds')),bool(meta.get('terrain_views'))))
+                      bool(meta.get('light_bounds')),bool(meta.get('all_effects')),bool(meta.get('terrain_views'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -786,7 +810,12 @@ def exact(control, mod):
             if [k for k,v in records if k.startswith('pad-')]!=[f'pad-{i}-{j}' for i in range(6) for j in (0,16)]:
                 raise ValueError('Incomplete pad frame checks')
             photos=[v for k,v in records if k.startswith('photo-')]
-            if len(photos)!=2 or photos[0]==photos[1]:
+            if next(iter(settings))[-2]:
+                if len(photos)!=11 or len(set(photos))!=11 or len([k for k,_ in records if k.startswith('weather-view-')])!=4:
+                    raise ValueError('Incomplete effects comparison')
+                if 'FIXTURE screenshot matched=409920' not in log:
+                    raise ValueError('Missing screenshot comparison')
+            elif len(photos)!=2 or photos[0]==photos[1]:
                 raise ValueError('Missing or identical Photo Mode effects')
         records.append(('scene', hashlib.sha256((folder/'scene.png').read_bytes()).hexdigest()))
         return records

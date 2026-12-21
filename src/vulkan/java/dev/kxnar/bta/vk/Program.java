@@ -28,6 +28,8 @@ final class Program {
     final HashMap<String,Integer> locations=new HashMap<>();
     final ByteBuffer data=ByteBuffer.allocate(2048).order(ByteOrder.nativeOrder());
     int bytes,samplers,attributes;
+    long uploaded=-1;
+    int parameterOffset;
     boolean terrain;
     String name="";
 

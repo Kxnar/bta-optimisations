@@ -97,6 +97,8 @@ def run(args, enabled, source=None):
         if args.hiz: flags.append('-Dbtaopt.hiz=true')
     if enabled and args.native_replay:
         flags.append('-Dbtaopt.vulkanReplay='+str(args.native_replay))
+    if args.all_effects:
+        flags.extend(['-Dfixture.allEffects=true','-Dfixture.capturePan=true','-Dfixture.resizeCheck=true','-Dfixture.showWindow=true'])
     if args.terrain_views: flags.append('-Dfixture.terrainViews=true')
     if args.render_route: flags.append('-Dfixture.renderRoute=true')
     if args.render_profile:
@@ -249,7 +251,7 @@ def run(args, enabled, source=None):
     meta = dict(protocol=13, native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
                 renderer=args.renderer if enabled else None,
                 greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
-                terrain_views=args.terrain_views,render_route=args.render_route,
+                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
                 render_profile=args.render_profile,jit_profile=args.jit_profile,
                 legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
@@ -282,9 +284,8 @@ def run(args, enabled, source=None):
     if (args.pending_trial or args.verify and not args.overworld) and 'FIXTURE ordered pending writes=129' not in output:
         raise RuntimeError('Incomplete queued writes')
     if enabled and args.renderer in ('vulkan','direct') and args.verify:
-        initialized=(game/'init.log').read_text()
-        if re.search(r"Initializing 'org/lwjgl/opengl/(GL[0-9]*C?|GLCapabilities|GLX|ARB\w+)'",initialized):
-            raise RuntimeError('OpenGL binding initialized during Vulkan verification')
+        from report import vulkan_trace
+        vulkan_trace(game)
     if enabled and args.renderer:
         from report import resident
         resident(meta,output)
@@ -404,6 +405,7 @@ if __name__ == '__main__':
     p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
     p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
+    p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
     p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
@@ -489,6 +491,10 @@ if __name__ == '__main__':
         args.native_replay=args.native_replay.resolve(strict=True)
         if args.renderer!='gl' or args.greedy or args.hiz or args.directional or args.gl41 or args.legacy:
             p.error('native replay requires the unmodified --renderer gl oracle')
+    if args.all_effects:
+        if not os.environ.get('XDG_RUNTIME_DIR','').startswith(f'/run/user/{os.getuid()}/agent-gui-'):
+            p.error('Use the isolated desktop for the visible window check')
+        args.terrain_views=True
     if args.terrain_views: args.angles=True
     if args.render_route and (args.verify or args.angles or args.steady or args.trace or args.travel):
         p.error('run terrain route separately from verification, replay or travel')

@@ -14,6 +14,8 @@ final class Texture {
     int min=9986,mag=9729,u=10497,v=10497,max=1000,base;
     float bias;
     boolean depth;
+    private int written;
+    private int[] bounds;
 
     void allocate(int width,int height,int fmt,boolean mip) {
         if (id!=0) release();
@@ -24,6 +26,7 @@ final class Texture {
         aspect=depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         levels=mip ? 32-Integer.numberOfLeadingZeros(Math.max(w,h)) : 1;
         layout=VK_IMAGE_LAYOUT_UNDEFINED;
+        written=0;
         try (var s=MemoryStack.stackPush()) {
             var info=VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D).format(format)
                     .mipLevels(levels).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT)
@@ -119,7 +122,27 @@ final class Texture {
         if (layout!=next) {
             gpu.barrier(id,aspect,0,levels,layout,next);
             layout=next;
+            written=0;
         }
+    }
+
+    // A layout change already orders preceding copies. In a single layout
+    // the initial atlas and animated tiles can overwrite one another. Track
+    // a conservative bounding rectangle per mip since its last dependency.
+    void transfer(int level,int x,int y,int width,int height) {
+        layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (bounds==null || bounds.length<levels*4) bounds=new int[levels*4];
+        int at=level*4,bit=1<<level,right=x+width,top=y+height;
+        if ((written&bit)!=0) {
+            if (x<bounds[at+2] && right>bounds[at] && y<bounds[at+3] && top>bounds[at+1]) {
+                gpu.barrier(id,aspect,level,1,layout,layout);
+            } else {
+                x=Math.min(x,bounds[at]);y=Math.min(y,bounds[at+1]);
+                right=Math.max(right,bounds[at+2]);top=Math.max(top,bounds[at+3]);
+            }
+        }
+        bounds[at]=x;bounds[at+1]=y;bounds[at+2]=right;bounds[at+3]=top;
+        written|=bit;
     }
 
     VkBufferImageCopy.Buffer region(MemoryStack s,int offset,int level,int x,int y,int width,int height) {
@@ -144,7 +167,7 @@ final class Texture {
             }
         } else throw new IllegalStateException("unsupported pixel format "+pixelFormat);
         gpu.endPass();
-        layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        transfer(level,x,y,width,height);
         try (var s=MemoryStack.stackPush()) {
             vkCmdCopyBufferToImage(gpu.cmd,gpu.slot.arena.id,id,layout,region(s,at,level,x,y,width,height));
         }

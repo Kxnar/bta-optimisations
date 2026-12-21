@@ -19,6 +19,24 @@ final class Pipeline {
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
                int mask,int src,int dst,boolean offset,long formats,long strides) {}
     final Map<Key,Long> pipelines=new HashMap<>();
+    // All programs share a compatible push descriptor layout. Keep bindings
+    // only inside one command buffer. Retired handles cannot be reused in it.
+    private long serial=-1;
+    private final long[] samplerIds=new long[8],views=new long[8],vertices=new long[8];
+    private final int[] uniformOffsets=new int[4],vertexOffsets=new int[8],lastViewport=new int[4];
+    private int left,bottom,width,height;
+    private float biasSlope,biasUnits;
+    private boolean indexedBound;
+
+    private void resetBindings() {
+        serial=gpu.sent;
+        Arrays.fill(views,0);
+        Arrays.fill(vertices,0);
+        Arrays.fill(uniformOffsets,-1);
+        lastViewport[2]=width=-1;
+        biasSlope=Float.NaN;
+        indexedBound=false;
+    }
     private static int stride(Attribute a) {
         if (a.buffer.staticStride>0) return a.buffer.staticStride;
         return a.buffer.shadow!=null ? (a.stride+3)&-4 : a.stride;
@@ -59,8 +77,12 @@ final class Pipeline {
     }
     void close() { drop(null); }
 
-    void begin(MemoryStack s,Target f) {
-        if (gpu.rendering && f.rgba==gpu.color && f.z==gpu.depth) return;
+    private boolean active(Target f) {
+        return gpu.rendering && f.rgba==gpu.color && f.z==gpu.depth;
+    }
+
+    void begin(MemoryStack s,Target f,int clear) {
+        if (active(f)) return;
         gpu.endPass();
         gpu.color=f.rgba;gpu.depth=f.z;
         Texture main=f.rgba!=null ? f.rgba : f.z;
@@ -69,11 +91,14 @@ final class Pipeline {
         if (f.rgba!=null) {
             var color=VkRenderingAttachmentInfo.calloc(1,s);
             attach(f.rgba,color.get(0),VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            if ((clear&16384)!=0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().color()
+                    .float32(0,red).float32(1,green).float32(2,blue).float32(3,alpha);
             info.pColorAttachments(color);
         }
         if (f.z!=null) {
             var depth=VkRenderingAttachmentInfo.calloc(s);
             attach(f.z,depth,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            if ((clear&256)!=0) depth.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().depthStencil().depth(clearZ);
             info.pDepthAttachment(depth);
         }
         vkCmdBeginRendering(gpu.cmd,info);
@@ -102,7 +127,14 @@ final class Pipeline {
 
     void clear(int bits) {
         var f=targets.get(write);
+        if (!writeDepth || f.z==null) bits&=~256;
+        if (mask==0 || f.rgba==null) bits&=~16384;
+        if ((bits&(16384|256))==0) return;
         try (var s=MemoryStack.stackPush()) {
+            if (!scissors && !active(f)) {
+                begin(s,f,bits);
+                return;
+            }
             var rect=VkClearRect.calloc(1,s);
             if (!bounds(rect.get(0).layerCount(1).rect(),f)) return;
             var clear=VkClearAttachment.calloc(2,s);
@@ -113,7 +145,7 @@ final class Pipeline {
             if ((bits&256)!=0 && f.z!=null && writeDepth)
                 clear.get(n++).aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).clearValue().depthStencil().depth(clearZ);
             if (n==0) return;
-            begin(s,f);
+            begin(s,f,0);
             vkCmdClearAttachments(gpu.cmd,clear.limit(n),rect);
         }
     }
@@ -196,36 +228,71 @@ final class Pipeline {
     private void descriptors(MemoryStack s,Program p,Target f) {
         int count=1+p.samplers;
         for (boolean b:p.blocks) if (b) count++;
-        var writes=VkWriteDescriptorSet.calloc(count,s);
+        var writes=VkWriteDescriptorSet.malloc(count,s);
         int index=0;
         for (int i=0;i<4;i++) {
             if (i!=0 && !p.blocks[i-1]) continue;
             int size=p.bytes,off;
             if (i==0) {
-                off=gpu.reserve(size,gpu.alignment);
-                gpu.slot.arena.mapped.put(off,p.data,0,size);
+                if (p.uploaded!=gpu.sent) {
+                    p.parameterOffset=gpu.reserve(size,gpu.alignment);
+                    gpu.slot.arena.mapped.put(p.parameterOffset,p.data,0,size);
+                    p.uploaded=gpu.sent;
+                }
+                off=p.parameterOffset;
             } else {
                 int slot=p.bindings[i-1];
                 Data b=blocks[slot];
-                need(b!=null && b.shadow!=null,"unbound "+Program.BLOCKS[i-1]);
+                if (b==null || b.shadow==null) throw new IllegalStateException("unbound "+Program.BLOCKS[i-1]);
                 size=blockSizes[slot];
                 off=b.expose(blockAt[slot],size,0);
             }
-            var descriptor=VkDescriptorBufferInfo.calloc(1,s);
+            // Allocations are immutable and uniquely identified by offset
+            // until the slot is submitted. A changed size gets a new offset.
+            if (uniformOffsets[i]==off) continue;
+            uniformOffsets[i]=off;
+            var descriptor=VkDescriptorBufferInfo.malloc(1,s);
             descriptor.get(0).set(gpu.slot.arena.id,off,size);
-            writes.get(index++).sType$Default().dstBinding(i).descriptorCount(1)
+            var next=writes.get(index++);
+            next.clear();
+            next.sType$Default().dstBinding(i).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo(descriptor);
         }
         for (int i=0;i<p.samplers;i++) {
             Texture image=images.get(textures[p.units[i]]);
             if (image==null || image.id==0 || image==f.rgba || image==f.z) image=white;
             image.layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-            var sample=VkDescriptorImageInfo.calloc(1,s);
-            sample.get(0).set(image.sampler(),image.view,image.layout);
-            writes.get(index++).sType$Default().dstBinding(4+i).descriptorCount(1)
+            long sampler=image.sampler();
+            if (samplerIds[i]==sampler && views[i]==image.view) continue;
+            views[i]=image.view;
+            samplerIds[i]=sampler;
+            var sample=VkDescriptorImageInfo.malloc(1,s);
+            sample.get(0).set(sampler,image.view,image.layout);
+            var next=writes.get(index++);
+            next.clear();
+            next.sType$Default().dstBinding(4+i).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(sample);
         }
-        vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes);
+        if (index>0) vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes.limit(index));
+    }
+
+    private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor) {
+        if (!Arrays.equals(lastViewport,viewport)) {
+            var vp=VkViewport.malloc(1,s);
+            vp.get(0).set(viewport[0],viewport[1],viewport[2],viewport[3],0,1);
+            vkCmdSetViewport(gpu.cmd,0,vp);
+            System.arraycopy(viewport,0,lastViewport,0,4);
+        }
+        var rect=scissor.get(0);
+        int x=rect.offset().x(),y=rect.offset().y(),w=rect.extent().width(),h=rect.extent().height();
+        if (width!=w || height!=h || left!=x || bottom!=y) {
+            vkCmdSetScissor(gpu.cmd,0,scissor);
+            left=x;bottom=y;width=w;height=h;
+        }
+        if (biasUnits!=constant || biasSlope!=slope) {
+            vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
+            biasUnits=constant;biasSlope=slope;
+        }
     }
 
     void draw(int mode,int start,int count,int instances,IntBuffer starts,IntBuffer counts) {
@@ -237,7 +304,8 @@ final class Pipeline {
             var scissor=VkRect2D.calloc(1,s);
             if (!bounds(scissor.get(0),f)) return;
             long formats=0,strides=0;
-            int required=16384;
+            int required=p.bytes+4*gpu.alignment+256;
+            for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
             for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
                 var a=input(i);
                 formats|=(long)format(a)<<(i*8);
@@ -251,6 +319,7 @@ final class Pipeline {
             int n=starts==null?0:starts.remaining();
             required+=n*20;
             if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.sync();
+            if (gpu.sent!=serial) resetBindings();
             boolean depth=test && f.z!=null;
             var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
                     mode>=3 ? mode-1 : mode,
@@ -258,16 +327,12 @@ final class Pipeline {
             var cached=pipelines.get(key);
             long pipeline=cached!=null?cached:build(s,key,p);
             descriptors(s,p,f);
-            begin(s,f);
+            begin(s,f,0);
             if (pipeline!=gpu.lastPipeline) {
                 vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
                 gpu.lastPipeline=pipeline;
             }
-            var vp=VkViewport.calloc(1,s);
-            vp.get(0).set(viewport[0],viewport[1],viewport[2],viewport[3],0,1);
-            vkCmdSetViewport(gpu.cmd,0,vp);
-            vkCmdSetScissor(gpu.cmd,0,scissor);
-            vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
+            dynamicState(s,scissor);
             var buf=s.mallocLong(1); var off=s.mallocLong(1);
             Data last=null;
             int mapped=0;
@@ -289,7 +354,11 @@ final class Pipeline {
                     at=gpu.reserve(16,16);
                     for (int c=0;c<4;c++) gpu.slot.arena.mapped.putFloat(at+c*4,constants[i][c]);
                 }
-                vkCmdBindVertexBuffers(gpu.cmd,i,buf.put(0,id),off.put(0,at));
+                if (vertices[i]!=id || vertexOffsets[i]!=at) {
+                    vkCmdBindVertexBuffers(gpu.cmd,i,buf.put(0,id),off.put(0,at));
+                    vertices[i]=id;
+                    vertexOffsets[i]=at;
+                }
             }
             if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
             else {
@@ -311,7 +380,10 @@ final class Pipeline {
                     else arena.putInt(base+8,firstVertex).putInt(base+12,0);
                 }
                 if (share) {
-                    vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
+                    if (!indexedBound) {
+                        vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
+                        indexedBound=true;
+                    }
                     vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
                     indexed++;
                 } else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);

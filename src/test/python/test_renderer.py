@@ -1,6 +1,8 @@
 """Renderer results need evidence of real draws and complete diagnostic boundaries."""
 import unittest
-from report import resident
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from report import resident, vulkan_trace
 
 
 class Resident(unittest.TestCase):
@@ -41,3 +43,32 @@ class Resident(unittest.TestCase):
             resident(meta,'')
             with self.assertRaises(ValueError):
                 resident(meta,self.record)
+
+    def test_full_client(self):
+        log=('VULKAN_ONLY api=none device=test\nVK_SWAPCHAIN 854x480 images=3 mode=0\n'
+             'VULKAN_FIRST draws=2\nVULKAN_TERRAIN first=16 commands=9\n'
+             'VULKAN_EXIT presents=430 draws=800 terrain=400 indexed=350 first=16 '
+             'upload=900 peak=500 remaining=0 waits_ns=7 readbacks=2 pipelines=16 '
+             'jobs=6 used=4 cancelled=2 peak=5 pending=0')
+        meta=dict(renderer='vulkan',terrain_views=True)
+        resident(meta,log)
+        for bad in ['VK_LIVE ', 'RESIDENT backend=gl', 'Validation Error', 'VUID-test', log]:
+            with self.subTest(bad), self.assertRaises(ValueError):
+                resident(meta,log+'\n'+bad)
+        for old,new in [('VK_SWAPCHAIN',''),('api=none',''),('VULKAN_FIRST',''),('commands=9','commands=0'),
+                        ('presents=430','presents=15'),('indexed=350','indexed=401'),('jobs=6','jobs=7'),
+                        ('pending=0','pending=1'),('remaining=0','remaining=2'),('readbacks=2','readbacks=0')]:
+            with self.subTest(old), self.assertRaises(ValueError):
+                resident(meta,log.replace(old,new))
+
+    def test_binding_trace(self):
+        with TemporaryDirectory() as tmp:
+            folder=Path(tmp)
+            def write(*names):
+                (folder/'init.log').write_text(''.join(f"Initializing 'org/lwjgl/opengl/{n}'\n" for n in names))
+            write('Display','DisplayMode','GlobalLock','EventQueue')
+            vulkan_trace(folder)
+            for bad in [(), ('Display','GL'),('Display','GL41C'),('Display','EXTFramebufferObject')]:
+                write(*bad)
+                with self.subTest(bad), self.assertRaises(ValueError):
+                    vulkan_trace(folder)

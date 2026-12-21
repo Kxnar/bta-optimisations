@@ -89,6 +89,23 @@ public final class Scenario {
                             while (data.hasRemaining()) stream.getChannel().write(data);
                         }
                         System.out.println("FIXTURE menu resize="+w+"x"+h);
+                        if (w==854) {
+                            var file=new java.io.File("screenshots");
+                            net.minecraft.client.util.helper.ScreenShot.saveScreenshot(mc,mc.getMinecraftDir(),w,h);
+                            for (int attempt=0;attempt<12;attempt++) {
+                                org.lwjgl.opengl.GL41.glFinish();
+                                if (net.minecraft.client.util.helper.ScreenShot.tickScreenShot()!=null) break;
+                            }
+                            var names=file.listFiles((dir,name)->name.endsWith(".png"));
+                            if (names==null || names.length!=1) throw new AssertionError("screenshot missing");
+                            var shot=javax.imageio.ImageIO.read(names[0]);
+                            for (int row=0;row<h;row++) for (int col=0;col<w;col++) {
+                                int index=((h-1-row)*w+col)*4;
+                                int expected=((data.get(index)&255)<<16)|((data.get(index+1)&255)<<8)|(data.get(index+2)&255);
+                                if ((shot.getRGB(col,row)&0xffffff)!=expected) throw new AssertionError("screenshot pixel "+col+","+row);
+                            }
+                            System.out.println("FIXTURE screenshot matched="+w*h);
+                        }
                     }
                     return;
                 }
