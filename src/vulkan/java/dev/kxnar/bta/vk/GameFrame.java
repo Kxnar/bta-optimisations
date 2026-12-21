@@ -22,6 +22,7 @@ import static dev.kxnar.bta.vk.FrameStats.*;
  * Keep live callbacks at their pass boundary. A callback can replace the camera,
  * target, screen or pack, so never schedule a second speculative traversal. */
 public final class GameFrame {
+    public interface Hud { void frameHud(Minecraft mc,float t); }
     public interface Hooks {
         float frameFov(float t);
         void frameWeather(float t);
@@ -34,7 +35,7 @@ public final class GameFrame {
     private final Hooks hooks;
     private final Minecraft mc;
     private boolean entered;
-    public static long frames,worlds;
+    public static long frames,worlds,huds;
     public GameFrame(WorldRenderer renderer) {
         this.renderer=renderer;
         this.hooks=(Hooks)renderer;
@@ -72,7 +73,10 @@ public final class GameFrame {
             mark(HUD);
             if (play) {
                 Debug.change("hud");
-                mc.hudIngame.renderGameOverlay(t,mc.currentScreen!=null,x,y);
+                if (mc.hudIngame.getClass()==net.minecraft.client.gui.hud.HudIngame.class
+                        && !GameSettings.SHOW_DEBUG_SCREEN.value && !GameSettings.KEY_TOGGLE_TEXTURE_ATLAS.isPressed())
+                    ((Hud)mc.hudIngame).frameHud(mc,t);
+                else mc.hudIngame.renderGameOverlay(t,mc.currentScreen!=null,x,y);
                 Debug.change("misc");
             }
             mc.guiToasts.render(t);

@@ -59,6 +59,24 @@ def resident(meta,log):
         if (presents<=start or draws<terrain or indexed>terrain or remaining
                 or not min(terrain,upload,peak,pipelines) or meta.get('terrain_views') and not reads):
             raise ValueError('Incomplete Vulkan work or leaked allocation')
+        frames=re.findall(r'GAME_FRAME frames=(\d+) worlds=(\d+) materials=(\d+)([^\n]*)',log)
+        if frames:
+            if len(frames)!=1:
+                raise ValueError('Duplicate frame renderer records')
+            n,worlds,materials,rest=frames[0]
+            if meta.get('stock_frame'):
+                if any(map(int,(n,worlds,materials))):
+                    raise ValueError('Stock traversal requested but frame renderer ran')
+            elif not int(n) or not int(worlds):
+                raise ValueError('Inactive frame renderer')
+            counters=dict(re.findall(r'(\w+)=(\d+)',rest))
+            if meta.get('early_present') and 'early' in counters and not int(counters['early']):
+                raise ValueError('Inactive early presentation')
+            if meta.get('hud_trial') and not meta.get('stock_frame') and 'hud' in counters:
+                if not all(int(counters.get(k,0)) for k in ('hud','glyph_reuse','glyph_rebuild')):
+                    raise ValueError('Incomplete live HUD coverage')
+        elif meta.get('stock_frame'):
+            raise ValueError('Missing traversal witness')
         jobs=re.findall(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
         for row in jobs:
             submitted,used,cancelled,high,pending=map(int,row)
@@ -729,7 +747,7 @@ def paired(rows):
                       tuple(sorted(m.get('prepared',{}).items())), bool(m.get('render_route')), bool(m.get('long_replay')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
-                      bool(m.get('dense_scene')),bool(m.get('stock_frame')),bool(m.get('cargo')),bool(m.get('frame_streaming')),bool(m.get('packed_lights')),bool(m.get('immediate')),bool(m.get('single_rebuild')),
+                      bool(m.get('hud_trial')),bool(m.get('early_present')),bool(m.get('dense_scene')),bool(m.get('stock_frame')),bool(m.get('cargo')),bool(m.get('frame_streaming')),bool(m.get('packed_lights')),bool(m.get('immediate')),bool(m.get('single_rebuild')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')

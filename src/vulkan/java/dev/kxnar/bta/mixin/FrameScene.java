@@ -62,6 +62,18 @@ abstract class FrameScene implements GameFrame.Hooks {
             shift=At.Shift.AFTER),allow=1)
     private void opt$overlay(float t,CallbackInfo ci) { FrameStats.mark(FrameStats.OVERLAY); }
 
+    @Mixin(value=Minecraft.class,remap=false)
+    static abstract class Present {
+        @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/Minecraft;screenshotListener()V",
+                shift=At.Shift.AFTER),allow=1)
+        private void opt$submit(CallbackInfo ci) {
+            Minecraft mc=(Minecraft)(Object)this;
+            if (mc.currentWorld!=null && mc.currentScreen==null && !mc.skipRenderWorld
+                    && !GameSettings.ENABLE_VSYNC.value && GameSettings.CUSTOM_FPS_LIMIT.value==0)
+                Commands.submitFrame();
+        }
+    }
+
     @Mixin(value=net.minecraft.client.render.window.GameWindowGLFW.class,remap=false)
     static abstract class Input {
         @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwPollEvents()V"),allow=1)
@@ -76,6 +88,8 @@ abstract class FrameScene implements GameFrame.Hooks {
 
     @Mixin(value=Minecraft.class,remap=false)
     static abstract class Update {
+        @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/input/MouseInput;update()V"),allow=1)
+        private void opt$sample(CallbackInfo ci) { FrameStats.input(); }
         @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
         private void opt$light(CallbackInfo ci) { FrameStats.mark(FrameStats.LIGHT); }
         @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/Renderer;endRenderGame(F)V",

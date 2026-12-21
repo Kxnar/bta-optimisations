@@ -166,7 +166,10 @@ final class Swapchain {
                 .swapchainCount(1).pSwapchains(s.longs(chain)).pImageIndices(s.ints(i));
         long start=PROFILE?System.nanoTime():0;
         int r=vkQueuePresentKHR(v.queue,info);
-        if (PROFILE) v.presentNs+=System.nanoTime()-start;
+        if (PROFILE) {
+            v.presentNs+=System.nanoTime()-start;
+            if (r==VK_SUCCESS || r==VK_SUBOPTIMAL_KHR) FrameStats.presented();
+        }
         v.begin();
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }
         if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);

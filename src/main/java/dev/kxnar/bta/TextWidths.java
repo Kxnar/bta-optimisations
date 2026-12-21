@@ -15,6 +15,7 @@ public final class TextWidths {
     private long generation;
     private int checks;
 
+    public static long generation() { return GENERATION.get(); }
     public static void invalidate() { GENERATION.incrementAndGet(); }
 
     public double measure(FontRenderer renderer,Font font,CharSequence text) {

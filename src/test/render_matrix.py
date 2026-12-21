@@ -21,6 +21,9 @@ def engine_scene(m, values, log, deps, jar, vk, rss):
     if m.get('source') or m.get('baseline'):
         raise ValueError('Expected disposable, unprofiled worlds')
     controls={k:v for k,v in m.items() if k not in ('elapsed','hashes')}
+    # Old protocol 14 runs predate these switches and use their false defaults.
+    for flag in ('stock_frame','early_present','cargo','dense_scene'):
+        controls.setdefault(flag,False)
     counters=dict(re.findall(r'([a-z_]+)=(\d+)',vk))
     row=dict(backend='vulkan',rd=m['rd'],jar=jar,probe=deps['probe.jar'],
              snapshot=m.get('snapshot') or '',rss_mib=round(rss/1024,2),
@@ -113,7 +116,7 @@ def process(path, *, vulkan_pair=False):
     for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
         common[key]=jobs[i+1] if jobs else ''
     key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
-         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle','dense_scene','stock_frame','cargo')),
+         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle','dense_scene','stock_frame','cargo','early_present')),
          m.get('atlas_input'),tuple(sorted(m.get('prepared',{}).items())),
          tuple((win[0],win[1]) for win in windows))
     if vulkan_pair:

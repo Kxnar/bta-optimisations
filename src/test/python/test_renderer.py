@@ -52,6 +52,15 @@ class Resident(unittest.TestCase):
              'jobs=6 used=4 cancelled=2 peak=5 pending=0')
         meta=dict(renderer='vulkan',terrain_views=True)
         resident(meta,log)
+        off='\nGAME_FRAME frames=0 worlds=0 materials=0 early=0 hud=0 glyph_reuse=0 glyph_rebuild=0'
+        on='\nGAME_FRAME frames=12 worlds=10 materials=20 early=9 hud=8 glyph_reuse=3 glyph_rebuild=5'
+        resident(dict(meta,stock_frame=True),log+off)
+        resident(dict(meta,early_present=True,hud_trial=True),log+on)
+        for config,witness in [({'stock_frame':True},on),({'stock_frame':True},''),
+                               ({},off),({},on+on),({'early_present':True},on.replace('early=9','early=0')),
+                               ({'hud_trial':True},on.replace('glyph_rebuild=5','glyph_rebuild=0'))]:
+            with self.subTest(config=config,witness=witness), self.assertRaises(ValueError):
+                resident(dict(meta,**config),log+witness)
         for bad in ['VK_LIVE ', 'RESIDENT backend=gl', 'Validation Error', 'VUID-test', log]:
             with self.subTest(bad), self.assertRaises(ValueError):
                 resident(meta,log+'\n'+bad)

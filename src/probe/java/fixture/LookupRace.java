@@ -23,6 +23,13 @@ final class LookupRace {
         var parked = worker.getClass().getMethod("btaopt$parked");
         var current = provider.getClass().getMethod("btaopt$current",int.class,int.class);
         var loaded = (Map<?,?>)Scenario.field(provider,"loadedChunks");
+        // The resident index replaces the loaded map as the worker's
+        // membership monitor. Keep the original rendezvous for older builds.
+        Object membership=loaded;
+        try {
+            Object index=provider.getClass().getMethod("btaopt$residents").invoke(provider);
+            if (index!=null) membership=index;
+        } catch (NoSuchMethodException older) { /* Original provider. */ }
         var prepared = (Map<?,?>)Scenario.field(provider,"preparedUndecoratedChunks");
         var key = new ChunkPos(mc.thePlayer);
         var other = new ChunkPos(11371,-20194);
@@ -30,7 +37,7 @@ final class LookupRace {
         while (!(boolean)parked.invoke(worker)) waitForWorker(deadline);
         var cached = provider.provideChunk(key,true);
         if (current.invoke(provider,key.x,key.z) != cached) throw new AssertionError("idle cursor missing");
-        synchronized (loaded) {
+        synchronized (membership) {
             worker.queueChunk(other);
             while (worker.getState() != Thread.State.BLOCKED) waitForWorker(deadline);
             if (current.invoke(provider,key.x,key.z) != null || (boolean)parked.invoke(worker))

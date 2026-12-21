@@ -145,7 +145,20 @@ public final class Commands {
         return screen;
     }
     public static void vsync(int interval) { sync=interval!=0; }
-    public static void present(long handle) {
+    private static long advanced;
+    private static boolean presented;
+
+    // On the uncapped game path the screenshot listener is the final consumer.
+    // The next window update must still poll every input device and resize, and
+    // must present any new loading screen drawn in a tick.
+    public static void submitFrame() {
+        if (!Swapchain.DIRECT || sync || presented || swap.invalid() || screen.rgba==null || !screen.rgba.surface) return;
+        publish();
+        presented=true;
+        advanced++;
+    }
+
+    private static void publish() {
         try (var s=MemoryStack.stackPush()) {
             gpu.endPass();
             if (PROFILE) FrameStats.mark(-1);
@@ -153,14 +166,19 @@ public final class Commands {
             if (PROFILE) FrameStats.finish();
             if (Swapchain.DIRECT) screen.rgba=null;
             if (swap.presents==1) System.out.println("VULKAN_FIRST draws="+draws);
-            // GLFW just polled events. The pinned callback already published both
-            // pixel dimensions. Don't make a synchronous X11 request each frame.
-            var game=net.minecraft.client.Minecraft.getMinecraft().gameWindow;
-            if (game instanceof net.minecraft.client.render.window.GameWindowGLFW win && win.window==window
-                    && game.getWidthPixels()>1 && game.getHeightPixels()>1 && !swap.invalid())
-                resize(game.getWidthPixels(),game.getHeightPixels());
-            else resize();
         }
+    }
+
+    public static void present(long handle) {
+        if (!presented || screen.rgba!=null) publish();
+        presented=false;
+        // GLFW just polled events. The pinned callback already published both
+        // pixel dimensions. Don't make a synchronous X11 request each frame.
+        var game=net.minecraft.client.Minecraft.getMinecraft().gameWindow;
+        if (game instanceof net.minecraft.client.render.window.GameWindowGLFW win && win.window==window
+                && game.getWidthPixels()>1 && game.getHeightPixels()>1 && !swap.invalid())
+            resize(game.getWidthPixels(),game.getHeightPixels());
+        else resize();
     }
     public static void close(long handle) {
         if (gpu.dev!=null) {
@@ -175,7 +193,8 @@ public final class Commands {
             pipe.close();
             gpu.close();
             if (PROFILE) System.out.println("POST_NEUTRAL hits="+PostVariant.matches+" other="+PostVariant.other);
-            System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes);
+            System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes+" early="+advanced
+                    +" hud="+GameFrame.huds+" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses);
             System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
                     +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
             if (PROFILE) FrameStats.report();

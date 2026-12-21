@@ -217,12 +217,16 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if (FabricLoader.getInstance().isModLoaded("optfixture")) list.add("VulkanFixture");
         if (Boolean.parseBoolean(System.getProperty("btaopt.frameRenderer","true"))) {
             list.add("FrameScene");
+            list.add("FrameHud");
+            if (!Boolean.getBoolean("btaopt.disable.hudText") && !Boolean.getBoolean("btaopt.disable.FontInitMixin"))
+                list.add("FrameHud$Info");
             if (!Boolean.getBoolean("btaopt.uniforms") && !Boolean.getBoolean("btaopt.disable.frameMaterials"))
                 list.add("FrameMaterials");
             if (Boolean.getBoolean("btaopt.vkProfile")) {
                 list.add("FrameScene$Update");
                 list.add("FrameScene$Input");
             }
+            if (Boolean.getBoolean("btaopt.earlyPresent")) list.add("FrameScene$Present");
             list.add("FrameScene$Actors");
             list.add("FrameScene$Particles");
             list.add("FrameTerrain");

@@ -183,6 +183,8 @@ def run(args, enabled, source=None):
     if args.terrain_views: flags.append('-Dfixture.terrainViews=true')
     if args.dense_scene: flags.append('-Dfixture.denseScene=true')
     if args.cargo: flags.append('-Dfixture.cargo=true')
+    if args.hud_trial: flags.append('-Dfixture.hudTrial=true')
+    if args.early_present: flags.append('-Dbtaopt.earlyPresent=true')
     if args.stock_frame: flags.append('-Dbtaopt.frameRenderer=false')
     if args.render_route: flags.append('-Dfixture.renderRoute=true')
     if args.render_profile:
@@ -354,7 +356,7 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=14, dense_scene=args.dense_scene, cargo=args.cargo, stock_frame=args.stock_frame, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
+    meta = dict(protocol=14, dense_scene=args.dense_scene, hud_trial=args.hud_trial, cargo=args.cargo, stock_frame=args.stock_frame, early_present=args.early_present, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
                 native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
                 renderer=args.renderer if enabled else None,vk_packets=args.vk_packets and enabled,vk_swap=args.vk_swap and enabled,
                 vk_cull=args.vk_cull and enabled,vk_profile=args.vk_profile,vk_inline=args.vk_inline,frame_streaming=args.frame_streaming,
@@ -403,6 +405,8 @@ def run(args, enabled, source=None):
         output=output.replace('Failed to fully write data','injected fault')
     if args.dimensions and 'FIXTURE dimension round trip marker intact' not in output:
         raise RuntimeError('Missing dimension return')
+    if args.hud_trial and 'CHECK hud-live-6 ' not in output:
+        raise RuntimeError('Missing HUD transition coverage')
     if args.dense_scene and 'FIXTURE dense retained=96' not in output:
         raise RuntimeError('Missing dense scene coverage')
     if args.cargo and not args.exit_at_menu and 'FIXTURE recovered signs=81 boats=81' not in output:
@@ -556,8 +560,10 @@ if __name__ == '__main__':
     p.add_argument('--vk-cull',action='store_true',help='generate packed Vulkan terrain commands with compute on B')
     p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
     p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
+    p.add_argument('--hud-trial',action='store_true',help='compare repeated HUD, live counter, font, sign and editor frames')
     p.add_argument('--dense-scene',action='store_true',help='live 96-sign and 12-boat renderer route')
     p.add_argument('--cargo',action='store_true',help='also save and verify one sign and boat in every edited chunk')
+    p.add_argument('--early-present',action='store_true',help='submit uncapped world frames after the screenshot listener')
     p.add_argument('--stock-frame',action='store_true',help='keep the Vulkan backend but use the original BTA frame traversal')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
@@ -665,10 +671,14 @@ if __name__ == '__main__':
             p.error('Use the isolated desktop for the visible window check')
         args.terrain_views=True
     if args.terrain_views: args.angles=True
+    if args.hud_trial and not args.all_effects:
+        p.error('Use --hud-trial with --all-effects')
     if args.dense_scene and not args.render_route:
         p.error('Use --dense-scene with --render-route')
     if args.cargo and (not args.quit_trial or args.write_fault):
         p.error('Use --cargo with an ordinary quit trial')
+    if args.early_present and (not args.vk_swap or args.stock_frame):
+        p.error('Use early submission with the Vulkan frame renderer and --vk-swap')
     if args.stock_frame and args.renderer!='vulkan':
         p.error('Use --stock-frame with Vulkan')
     if args.render_route and (args.verify or args.angles or args.steady or args.trace or args.travel):

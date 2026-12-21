@@ -143,6 +143,10 @@ final class TerrainViews {
                         hash.update(pixels);
                         System.out.println("CHECK weather-view-"+i+" "+HexFormat.of().formatHex(hash.digest()));
                     }
+                    if (Boolean.getBoolean("fixture.hudTrial")) {
+                        wm.overrideWeather(variants.get(0),next,1200L,1,1);
+                        hud(mc,width,height,pixels);
+                    }
                 } finally {
                     for (int i=0;i<4;i++) fields[i].setFloat(mc.renderGlobal,prior[i]);
                     timer.setInt(mc.worldRenderer,saved);
@@ -151,5 +155,44 @@ final class TerrainViews {
                 }
             }
         } finally { GameSettings.FOV.value=original; }
+    }
+
+    private static void hud(Minecraft mc,int width,int height,java.nio.ByteBuffer pixels) throws Exception {
+        var oldFont=GameSettings.FONT.value;
+        var oldFps=GameSettings.FPS_IN_OVERLAY.value;
+        var oldVignette=GameSettings.VIGNETTE.value;
+        var oldDebug=mc.lingDebugFPS;
+        var world=mc.currentWorld;
+        var hash=MessageDigest.getInstance("SHA-256");
+        try {
+            GameSettings.FPS_IN_OVERLAY.value=true;
+            GameSettings.VIGNETTE.value=false;
+            mc.thePlayer.moveTo(4.5,114,4.5,0,0);
+            mc.thePlayer.yRotO=mc.thePlayer.xRotO=0;
+            for (int i=1;i<=7;i++) DenseScene.sign(world,i,114,9,false);
+            var sign=(net.minecraft.core.block.entity.TileEntitySign)world.getTileEntity(new TilePos(4,114,9));
+            while (world.updatingLighting()) { }
+            for (int i=0;i<24;i++) Checks.settle(mc);
+            String original=null;
+            for (int i=0;i<7;i++) {
+                mc.lingDebugFPS=i==2?"83 fps":"431 fps";
+                GameSettings.FONT.value=i==3?net.minecraft.client.render.font.Fonts.MONOSPACE:oldFont;
+                sign.signText[0]=i==4?"edited":"Row 4/9";
+                sign.lineBeingEdited=i==5?0:-1;
+                Checks.settle(mc);
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-live-"+i);
+                hash.update(pixels);
+                String value=HexFormat.of().formatHex(hash.digest());
+                if (i==0) original=value;
+                if (original.equals(value)!=(i<2 || i==6)) throw new AssertionError("HUD transition "+i);
+                System.out.println("CHECK hud-live-"+i+" "+value);
+            }
+        } finally {
+            GameSettings.FONT.value=oldFont;
+            GameSettings.FPS_IN_OVERLAY.value=oldFps;
+            GameSettings.VIGNETTE.value=oldVignette;
+            mc.lingDebugFPS=oldDebug;
+        }
     }
 }

@@ -14,7 +14,19 @@ public final class FrameStats {
         "particles","outline","water","weather","hand","post","overlay","pace","hud","screen","update","ticks","audio","poll",
         "light","events","keys","mouse","driver"};
     static final int LIMIT=48;
-    private static long start,meshBase;
+    private static long start,meshBase,nextInput,sampled;
+    public static void input() { nextInput=System.nanoTime(); }
+
+    static void presented() {
+        if (active!=0 && sampled!=0) {
+            Window w=windows[active];
+            long ns=System.nanoTime()-sampled;
+            w.input+=ns;
+            if (w.n<w.ages.length) w.ages[w.n++]=ns;
+            w.samples++;
+            sampled=0;
+        }
+    }
     private static final long[] frame=new long[NAMES.length];
     private static final class Slow {
         int count;
@@ -29,7 +41,9 @@ public final class FrameStats {
     }
     private static final class Window {
         final Slow slow=new Slow();
-        long frames,device,wait,acquire,submit,present,primitives,fonts,groups;
+        long frames,device,wait,acquire,submit,present,primitives,fonts,groups,input,samples;
+        int n;
+        final long[] ages=new long[PROFILE?16384:0];
         final long[] cpu=new long[NAMES.length],gpuNs=new long[NAMES.length],draws=new long[NAMES.length];
     }
     private static final Window[] windows={new Window(),new Window(),new Window()};
@@ -45,6 +59,7 @@ public final class FrameStats {
             active=request;
             last=-1;
             if (active!=0) {
+                sampled=nextInput;
                 start=System.nanoTime();
                 meshBase=dev.kxnar.bta.mesh.MeshBatch.owner().waitTime();
                 java.util.Arrays.fill(frame,0);
@@ -114,6 +129,11 @@ public final class FrameStats {
             System.out.println("FRAME_WINDOW phase="+i+" frames="+w.frames+" gpu_ns="+w.device+
                     " wait_ns="+w.wait+" acquire_ns="+w.acquire+" submit_ns="+w.submit+
                     " present_ns="+w.present+" groups="+w.groups+" indirect_entries="+w.primitives+" fonts="+w.fonts);
+            if (w.n>0) {
+                java.util.Arrays.sort(w.ages,0,w.n);
+                System.out.println("FRAME_LATENCY phase="+i+" samples="+w.samples+" input_present_ns="+w.input+
+                        " p99_ns="+(w.samples==w.n?w.ages[(w.n*99+99)/100-1]:-1));
+            }
             System.out.println("FRAME_SLOW phase="+i+" count="+w.slow.count+" mesh_wait_ns="+w.slow.waitMesh);
             for (int j=0;j<NAMES.length;j++)
                 System.out.println("FRAME_PASS phase="+i+" stage="+NAMES[j]+" draws="+w.draws[j]+
