@@ -22,10 +22,46 @@ public final class Veins extends Random {
     private static int applied;
     private long origin;
     private int draws,index;
-    private CompletableFuture<Path[]> plan,variants;
+    private Group plan,variants;
+    private static final boolean OVERLAP=!Boolean.getBoolean("btaopt.disable.veinOverlap");
+    private static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
+    private static long direct,prepared,waits,waitNs;
+
+    static String stats() {
+        return "VEIN_PLAN ready="+prepared+" live="+direct+" waits="+waits+" wait_ns="+waitNs;
+    }
+
+    // Publish complete ellipsoids in draw order. The owner can place the
+    // next vein itself if a worker is still filling the following prefix.
+    // Both lanes retire at their original decoration group boundaries.
+    private static final class Group {
+        final Path[] results;
+        final CompletableFuture<Void> done;
+        volatile int published;
+        boolean valid=true;
+        Group(long seed,int skip,int x,int y,int z,int min,int range,boolean variants) {
+            int n=0;
+            for (int k=variants?2:0;k<(variants?7:2);k++) n+=attempts(k,range);
+            results=new Path[n];
+            done=CompletableFuture.runAsync(()->predict(this,seed,skip,x,y,z,min,range,variants),POOL);
+        }
+
+        Path take(int i) {
+            if (i<0 || i>=results.length) return null;
+            if (i+1==results.length || !OVERLAP && !done.isDone()) {
+                long started=PROFILE && !done.isDone()?System.nanoTime():0;
+                try { done.join(); }
+                catch (CompletionException bad) {
+                    valid=false;
+                    if (AUDIT || bad.getCause() instanceof Error) throw bad;
+                }
+                if (started!=0) { waits++;waitNs+=System.nanoTime()-started; }
+            }
+            return valid && published>i?results[i]:null;
+        }
+    }
     private int split;
     private static final int[] ATTEMPTS={20,10,20,20,2,8,1}, LENGTHS={32,32,16,8,8,7,7}, DIVISORS={1,1,1,2,4,8,8};
-    private Path[] paths;
 
     public Veins(long seed) { super(seed); }
 
@@ -33,7 +69,6 @@ public final class Veins extends Random {
         super.setSeed(seed);
         origin=seed;
         draws=index=0;
-        paths=null;
         plan=variants=null;
     }
 
@@ -50,12 +85,10 @@ public final class Veins extends Random {
 
     // The second worker skips only the raw geometry draws of the first
     // group. Replay bounded random requests exactly, including rejections.
-    static Path[] predict(long seed,int skip,int x,int y,int z,int min,int range,boolean variants) {
+    private static void predict(Group group,long seed,int skip,int x,int y,int z,int min,int range,boolean variants) {
         Veins copy=new Veins(seed);
         for (int i=0;i<skip;i++) copy.nextInt();
-        int from=variants?2:0,stop=variants?7:2,n=0;
-        for (int k=from;k<stop;k++) n+=attempts(k,range);
-        Path[] all=new Path[n];
+        int from=variants?2:0,stop=variants?7:2;
         int baseX=x&~15,baseZ=z&~15,j=0;
         for (int k=0;k<stop;k++) {
             int length=LENGTHS[k];
@@ -65,15 +98,18 @@ public final class Veins extends Random {
                     y=min+copy.nextInt(range/DIVISORS[k]);
                     z=baseZ+copy.nextInt(16);
                 }
-                if (k<from) {
+                if (k<from || k==0 && i==0) {
                     copy.nextFloat();
                     copy.nextInt(3);
                     copy.nextInt(3);
                     for (int q=0;q<=length;q++) copy.nextDouble();
-                } else all[j++]=new Path(copy,x,y,z,length);
+                    if (k>=from) j++; // The first path is placed by BTA.
+                } else {
+                    group.results[j]=new Path(copy,x,y,z,length);
+                    group.published=++j;
+                }
             }
         }
-        return all;
     }
 
     public boolean tryPlace(World world,TilePosc pos,int ore,int length,Int2IntArrayMap map) {
@@ -86,8 +122,8 @@ public final class Veins extends Random {
             long seed=origin;
             split=attempts(0,range)+attempts(1,range);
             try {
-                plan=CompletableFuture.supplyAsync(()->predict(seed,skip,x,y,z,min,range,false),POOL);
-                variants=CompletableFuture.supplyAsync(()->predict(seed,skip,x,y,z,min,range,true),POOL);
+                plan=new Group(seed,skip,x,y,z,min,range,false);
+                variants=new Group(seed,skip,x,y,z,min,range,true);
             }
             catch (RejectedExecutionException busy) { /* ordinary first and following veins */ }
             return false;
@@ -96,23 +132,22 @@ public final class Veins extends Random {
         if (request==split) {
             plan=variants;
             variants=null;
-            paths=null;
         }
-        if (plan!=null) {
-            try { paths=plan.join(); }
-            catch (CompletionException failure) { if (AUDIT) throw failure; }
-            finally { plan=null; }
-        }
+        if (plan==null) return false;
         int i=request<split?request:request-split;
-        if (paths==null || i<0 || i>=paths.length) return false;
-        Path path=paths[i];
+        Path path=plan.take(i);
+        if (path==null) {
+            if (PROFILE) direct++;
+            return false;
+        }
         if (path.end.length!=length+1 || path.start!=draws || path.x!=pos.x() || path.y!=pos.y() || path.z!=pos.z()) {
-            paths=null;
+            plan.valid=false;
             if (AUDIT) throw new AssertionError("vein stream divergence");
             return false;
         }
         path.place(this,world,ore,map);
-        if (i+1==paths.length) paths=null;
+        if (PROFILE) prepared++;
+        if (i+1==plan.results.length) plan=null;
         if (AUDIT && ++applied==100) System.out.println("AUDIT ordered parallel veins=100");
         return true;
     }

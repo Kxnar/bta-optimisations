@@ -11,6 +11,7 @@ public final class MeshBatch {
     public interface Residents { Chunk btaopt$peek(ChunkPos key); }
     public interface Candidate {
         SectionJob btaopt$snapshot();
+        boolean btaopt$forecastNeighbourhood();
         int btaopt$visibility(dev.kxnar.bta.ViewState view);
     }
 
@@ -86,7 +87,16 @@ public final class MeshBatch {
 
     public boolean rejected(Object renderer) { return rejected.contains(renderer); }
 
+    private int predicted;
     public void near(List<ChunkRenderer> list,int current) {
+        // Only near rebuilds request loading with priority. Keep both
+        // renderer order and the actual ChunkCache constructor untouched.
+        if (predicted<current) predicted=current;
+        while (predicted<Math.min(current+WINDOW,list.size())) {
+            var item=list.get(predicted);
+            if (!(item instanceof Candidate c) || !c.btaopt$forecastNeighbourhood()) break;
+            predicted++;
+        }
         for (; next<Math.min(list.size(),current+WINDOW); next++) offer(list.get(next));
     }
 
@@ -135,7 +145,7 @@ public final class MeshBatch {
                 }
             }
         }
-        next=0;
+        next=predicted=0;
         rejected.clear();
         if (pending.isEmpty()) return;
         for (SectionJob job:pending.values()) job.discard();

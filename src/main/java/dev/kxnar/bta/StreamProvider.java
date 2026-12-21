@@ -94,6 +94,23 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     // from a worker. Clear the borrow on completion, including a failed job.
     private Chunk generationHit;
     private int backgroundReads;
+    private static final boolean FORECAST=!Boolean.getBoolean("btaopt.disable.nearForecast");
+    private static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
+    private long nearOffered,priorityReads,priorityNs,priorityHits;
+
+    /** Predict only immutable density for the already selected forced
+     * 3x3 neighbourhoods. Never insert a request or touch lastQueriedChunk. */
+    public boolean anticipate(int cx,int cz) {
+        TerrainAhead a=ahead;
+        if (!FORECAST || a==null || !owns() || entry!=25 || world.findingSpawnPoint) return false;
+        for (int x=cx-1;x<=cx+1;x++) for (int z=cz-1;z<=cz+1;z++) {
+            if (loadedChunks.containsKey(probe.set(x,z))) continue;
+            if (!isChunkValid(probe)) continue;
+            if (!a.offer(x,z)) return false;
+            nearOffered++;
+        }
+        return true;
+    }
     private volatile TerrainAhead ahead;
     private volatile int entry=25;
     private int sx,sz;
@@ -141,7 +158,10 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
         TerrainAhead a=ahead;
         if (a==null || chunkGenerator!=source) return null;
         var result=a.take(layout,chunk);
-        if (Thread.currentThread()==owner && entry<25) refill();
+        if (owns()) {
+            if (entry<25) refill();
+            else if (result!=null) priorityHits++;
+        }
         return result;
     }
 
@@ -203,7 +223,13 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
             genThread.queueChunk(key);
             return empty;
         }
+        long start=PROFILE?System.nanoTime():0;
         c=hooks.btaopt$read(key);
+        if (ahead!=null && entry==25 && FORECAST) ahead.discard(key.x(),key.z());
+        if (PROFILE) {
+            priorityReads++;
+            priorityNs+=System.nanoTime()-start;
+        }
         hooks.btaopt$insert(c);
         return c;
     }
@@ -290,6 +316,9 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
             ahead=null;
         }
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
+        if (Boolean.getBoolean("btaopt.vkProfile")) System.out.println(Veins.stats());
+        System.out.println("PRIORITY_FORECAST probes="+nearOffered+" hits="+priorityHits+
+                " reads="+priorityReads+" nanos="+priorityNs);
         System.out.println("COLUMN_STAGE staged="+staged+" mesh_reads="+visualReads+" "+ColumnStage.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
                 " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads);

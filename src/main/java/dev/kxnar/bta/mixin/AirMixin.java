@@ -32,6 +32,11 @@ abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, Mi
         return !size.equals(16,16,16) ? -1 : view.outside(pos.x,pos.y,pos.z) ? 0 : 1;
     }
 
+    public boolean btaopt$forecastNeighbourhood() {
+        return getWorld().getChunkProvider() instanceof dev.kxnar.bta.StreamProvider provider
+                && provider.anticipate(pos.x>>4,pos.z>>4);
+    }
+
     public SectionJob btaopt$snapshot() {
         if (!opt$resident || terrainRenderer.getClass()!=TerrainRendererMultiDraw.class
                 || getWorld().getClass()!=WorldClient.class || !renderableBlockEntities.isEmpty()
