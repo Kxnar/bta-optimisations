@@ -139,6 +139,38 @@ def resident(meta,log):
         raise ValueError('Missing live VBO reconstruction')
 
 
+def verify_stream_audit(path, log, enabled):
+    """Verify the tick trace against the frame publisher's own close count."""
+    receipts=re.findall(r'BTA stream frame_columns=(\d+)',log)
+    totals=re.findall(r'STREAM_AUDIT ticks=(\d+) lights=(\d+) joins=(\d+) calls=(\d+) '
+                      r'resident_changes=(\d+) population_changes=(\d+) light_changes=(\d+) random_changes=(\d+)',log)
+    if len(totals)!=1:
+        raise ValueError('Missing stream audit')
+    ticks,lights,joins,calls,*changes=map(int,totals[0])
+    if not ticks or not lights or enabled!=(calls>0) or receipts!=([str(calls)] if enabled else []):
+        raise ValueError('Incomplete frame publisher trace')
+    with path.open() as source:
+        rows=iter(csv.DictReader(source))
+        clock=admitted=0
+        columns=['residents','populated','light_pending','world_random']
+        seen=[0]*len(columns)
+        for row in rows:
+            if row['event']=='tick':
+                clock+=1
+                if int(row['tick'])!=clock or int(row['light_steps'])>lights or int(row['joins'])>joins:
+                    raise ValueError('Invalid stream clock')
+                continue
+            end=next(rows,None)
+            if (row['event']!='before' or not end or end['event']!='after' or int(row['tick'])!=clock
+                    or any(row[k]!=end[k] for k in ('tick','x','z'))):
+                raise ValueError('Unpaired admission')
+            admitted+=1
+            for i,k in enumerate(columns):
+                seen[i]+=row[k]!=end[k]
+        if (clock,admitted,seen)!=(ticks,calls,changes):
+            raise ValueError('Stream totals disagree with rows')
+
+
 def travel_windows(frames, log):
     """Use the last quiet swap at stop zero as the start of movement."""
     route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
@@ -575,7 +607,7 @@ def quit_values(meta, log):
 
 
 def lifecycle_values(meta, values, log, *, include_force=False):
-    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu','cds')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
+    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu','cds','stream_audit')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
         raise ValueError('Separate storage checks and diagnostic launches from lifecycle timing')
     titles=re.findall(r'LIFE title_ms=(\d+)',log)
     records=re.findall(r'LIFE first_ns=(\d+) near_ns=(\d+) settle_ns=(\d+) swaps=(\d+) missing_3x3=(\d+) no_draw=(\d+)',log)
@@ -753,6 +785,8 @@ def paired(rows):
     if len(omissions) != 1 or any(m.get('ablate') for m, v in rows if not m['enabled']):
         raise ValueError('Mixed disabled groups')
     for m, v in rows:
+        if m.get('stream_audit'):
+            raise ValueError('Stream diagnostic in timing results')
         deps = m['hashes'].copy()
         if m['enabled']:
             name, = [name for name in deps if name.startswith('bta-optimisations-')]

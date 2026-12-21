@@ -198,6 +198,7 @@ public final class Scenario {
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
                 if (Lifecycle.ENABLED) Lifecycle.entered(mc);
+                if (StreamAudit.ENABLED) StreamAudit.start(mc.currentWorld);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 if (Travel.ENABLED) RenderRoute.window(1);
@@ -284,6 +285,7 @@ public final class Scenario {
             }
             if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
                 if (Lifecycle.ENABLED) Lifecycle.finish();
+                if (StreamAudit.ENABLED) StreamAudit.finish();
                 if (DrainTrace.enabled) DrainTrace.finish();
                 if (PipelineTrace.ENABLED) PipelineTrace.finish();
                 if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.finish();

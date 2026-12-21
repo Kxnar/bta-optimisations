@@ -1,0 +1,105 @@
+package fixture;
+
+import java.io.*;
+import java.nio.file.*;
+import java.security.*;
+import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.chunk.Chunk;
+
+/** Diagnostic only. Compare the world immediately around each between-tick adoption.
+ * Independent game launches have different worker completion and RNG schedules. */
+public final class StreamAudit {
+    static final boolean ENABLED=Boolean.getBoolean("fixture.streamAudit");
+    private static final List<String> rows=new ArrayList<>();
+    private static World world;
+    private static Thread owner;
+    private static int ticks, joins, lights, calls, changes, populations, relights, randoms;
+    private static State before;
+    private static int depth;
+
+    static void start(World session) {
+        world=session;
+        owner=Thread.currentThread();
+        rows.add("event,tick,x,z,residents,populated,ordered_columns,light_steps,light_pending,joins,entities,ordered_entities,lcg,world_random");
+    }
+
+    public static void light(World w) {
+        if (w==world && Thread.currentThread()==owner) lights++;
+    }
+
+    public static void join(World w) {
+        if (w==world && Thread.currentThread()==owner) joins++;
+    }
+
+    public static void tick(Minecraft mc) throws Exception {
+        if (world==null || mc.currentWorld!=world) return;
+        if (depth!=0 || Thread.currentThread()!=owner) throw new AssertionError("nested tick during publication");
+        ++ticks;
+        sample("tick",null);
+    }
+
+    private record State(int count, int populated, int pending, String random) {}
+
+    private static State sample(String event, Chunk column) throws Exception {
+        var loaded=(Map<?,?>)Scenario.field(world.getChunkProvider(),"loadedChunks");
+        MessageDigest digest=MessageDigest.getInstance("SHA-256");
+        var data=new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(),digest));
+        int count=0,populated=0;
+        synchronized (loaded) {
+            for (Object entry:loaded.values()) {
+                var c=(Chunk)entry;
+                ++count;
+                if (c.isTerrainPopulated) ++populated;
+                data.writeInt(c.pos.x);
+                data.writeInt(c.pos.z);
+                data.writeBoolean(c.isTerrainPopulated);
+            }
+        }
+        String columns=HexFormat.of().formatHex(digest.digest());
+        for (var entity:world.entities) {
+            data.writeInt(entity.id);
+            data.writeUTF(entity.getClass().getName());
+        }
+        String entities=HexFormat.of().formatHex(digest.digest());
+        // Random.writeObject takes an atomic snapshot without consuming a draw.
+        try (var output=new ObjectOutputStream(data)) { output.writeObject(world.rand); }
+        String random=HexFormat.of().formatHex(digest.digest());
+        int pending=world.getLightingEngine().pendingUpdates();
+        String pos=column==null?",":column.pos.x+","+column.pos.z;
+        rows.add(event+","+ticks+","+pos+","+count+","+populated+","+columns+","+lights+","+pending+","
+                +joins+","+world.entities.size()+","+entities+","+Scenario.field(world,"updateLCG")+","+random);
+        return new State(count,populated,pending,random);
+    }
+
+    public static void begin(Chunk c) throws Exception {
+        if (world==null || c.world!=world || Thread.currentThread()!=owner || depth++!=0) return;
+        // Count only the actual frame hook, excluding synchronous gameplay loads
+        // and recursive neighbor requests made inside the same adoption.
+        if (StackWalker.getInstance().walk(s->s.anyMatch(f->f.getMethodName().equals("btaopt$publish"))))
+            before=sample("before",c);
+    }
+
+    public static void end(Chunk c) throws Exception {
+        if (world==null || c.world!=world || Thread.currentThread()!=owner || --depth!=0 || before==null) return;
+        State after=sample("after",c);
+        calls++;
+        if (before.count!=after.count) changes++;
+        if (before.populated!=after.populated) populations++;
+        if (before.pending!=after.pending) relights++;
+        if (!before.random.equals(after.random)) randoms++;
+        before=null;
+    }
+
+    static void finish() throws IOException {
+        if (ticks==0 || lights==0 || depth!=0 || before!=null
+                || (calls>0)!=Boolean.getBoolean("btaopt.frameStreaming"))
+            throw new AssertionError("incomplete stream audit");
+        world=null;
+        Files.write(Path.of("stream-audit.csv"),rows);
+        System.out.println("STREAM_AUDIT ticks="+ticks+" lights="+lights+" joins="+joins+" calls="+calls
+                +" resident_changes="+changes+" population_changes="+populations
+                +" light_changes="+relights+" random_changes="+randoms);
+    }
+}

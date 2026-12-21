@@ -29,7 +29,7 @@ class LifecycleReports(unittest.TestCase):
                 self.check(bad)
 
     def test_diagnostics_and_faults_excluded(self):
-        for name in ('dimensions', 'exit_at_menu', 'write_fault', 'cds'):
+        for name in ('dimensions', 'exit_at_menu', 'write_fault', 'cds', 'stream_audit'):
             with self.assertRaises(ValueError):
                 self.check(self.sample, **{name:True})
         with self.assertRaises(ValueError):

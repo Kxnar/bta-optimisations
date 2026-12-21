@@ -1,5 +1,5 @@
 {
   "required": true, "package": "fixture.mixin", "compatibilityLevel": "JAVA_17",
   "plugin": "fixture.ProbeConfig",
-  "injectors": {"defaultRequire": 1}, "client": ["Window", "TerrainWitness", "LifecycleWitness$Write", "LifecycleWitness$Slot", "LifecycleWitness$Draw", "MenuWitness", "LegacyClockWitness", "TickWitness", "DrainWitness", "UploadWitness", "MeshWitness", "SplitWitness", "TransferWitness", "OverlayWitness", "DropRandomWitness", "RiverWitness", "PipelineWitness$Dirty", "PipelineWitness$Build", "PipelineWitness$Delete", "PipelineWitness$Draw"]
+  "injectors": {"defaultRequire": 1}, "client": ["Window", "StreamWitness$Clock", "StreamWitness$Events", "StreamWitness$Admission", "TerrainWitness", "LifecycleWitness$Write", "LifecycleWitness$Slot", "LifecycleWitness$Draw", "MenuWitness", "LegacyClockWitness", "TickWitness", "DrainWitness", "UploadWitness", "MeshWitness", "SplitWitness", "TransferWitness", "OverlayWitness", "DropRandomWitness", "RiverWitness", "PipelineWitness$Dirty", "PipelineWitness$Build", "PipelineWitness$Delete", "PipelineWitness$Draw"]
 }

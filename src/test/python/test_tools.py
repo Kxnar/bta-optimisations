@@ -134,6 +134,30 @@ class Report(Isolated):
         with redirect_stdout(StringIO()),self.assertRaises(SystemExit):
             report.exact(*paths)
 
+    def test_stream_observations_match_publisher(self):
+        path=self.root/'stream-audit.csv'
+        header='event,tick,x,z,residents,populated,light_steps,light_pending,joins,world_random\n'
+        ticks='tick,1,,,25,9,5,0,0,abc\n'
+        start='before,1,0,-3,25,9,5,0,0,abc\n'
+        end='after,1,0,-3,26,10,5,7,0,abc\n'
+        summary=('STREAM_AUDIT ticks=1 lights=5 joins=0 calls=1 resident_changes=1 '
+                 'population_changes=1 light_changes=1 random_changes=0\n')
+        receipt='BTA stream frame_columns=1\n'
+        path.write_text(header+ticks+start+end)
+        report.verify_stream_audit(path,summary+receipt,True)
+        for bad in [summary,summary+receipt+receipt,summary+receipt.replace('=1','=2')]:
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,bad,True)
+        for bad in ['',end.replace('-3','3'),end.replace('abc','def'),end+start+end]:
+            path.write_text(header+ticks+start+bad)
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,summary+receipt,True)
+        path.write_text(header+ticks)
+        disabled=summary.replace('=1','=0').replace('ticks=0','ticks=1')
+        report.verify_stream_audit(path,disabled,False)
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,disabled,True)
+
     def test_route_boundary(self):
         path=self.run_folder('travel',False)
         meta=path/'run.json'

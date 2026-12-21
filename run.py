@@ -205,6 +205,8 @@ def run(args, enabled, source=None):
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.ViewState::outside'])
     if args.travel:
         flags.append('-Dfixture.travel=true')
+    if args.stream_audit:
+        flags.append('-Dfixture.streamAudit=true')
     if args.angles:
         flags.append('-Dfixture.angles=true')
     if args.ordered:
@@ -383,6 +385,8 @@ def run(args, enabled, source=None):
                 steady_frames=args.steady_frames, long_replay=args.long_replay, after_create=args.after_create, moving_replay=args.moving_replay,
                 snapshot=args.snapshot, source=source.name if source else None)
     output = (game/'game.log').read_text(errors='replace')
+    if args.stream_audit:
+        meta['stream_audit']=True
     if cds:
         meta.update(cds=cds,cds_key=cds_key)
         if cds=='reuse' and not result.returncode and 'Mapped dynamic region' not in output:
@@ -435,6 +439,9 @@ def run(args, enabled, source=None):
     if enabled and args.renderer:
         from report import resident
         resident(meta,output)
+    if args.stream_audit:
+        from report import verify_stream_audit
+        verify_stream_audit(game/"stream-audit.csv",output,args.frame_streaming)
     if args.lifecycle and ('LIFE first_ns=' not in output or 'LIFE title_ms=' not in output):
         raise RuntimeError('Missing lifecycle observation')
     if args.quit_trial and not (args.write_fault or args.exit_at_menu) and ' edits=81' not in output:
@@ -556,6 +563,7 @@ if __name__ == '__main__':
     p.add_argument('--vk-packets',action='store_true',help='retain packed quads in the Vulkan terrain buffer on B')
     p.add_argument('--vk-swap',action='store_true',help='render directly into Vulkan presentation images on B')
     p.add_argument('--single-rebuild',action='store_true',help='disable extra dirty selection passes in renderer trials')
+    p.add_argument('--stream-audit',action='store_true',help='trace tick, light and frame admission on a diagnostic travel run')
     p.add_argument('--frame-streaming',action='store_true',help='experiment with additional frame-based column adoption')
     p.add_argument('--vk-profile',action='store_true',help='measure fenced Vulkan timestamps separately from timing runs')
     p.add_argument('--vk-inline',action='store_true',help='diagnose per-list dispatches and barriers')
@@ -820,6 +828,8 @@ if __name__ == '__main__':
         p.error('Use --upload-trial with --order B and --steady')
     if args.ablate and not (args.trace or args.steady):
         p.error('Ablations require --trace or --steady')
+    if args.stream_audit and (not args.travel or not args.lifecycle or args.order!='B'):
+        p.error('Use --stream-audit with --travel --lifecycle --order B')
     if args.travel and (not args.overworld or args.rd!=4 or args.trace or args.reopen or args.cross
                         or args.verify or args.steady or args.terrain_trial or args.save_trial or args.density
                         or args.region_trial or args.atlas_trial or args.legacy or tests):

@@ -57,7 +57,7 @@ def process(path, *, vulkan_pair=False):
     if ('Picked up JAVA_TOOL_OPTIONS' in log
             or m.get('travel') and not engine or 'Traceback (most recent call last)' in raw):
         raise ValueError('Unexpected replay or launch flags')
-    if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
+    if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay','stream_audit',
                               'cds','vk_profile','vk_inline','pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
                               'gpu_terrain','lookahead','bands','batch','pipeline','probes',
                               'density','population','directional','indirect','mesh','gpu_upload')):
