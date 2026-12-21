@@ -151,6 +151,31 @@ class Report(Isolated):
             with self.assertRaises(ValueError):
                 report.read_run(path)
 
+    def test_travel_windows_include_boundary_intervals_once(self):
+        from itertools import accumulate
+        # The last entry interval and first travel interval are both slow.
+        # Include intervals either side of the 60 Hz and 30 Hz boundaries.
+        entry=[1_000_000]*197+[20_000_000,60_000_000]
+        moves=[50_000_000,16_666_666,16_666_667,33_333_333,33_333_334]+[2_000_000]*795
+        frames=list(accumulate(entry+moves, initial=5_000_000))
+        lines=[]
+        for i,(x,z) in enumerate(((0,0),(-3,0),(-3,3),(0,3),(0,0))):
+            n=(i+1)*200
+            lines.append(f'TRAVEL stop={i} x={x} z={z} frame={n} ns={frames[n-1]} ticks={i*40}')
+        values=report.travel_windows(frames,'\n'.join(lines))
+        self.assertEqual(values['entry_frames'],199)
+        self.assertEqual(values['entry_p99_ms'],20)
+        self.assertEqual(values['entry_worst_ms'],60)
+        self.assertEqual(values['travel_frames'],800)
+        self.assertEqual(values['travel_p99_ms'],2)
+        self.assertEqual(values['travel_worst_ms'],50)
+        self.assertEqual(values['travel_over_60hz'],4)
+        self.assertEqual(values['travel_over_30hz'],2)
+        self.assertAlmostEqual(values['travel_fps'],800e9/sum(moves))
+        self.assertAlmostEqual(sum(values[f'leg{i}_ms'] for i in range(1,5)),values['travel_ms'])
+        with self.assertRaises(ValueError):
+            report.travel_windows(frames,'\n'.join(lines).replace('frame=400','frame=1001'))
+
     def test_save_digest_and_workload(self):
         paths = [self.run_folder('stock',False), self.run_folder('mod',True)]
         for path in paths:

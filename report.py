@@ -139,6 +139,36 @@ def resident(meta,log):
         raise ValueError('Missing live VBO reconstruction')
 
 
+def travel_windows(frames, log):
+    """Use the last quiet swap at stop zero as the start of movement."""
+    route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
+    points=[tuple(map(int,pt)) for pt in route]
+    expected=[(0,0,0),(1,-3,0),(2,-3,3),(3,0,3),(4,0,0)]
+    if [p[:3] for p in points]!=expected or points[-1][3]!=len(frames):
+        raise ValueError('Incomplete travel route')
+    values={}
+    last=0
+    for step,x,z,n,ns,ticks in points:
+        if n<last+180 or n>len(frames) or frames[n-1]!=ns:
+            raise ValueError('Unverified travel boundary')
+        if step:
+            values[f'leg{step}_ms']=(ns-frames[last-1])/1e6
+        last=n
+    split=points[0][3]-1
+    values['travel_ms']=(frames[-1]-frames[split])/1e6
+    # Each interval belongs to exactly one window. Include all four moves,
+    # their first interval and every quiet interval required by the fixture.
+    for name,start,end in [('entry',0,split),('travel',split,len(frames)-1)]:
+        dt=sorted(frames[i]-frames[i-1] for i in range(start+1,end+1))
+        values[name+'_frames']=len(dt)
+        values[name+'_fps']=len(dt)*1e9/(frames[end]-frames[start])
+        values[name+'_p99_ms']=dt[math.ceil(.99*len(dt))-1]/1e6
+        values[name+'_worst_ms']=dt[-1]/1e6
+        values[name+'_over_60hz']=sum(ns*60>1_000_000_000 for ns in dt)
+        values[name+'_over_30hz']=sum(ns*30>1_000_000_000 for ns in dt)
+    return values
+
+
 def read_run(folder):
     meta = json.loads((folder/'run.json').read_text())
     log = (folder/'game.log').read_text(errors='replace')
@@ -223,19 +253,7 @@ def read_run(folder):
                   settled_fps=179e9/(frames[-1]-elapsed), main_MB=int(re.search(
                       r'FIXTURE threadBytes=(\d+)', log)[1])/1e6, process_s=meta['elapsed'])
     if meta.get('travel'):
-        route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
-        points=[tuple(map(int,pt)) for pt in route]
-        expected=[(0,0,0),(1,-3,0),(2,-3,3),(3,0,3),(4,0,0)]
-        if [p[:3] for p in points]!=expected or points[-1][3]!=len(frames):
-            raise ValueError('Incomplete travel route')
-        last=0
-        for step,x,z,n,ns,ticks in points:
-            if n<last+180 or frames[n-1]!=ns:
-                raise ValueError('Unverified travel boundary')
-            last=n
-            if step:
-                values[f'leg{step}_ms']=(ns-points[step-1][4])/1e6
-        values['travel_ms']=(points[-1][4]-points[0][4])/1e6
+        values.update(travel_windows(frames,log))
     if meta.get('after_create') and (not meta.get('native_spawn') or not meta.get('lifecycle')
                                       or meta.get('snapshot') or meta.get('source')):
         raise ValueError('Expected a fresh world at native spawn')
