@@ -48,12 +48,33 @@ def verify(paths):
             raise SystemExit(f'Missing or unexpected file: {p}')
 
 
-def compile_set(name, target, extra=()):
+VULKAN = {
+    'lwjgl-vulkan-3.3.3.jar': 'd7715b77abb79c02c2b1928c0b3686762deccfbfd36a4c676c170c1eb138de78',
+    'lwjgl-shaderc-3.3.3.jar': 'e0dd074be9137e3359e66d911f7b2ee2be6050bf6f0809244bd8206141dd6a49',
+    'lwjgl-shaderc-3.3.3-natives-linux.jar': 'ef038e4e541b30a4158d2ea7c89a640a197a173afe78064537e918845c7c9ec7',
+}
+
+
+def vulkan_deps():
+    deps = []
+    for name, expected in VULKAN.items():
+        path = OUT/'vulkan'/name
+        if not path.is_file() or digest(path)!=expected:
+            raise SystemExit(f'Missing or unexpected LWJGL binding: {path}')
+        deps.append(path)
+    return deps
+
+
+def compile_set(name, target, extra=(), vulkan=False):
     src = ROOT / 'src' / name
     verify([*DEPS, *extra])
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
         compile_deps = [*DEPS, *extra]
+        sources = sorted((src/'java').rglob('*.java'))
+        if vulkan:
+            compile_deps += vulkan_deps()
+            sources += sorted((ROOT/'src/vulkan/java').rglob('*.java'))
         if name == 'main':
             # Use exactly the MixinExtras version already bundled in the pinned loader.
             with zipfile.ZipFile(LOADER) as loader:
@@ -62,7 +83,7 @@ def compile_set(name, target, extra=()):
                 compile_deps.append(annotations)
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', os.pathsep.join(map(str, compile_deps)), '-d', tmp,
-                        *sorted((src/'java').rglob('*.java'))], check=True)
+                        *sources], check=True)
         if name == 'main':
             annotations.unlink()
         with zipfile.ZipFile(target, 'w') as jar:
@@ -83,7 +104,7 @@ if __name__ == '__main__':
     else:
         subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'src/test/python'],
                        cwd=ROOT, check=True)
-        compile_set('main', MOD)
+        compile_set('main', MOD, vulkan=sys.argv[1:]==['vulkan'])
         tests = OUT / 'test.jar'
         compile_set('test', tests, [MOD])
         subprocess.run(['java', '-ea', '-cp', os.pathsep.join(map(str, [tests, MOD, *DEPS])),

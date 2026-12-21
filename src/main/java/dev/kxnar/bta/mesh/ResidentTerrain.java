@@ -104,8 +104,6 @@ public final class ResidentTerrain {
             int i;
             if (name=="uLightMapStrength") i=0;
             else if (name=="uAlphaTest") i=1;
-            else if (name=="uCelestialAngle" || name=="uCurrentTick" || name=="uPartialTick"
-                    || name=="frameTimeCounter" || name=="uLineWidth") i=2;
             else {
                 i=slot(name);
                 if (i<0 || i>=7) return false;
@@ -275,6 +273,14 @@ public final class ResidentTerrain {
         }
         glVertexArrayElementBuffer(emptyVao,quadEbo);
         active=new ResidentTerrain(program,compute,id,emptyVao,quadEbo);
+        if (Backend.VULKAN) {
+            LiveTerrain.link(program);
+            if (!LiveTerrain.active()) {
+                release(false);
+                System.out.println("RESIDENT unsupported, stock terrain");
+                return;
+            }
+        }
         System.out.println("RESIDENT backend="+Backend.REQUEST+" driver="+glGetString(GL_RENDERER));
     }
 
@@ -359,6 +365,7 @@ public final class ResidentTerrain {
             int offset=a.allocator.allocate(size);
             if (offset>=0) {
                 glNamedBufferSubData(a.arena,offset,a.buffer.flip());
+                if (Backend.VULKAN) LiveTerrain.upload(a.arena,offset,size);
                 if (Backend.AUDIT) {
                     glGetNamedBufferSubData(a.arena,offset,a.check.clear().limit(size));
                     if (a.check.mismatch(a.buffer)!=-1) throw new AssertionError("resident upload");
@@ -405,6 +412,8 @@ public final class ResidentTerrain {
     public static final class Batch {
         private int source,indirect,capacity,count;
         private boolean valid,complete,indexed,allSolid,hasBounds;
+        private final LiveTerrain.Cull cull=Backend.VULKAN ? new LiveTerrain.Cull() : null;
+        private boolean deferred;
         private int lastCullFlags;
         private float lastEyeX,lastEyeY,lastEyeZ;
         private FrontFace lastFrontFace;
@@ -439,7 +448,7 @@ public final class ResidentTerrain {
 
         private void candidates(ResidentTerrain a,IntBuffer first,IntBuffer sizes,int n) {
             complete=true;
-            indexed=!NATIVE && !Backend.HIZ;
+            indexed=!NATIVE && !Backend.HIZ && !glIsEnabled(GL_PRIMITIVE_RESTART) && !glIsEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX);
             allSolid=true;
             hasBounds=false;
             upload.clear();
@@ -483,7 +492,7 @@ public final class ResidentTerrain {
             Matrix4f mvp=a.mvpScratch.set(proj).mul(mv);
             mvp.get(a.mvpArr);
             FrontFace ff=GLRenderer.getFrontFace();
-            if (hasLastMvp && ff==lastFrontFace && !Backend.AUDIT && mvpSame(a)) {
+            if (hasLastMvp && ff==lastFrontFace && !Backend.AUDIT && mvpSame(a) && ((lastCullFlags&2)!=0)==canCullFaces()) {
                 setEyeUniform(a,lastEyeX,lastEyeY,lastEyeZ,(lastCullFlags&2)!=0 ? 1.0f : 0.0f);
                 return;
             }
@@ -517,6 +526,11 @@ public final class ResidentTerrain {
         }
 
         // Returns bitmask: bit 0 = frustum planes valid, bit 1 = solid perspective backface eye valid.
+        private static boolean canCullFaces() {
+            return glIsEnabled(GL_CULL_FACE) && glGetInteger(GL_FRONT_FACE)==GL_CCW
+                    && glGetInteger(GL_CULL_FACE_MODE)==GL_BACK && glGetInteger(GL_CLIP_ORIGIN)==GL_LOWER_LEFT;
+        }
+
         private int computeViewFrom(ResidentTerrain a,Matrix4f proj,Matrix4f mv,Matrix4f mvp,FrontFace ff) {
             int flags=0;
             float m00=mvp.m00(),m10=mvp.m10(),m20=mvp.m20(),m30=mvp.m30();
@@ -540,8 +554,7 @@ public final class ResidentTerrain {
                 mv.invertAffine();
                 float ex=mv.m30(),ey=mv.m31(),ez=mv.m32();
                 if (Float.isFinite(ex) && Float.isFinite(ey) && Float.isFinite(ez)
-                        && (!Backend.AUDIT || (glIsEnabled(GL_CULL_FACE) && glGetInteger(GL_FRONT_FACE)==GL_CCW
-                                && glGetInteger(GL_CULL_FACE_MODE)==GL_BACK && glGetInteger(GL_CLIP_ORIGIN)==GL_LOWER_LEFT))) {
+                        && canCullFaces()) {
                     flags|=2;
                 }
             }
@@ -567,6 +580,21 @@ public final class ResidentTerrain {
         }
 
         private void dispatchCompute(ResidentTerrain a,int cmdCount,float ex,float ey,float ez,int cullFlags) {
+            if (Backend.VULKAN) {
+                cull.flags=cullFlags;
+                cull.source=source;
+                cull.x=ex; cull.y=ey; cull.z=ez;
+                System.arraycopy(a.planesArr,0,cull.planes,0,24);
+                deferred=complete && LiveTerrain.active() && !Backend.AUDIT;
+            }
+            if (!deferred) dispatchGL(a,cmdCount,ex,ey,ez,cullFlags,a.planesArr);
+            System.arraycopy(a.mvpArr,0,lastMvp,0,16);
+            hasLastMvp=true;
+            lastCullFlags=cullFlags;
+            a.builds++;
+        }
+
+        private void dispatchGL(ResidentTerrain a,int cmdCount,float ex,float ey,float ez,int cullFlags,float[] planes) {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5,source);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,indirect);
             glUseProgram(a.compute);
@@ -574,16 +602,12 @@ public final class ResidentTerrain {
             glUniform1ui(1,indexed ? 1 : 0);
             glUniform3f(2,ex,ey,ez);
             glUniform1ui(3,cullFlags);
-            if ((cullFlags&1)!=0) glUniform4fv(4,a.planesArr);
+            if ((cullFlags&1)!=0) glUniform4fv(4,planes);
             glDispatchCompute((cmdCount+63)>>6,1,1);
             glMemoryBarrier(GL_COMMAND_BARRIER_BIT|GL_SHADER_STORAGE_BARRIER_BIT);
             glUseProgram(a.program);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,5,0);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,6,0);
-            System.arraycopy(a.mvpArr,0,lastMvp,0,16);
-            hasLastMvp=true;
-            lastCullFlags=cullFlags;
-            a.builds++;
         }
 
         private void auditIndirect(ResidentTerrain a,int n,float ex,float ey,float ez,int cullFlags) {
@@ -633,8 +657,8 @@ public final class ResidentTerrain {
 
         private boolean prepare(ResidentTerrain a,IntBuffer first,IntBuffer sizes) {
             int n=first.remaining();
-            if (Backend.AUDIT && (glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,5)!=0
-                    || glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,6)!=0)) return false;
+            if (glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,5)!=0
+                    || glGetIntegeri(GL_SHADER_STORAGE_BUFFER_BINDING,6)!=0) return false;
             if (!ensureCapacity(n)) return false;
             a.lists.add(this);
             candidates(a,first,sizes,n);
@@ -651,9 +675,10 @@ public final class ResidentTerrain {
         }
 
         public boolean fastDraw(VertexBuffer vbo) {
-            if (!valid || !indexed || Backend.AUDIT) return false;
+            if (!valid || !indexed || Backend.AUDIT || Backend.VULKAN) return false;
             var a=active;
-            if (a==null || vbo!=a.owner || boundProgram!=a.program || a.direction>=0) return false;
+            if (a==null || vbo!=a.owner || boundProgram!=a.program || a.direction>=0 || !auditDrawState(a,vbo)
+                    || glIsEnabled(GL_PRIMITIVE_RESTART) || glIsEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX)) return false;
             refreshView(a);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,a.arena);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect);
@@ -677,10 +702,12 @@ public final class ResidentTerrain {
         public boolean draw(VertexBuffer vbo,int mode,IntBuffer first,IntBuffer sizes) {
             var a=active;
             if (a==null || vbo!=a.owner || a.slices.isEmpty()) return false;
+            if (Backend.VULKAN && !LiveTerrain.active()) { unlink(); return false; }
             int n=first.remaining();
+            if (indexed && (glIsEnabled(GL_PRIMITIVE_RESTART) || glIsEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX))) valid=false;
             if (mode!=GL_TRIANGLES || n!=sizes.remaining() || n==0
                     || boundProgram!=a.program
-                    || (Backend.AUDIT && !auditDrawState(a,vbo))
+                    || !auditDrawState(a,vbo)
                     || (!valid && !prepare(a,first,sizes))) {
                 unlink();
                 return false;
@@ -688,6 +715,20 @@ public final class ResidentTerrain {
             refreshView(a);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,a.arena);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect);
+            if (Backend.VULKAN && complete && LiveTerrain.draw(indirect,count,indexed,allSolid,cull)) {
+                glBindBuffer(GL_DRAW_INDIRECT_BUFFER,0);
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,0);
+                a.draws++;
+                return true;
+            }
+            if (Backend.VULKAN) {
+                LiveTerrain.flush();
+                if (deferred) {
+                    dispatchGL(a,count,cull.x,cull.y,cull.z,cull.flags,cull.planes);
+                    deferred=false;
+                }
+                glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,a.arena);
+            }
             if (a.direction>=0) setDirection(a);
             if (indexed) {
                 glBindVertexArray(a.emptyVao);
@@ -722,7 +763,9 @@ public final class ResidentTerrain {
     private static void release(boolean restore) {
         var a=active;
         if (a==null) return;
+        if (Backend.VULKAN) LiveTerrain.flush();
         active=null;
+        if (Backend.VULKAN) LiveTerrain.close();
         // A shader pack may unlink without rebuilding any section. Recreate every
         // logical VBO range before returning control to a different shader.
         if (restore) for (var e:a.slices.long2ObjectEntrySet()) {

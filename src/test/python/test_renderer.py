@@ -25,6 +25,16 @@ class Resident(unittest.TestCase):
         with self.assertRaises(ValueError):
             resident(dict(renderer='vulkan'), self.record.replace('backend=gl','backend=vulkan'))
 
+    def test_native_draws(self):
+        log=self.record.replace('backend=gl','backend=vulkan')+(
+            'VK_DEVICE AMD uuid=matched queue=0\nVK_SWAPCHAIN 854x480 images=3 mode=0\n'
+            'VK_LIVE device=AMD draws=9 commands=10 presents=3 dispatches=9 checked=200 batches=4 opaque=5 translucent=4 skipped=0')
+        meta=dict(renderer='vulkan',verify=True)
+        resident(meta,log)
+        for field in ('dispatches=9','checked=200','presents=3','translucent=4','uuid=matched','VK_SWAPCHAIN'):
+            with self.subTest(field), self.assertRaises(ValueError):
+                resident(meta,log.replace(field,'absent'))
+
     def test_fallback(self):
         for setting in ('gl41','legacy'):
             meta={'renderer':'gl', setting:True}

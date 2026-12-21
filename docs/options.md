@@ -42,7 +42,8 @@ See [the renderer notes](renderer.md) for the exact comparison procedure and bac
 | Argument | Effect |
 |---|---|
 | `-Dbtaopt.renderer=gl` | Resident terrain on OpenGL 4.5 with shader draw parameters. Requires the pinned shaders and compatible client stack. |
-| `-Dbtaopt.renderer=vulkan` | Require accelerated Zink Vulkan in the disposable full-client experiment. Use the driver for the process-local capability probe. |
+| `-Dbtaopt.renderer=vulkan` | Opt in to the Java LWJGL Vulkan module on Linux X11. Requires the separate Vulkan build and bindings. See [the live comparison](vulkan.md) for known pixel and speed regressions. |
+| `-Dbtaopt.renderer=zink` | Diagnostic only. Request process-local Mesa Zink with the disposable driver. |
 | `-Dbtaopt.greedy=true` | Retain compatible two-dimensional opaque rectangles and use fragment derivatives across repeats. |
 | `-Dbtaopt.directional=true` | Test projected winding of packed cube faces. |
 | `-Dbtaopt.hiz=true` | Build a conservative same-pass depth hierarchy and test the suffix of each eligible list. |

@@ -31,7 +31,7 @@ public final class DrawShaders {
         for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"})
             code=code.replace("a"+name,"q"+name);
         String vertexBody=Backend.GREEDY ? VERTEX_GREEDY : VERTEX;
-        if (!ResidentTerrain.NATIVE) {
+        if (!ResidentTerrain.NATIVE && !Backend.VULKAN) {
             vertexBody=vertexBody
                     .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos, qColor, qNormal;")
                     .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade, qUV;")
@@ -54,6 +54,7 @@ public final class DrawShaders {
         if (check==0) return false;
         glDeleteProgram(check);
         VulkanReplay.sources(vs,fs);
+        if (Backend.VULKAN) LiveTerrain.sources(vs,fs);
         glShaderSource(vertex,vs);
         glShaderSource(fragment,fs);
         return true;
@@ -158,8 +159,16 @@ public final class DrawShaders {
                     }
                 } else if ((address&0x80000000u)==0u) {
                     uvec4 hdr=words4[base4];
-                    uvec4 pair=words4[base4+hdr.w+(i>>1u)];
-                    uvec2 rec=(i&1u)==0u ? pair.xy : pair.zw;
+                    uint path=hdr.w>>16u;
+                    uvec2 rec;
+                    if (path==0u) {
+                        uvec4 pair=words4[base4+hdr.w+(i>>1u)];
+                        rec=(i&1u)==0u ? pair.xy : pair.zw;
+                    } else {
+                        uint tile=words4[base4+path+(i>>2u)][i&3u];
+                        rec=words4[base4+(hdr.w&65535u)+(tile&65535u)].xy;
+                        rec.x+=tile>>16u;
+                    }
                     uint key=rec.x;
                     uvec3 origin=hdr.xyz+xyz(key);
                     uint tBase=base4+1u+24u*(((key>>12u)&255u)-1u)+4u*((key>>20u)&7u);

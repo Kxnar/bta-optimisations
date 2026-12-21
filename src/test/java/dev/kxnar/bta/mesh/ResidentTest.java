@@ -76,6 +76,16 @@ public final class ResidentTest {
                 assert scratch.getInt(at+4)==plain.getInt(base+16*i+4);
                 assert scratch.getInt(at+12)==plain.getInt(base+16*i+12);
             }
+            int retained=encoder.encodeCompactCubes(packet,scratch,new int[2]);
+            int header=scratch.getInt(12),records=16*(header&65535),indices=16*(header>>>16);
+            if (pass==0) assert retained==6 && indices!=0;
+            for (int i=0;i<packet.count;i++) {
+                int tile=indices==0 ? i : scratch.getInt(indices+i*4);
+                int at=records+(tile&65535)*(indices==0 ? 8 : 16);
+                assert scratch.getInt(at)+(tile>>>16)==plain.getInt(base+i*16);
+                assert scratch.getInt(at+4)==plain.getInt(base+i*16+4);
+            }
+            assert encoder.encodeGreedyCubes(packet,scratch)==count;
             lane.write(expanded.clear());
             packet.restore(restored);
             assert expanded.flip().mismatch(restored.flip())==-1;

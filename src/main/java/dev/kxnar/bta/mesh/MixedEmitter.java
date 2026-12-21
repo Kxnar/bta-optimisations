@@ -74,6 +74,11 @@ public final class MixedEmitter {
     public boolean isWholePass0() { return wholePass0; }
 
     public boolean begin(ChunkCache world, TilePos min, ChunkSection center) {
+        try { return capture(world, min, center); }
+        finally { java.util.Arrays.fill(chunks, null); }
+    }
+
+    private boolean capture(ChunkCache world, TilePos min, ChunkSection center) {
         active = false;
         wholePass0 = false;
         activeWorld = null;

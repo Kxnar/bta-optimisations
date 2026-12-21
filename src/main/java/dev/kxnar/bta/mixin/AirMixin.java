@@ -82,13 +82,13 @@ abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, Mi
                 SectionJob ready=opt$resident ? MeshBatch.owner().take(this,cache,capacity) : null;
                 if (ready==null && !(opt$resident && MeshBatch.owner().rejected(this)))
                     ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, capacity);
-                if (ready != null && ready.validResolved(getWorld(), pos, opt$reuse)) {
+                if (ready != null && ready.valid(getWorld(), pos, opt$reuse)) {
                     opt$job = ready;
                     max.set(min).add(1, 1, 1);
                     return true;
                 }
             }
-            if (opt$resident && cache.getClass() == ChunkCache.class) {
+            if (opt$resident && dev.kxnar.bta.mesh.ResidentTerrain.running() && cache.getClass() == ChunkCache.class) {
                 MixedEmitter emitter = MixedEmitter.owner();
                 if (emitter.begin(cache, min, section)) {
                     opt$mixed = emitter;

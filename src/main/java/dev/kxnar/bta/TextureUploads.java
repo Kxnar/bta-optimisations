@@ -16,6 +16,9 @@ public final class TextureUploads {
     private static ByteBuffer light;
     private static int lightId, bytes;
     private static long avoided;
+    private static long atlasVersion,lightVersion;
+    public static long atlasVersion() { return atlasVersion; }
+    public static long lightVersion() { return lightVersion; }
     private static boolean lastUploaded;
 
     static { maxLevels.defaultReturnValue(-1); }
@@ -61,6 +64,7 @@ public final class TextureUploads {
     private TextureUploads() {}
 
     public static void reset() {
+        atlasVersion++; lightVersion++;
         atlas.clear();
         maxLevels.clear();
         bytes = lightId = 0;
@@ -101,6 +105,7 @@ public final class TextureUploads {
                 lastUploaded = false;
                 return;
             }
+            lightVersion++;
             GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
             if (old == null || old.capacity() != length) {
                 old = ByteBuffer.allocate(length);
@@ -118,6 +123,7 @@ public final class TextureUploads {
             lastUploaded = false;
             return;
         }
+        atlasVersion++;
         GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
         if (entry == null || entry.data.capacity() != length) {
             ByteBuffer buf = ByteBuffer.allocate(length);

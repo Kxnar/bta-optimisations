@@ -47,8 +47,20 @@ def resident(meta,log):
         if drivers or rows:
             raise ValueError('Unexpected resident renderer on unsupported configuration')
         return
+    if backend=='vulkan':
+        batches=re.findall(r'VK_LIVE device=.+ draws=(\d+) commands=(\d+) presents=(\d+) dispatches=(\d+) checked=(\d+) batches=(\d+) opaque=(\d+) translucent=(\d+) skipped=(\d+)',log)
+        if (not batches or 'VK_SWAPCHAIN ' not in log or 'uuid=matched' not in log
+                or not any(int(r[0]) and int(r[2]) for r in batches)):
+            raise ValueError('Missing Vulkan terrain or swapchain presentation')
+        for row in batches:
+            draws,commands,presents,dispatches,checked,passes,opaque,alpha,skipped=map(int,row)
+            if (draws!=dispatches or draws!=opaque+alpha or skipped or commands<draws or passes>draws
+                    or draws and not passes or meta.get('verify') and checked<16*commands):
+                raise ValueError('Incomplete Vulkan coverage')
+        if any('zink' in driver.lower() for _,driver in drivers) or 'VK_FAILURE' in log:
+            raise ValueError('Unexpected driver or Vulkan fallback')
     if not drivers or len(drivers)!=len(rows) or any(name!=backend or
-            backend=='vulkan' and 'zink Vulkan' not in driver for name,driver in drivers):
+            backend=='zink' and 'zink Vulkan' not in driver for name,driver in drivers):
         raise ValueError('Unverified terrain backend or missing release')
     if not any(int(row[0])>0 and int(row[1])>0 and int(row[5])>0 for row in rows):
         raise ValueError('No resident indirect draws')

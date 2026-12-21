@@ -121,6 +121,11 @@ public final class SectionJob {
     }
 
     private boolean read(boolean validate) {
+        try { return readSlices(validate); }
+        finally { Arrays.fill(scratch.chunks, null); }
+    }
+
+    private boolean readSlices(boolean validate) {
         var s = scratch;
         int cx = x >> 4, cy = y >> 4, cz = z >> 4;
         Chunk[] chunks = s.chunks;
@@ -259,17 +264,9 @@ public final class SectionJob {
     }
 
     public boolean valid(World current, TilePos pos, long currentReuse) {
-        return valid(current, pos, currentReuse, true);
-    }
-
-    public boolean validResolved(World current, TilePos pos, long currentReuse) {
-        return valid(current, pos, currentReuse, false);
-    }
-
-    private boolean valid(World current, TilePos pos, long currentReuse, boolean recheckHalo) {
         boolean ok = world == current && reuse == currentReuse && epoch == GENERATION.get()
                 && pos.x == x && pos.y == y && pos.z == z && ao == GameSettings.AMBIENT_OCCLUSION.value
-                && (!recheckHalo || read(true));
+                && read(true);
         if (AUDIT && ok && future!=null) checkBytes();
         if (!ok) {
             scratch.rejected++;

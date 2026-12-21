@@ -7,7 +7,8 @@ import static org.lwjgl.opengl.GL45.*;
 public final class Backend {
     private Backend() {}
     public static final String REQUEST=System.getProperty("btaopt.renderer","stock");
-    public static final boolean ENABLED=REQUEST.equals("vulkan") || REQUEST.equals("gl");
+    public static final boolean VULKAN=REQUEST.equals("vulkan");
+    public static final boolean ENABLED=VULKAN || REQUEST.equals("gl") || REQUEST.equals("zink");
     public static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
     public static final boolean GREEDY=Boolean.getBoolean("btaopt.greedy");
     public static final boolean HIZ=Boolean.getBoolean("btaopt.hiz");
@@ -20,7 +21,8 @@ public final class Backend {
                 && glGetInteger(GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS)>=1
                 && glGetInteger(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS)>=8
                 && glGetInteger64(GL_MAX_SHADER_STORAGE_BLOCK_SIZE)>=64L<<20
-                && (!REQUEST.equals("vulkan") || driver!=null && driver.contains("zink Vulkan")
+                && (!VULKAN || LiveTerrain.available())
+                && (!REQUEST.equals("zink") || driver!=null && driver.contains("zink Vulkan")
                     && !driver.contains("llvmpipe") && !driver.contains("lavapipe"));
     }
 }

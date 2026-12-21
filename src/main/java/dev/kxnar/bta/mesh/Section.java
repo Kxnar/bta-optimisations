@@ -26,6 +26,7 @@ public final class Section {
 
     public Section(int x, int y, int z, boolean ao, byte[] cells, byte[] levels, Shape[] shapes) {
         this(x, y, z, ao, cells.clone(), levels.clone(), null, null, null, shapes.clone(), new int[Z * Z]);
+        prepareFilled();
     }
 
     Section(int x, int y, int z, boolean ao, byte[] cells, byte[] levels,

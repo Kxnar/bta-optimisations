@@ -121,6 +121,10 @@ public final class Scenario {
                 } else {
                     WorldConfiguration config = new WorldConfiguration();
                     config.setWorldName("Trial");
+                    if (RenderRoute.ENABLED) {
+                        config.setGamemode(net.minecraft.core.player.gamemode.Gamemodes.CREATIVE);
+                        System.out.println("FIXTURE route mode=creative");
+                    }
                     config.setNumericSeed(Long.getLong("fixture.seed",12345L));
                     if (!Boolean.getBoolean("fixture.overworld"))
                         config.setWorldTypeGroup(new WorldTypeGroups.Group(WorldTypes.FLAT));

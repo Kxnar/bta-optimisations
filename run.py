@@ -47,6 +47,8 @@ def saved_input(folder):
 
 
 def run(args, enabled, source=None):
+    from build import vulkan_deps
+    classpath = DEPS + (vulkan_deps() if args.renderer=='vulkan' else [])
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
@@ -204,7 +206,7 @@ def run(args, enabled, source=None):
         flags.extend(['-Dmixin.debug.export=true', '-Dbtaopt.audit=true'])
     if args.recorder:
         flags += ['-Dbta.timing.enabled=true', '-Dbta.timing.output=capture']
-    command = ['unshare', '-Urn', 'java', *flags, '-cp', os.pathsep.join(map(str, DEPS)),
+    command = ['unshare', '-Urn', 'java', *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game),
                '--username', 'Fixture', '--uuid', '00000000-0000-0000-0000-000000000001',
                '--width', '854', '--height', '480']
@@ -212,7 +214,7 @@ def run(args, enabled, source=None):
     if args.gl41:
         env.update(MESA_GL_VERSION_OVERRIDE='4.1',MESA_GLSL_VERSION_OVERRIDE='410')
     env.pop('WAYLAND_DISPLAY', None)
-    if enabled and args.renderer=='vulkan' and not args.gl41:
+    if enabled and args.renderer=='zink' and not args.gl41:
         # Probe in a different process, before GLFW or any native GL calls.
         candidate=dict(env,MESA_LOADER_DRIVER_OVERRIDE='zink',GALLIUM_DRIVER='zink')
         try:
@@ -224,7 +226,7 @@ def run(args, enabled, source=None):
         except (OSError,subprocess.SubprocessError):
             pass
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
-    hashes.update({dep.name:digest(dep) for dep in DEPS})
+    hashes.update({dep.name:digest(dep) for dep in classpath})
     baseline = digest(args.baseline) if args.baseline else None
     start = time.monotonic()
     try:
@@ -385,7 +387,7 @@ def run(args, enabled, source=None):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--native-replay',type=Path,help='diagnostic native Vulkan library built from src/native')
-    p.add_argument('--renderer',choices=('vulkan','gl'),help='request the resident renderer on B (Vulkan via Mesa Zink or direct GL)')
+    p.add_argument('--renderer',choices=('vulkan','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
     p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
     p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
@@ -465,6 +467,8 @@ if __name__ == '__main__':
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
     args = p.parse_args()
+    if args.renderer=='vulkan' and (args.greedy or args.hiz or args.directional):
+        p.error('Vulkan uses its own pass layout')
     if args.native_replay:
         args.native_replay=args.native_replay.resolve(strict=True)
         if args.renderer!='gl' or args.greedy or args.hiz or args.directional or args.gl41 or args.legacy:
