@@ -21,9 +21,13 @@ final class SceneVisibility {
     static final int LIMIT=1024, OUT=DrawCommands.PREFIX, RECORD=64;
     static final int SOURCE=OUT+LIMIT*16;
     static final int EXTRA=ACTIVE?LIMIT*(16+RECORD):0;
-    private static final int MIN=Math.max(1,Integer.getInteger("btaopt.sceneMinimum",12));
+    private static final int MIN=Math.max(1,Integer.getInteger("btaopt.sceneMinimum",32));
     private static final int MODEL=1,SKIN=2,TEXT=3,FX=4;
-    private int count;
+    // Most sparse frames carry fewer commands than one compute workgroup.
+    // After observing a small frame, write those records directly into the
+    // ordinary indirect stream. Re-evaluate each submission, even on a cut.
+    private int count,classified;
+    private boolean sparse;
     private long dispatches,checked,culled,small;
     private final long[] types=new long[5];
 
@@ -77,6 +81,11 @@ final class SceneVisibility {
         Attribute a=mesh.input[0];
         if (!a.enabled || a.divisor!=0 || a.type!=5126 || a.offset!=0 || a.stride<=0
                 || first+(long)n>a.buffer.size/a.stride) return -1;
+        if (++classified<MIN && sparse) {
+            types[kind]++;
+            small++;
+            return -1;
+        }
         Bound box=a.buffer.bound;
         int extra=0,bones=0,source=0,stride=0;
         if (kind==SKIN) {
@@ -120,6 +129,8 @@ final class SceneVisibility {
     }
 
     void emit(MemoryStack s,long pipeline,long layout) {
+        sparse=classified<MIN;
+        classified=0;
         if (count==0) return;
         int size=count;
         count=0;
