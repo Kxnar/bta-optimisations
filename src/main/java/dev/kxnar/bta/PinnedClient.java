@@ -100,6 +100,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.startsWith("EntryMixin$") && (FabricLoader.getInstance().isModLoaded("halplibe")
+                || Boolean.getBoolean("btaopt.disable.EntryMixin$Session")
+                || Boolean.getBoolean("btaopt.disable.EntryMixin$Metadata"))) return false;
         if (name.equals("LocalLightMixin") && (Boolean.getBoolean("btaopt.lightBounds")
                 || Boolean.getBoolean("btaopt.disable.ProviderMixin")
                 || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
@@ -232,7 +235,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
                 list.add("FrameScene$Update");
                 list.add("FrameScene$Input");
             }
-            if (Boolean.getBoolean("btaopt.earlyPresent")) list.add("FrameScene$Present");
+            if (Boolean.getBoolean("btaopt.earlyPresent") || !Boolean.getBoolean("btaopt.disable.frameFlight"))
+                list.add("FrameScene$Present");
             list.add("FrameScene$Actors");
             list.add("FrameScene$Particles");
             list.add("FrameTerrain");
