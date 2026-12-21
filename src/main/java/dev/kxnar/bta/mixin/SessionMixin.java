@@ -62,6 +62,14 @@ abstract class SessionMixin {
         return world.getBlockId(x,y,z);
     }
 
+    @Inject(method="prepareLevel",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;setCurrentChunkOver(II)V",
+            shift=At.Shift.AFTER),allow=1)
+    private void opt$entry(String title,CallbackInfo ci) {
+        if (thePlayer==null && currentWorld.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider provider)
+            provider.beginEntry();
+    }
+
     @WrapMethod(method="prepareLevel")
     private void opt$prepare(String title,Operation<Void> original) {
         boolean failed = true;
@@ -71,6 +79,8 @@ abstract class SessionMixin {
             failed = false;
             if (started) opt$spawnTicks = 2;
         } finally {
+            if (currentWorld!=null && currentWorld.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider provider)
+                provider.endEntry();
             if (failed && started) {
                 opt$spawnTicks = 0;
                 SpawnReads.closeActive();

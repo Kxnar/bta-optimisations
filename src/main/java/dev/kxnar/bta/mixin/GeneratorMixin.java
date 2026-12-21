@@ -53,6 +53,7 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
         synchronized (chunkQueueSet) {
             if (opt$window.closed() || chunkQueueSet.contains(pos)) return;
             opt$parked=false;
+            provider.offer(pos);
             chunkQueueSet.add(new ChunkPos(pos));
             chunkQueueSet.notifyAll();
         }
@@ -69,6 +70,7 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
                 boolean idle;
                 synchronized (chunkQueueSet) { idle=chunkQueueSet.isEmpty(); }
                 if (idle) {
+                    provider.idle();
                     if (NoiseWindow.ENABLED) opt$window.idle();
                     if (RegionReadAhead.ENABLED) opt$reads.idle();
                 }

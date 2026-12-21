@@ -46,7 +46,9 @@ public final class BaseTerrain {
     }
 
     record Layout(WorldType type, int x, int z, int bottom, int height, int ocean, int water, int rock, int floor) {
-        static Layout read(World world, Chunk chunk) {
+        static Layout read(World world, Chunk chunk) { return read(world,chunk.pos.x,chunk.pos.z); }
+
+        static Layout read(World world, int x,int z) {
             WorldType type = world.getWorldType();
             if ((type != WorldTypes.OVERWORLD_DEFAULT && type != WorldTypes.OVERWORLD_EXTENDED)
                     || type.getOceanBlockIds().length == 0) return null;
@@ -54,7 +56,7 @@ public final class BaseTerrain {
             int water = type.getOceanBlockIds()[0], rock = type.getFillerBlockId(), floor = Blocks.BEDROCK.id();
             if (low < 0 || height <= 0 || (height & 7) != 0 || height > 256-low || Blocks.AIR.id() != 0
                     || !solid(water) || !solid(rock) || !solid(floor)) return null;
-            return new Layout(type,chunk.pos.x,chunk.pos.z,low,height,low + type.getOceanY(),water,rock,floor);
+            return new Layout(type,x,z,low,height,low + type.getOceanY(),water,rock,floor);
         }
         private static boolean solid(int id) {
             return id > 0 && id <= 16383 && Blocks.getBlock(id).id() == id && Blocks.getBlock(id) != Blocks.AIR;
@@ -193,14 +195,23 @@ public final class BaseTerrain {
     private static CompletableFuture<Layers> submit(Layout layout,DensityGenerator generator,Chunk chunk) {
         // The pinned density method reads only position, temperature and humidity.
         // All three are complete. The caller writes separate section biome arrays.
-        return CompletableFuture.supplyAsync(() -> {
-            FROZEN.set(layout.type);
-            try {
-                var density=generator.generateDensityMap(chunk);
-                return GpuTerrain.ENABLED ? GpuTerrain.compute(layout,density) : new Layers(layout,density);
-            }
-            finally { FROZEN.remove(); }
-        }, WORKER);
+        return CompletableFuture.supplyAsync(()->compute(layout,generator,chunk),WORKER);
+    }
+
+    static Layers compute(Layout layout,DensityGenerator generator,Chunk chunk) {
+        FROZEN.set(layout.type);
+        try {
+            var density=generator.generateDensityMap(chunk);
+            return GpuTerrain.ENABLED ? GpuTerrain.compute(layout,density) : new Layers(layout,density);
+        } finally { FROZEN.remove(); }
+    }
+
+    private BaseTerrain(Layout layout,DensityGenerator generator,Layers ready) {
+        this.layout=layout;
+        this.generator=generator;
+        this.ready=ready;
+        shared=false;
+        future=null;
     }
 
     public static void start(Object source, World world, Chunk chunk) {
@@ -214,12 +225,19 @@ public final class BaseTerrain {
         if (density.getClass() != DensityGeneratorOverworld.class || !(density instanceof Isolated)) return;
         Layout layout = Layout.read(world,chunk);
         if (layout == null) return;
+        if (binding.btaopt$pages()==null && world.getChunkProvider() instanceof StreamProvider provider) {
+            var ready=provider.take(source,layout,chunk);
+            if (ready!=null) {
+                slot.btaopt$pending(new BaseTerrain(layout,density,ready));
+                return;
+            }
+        }
         try { slot.btaopt$pending(new BaseTerrain(layout,density,chunk,binding.btaopt$pages())); }
         catch (RejectedExecutionException busy) { /* Nothing queued. Java runs both stages. */ }
     }
 
     public double[] density(DensityGenerator actual, Chunk chunk) {
-        try { ready = future.join(); }
+        try { if (future!=null) ready = future.join(); }
         catch (CompletionException failed) {
             if (failed.getCause() instanceof Error error) throw error;
             if (AUDIT) throw failed;

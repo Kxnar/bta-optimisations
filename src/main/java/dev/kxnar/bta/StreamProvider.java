@@ -3,6 +3,8 @@ package dev.kxnar.bta;
 import java.util.*;
 import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
+import net.minecraft.core.world.biome.provider.BiomeProviderOverworld;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.generate.chunk.ChunkGenerator;
 import net.minecraft.core.world.pos.*;
@@ -32,6 +34,57 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     private final Neighbourhood hints=(Neighbourhood)(Object)this;
     private long commits,evictions,loads;
     private volatile Throwable failure;
+    private volatile TerrainAhead ahead;
+    private volatile int entry=25;
+    private int sx,sz;
+    private final ChunkPos probe=new ChunkPos();
+
+    public void beginEntry() {
+        if (chunkOver==null || !world.isNewWorld || world.findingSpawnPoint || ahead!=null
+                || chunkGenerator.getClass()!=ChunkGeneratorOverworld.class || GpuTerrain.ENABLED
+                || world.getBiomeProvider().getClass()!=BiomeProviderOverworld.class
+                || Runtime.getRuntime().availableProcessors()<4 || Boolean.getBoolean("btaopt.disable.terrainAhead")
+                || BaseTerrain.Layout.read(world,chunkOver.x,chunkOver.z)==null) return;
+        ahead=new TerrainAhead(world);
+        sx=chunkOver.x-2;
+        sz=chunkOver.z-2;
+        entry=0;
+        refill();
+    }
+
+    private void refill() {
+        while (entry<25) {
+            int x=sx+entry/5,z=sz+entry%5;
+            if (!loadedChunks.containsKey(probe.set(x,z)) && !ahead.offer(x,z)) return;
+            entry++;
+        }
+    }
+
+    public void endEntry() {
+        if (ahead!=null) {
+            entry=25;
+            ahead.drain();
+        }
+    }
+
+    public void idle() {
+        TerrainAhead a=ahead;
+        if (a!=null && entry==25) a.drain();
+    }
+
+    public void offer(ChunkPosc key) {
+        TerrainAhead a=ahead;
+        if (a!=null && Thread.currentThread()==owner && entry==25) a.offer(key.x(),key.z());
+    }
+
+    BaseTerrain.Layers take(Object source,BaseTerrain.Layout layout,Chunk chunk) {
+        TerrainAhead a=ahead;
+        if (a==null || chunkGenerator!=source) return null;
+        var result=a.take(layout,chunk);
+        if (Thread.currentThread()==owner && entry<25) refill();
+        return result;
+    }
+
 
     public StreamProvider(World world,ChunkLoader storage,ChunkGenerator generator) {
         super(world,storage,generator);
@@ -82,6 +135,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
 
     public void generate(ChunkPos key, NoiseWindow cancellation) {
         Chunk chunk=hooks.btaopt$read(key);
+        TerrainAhead a=ahead;
+        if (a!=null) a.discard(key.x,key.z);
         synchronized (preparedUndecoratedChunks) {
             if (cancellation.closed()) return;
             preparedUndecoratedChunks.put(chunk.pos,chunk);
@@ -146,6 +201,10 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
 
     @Override public void close() {
         super.close();
+        if (ahead!=null) {
+            ahead.close();
+            ahead=null;
+        }
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
                 " commits="+commits+" evictions="+evictions);
     }
