@@ -248,12 +248,7 @@ final class Pipeline {
             if (i!=0 && !p.blocks[i-1]) continue;
             int size=p.bytes,off;
             if (i==0) {
-                if (p.uploaded!=gpu.sent) {
-                    p.parameterOffset=gpu.reserve(size,gpu.alignment);
-                    gpu.slot.arena.mapped.put(p.parameterOffset,p.data,0,size);
-                    p.uploaded=gpu.sent;
-                }
-                off=p.parameterOffset;
+                off=p.parameters();
             } else {
                 int slot=p.bindings[i-1];
                 Data b=blocks[slot];
@@ -377,7 +372,10 @@ final class Pipeline {
                 gpu.lastPipeline=pipeline;
             }
             dynamicState(s,scissor,surfaceHeight);
-            var buf=s.mallocLong(1); var off=s.mallocLong(1);
+            // Bind adjacent changed attributes in one native call. Preserve
+            // gaps: disabled locations may retain bindings from another VAO.
+            var buf=s.mallocLong(8); var off=s.mallocLong(8);
+            int changed=0;
             Data last=null;
             int mapped=0;
             for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
@@ -399,10 +397,18 @@ final class Pipeline {
                     for (int c=0;c<4;c++) gpu.slot.arena.mapped.putFloat(at+c*4,constants[i][c]);
                 }
                 if (vertices[i]!=id || vertexOffsets[i]!=at) {
-                    vkCmdBindVertexBuffers(gpu.cmd,i,buf.put(0,id),off.put(0,at));
+                    changed|=1<<i;
+                    buf.put(i,id);
+                    off.put(i,at);
                     vertices[i]=id;
                     vertexOffsets[i]=at;
                 }
+            }
+            while (changed!=0) {
+                int first=Integer.numberOfTrailingZeros(changed);
+                int end=first+Integer.numberOfTrailingZeros(~(changed>>>first));
+                vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
+                changed&=-1<<end;
             }
             if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
             else {

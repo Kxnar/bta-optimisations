@@ -31,7 +31,22 @@ final class Program {
     final HashMap<String,Integer> locations=new HashMap<>();
     final ByteBuffer data=ByteBuffer.allocate(2048).order(ByteOrder.nativeOrder());
     int bytes,samplers,attributes;
-    long uploaded=-1;
+    // The mapped ring can be write-combined. Compare against a CPU copy,
+    // never read it back from the GPU allocation. Compare raw bits, including
+    // padding, signed zeros and NaNs. Offsets expire at every submission.
+    private final byte[] previous=new byte[data.capacity()];
+    private long uploaded=-1;
+    boolean dirty;
+    int parameters() {
+        if (uploaded!=gpu.sent || dirty && !Arrays.equals(previous,0,bytes,data.array(),0,bytes)) {
+            parameterOffset=gpu.reserve(bytes,gpu.alignment);
+            gpu.slot.arena.mapped.put(parameterOffset,data,0,bytes);
+            System.arraycopy(data.array(),0,previous,0,bytes);
+            uploaded=gpu.sent;
+        }
+        dirty=false;
+        return parameterOffset;
+    }
     int parameterOffset;
     boolean terrain;
     String name="";

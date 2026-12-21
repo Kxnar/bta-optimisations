@@ -1,6 +1,8 @@
 package dev.kxnar.bta.vk;
 
 import java.nio.*;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
@@ -18,13 +20,13 @@ public final class Commands {
     static long window,draws,terrain,first,reads;
     static int width,height;
     static int next=1,unit,program,array,read,write,rb;
-    static final HashMap<Integer,Program.Stage> stages=new HashMap<>();
-    static final HashMap<Integer,Program> programs=new HashMap<>();
-    static final HashMap<Integer,Texture> images=new HashMap<>();
-    static final HashMap<Integer,Data> buffers=new HashMap<>();
-    static final HashMap<Integer,Mesh> meshes=new HashMap<>();
-    static final HashMap<Integer,Target> targets=new HashMap<>();
-    static final Map<Integer,Integer> bound=new HashMap<>();
+    static final Int2ObjectOpenHashMap<Program.Stage> stages=new Int2ObjectOpenHashMap<>();
+    static final Int2ObjectOpenHashMap<Program> programs=new Int2ObjectOpenHashMap<>();
+    static final Int2ObjectOpenHashMap<Texture> images=new Int2ObjectOpenHashMap<>();
+    static final Int2ObjectOpenHashMap<Data> buffers=new Int2ObjectOpenHashMap<>();
+    static final Int2ObjectOpenHashMap<Mesh> meshes=new Int2ObjectOpenHashMap<>();
+    static final Int2ObjectOpenHashMap<Target> targets=new Int2ObjectOpenHashMap<>();
+    static final Int2IntOpenHashMap bound=new Int2IntOpenHashMap();
     static final Data[] blocks=new Data[32];
     static final int[] blockSizes=new int[32],blockAt=new int[32],textures=new int[32];
     static final Texture white=new Texture();
@@ -254,7 +256,11 @@ public final class Commands {
     public static void deleteTextures(IntBuffer list) { for (int i=list.position();i<list.limit();i++) deleteTextures(list.get(i)); }
     public static void activeTexture(int t) { unit=t-33984; }
     public static void bindTexture(int type,int id) { textures[unit]=id; }
-    static Texture texture() { return Objects.requireNonNull(images.get(textures[unit]),"texture "+textures[unit]); }
+    static Texture texture() {
+        Texture result=images.get(textures[unit]);
+        if (result==null) throw new IllegalStateException("unbound texture "+textures[unit]);
+        return result;
+    }
     public static void texParameteri(int t,int p,int value) { texture().param(p,value); }
     public static void texParameterf(int t,int p,float value) {
         if (p==34049) { texture().bias=value; texture().resetSampler(); }
@@ -387,7 +393,11 @@ public final class Commands {
         blockSizes[index]=Math.toIntExact(size); blockAt[index]=Math.toIntExact(offset);
         bindBuffer(t,id);
     }
-    static Data data(int t) { return Objects.requireNonNull(buffers.get(bound.get(t)),"buffer target "+t); }
+    static Data data(int t) {
+        Data result=buffers.get(bound.get(t));
+        if (result==null) throw new IllegalStateException("unbound buffer target "+t);
+        return result;
+    }
     public static void bufferData(int t,long size,int usage) {
         Data b=data(t);
         b.free();
@@ -549,7 +559,7 @@ public final class Commands {
     public static void uniformBlockBinding(int id,int index,int binding) { if (index>=0) programs.get(id).bindings[index]=binding; }
     static ByteBuffer params() {
         Program p=programs.get(program);
-        p.uploaded=-1;
+        p.dirty=true;
         return p.data;
     }
     public static void uniform1f(int i,float x) { if(i>=0)params().putFloat(i,x); }
