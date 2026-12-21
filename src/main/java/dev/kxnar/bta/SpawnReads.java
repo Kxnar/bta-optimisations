@@ -20,11 +20,12 @@ import net.minecraft.core.world.pos.TilePos;
  * authoritative RegionFile stream before its inflated bytes are used.
  */
 public final class SpawnReads implements AutoCloseable {
+    private record Region(int x,int z,boolean outer) {}
     private record Task(int x, int z, CompletableFuture<RegionReadAhead.Page> future) {}
 
     private static final ThreadLocal<SpawnReads> ACTIVE = new ThreadLocal<>();
     private static final ThreadPoolExecutor POOL = new ThreadPoolExecutor(2, 2, 3, TimeUnit.SECONDS,
-            new LinkedBlockingQueue<>(), task -> {
+            new ArrayBlockingQueue<>(2), task -> {
                 Thread t = new Thread(null, task, "BTA spawn read", 0L, false);
                 t.setDaemon(true);
                 return t;
@@ -35,6 +36,7 @@ public final class SpawnReads implements AutoCloseable {
     private final int centerX, centerZ;
     private final ConcurrentHashMap<Long, CompletableFuture<RegionReadAhead.Page>> pages = new ConcurrentHashMap<>(64);
     private boolean started;
+    private final List<CompletableFuture<Void>> workers=new ArrayList<>(2);
     private volatile boolean closed;
 
     private SpawnReads(World world, int centerX, int centerZ) {
@@ -112,16 +114,19 @@ public final class SpawnReads implements AutoCloseable {
     private void submitBatch(Path worldPath, List<Task> batch) {
         if (batch.isEmpty()) return;
         try {
-            POOL.execute(() -> readBatch(worldPath, batch));
+            workers.add(CompletableFuture.runAsync(() -> readBatch(worldPath,batch),POOL));
         } catch (RejectedExecutionException busy) {
             completeNull(batch);
         }
     }
 
     private void readBatch(Path worldPath, List<Task> batch) {
-        Map<Long, List<Task>> byRegion = new LinkedHashMap<>();
+        Map<Region, List<Task>> byRegion = new LinkedHashMap<>();
         for (Task t : batch) {
-            byRegion.computeIfAbsent(key(t.x >> 5, t.z >> 5), k -> new ArrayList<>()).add(t);
+            // A region boundary must not promote an outer request above a
+            // blocking spawn column in another region.
+            boolean outer=Math.max(Math.abs(t.x-centerX),Math.abs(t.z-centerZ))>2;
+            byRegion.computeIfAbsent(new Region(t.x>>5,t.z>>5,outer), k -> new ArrayList<>()).add(t);
         }
         Path regionDir = worldPath.resolve("region");
         Inflater inflater = new Inflater();
@@ -129,9 +134,8 @@ public final class SpawnReads implements AutoCloseable {
         try {
             boolean dirOk = Files.isDirectory(regionDir, LinkOption.NOFOLLOW_LINKS);
             for (var entry : byRegion.entrySet()) {
-                long rKey = entry.getKey();
-                int rx = (int) (rKey >> 32), rz = (int) rKey;
                 List<Task> list = entry.getValue();
+                int rx=entry.getKey().x,rz=entry.getKey().z;
                 Path path = regionDir.resolve("r." + rx + "." + rz + ".mcr");
                 if (closed || !dirOk || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     completeNull(list);
@@ -145,7 +149,7 @@ public final class SpawnReads implements AutoCloseable {
                     if (header.hasRemaining()) { completeNull(list); continue; }
                     header.flip();
                     for (Task t : list) {
-                        if (closed) { t.future.complete(null); continue; }
+                        if (closed || t.future.isDone()) { t.future.complete(null); continue; }
                         RegionReadAhead.Page page = readChunk(ch, fileSize, header, t.x, t.z, inflater);
                         t.future.complete(page);
                     }
@@ -207,7 +211,10 @@ public final class SpawnReads implements AutoCloseable {
         }
         var fut = scope.pages.remove(key(x, z));
         if (fut != null) {
-            RegionReadAhead.Page page = fut.join();
+            // A blocking read owns its compressed sector already. Claim a
+            // ready page, or decode directly instead of waiting on older work.
+            RegionReadAhead.Page page=fut.getNow(null);
+            if (page==null) fut.complete(null);
             if (page != null) actual.accept(page);
             if (scope.pages.isEmpty()) scope.close();
         }
@@ -218,5 +225,12 @@ public final class SpawnReads implements AutoCloseable {
         if (ACTIVE.get() == this) ACTIVE.remove();
         for (var fut : pages.values()) fut.complete(null);
         pages.clear();
+        for (var worker:workers) {
+            try { worker.join(); }
+            catch (CompletionException failed) {
+                if (failed.getCause() instanceof Error fatal) throw fatal;
+            }
+        }
+        workers.clear();
     }
 }

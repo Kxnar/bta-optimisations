@@ -3,6 +3,7 @@ package dev.kxnar.bta.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.MeshBatch;
+import dev.kxnar.bta.FrameStream;
 import java.util.List;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.RenderGlobal;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=RenderGlobal.class,remap=false)
 abstract class ResidentBatchMixin {
+    @Shadow @Final private List<ChunkRenderer> dirtyChunks;
     @Shadow @Final private List<ChunkRenderer> nearChunks;
     @Shadow @Final private ChunkRenderer[] toAdd;
     @Unique private int opt$index;
@@ -21,10 +23,20 @@ abstract class ResidentBatchMixin {
 
     @WrapMethod(method="updateDirtyChunks")
     private boolean opt$batch(ICamera camera,Operation<Boolean> original) {
-        opt$index=0;
-        opt$far=false;
-        try { return original.call(camera); }
-        finally { MeshBatch.owner().finish(); }
+        // Reapply the real selection pass only while the backlog is large.
+        // Spare frame time can service many cheap empty or missing sections.
+        boolean burst=FrameStream.BURST && dirtyChunks.size()>128 && dev.kxnar.bta.mesh.Backend.activeScene();
+        long start=burst?System.nanoTime():0;
+        for (int pass=1;;pass++) {
+            opt$index=0;
+            opt$far=false;
+            boolean done;
+            int before=dirtyChunks.size();
+            try { done=original.call(camera); }
+            finally { MeshBatch.owner().finish(); }
+            if (!burst || done || pass>=12 || dirtyChunks.size()>=before || dirtyChunks.size()<=128
+                    || System.nanoTime()-start>=FrameStream.REBUILD_NS) return done;
+        }
     }
 
     @Inject(method="updateDirtyChunks",at=@At(value="INVOKE",ordinal=0,target=

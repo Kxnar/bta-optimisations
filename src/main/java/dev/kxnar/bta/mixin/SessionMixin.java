@@ -15,6 +15,16 @@ abstract class SessionMixin {
     @Shadow public WorldClient currentWorld;
     @Shadow public net.minecraft.client.entity.player.PlayerLocal thePlayer;
     @Unique private int opt$spawnTicks;
+    @Shadow public volatile boolean isGamePaused;
+
+    @Inject(method="run",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
+    private void opt$advance(CallbackInfo ci) {
+        if (dev.kxnar.bta.FrameStream.INSERT && !isGamePaused && thePlayer!=null
+                && !currentWorld.isClientSide && currentWorld.getChunkProvider() instanceof dev.kxnar.bta.FrameStream stream)
+            stream.btaopt$publish();
+    }
+
 
     @Redirect(method={"startWorld","shutdownMinecraftApplet",
         "changeWorld(Lnet/minecraft/client/world/WorldClient;Ljava/lang/String;Lnet/minecraft/core/entity/player/Player;)V"},
@@ -39,6 +49,17 @@ abstract class SessionMixin {
         if (opt$spawnTicks > 0 && --opt$spawnTicks == 0) {
             SpawnReads.closeActive();
         }
+    }
+
+    // During local entry with no player the forced 5x5 is the only
+    // admissible square. Preserve progress, previously loaded hits, all
+    // real requests and the complete post-prepare light and tick barriers.
+    @Redirect(method="prepareLevel",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/client/world/WorldClient;getBlockId(III)I"),allow=1)
+    private int opt$spawnColumn(WorldClient world,int x,int y,int z) {
+        if (thePlayer==null && world.getChunkProvider() instanceof dev.kxnar.bta.FrameStream stream
+                && stream.btaopt$emptyProbe(x>>4,z>>4)) return 0;
+        return world.getBlockId(x,y,z);
     }
 
     @WrapMethod(method="prepareLevel")

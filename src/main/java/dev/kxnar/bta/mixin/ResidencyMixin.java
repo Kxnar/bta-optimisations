@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Neighbourhood;
+import dev.kxnar.bta.FrameStream;
 import dev.kxnar.bta.DecorationCounts;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
@@ -17,7 +18,47 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=ChunkProviderThreaded.class, remap=false)
-abstract class ResidencyMixin implements Neighbourhood {
+abstract class ResidencyMixin implements Neighbourhood,FrameStream {
+    @Shadow private void addChunk(Chunk chunk) { throw new AssertionError(); }
+    @Unique private long opt$delivered;
+    @Unique private boolean opt$publishing;
+
+    public boolean btaopt$emptyProbe(int x,int z) {
+        if (!opt$local() || world.findingSpawnPoint || chunkOver==null || Minecraft.getMinecraft().thePlayer!=null
+                || lastQueriedChunkPos.equals(x,z) || Math.abs((long)x-chunkOver.x)<=2 && Math.abs((long)z-chunkOver.z)<=2)
+            return false;
+        synchronized (loadedChunks) {
+            return !loadedChunks.containsKey(opt$query.set(x,z));
+        }
+    }
+
+    public boolean btaopt$full() {
+        synchronized (preparedUndecoratedChunks) { return preparedUndecoratedChunks.size()>=48; }
+    }
+
+    // Only the prepared prefix of tick(), under its original monitor. Keep
+    // neighbour retries, eviction and tickCount exclusively on the tick path.
+    public void btaopt$publish() {
+        if (!FrameStream.INSERT || !opt$local() || opt$publishing || world.findingSpawnPoint
+                || world.getLightingEngine().pendingUpdates()!=0) return;
+        synchronized (preparedUndecoratedChunks) {
+            if (preparedUndecoratedChunks.isEmpty()) return;
+            opt$publishing=true;
+            try {
+                long start=System.nanoTime();
+                var iter=preparedUndecoratedChunks.values().iterator();
+                for (int n=0;n<FrameStream.MAX_COLUMNS && iter.hasNext();n++) {
+                    Chunk chunk=iter.next();
+                    if (chunk.getClass()!=Chunk.class || chunk.world!=world || !isChunkValid(chunk.pos)) break;
+                    addChunk(chunk);
+                    iter.remove();
+                    opt$delivered++;
+                    if (System.nanoTime()-start>=FrameStream.INSERT_NS) break;
+                }
+            } finally { opt$publishing=false; }
+        }
+    }
+
     @Shadow @Final protected World world;
     @Shadow protected ChunkPos chunkOver;
     @Shadow protected ChunkPos lastQueriedChunkPos;
@@ -67,6 +108,7 @@ abstract class ResidencyMixin implements Neighbourhood {
         if (!opt$local() || !(genThread instanceof dev.kxnar.bta.NoiseWindow.Demand demand)
                 || !demand.btaopt$window().closed() || Thread.holdsLock(loadedChunks)
                 || Thread.holdsLock(preparedUndecoratedChunks)) return;
+        if (FrameStream.INSERT) System.out.println("BTA stream frame_columns="+opt$delivered);
         boolean interrupted = false;
         try {
             while (genThread.isAlive()) {
@@ -85,6 +127,33 @@ abstract class ResidencyMixin implements Neighbourhood {
             if (interrupted) Thread.currentThread().interrupt();
         }
     }
+    // Direct-mapped positive hints. The authoritative map still owns ordering,
+    // misses and all insert/remove operations. Aliases can only cost a lookup.
+    @Unique private final Chunk[] opt$nearby=new Chunk[64*64];
+
+    @Unique private static int opt$slot(int x,int z) { return (x&63) | (z&63)<<6; }
+
+    @Unique private Chunk opt$hit(Object key) {
+        if (!(key instanceof ChunkPos p) || !opt$local()) return null;
+        Chunk c=opt$nearby[opt$slot(p.x,p.z)];
+        if (c==null || !c.pos.equals(p.x,p.z)) return null;
+        if (opt$audit && loadedChunks.get(p)!=c) throw new AssertionError("stale chunk slot");
+        return c;
+    }
+
+    @Redirect(method={"provideChunk","isChunkLoaded"},at=@At(value="INVOKE",
+            target="Ljava/util/Map;get(Ljava/lang/Object;)Ljava/lang/Object;"),require=2,allow=2)
+    private Object opt$lookup(Map<ChunkPos,Chunk> map,Object key) {
+        Chunk hit=opt$hit(key);
+        return hit==null?map.get(key):hit;
+    }
+
+    @Redirect(method="isChunkLoaded",at=@At(value="INVOKE",
+            target="Ljava/util/Map;containsKey(Ljava/lang/Object;)Z"),allow=1)
+    private boolean opt$membership(Map<ChunkPos,Chunk> map,Object key) {
+        return opt$hit(key)!=null || map.containsKey(key);
+    }
+
     @Unique private ChunkPos[] opt$positions;
     @Shadow protected abstract boolean isChunkValid(ChunkPosc pos);
     @Unique private final LongOpenHashSet opt$deadlineSquares = new LongOpenHashSet();
@@ -123,6 +192,7 @@ abstract class ResidencyMixin implements Neighbourhood {
     private Object opt$record(Map<ChunkPos, Chunk> loaded, Object key, Object value) {
         var pos = (ChunkPos)key;
         Chunk previous = loaded.put(pos, (Chunk)value);
+        opt$nearby[opt$slot(pos.x,pos.z)]=value.getClass()==Chunk.class?(Chunk)value:null;
         if (previous == null && opt$local()) opt$neighbours.change(pos.x, pos.z, 1);
         else opt$neighbours.invalidate();
         return previous;
@@ -161,7 +231,10 @@ abstract class ResidencyMixin implements Neighbourhood {
     }
 
     @Inject(method="unloadAllChunks", at=@At("RETURN"), allow=1)
-    private void opt$empty(CallbackInfo ci) { opt$neighbours.clear(); }
+    private void opt$empty(CallbackInfo ci) {
+        Arrays.fill(opt$nearby,null);
+        opt$neighbours.clear();
+    }
 
 
     // The first traversal only computes a denominator for the progress listener. With
@@ -191,6 +264,7 @@ abstract class ResidencyMixin implements Neighbourhood {
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Iterator;remove()V", ordinal=1), allow=1)
     private void opt$removed(Iterator<?> entries) {
         entries.remove();
+        opt$nearby[opt$slot(opt$evictedX,opt$evictedZ)]=null;
         if (opt$local()) opt$neighbours.change(opt$evictedX, opt$evictedZ, -1);
         else opt$neighbours.invalidate();
         opt$positions = null;

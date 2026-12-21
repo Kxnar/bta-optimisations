@@ -39,6 +39,7 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
         opt$window.prime(x, z);
     }
 
+    @Shadow @Final private ChunkProviderThreaded chunkProvider;
     @Shadow private boolean running;
     @Unique private volatile boolean opt$parked;
 
@@ -64,6 +65,10 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
     @Redirect(method="run", at=@At(value="FIELD", target=
         "Lnet/minecraft/core/world/chunk/provider/ChunkProviderThreaded$ChunkGenThread;running:Z"), allow=1)
     private boolean opt$running(ChunkProviderThreaded.ChunkGenThread self) {
+        if (dev.kxnar.bta.FrameStream.INSERT && chunkProvider instanceof dev.kxnar.bta.FrameStream stream) {
+            while (!opt$window.closed() && running && stream.btaopt$full())
+                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
+        }
         return !opt$window.closed() && running;
     }
 
