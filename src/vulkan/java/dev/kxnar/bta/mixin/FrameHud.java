@@ -23,8 +23,30 @@ abstract class FrameHud implements GameFrame.Hud {
     @Shadow protected abstract void renderPortalOverlay(float intensity,int width,int height);
     @Shadow protected abstract void updateAcidOverlayForFrame(int width,int height,float partial);
 
-    // Debug and atlas overlays have their own live inspectors. On the regular
-    // path no debug inventory scan or text assembly is necessary.
+    // Filled from the pinned diagnostic producer by Inspector.attach.
+    @Unique private void opt$inspect(net.minecraft.core.lang.I18n locale,int width,int height) {
+        throw new AssertionError("Missing debug overlay");
+    }
+
+    @Unique private static void opt$atlas(Minecraft mc,int width) {
+        GLRenderer.pushFrame();
+        GLRenderer.enableState(State.BLEND);
+        GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA,BlendFactor.ONE_MINUS_SRC_ALPHA);
+        var out=GLRenderer.getTessellator();
+        var atlas=net.minecraft.client.render.texture.stitcher.TextureRegistry.worldAtlas;
+        atlas.bind(atlas.idToLayerMap.get(mc.debugAtlasLayer));
+        float scale=(float)(width-40)/atlas.getAtlasWidth();
+        float right=20+atlas.getAtlasWidth()*scale,bottom=20+atlas.getAtlasHeight()*scale;
+        out.startDrawingQuads();
+        out.addVertexWithUV(20,bottom,0,0,1);
+        out.addVertexWithUV(right,bottom,0,1,1);
+        out.addVertexWithUV(right,20,0,1,0);
+        out.addVertexWithUV(20,20,0,0,0);
+        out.draw();
+        GLRenderer.popFrame();
+        GameFrame.atlases++;
+    }
+
     public void frameHud(Minecraft mc,float t) {
         if (mc.currentScreen instanceof ScreenPhotoMode) return;
         HudIngame hud=(HudIngame)(Object)this;
@@ -61,8 +83,12 @@ abstract class FrameHud implements GameFrame.Hud {
         }
         if (GameSettings.IMMERSIVE_MODE.drawOverlays()) {
             hud.drawRecordPlayingOverlay(w,h,t);
-            hud.drawPlayerList(w,h);
+            if (GameSettings.SHOW_DEBUG_SCREEN.value) {
+                opt$inspect(net.minecraft.core.lang.I18n.getInstance(),w,h);
+                GameFrame.inspectors++;
+            } else hud.drawPlayerList(w,h);
         }
+        if (GameSettings.KEY_TOGGLE_TEXTURE_ATLAS.isPressed()) opt$atlas(mc,w);
         GameFrame.huds++;
     }
 

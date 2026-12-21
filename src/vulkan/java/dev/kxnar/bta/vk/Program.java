@@ -28,8 +28,7 @@ final class Program {
     long tableModule;
     PostVariant neutral;
     Materials material;
-    Pipeline.Key lastKey;
-    long lastHandle;
+    Pipeline.Variant variants;
     final int[] bindings=new int[3];
     final boolean[] blocks=new boolean[3];
     final int[] units=new int[8];

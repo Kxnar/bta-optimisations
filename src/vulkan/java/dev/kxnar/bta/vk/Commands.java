@@ -219,7 +219,12 @@ public final class Commands {
             System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes+" early="+advanced
                     +" hud="+GameFrame.huds+" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses
                     +" interleaved="+pipe.interleaved+" constants="+pipe.constantHits
-                    +" layouts="+pipe.layoutHits+" layout_changes="+pipe.layoutMisses);
+                    +" layouts="+pipe.layoutHits+" layout_changes="+pipe.layoutMisses+" variant_hits="+pipe.variantHits);
+            System.out.println("FRAME_EFFECTS hand="+GameFrame.hands+" overlay="+GameFrame.overlays+
+                    " world="+GameFrame.composites+" final="+GameFrame.finals+" weather="+GameFrame.rain+
+                    " sky="+GameFrame.skies+" clouds="+GameFrame.clouds+" aurora="+GameFrame.auroras
+                    +" models="+FrameActors.models+" tiles="+FrameActors.tiles
+                    +" debug="+GameFrame.inspectors+" atlas="+GameFrame.atlases+" reference_hud="+GameFrame.referenceHuds);
             System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
                     +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
             System.out.println(pipe.stream.stats());

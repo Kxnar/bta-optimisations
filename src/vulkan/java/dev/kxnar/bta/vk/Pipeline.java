@@ -24,7 +24,21 @@ final class Pipeline {
     static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
                int mask,int src,int dst,boolean offset,long formats,long strides,boolean table,boolean neutral,long fields) {}
-    long interleaved,constantHits;
+    // A linked program normally alternates among very few pipelines.
+    // Keep the exact keys with their handles. Hits no longer construct a
+    // query key, hash it, or box a handle. The lifetime map owns deletion.
+    static final class Variant {
+        final Key key;
+        final long handle;
+        Variant next;
+        Variant(Key key,long handle,Variant next) {
+            this.key=key;
+            this.handle=handle;
+            this.next=next;
+        }
+    }
+
+    long interleaved,constantHits,variantHits;
     private static final boolean FIELDS=!Boolean.getBoolean("btaopt.disable.interleaved");
     private final int[] constantAt=new int[8];
     private final int[] constantBits=new int[32];
@@ -183,6 +197,7 @@ final class Pipeline {
     void drop(Program p) {
         pipelines.entrySet().removeIf(e->{
             if (p!=null && e.getKey().shader()!=p) return false;
+            e.getKey().shader().variants=null;
             long handle=e.getValue();
             gpu.slot.retired.add(()->vkDestroyPipeline(gpu.dev,handle,null));
             return true;
@@ -580,18 +595,28 @@ final class Pipeline {
             int depthTest=depth?compare-512:-1,from=blend?src:-1,to=blend?dst:-1;
             boolean writeZ=depth && writeDepth;
             boolean neutral=p.neutral!=null && p.neutral.enabled(p.data);
-            var key=p.lastKey;
-            long pipeline=p.lastHandle;
-            if (key==null || key.color!=color || key.depth!=depthFormat || key.mode!=topology ||
-                    key.face!=culling || key.front!=winding || key.compare!=depthTest || key.writeZ!=writeZ ||
-                    key.mask!=mask || key.src!=from || key.dst!=to || key.offset!=offset ||
-                    key.formats!=formats || key.strides!=strides || key.table!=table || key.neutral!=neutral || key.fields!=fields) {
-                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table,neutral,fields);
-                var cached=pipelines.get(key);
-                pipeline=cached!=null?cached:build(s,key,p);
-                p.lastKey=key;
-                p.lastHandle=pipeline;
+            Variant hit=p.variants,prior=null;
+            while (hit!=null) {
+                var key=hit.key;
+                if (key.color==color && key.depth==depthFormat && key.mode==topology &&
+                        key.face==culling && key.front==winding && key.compare==depthTest && key.writeZ==writeZ &&
+                        key.mask==mask && key.src==from && key.dst==to && key.offset==offset &&
+                        key.formats==formats && key.strides==strides && key.table==table &&
+                        key.neutral==neutral && key.fields==fields) break;
+                prior=hit;
+                hit=hit.next;
             }
+            if (hit==null) {
+                var key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,
+                        formats,strides,table,neutral,fields);
+                p.variants=hit=new Variant(key,build(s,key,p),p.variants);
+            } else if (prior!=null) {
+                variantHits++;
+                prior.next=hit.next;
+                hit.next=p.variants;
+                p.variants=hit;
+            }
+            long pipeline=hit.handle;
             descriptors(s,p,f);
             begin(s,f,0);
             if (pipeline!=gpu.lastPipeline) {

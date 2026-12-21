@@ -25,8 +25,15 @@ public final class GameFrame {
     public interface Hud { void frameHud(Minecraft mc,float t); }
     public interface Hooks {
         float frameFov(float t);
-        void frameWeather(float t);
-        void frameHand(float t);
+        void frameWeather(Minecraft mc,float t);
+        float handFov(float t);
+        void hurt(org.joml.Matrix4f view,float t);
+        void bob(org.joml.Matrix4f view,float t,boolean hand);
+    }
+    public interface Environment {
+        void sky(float t);
+        void clouds(float t);
+        void aurora(ICamera camera,float t);
     }
     public interface Actors { void frameActors(Minecraft mc, ICamera eye, float t); }
     public interface Particles { void frameParticles(ICamera eye,float t,boolean lit); }
@@ -35,7 +42,7 @@ public final class GameFrame {
     private final Hooks hooks;
     private final Minecraft mc;
     private boolean entered;
-    public static long frames,worlds,huds;
+    public static long frames,worlds,huds,inspectors,atlases,referenceHuds,hands,overlays,composites,finals,rain,skies,clouds,auroras;
     public GameFrame(WorldRenderer renderer) {
         this.renderer=renderer;
         this.hooks=(Hooks)renderer;
@@ -74,9 +81,12 @@ public final class GameFrame {
             if (play) {
                 Debug.change("hud");
                 if (mc.hudIngame.getClass()==net.minecraft.client.gui.hud.HudIngame.class
-                        && !GameSettings.SHOW_DEBUG_SCREEN.value && !GameSettings.KEY_TOGGLE_TEXTURE_ATLAS.isPressed())
+                        && !(dev.kxnar.bta.mesh.Backend.AUDIT && Boolean.getBoolean("btaopt.audit.stockHud")))
                     ((Hud)mc.hudIngame).frameHud(mc,t);
-                else mc.hudIngame.renderGameOverlay(t,mc.currentScreen!=null,x,y);
+                else {
+                    if (dev.kxnar.bta.mesh.Backend.AUDIT) referenceHuds++;
+                    mc.hudIngame.renderGameOverlay(t,mc.currentScreen!=null,x,y);
+                }
                 Debug.change("misc");
             }
             mc.guiToasts.render(t);
@@ -166,14 +176,14 @@ public final class GameFrame {
         CameraFrustum.recalcFrustrum();
         mark(SKY);
         Debug.change("sky");
-        if (GameSettings.RENDER_DISTANCE.value>4 && !(mc.currentScreen instanceof ScreenModelViewer)) scene.renderSky(t);
+        if (GameSettings.RENDER_DISTANCE.value>4 && !(mc.currentScreen instanceof ScreenModelViewer)) ((Environment)(Object)scene).sky(t);
         Debug.change("misc");
         fog(0,t);
         mark(VISIBILITY);
         mc.renderGlobal.cull(mc.activeCamera.getFrustum(),t);
         Debug.change("aurora");
         if (GameSettings.AURORA.value && WorldTypeFXDispatcher.getInstance().getDispatch(mc.currentWorld.getWorldType()).hasAurora())
-            scene.renderAurora(mc.activeCamera,t);
+            ((Environment)(Object)scene).aurora(mc.activeCamera,t);
         Debug.change("update");
         mark(REBUILD);
         int loops=GameSettings.KEY_LOAD_CHUNKS_QUICKLY.isPressed()?40:1;
@@ -216,14 +226,51 @@ public final class GameFrame {
         GLRenderer.setDepthMask(true);
         GLRenderer.enableState(State.CULL_FACE);
         GLRenderer.disableState(State.BLEND);
-        hooks.frameWeather(t);
+        hooks.frameWeather(mc,t);
         if (GameSettings.CLOUDS.value) clouds(scene,t,viewTime);
         Debug.change("misc");
         fog(1,t);
         mark(HAND);
-        hooks.frameHand(cameraTime(mc.activeCamera,t));
+        hand(cameraTime(mc.activeCamera,t));
         Debug.pop();
         GLRenderer.popFrame();
+    }
+
+    private boolean awake() {
+        return GameSettings.THIRD_PERSON_VIEW.value==0 && mc.activeCamera instanceof EntityCamera eye
+                && !eye.mob.isPlayerSleeping();
+    }
+
+    private void hand(float t) {
+        hands++;
+        var projection=GLRenderer.projectionM4f().identity();
+        renderer.farPlaneDistance=16*GameSettings.RENDER_DISTANCE.value;
+        float fov=hooks.handFov(t);
+        float ratio=(float)mc.gameWindow.getWidthPixels()/mc.gameWindow.getHeightPixels();
+        projection.translate(0,0,-1).scale(1,1,.1f)
+                .perspective(org.joml.Math.toRadians(fov),ratio,.05f,2*renderer.farPlaneDistance);
+        var view=GLRenderer.viewM4f().identity();
+        GLRenderer.modelM4f().identity();
+        GLRenderer.pushFrame();
+        hooks.hurt(view,t);
+        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view,t,true);
+        if (awake() && !(mc.currentScreen instanceof net.minecraft.client.gui.ScreenPhotoMode)
+                && GameSettings.IMMERSIVE_MODE.drawHand()) {
+            renderer.lightmapHelper.enableLightmapRendering();
+            if (!renderer.zooming) renderer.itemRenderer.renderItemInFirstPerson(t);
+            renderer.lightmapHelper.disableLightmapRendering();
+        }
+        GLRenderer.popFrame();
+        Debug.change("post");
+        mark(POST);
+        mc.renderer.endRenderWorld(t);
+        mark(OVERLAY);
+        if (awake()) {
+            overlays++;
+            renderer.itemRenderer.renderOverlays(t);
+            hooks.hurt(view,t);
+        }
+        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view,t,false);
     }
 
     public static void layers() {
@@ -288,7 +335,7 @@ public final class GameFrame {
         GLRenderer.projectionM4f().identity().perspective(org.joml.Math.toRadians(hooks.frameFov(viewTime)),
                 aspect,.05f,renderer.farPlaneDistance*2f*scale);
         renderer.fogManager.setupFog(-1,renderer.farPlaneDistance*scale,t,GLRenderer.getFogState());
-        scene.renderClouds(t);
+        ((Environment)(Object)scene).clouds(t);
         GLRenderer.popFrame();
     }
 }

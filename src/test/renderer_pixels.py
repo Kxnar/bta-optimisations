@@ -49,6 +49,12 @@ def main(a, b):
         names.extend(['font-pages-0.png','font-pages-1.png'])
     for name in names:
         writer.writerow([name, *compare(load(a, name), load(b, name))])
+    # The live atlas contains clock-driven cells. Never compare an animated
+    # texture at an unrelated instant in another JVM.
+    for side,folder in [('a',a),('b',b)]:
+        if (folder/'hud-atlas.png').exists() or (folder/'hud-atlas-reference.png').exists():
+            writer.writerow(['hud-atlas-'+side, *compare(load(folder,'hud-atlas-reference.png'),
+                                                           load(folder,'hud-atlas.png'))])
 
 
 if __name__ == '__main__':

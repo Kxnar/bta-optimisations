@@ -77,6 +77,33 @@ def resident(meta,log):
                     raise ValueError('Incomplete live HUD coverage')
         elif meta.get('stock_frame'):
             raise ValueError('Missing traversal witness')
+        if 'FRAME_EFFECTS ' in log:
+            passes=re.findall(r'FRAME_EFFECTS hand=(\d+) overlay=(\d+) world=(\d+) final=(\d+) '
+                              r'weather=(\d+) sky=(\d+) clouds=(\d+) aurora=(\d+)',log)
+            if len(passes)!=1 or len(frames)!=1:
+                raise ValueError('Missing or duplicate pass controller')
+            hand,overlay,post,final,weather,sky,clouds,aurora=map(int,passes[0])
+            if meta.get('stock_frame'):
+                if any(map(int,passes[0])):
+                    raise ValueError('Stock traversal executed a replacement pass')
+            elif (hand!=int(frames[0][1]) or post<hand or not final
+                    or max(overlay,weather,sky,clouds,aurora)>hand):
+                raise ValueError('Incomplete world or composite traversal')
+            extra=re.findall(r'FRAME_EFFECTS [^\n]* models=(\d+) tiles=(\d+)([^\n]*)',log)
+            if extra:
+                models,tiles,rest=extra[0]
+                features=dict(re.findall(r'(\w+)=(\d+)',rest))
+                if meta.get('stock_frame'):
+                    if int(models) or int(tiles) or any(map(int,features.values())):
+                        raise ValueError('Stock traversal used the replacement actor or HUD path')
+                else:
+                    if meta.get('dense_scene') and (not int(models) or not int(tiles)):
+                        raise ValueError('Missing sign or boat callbacks')
+                    if 'HUD_ATLAS ' in log and (not all(int(features.get(k,0)) for k in ('atlas','debug','reference_hud'))
+                            or not re.search(r'HUD_ATLAS rgba=[1-9]\d* matched=true',log)):
+                        raise ValueError('Missing HUD inspection pass')
+                    if meta.get('all_effects') and (not weather or not clouds or meta.get('rd',0)>4 and not sky):
+                        raise ValueError('Missing environment pass')
         # Earlier archived clients predate these counters. Once emitted,
         # the graphics stream and its GPU/readback totals must reconcile.
         if 'SCENE_PACKETS ' in log or 'SCENE_VISIBILITY ' in log:

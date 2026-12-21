@@ -219,6 +219,49 @@ final class TerrainViews {
                 else if (!value.equals(separate)) throw new AssertionError("glyph page offset");
                 System.out.println("CHECK font-pages-"+i+" "+value);
             }
+            // Only the isolated fixture owns these bindings. Do not rely
+            // on a real keyboard or on host-dependent debug text pixels.
+            var key=GameSettings.KEY_TOGGLE_TEXTURE_ATLAS;
+            var source=key.getInputDevice();
+            int code=key.getKeyCode();
+            boolean debug=GameSettings.SHOW_DEBUG_SCREEN.value;
+            try {
+                GameSettings.SHOW_DEBUG_SCREEN.value=true;
+                Checks.settle(mc);
+                GameSettings.SHOW_DEBUG_SCREEN.value=false;
+                key.bind(new net.minecraft.client.input.InputDevice() {
+                    public boolean isPressed(int k) { return true; }
+                    public boolean isPressEvent(int k) { return false; }
+                    public boolean isReleaseEvent(int k) { return false; }
+                    public boolean isKeyCodeValid(int k) { return true; }
+                    public String getKeyName(int k) { return "fixture"; }
+                },1);
+                if (!key.isPressed()) throw new AssertionError("atlas test binding");
+                Checks.settle(mc);
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-atlas");
+                // Fluid, clock, animated pack and instrument cells can have
+                // different phases in another process. Draw the original HUD
+                // against this same atlas without running another tick.
+                var exact=new byte[pixels.remaining()];
+                pixels.get(0,exact);
+                String previous=System.getProperty("btaopt.audit.stockHud");
+                try {
+                    System.setProperty("btaopt.audit.stockHud","true");
+                    Checks.settle(mc);
+                } finally {
+                    if (previous==null) System.clearProperty("btaopt.audit.stockHud");
+                    else System.setProperty("btaopt.audit.stockHud",previous);
+                }
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-atlas-reference");
+                if (java.nio.ByteBuffer.wrap(exact).mismatch(pixels)!=-1) throw new AssertionError("atlas mismatch");
+                System.out.println("HUD_ATLAS rgba="+exact.length+" matched=true");
+            } finally {
+                if (source==null) key.unbind();
+                else key.bind(source,code);
+                GameSettings.SHOW_DEBUG_SCREEN.value=debug;
+            }
         } finally {
             GameSettings.FONT.value=oldFont;
             GameSettings.FPS_IN_OVERLAY.value=oldFps;

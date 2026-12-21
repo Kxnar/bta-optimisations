@@ -2,6 +2,7 @@ package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.vk.*;
 import java.util.List;
+import org.joml.Matrix4f;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.*;
@@ -22,16 +23,27 @@ abstract class FrameScene implements GameFrame.Hooks {
     @Shadow public boolean zooming;
     @Shadow private float getFOVModifier(float t,boolean view) { throw new AssertionError(); }
     @Shadow private float getZoomedFOV(float fov,float t) { throw new AssertionError(); }
-    @Shadow private void renderHand(float t) { throw new AssertionError(); }
-    @Shadow protected abstract void renderPrecipitation(float t);
+    @Shadow private int tick;
+    @Shadow @Final private java.util.Random random;
+    @Shadow private float zoomProgress;
+    @Shadow private Matrix4f hurtCameraEffect(Matrix4f view,float t) { throw new AssertionError(); }
+    @Shadow private Matrix4f setupViewBobbing(Matrix4f view,float t,boolean hand) { throw new AssertionError(); }
+    @Unique private final Precipitation opt$weather=new Precipitation();
     @Unique private GameFrame opt$frame;
 
     public float frameFov(float t) {
         float fov=getFOVModifier(t,true);
         return zooming?getZoomedFOV(fov,t):fov;
     }
-    public void frameWeather(float t) { renderPrecipitation(t); }
-    public void frameHand(float t) { renderHand(t); }
+    public void frameWeather(Minecraft mc,float t) { opt$weather.draw(mc,tick,t,random); }
+    public float handFov(float t) {
+        float fov=getFOVModifier(t,false);
+        if (zooming) return getZoomedFOV(fov,t);
+        zoomProgress=0;
+        return fov;
+    }
+    public void hurt(Matrix4f view,float t) { hurtCameraEffect(view,t); }
+    public void bob(Matrix4f view,float t,boolean hand) { setupViewBobbing(view,t,hand); }
 
     @Unique private GameFrame opt$scene() {
         if (opt$frame==null) opt$frame=new GameFrame((WorldRenderer)(Object)this);
@@ -55,12 +67,6 @@ abstract class FrameScene implements GameFrame.Hooks {
         opt$scene().world(t,end);
         ci.cancel();
     }
-
-    @Inject(method="renderHand",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/Renderer;endRenderWorld(F)V"),allow=1)
-    private void opt$post(float t,CallbackInfo ci) { FrameStats.mark(FrameStats.POST); }
-    @Inject(method="renderHand",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/Renderer;endRenderWorld(F)V",
-            shift=At.Shift.AFTER),allow=1)
-    private void opt$overlay(float t,CallbackInfo ci) { FrameStats.mark(FrameStats.OVERLAY); }
 
     @Mixin(value=Minecraft.class,remap=false)
     static abstract class Present {
@@ -128,7 +134,7 @@ abstract class FrameScene implements GameFrame.Hooks {
                 var e=world.weatherEffects.get(i);
                 renderedEntities++;
                 if ((e.shouldRender(point,1.0) && eye.getFrustum().isVisible(e.bb,t)) || mc.thePlayer.vehicle==e)
-                    entities.renderEntity(mesh,e,t);
+                    FrameActors.actor(entities,mesh,e,t);
             }
             // Test and emit in place. A renderer is allowed to mutate entities
             // later in this list. The camera's own vehicle always draws.
@@ -142,11 +148,11 @@ abstract class FrameScene implements GameFrame.Hooks {
                 int row=Math.max(0,Math.min(MathHelper.floor(e.y),world.getHeightBlocks()-1));
                 if (!world.isBlockLoaded(MathHelper.floor(e.x),row,MathHelper.floor(e.z)) && mc.thePlayer.vehicle!=e) continue;
                 renderedEntities++;
-                entities.renderEntity(mesh,e,t);
+                FrameActors.actor(entities,mesh,e,t);
             }
             FrameStats.mark(FrameStats.TILES);
             for (int i=0,n=renderableTileEntities.size();i<n;i++)
-                tiles.renderTileEntity(mesh,eye,world,renderableTileEntities.get(i),t);
+                FrameActors.tile(tiles,mesh,eye,world,renderableTileEntities.get(i),t);
         }
     }
 

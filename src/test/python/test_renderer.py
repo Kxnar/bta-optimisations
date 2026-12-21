@@ -56,6 +56,19 @@ class Resident(unittest.TestCase):
         on='\nGAME_FRAME frames=12 worlds=10 materials=20 early=9 hud=8 glyph_reuse=3 glyph_rebuild=5'
         resident(dict(meta,stock_frame=True),log+off)
         resident(dict(meta,early_present=True,hud_trial=True),log+on)
+        effects='\nFRAME_EFFECTS hand=10 overlay=6 world=10 final=13 weather=4 sky=7 clouds=8 aurora=0'
+        resident(meta,log+on+effects)
+        diagnostics=log+on+effects+' models=3 tiles=8 debug=1 atlas=1 reference_hud=1\nHUD_ATLAS rgba=1639680 matched=true'
+        fixture=dict(meta,all_effects=True,rd=8,dense_scene=True)
+        resident(fixture,diagnostics)
+        for key in ('models=3','tiles=8','debug=1','atlas=1','reference_hud=1','weather=4','clouds=8','sky=7'):
+            with self.subTest(key), self.assertRaises(ValueError):
+                resident(fixture,diagnostics.replace(key,key[:-1]+'0'))
+        for old,new in [('hand=10','hand=9'),('world=10','world=8'),('final=13','final=0'),('sky=7','sky=12')]:
+            with self.subTest(old), self.assertRaises(ValueError):
+                resident(meta,log+on+effects.replace(old,new))
+        with self.assertRaises(ValueError):
+            resident(dict(meta,stock_frame=True),log+off+effects)
         trace=(log+on+'\nSCENE_PACKETS draws=800 merged=0 worker_draws=188 pages=2'
                '\nSCENE_VISIBILITY models=40 skin=60 text=20 particles=10 dispatches=2 cpu=5 checked=125 culled=5'
                '\nFRAME_FLIGHT delivered=9 ready=8')

@@ -226,6 +226,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if (FabricLoader.getInstance().isModLoaded("optfixture")) list.add("VulkanFixture");
         if (Boolean.parseBoolean(System.getProperty("btaopt.frameRenderer","true"))) {
             list.add("FrameScene");
+            list.add("FrameComposite");
+            list.add("FrameSky");
             list.add("FrameHud");
             if (!Boolean.getBoolean("btaopt.disable.hudText") && !Boolean.getBoolean("btaopt.disable.FontInitMixin"))
                 list.add("FrameHud$Info");
@@ -265,6 +267,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
         }
     }
     public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {
+        if (DIRECT && mixin.endsWith(".FrameHud")) Inspector.attach(node);
         if (DIRECT && (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")))
             VulkanCalls.lower(node);
     }
