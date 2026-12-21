@@ -235,7 +235,10 @@ public final class Scenario {
                     frame, dirty.size(), light, queued, provider.getInfoString());
             if (DrainTrace.enabled && DrainTrace.sample(frame, mc.ticksRan, dirty.size(), light, queued, quiet)
                     && frame < 28000) return;
-            boolean extended = steady && steadyFrames > 4096;
+            // An eight-turn route times 16,384 swaps in addition to the
+            // initial load and final drain. Give it the same watchdog as
+            // the long steady window, retaining every frame and both gates.
+            boolean extended = steady && steadyFrames > 4096 || RenderRoute.ENABLED && RenderRoute.N > 4096;
             int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
             long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
             if (longReplay) {
