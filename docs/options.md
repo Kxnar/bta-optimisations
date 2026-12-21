@@ -74,3 +74,20 @@ Do not combine the replacement with the earlier `gpuUpload` or `indirect` experi
 Use `-Dbtaopt.disable.burst=true` to limit dirty selection to one pass and `-Dbtaopt.disable.detach=true` to wait for final chunk capture on quit. Disabling detach also disables the detached batch's Linux file flush. The ordinary write barrier still applies. The Vulkan controls `-Dbtaopt.disable.streamCache=true` and `-Dbtaopt.disable.shaderCache=true` turn off reuse of small streams and compiled shader stages respectively. For the previous inline compute behavior, combine `-Dbtaopt.disable.groupCompute=true` with `-Dbtaopt.computeMinimum=0`.
 
 The [engine report](engine.md) covers the class sharing experiment. Its archives belong to the disposable benchmark only.
+
+## Vulkan frame renderer
+
+The pinned direct Vulkan client runs the Java frame renderer by default. These switches isolate its parts for comparison. See the [verification and timings](frame-renderer.md).
+
+| Java property | Effect |
+|---|---|
+| `-Dbtaopt.frameRenderer=false` | Keep the Vulkan backend and BTA frame traversal. The fixture equivalent is `--stock-frame`. |
+| `-Dbtaopt.earlyPresent=true` | Present an uncapped direct world image after screenshots, before the next update. Use `--early-present` with `--vk-swap` for diagnostics. |
+| `-Dbtaopt.disable.frameMaterials=true` | Keep name-based BTA material uploads. |
+| `-Dbtaopt.disable.hudText=true` | Rebuild the information panel glyphs on every draw. |
+| `-Dbtaopt.disable.interleaved=true` | Bind each vertex attribute separately. Disabled attribute constants still use the current submission only. |
+| `-Dbtaopt.disable.neutralPost=true` | Always use the general post shaders. |
+| `-Dbtaopt.disable.visibilityRows=true` | Test the moving camera without the grouped terrain bounds. |
+| `-Dbtaopt.disable.indirectCount=true` | Issue fixed-size indirect command sequences on devices with counted draws. |
+| `-Dbtaopt.computeMinimum=16` | Set the smallest ordinary list eligible for compute culling. |
+| `-Dbtaopt.disable.directKeys=true` | Route world reads through the ordinary provider methods. |

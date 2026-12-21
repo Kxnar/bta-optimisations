@@ -1,5 +1,7 @@
 # Java engine pass
 
+The [frame renderer follow-up](frame-renderer.md) covers the subsequent traversal replacement, new measurements and resolved verification gaps.
+
 The control is the merged client at `bcd9c58`. The server, installed Prism profiles and release artifacts are unchanged. The mod targets the pinned BTA 8.0.1 client on Java 17. There is no Rust dependency.
 
 The RD8, RD16, RD32 and lifecycle measurements below use the final scheduler at `e695646`. After those runs, `4ef419a` changed only the dense item and boat grid in production. The later JAR was tested separately against the merged build for queries, graphics and save behavior. The entire distance matrix was not rerun after this grid-only change.

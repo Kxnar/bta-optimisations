@@ -16,4 +16,4 @@ The JAR goes in `build/libs`. Run `python3 install.py` to create a clean Prism i
 
 The experimental Vulkan renderer needs [additional LWJGL bindings](docs/vulkan.md#building-and-reproducing), `python3 build.py vulkan` and the [Vulkan launch flags](docs/direct-vulkan.md#final-rd8-result). Both builds write the same JAR path. Stock rendering remains the default.
 
-[Engine results](docs/engine.md) · [Combined build](docs/integration.md) · [Options](docs/options.md) · [Client timings](docs/instant.md) · [GPU checks](docs/client-phase.md) · [Component tests](docs/client-checks.md) · [Port status](docs/port.md)
+[Frame renderer](docs/frame-renderer.md) · [Engine results](docs/engine.md) · [Combined build](docs/integration.md) · [Options](docs/options.md) · [Client timings](docs/instant.md) · [GPU checks](docs/client-phase.md) · [Component tests](docs/client-checks.md) · [Port status](docs/port.md)
