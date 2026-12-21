@@ -10,6 +10,7 @@ import net.minecraft.core.world.pos.ChunkPos;
 public final class MeshBatch {
     public interface Residents { Chunk btaopt$peek(ChunkPos key); }
     public interface Candidate {
+        boolean btaopt$buildClear();
         SectionJob btaopt$snapshot();
         boolean btaopt$forecastNeighbourhood();
         int btaopt$visibility(dev.kxnar.bta.ViewState view);

@@ -115,6 +115,38 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     private volatile int entry=25;
     private int sx,sz;
     private final ChunkPos probe=new ChunkPos();
+    private long clearMeshes;
+
+    /** Extra empty builds must never request a missing neighbour or advance
+     * decoration. Check the exact footprint of ChunkCache on the owner. */
+    public Chunk loadedForMesh(int x,int z) {
+        if (!owns()) return null;
+        synchronized (loadedChunks) { return loadedChunks.get(probe.set(x,z)); }
+    }
+
+    public boolean rebuildClear(net.minecraft.client.render.terrain.ChunkRenderer renderer,TilePos pos) {
+        if (!owns() || world.findingSpawnPoint || renderer.getWorld()!=world) return false;
+        int cx=pos.x>>4,cz=pos.z>>4;
+        synchronized (loadedChunks) {
+            for (int x=cx-1;x<=cx+1;x++) for (int z=cz-1;z<=cz+1;z++) {
+                Chunk c=loadedChunks.get(probe.set(x,z));
+                if (c==null || !c.isTerrainPopulated || c.getClass()!=Chunk.class || c.world!=world
+                        || !c.pos.equals(x,z) || lastQueriedChunkPos.equals(x,z) && lastQueriedChunk!=c) return false;
+            }
+        }
+        ChunkPos key=lastQueriedChunkPos;
+        Chunk prior=lastQueriedChunk;
+        boolean lit=Chunk.isLit;
+        try {
+            if (!renderer.rebuild(false)) return false;
+            clearMeshes++;
+            return true;
+        } finally {
+            lastQueriedChunkPos=key;
+            lastQueriedChunk=prior;
+            Chunk.isLit=lit;
+        }
+    }
 
     public void beginEntry() {
         if (chunkOver==null || !world.isNewWorld || world.findingSpawnPoint || ahead!=null
@@ -321,6 +353,6 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
                 " reads="+priorityReads+" nanos="+priorityNs);
         System.out.println("COLUMN_STAGE staged="+staged+" mesh_reads="+visualReads+" "+ColumnStage.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
-                " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads);
+                " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads+" clear_meshes="+clearMeshes);
     }
 }

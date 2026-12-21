@@ -37,6 +37,22 @@ abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, Mi
                 && provider.anticipate(pos.x>>4,pos.z>>4);
     }
 
+    public boolean btaopt$buildClear() {
+        if (compiled || emptyBitSet!=3 || !renderableBlockEntities.isEmpty()
+                || ((pos.x|pos.y|pos.z)&15)!=0 || pos.y<0 || pos.y>240 || !size.equals(16,16,16)
+                || terrainRenderer.getClass()!=TerrainRendererMultiDraw.class || getWorld().getClass()!=WorldClient.class
+                || !(getWorld().getChunkProvider() instanceof dev.kxnar.bta.StreamProvider stream)
+                || !stream.owns()) return false;
+        Chunk c=stream.loadedForMesh(pos.x>>4,pos.z>>4);
+        if (c==null || c.getClass()!=Chunk.class || !c.isTerrainPopulated) return false;
+        ChunkSection section=c.getSection(pos.y>>4);
+        if (section.getClass()!=ChunkSection.class || section.blocks!=null && !Arrays.equals(section.blocks,opt$zeros)
+                || Blocks.getBlock(0)!=Blocks.AIR || Blocks.AIR.isEntityTile()) return false;
+        var model=BlockModelDispatcher.getInstance().getDispatch(Blocks.AIR);
+        return model!=null && model.getClass()==BlockModelEmpty.class && model.renderLayer()==0
+                && stream.rebuildClear(this,pos);
+    }
+
     public SectionJob btaopt$snapshot() {
         if (!opt$resident || terrainRenderer.getClass()!=TerrainRendererMultiDraw.class
                 || getWorld().getClass()!=WorldClient.class || !renderableBlockEntities.isEmpty()

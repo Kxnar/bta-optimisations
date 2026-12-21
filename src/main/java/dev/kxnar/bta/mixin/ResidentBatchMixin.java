@@ -24,6 +24,31 @@ abstract class ResidentBatchMixin {
     @Unique private boolean opt$far;
     @Unique private long opt$initialMeshes;
     @Unique private boolean opt$largeBacklog;
+    @Unique private int opt$clearCursor;
+    @Unique private static final boolean opt$clear=FrameStream.BURST && dev.kxnar.bta.mesh.Backend.DIRECT
+            && !Boolean.getBoolean("btaopt.disable.clearMeshes");
+
+    // Once near work is done, borrow a bounded slice for uncompiled air.
+    // No extra priority selection or speculative requests. The real rebuild
+    // updates visibility, region membership and the empty pass as usual.
+    @Unique private void opt$clearWave() {
+        if (!opt$clear || chunkRenderers==null || chunkRenderers.length==0 || chunkRenderers.length>128*16
+                || !nearChunks.isEmpty()
+                || dirtyChunks.size()<=128 || !(dirtyChunks instanceof dev.kxnar.bta.DirtyList)) return;
+        long start=System.nanoTime();
+        for (int i=0,built=0;i<24 && built<6;i++) {
+            if (opt$clearCursor>=chunkRenderers.length) opt$clearCursor=0;
+            ChunkRenderer r=chunkRenderers[opt$clearCursor++];
+            if (r!=null && r.getClass()==net.minecraft.client.render.terrain.ChunkRendererMultiDraw.class
+                    && r.isDirty() && r instanceof MeshBatch.Candidate candidate && dirtyChunks.contains(r)
+                    && candidate.btaopt$buildClear()) {
+                r.setDirty(false);
+                dirtyChunks.remove(r);
+                built++;
+            }
+            if (System.nanoTime()-start>=120_000L) break;
+        }
+    }
 
     @Inject(method="setWorld",at=@At("HEAD"),allow=1)
     private void opt$beginScene(CallbackInfo ci) {
@@ -65,6 +90,7 @@ abstract class ResidentBatchMixin {
             long jobs=burst && !large?MeshBatch.owner().accepted():0;
             try { done=original.call(camera); }
             finally { MeshBatch.owner().finish(); }
+            if (!burst && !done) opt$clearWave();
             if (!burst || done || pass>=limit || dirtyChunks.size()>=before || dirtyChunks.size()<=128) return done;
             // Never chain another worker wave onto a completed one in a
             // short queue. Leave that frame's remaining time for submission.

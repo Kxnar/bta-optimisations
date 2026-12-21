@@ -205,7 +205,7 @@ def verify_stream_audit(path, log, enabled):
         raise ValueError('Incomplete frame publisher trace')
     with path.open() as source:
         rows=iter(csv.DictReader(source))
-        clock=admitted=stages=0
+        clock=admitted=stages=clears=0
         columns=['residents','populated','light_pending','world_random']
         seen=[0]*len(columns)
         for row in rows:
@@ -215,11 +215,13 @@ def verify_stream_audit(path, log, enabled):
                     raise ValueError('Invalid stream clock')
                 continue
             end=next(rows,None)
-            if row['event']=='stage':
-                if (not end or end['event']!='staged' or int(row['tick'])!=clock
+            if row['event'] in ('stage','clear'):
+                stage=row['event']=='stage'
+                if (not end or end['event']!=('staged' if stage else 'cleared') or int(row['tick'])!=clock
                         or any(row[k]!=end[k] for k in row if k!='event')):
-                    raise ValueError('Staging changed the live world')
-                stages+=1
+                    raise ValueError('Frame preparation changed the live world')
+                if stage: stages+=1
+                else: clears+=1
                 continue
             if (row['event']!='before' or not end or end['event']!='after' or int(row['tick'])!=clock
                     or any(row[k]!=end[k] for k in ('tick','x','z'))):
@@ -232,6 +234,11 @@ def verify_stream_audit(path, log, enabled):
             counts=re.findall(r'COLUMN_STAGE staged=(\d+)',log)
             if checked!=[str(stages)] or counts and counts!=checked or enabled and stages:
                 raise ValueError('Incomplete staged column coverage')
+        clear_pairs=re.findall(r'CLEAR_AUDIT pairs=(\d+)',log)
+        clear_totals=re.findall(r'STREAM_PROVIDER [^\n]*?clear_meshes=(\d+)',log)
+        if clears or clear_pairs or clear_totals:
+            if clear_pairs!=[str(clears)] or (clears or clear_totals) and clear_pairs!=clear_totals:
+                raise ValueError('Incomplete empty rebuild coverage')
         if (clock,admitted,seen)!=(ticks,calls,changes):
             raise ValueError('Stream totals disagree with rows')
 

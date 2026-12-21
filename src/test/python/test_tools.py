@@ -159,6 +159,17 @@ class Report(Isolated):
         stages=header+ticks+start.replace('before','stage')+start.replace('before','staged')
         path.write_text(stages)
         report.verify_stream_audit(path,marker,False)
+        empty=header+ticks+start.replace('before','clear')+start.replace('before','cleared')
+        path.write_text(empty)
+        receipt_clear=disabled+'CLEAR_AUDIT pairs=1\nSTREAM_PROVIDER clear_meshes=1\n'
+        report.verify_stream_audit(path,receipt_clear,False)
+        for invalid in (disabled, receipt_clear.replace('meshes=1','meshes=0'),receipt_clear.replace('pairs=1','pairs=0')):
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,invalid,False)
+        path.write_text(empty.replace('cleared,1','cleared,2'))
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,receipt_clear,False)
+        path.write_text(stages)
         with self.assertRaises(ValueError):
             report.verify_stream_audit(path,marker.replace('staged=1','staged=0'),False)
         for changed in ('abc','25','-3'):

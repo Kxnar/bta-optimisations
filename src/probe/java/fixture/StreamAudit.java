@@ -19,6 +19,34 @@ public final class StreamAudit {
     private static State before;
     private static int depth,staged;
     private static Chunk staging;
+    private static Object savedKey,savedChunk;
+    private static boolean clearing,savedLight;
+    private static int clears;
+
+    public static void clear(boolean start) throws Exception {
+        if (world==null) return;
+        var provider=world.getChunkProvider();
+        if (start) {
+            if (clearing || staging!=null || depth!=0 || Thread.currentThread()!=owner)
+                throw new AssertionError("invalid extra rebuild");
+            clearing=true;
+            savedKey=Scenario.field(provider,"lastQueriedChunkPos");
+            savedChunk=Scenario.field(provider,"lastQueriedChunk");
+            savedLight=Chunk.isLit;
+            sample("clear",null);
+        } else if (clearing) {
+            String prior=rows.get(rows.size()-1);
+            sample("cleared",null);
+            String after=rows.get(rows.size()-1);
+            if (!prior.substring(prior.indexOf(',')).equals(after.substring(after.indexOf(',')))
+                    || savedKey!=Scenario.field(provider,"lastQueriedChunkPos")
+                    || savedChunk!=Scenario.field(provider,"lastQueriedChunk") || savedLight!=Chunk.isLit)
+                throw new AssertionError("extra rebuild changed live state");
+            savedKey=savedChunk=null;
+            clearing=false;
+            clears++;
+        }
+    }
 
     // The frame publisher above audits live insertions. Staging is a
     // separate path and must leave every sampled field bit-identical.
@@ -114,12 +142,13 @@ public final class StreamAudit {
     }
 
     static void finish() throws IOException {
-        if (ticks==0 || lights==0 || depth!=0 || before!=null || staging!=null
+        if (ticks==0 || lights==0 || depth!=0 || before!=null || staging!=null || clearing
                 || (calls>0)!=Boolean.getBoolean("btaopt.frameStreaming"))
             throw new AssertionError("incomplete stream audit");
         world=null;
         Files.write(Path.of("stream-audit.csv"),rows);
         System.out.println("STAGING_AUDIT pairs="+staged);
+        System.out.println("CLEAR_AUDIT pairs="+clears);
         System.out.println("STREAM_AUDIT ticks="+ticks+" lights="+lights+" joins="+joins+" calls="+calls
                 +" resident_changes="+changes+" population_changes="+populations
                 +" light_changes="+relights+" random_changes="+randoms);

@@ -33,6 +33,13 @@ abstract class StreamWitness {
     @org.spongepowered.asm.mixin.Pseudo
     @Mixin(targets="dev.kxnar.bta.StreamProvider",remap=false)
     static abstract class Stage {
+        @Inject(method="rebuildClear",at=@At(value="INVOKE",target=
+                "Lnet/minecraft/client/render/terrain/ChunkRenderer;rebuild(Z)Z"),require=0,allow=1)
+        private void clearStart(CallbackInfoReturnable<Boolean> cir) throws Exception { StreamAudit.clear(true); }
+
+        @Inject(method="rebuildClear",at=@At("RETURN"),require=0)
+        private void clearEnd(CallbackInfoReturnable<Boolean> cir) throws Exception { StreamAudit.clear(false); }
+
         @Inject(method="frame",at=@At(value="INVOKE",target=
                 "Ldev/kxnar/bta/SharedLight;accept(Lnet/minecraft/core/world/chunk/Chunk;)V"),allow=1)
         private void prior(CallbackInfo ci,@com.llamalad7.mixinextras.sugar.Local(ordinal=0) Chunk c) throws Exception {
