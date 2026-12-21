@@ -8,7 +8,17 @@ import net.minecraft.core.world.lighting.LightingEngineLegacy;
 /** No live world or device. */
 abstract class EngineTests extends LightingEngineLegacy {
     private EngineTests(World world) { super(world); }
-    static void run() {
+    static void run() throws Exception {
+        if (System.getProperty("os.name").equals("Linux")) {
+            var path=java.nio.file.Path.of("test.region");
+            java.nio.file.Files.write(path,new byte[]{12,4});
+            SaveReceipt.force(path,false);
+            SaveReceipt.force(path.toAbsolutePath().getParent(),true);
+            assert java.nio.file.Files.size(path)==2;
+            java.nio.file.Files.delete(path);
+            try { SaveReceipt.force(path,false); throw new AssertionError("created missing save"); }
+            catch (java.nio.file.NoSuchFileException expected) { }
+        }
         Random random=new Random(8123);
         var stack=new LightStack.Queue();
         List<LightUpdate> reference=new ArrayList<>();

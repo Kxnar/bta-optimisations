@@ -114,6 +114,13 @@ public final class QuitTrial {
                 int count=edits(mc,true);
                 long end=System.nanoTime();
                 if (Lifecycle.ENABLED) {
+                    try {
+                        long forced=(long)Class.forName("dev.kxnar.bta.FinalWrites").getMethod("lastForced").invoke(null);
+                        if (forced!=0) {
+                            if (forced<clicked || forced>end) throw new AssertionError("force barrier outside close");
+                            System.out.println("LIFE force_ns="+(forced-clicked));
+                        }
+                    } catch (ClassNotFoundException | NoSuchMethodException earlier) { /* stock or older build */ }
                     if (Lifecycle.lastWrite<clicked) throw new AssertionError("no committed final writes");
                     System.out.println("LIFE last_write_ns="+(Lifecycle.lastWrite-clicked)+" click_reopened_ns="+(end-clicked));
                 }

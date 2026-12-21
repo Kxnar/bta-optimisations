@@ -38,17 +38,35 @@ public final class FinalWrites {
     private static final class Closing {
         final Thread owner=Thread.currentThread();
         final World world;
+        final SaveReceipt receipt=METADATA.get();
         final CountDownLatch captured=new CountDownLatch(1);
         Closing(World world) { this.world=world; }
     }
     private static Closing writing;
+    private static final ThreadLocal<SaveReceipt> METADATA=new ThreadLocal<>();
+    private static volatile long lastForced;
+    public static long lastForced() { return lastForced; }
+    static void forced(long when) { lastForced=when; }
+
+    public static boolean rename(File source,File target) {
+        boolean ok=source.renameTo(target);
+        var receipt=METADATA.get();
+        if (receipt!=null) receipt.renamed(target,ok);
+        return ok;
+    }
+
     private static int remaining;
 
     public static void menu(World world,Runnable action) {
         await();
+        lastForced=0;
         MENU.set(world);
+        if (world!=null && world.getClass()==net.minecraft.client.world.WorldClient.class
+                && world.getLevelStorage().getClass()==net.minecraft.client.world.save.LevelStorageClientSP.class
+                && System.getProperty("os.name").equals("Linux"))
+            METADATA.set(new SaveReceipt(world.getLevelStorage(),world.players.size()));
         try { action.run(); }
-        finally { MENU.remove(); ADMITTED.remove(); }
+        finally { MENU.remove(); ADMITTED.remove(); METADATA.remove(); }
     }
 
     static boolean requested(World world) { return world!=null && MENU.get()==world; }
@@ -115,6 +133,9 @@ public final class FinalWrites {
 
     private static void completed() {
         if (writing!=null) {
+            // The last producer is still under the BTA save lock. Submit the
+            // flush before waking an opener, even if other writes failed.
+            if (writing.receipt!=null) FENCE.submit(writing.receipt);
             writing.captured.countDown();
             writing=null;
         }
@@ -152,6 +173,7 @@ public final class FinalWrites {
         if (frame==null) return RegionFileCache.getChunkOutputStream(dir,x,z);
         if (frame.directory!=null || frame.x!=x || frame.z!=z) throw new IllegalStateException("nested save");
         frame.directory=dir;
+        if (writing!=null && writing.receipt!=null) writing.receipt.region(dir,x,z);
         return new DataOutputStream(frame);
     }
     public static boolean capturing() { return CAPTURE.get()!=null; }
