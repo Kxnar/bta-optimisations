@@ -94,7 +94,7 @@ def resident(meta,log):
             if (total>recorded or culled>checked or checked+cpu>total or dispatch>total-cpu
                     or meta.get('vk_profile') and checked+cpu!=total
                     or meta.get('dense_scene') and meta.get('vk_cull') and recorded
-                    and not min(model,skin,text,fx,dispatch)):
+                    and not min(model,skin,text,dispatch)):
                 raise ValueError('Incomplete GPU scene commands')
         if 'FRAME_FLIGHT ' in log:
             delivery=re.findall(r'FRAME_FLIGHT delivered=(\d+) ready=(\d+)',log)

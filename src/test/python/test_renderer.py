@@ -83,6 +83,11 @@ class Resident(unittest.TestCase):
         packed=(log+' packets=2/3/7 compressed=512/2048 raw=0 merged=0 restored=1000 direct=430 stale=0'
                     ' reused=20 cmd_bytes=4000 dispatches=200 pyramids=7 checked=320 rejected=71')
         resident(opt,packed)
+        # A dense sign and boat fixture does not keep ambient particles alive.
+        dry=trace.replace(log,packed).replace('particles=10','particles=0').replace('checked=125','checked=115')
+        resident(dict(opt,dense_scene=True,vk_profile=True),dry)
+        with self.assertRaises(ValueError):
+            resident(dict(opt,dense_scene=True,vk_profile=True),dry.replace('skin=60','skin=0').replace('checked=115','checked=55'))
         for old,new in [('direct=430','direct=429'),('pyramids=7','pyramids=0'),('checked=320','checked=199'),
                         ('512/2048','512/512'),('restored=1000','restored=0'),('raw=0','raw=1550'),
                         ('rejected=71','rejected=321'),('dispatches=200','dispatches=0')]:
