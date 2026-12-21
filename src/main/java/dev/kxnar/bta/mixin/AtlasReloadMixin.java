@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.AtlasPixels;
+import dev.kxnar.bta.StartupParallel;
+import java.util.Collection;
 import java.util.List;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.render.TextureManager;
@@ -15,7 +17,12 @@ abstract class AtlasReloadMixin {
 
     @Inject(method="refreshTextures", at=@At("HEAD"), allow=1)
     private void opt$start(List<Throwable> errors, CallbackInfo ci) {
-        opt$cache = AtlasPixels.supported() ? new AtlasPixels(FabricLoader.getInstance().getGameDir()) : null;
+        if (!AtlasPixels.supported()) {
+            opt$cache = null;
+            return;
+        }
+        AtlasPixels preloaded = StartupParallel.takeAtlas();
+        opt$cache = preloaded != null ? preloaded : new AtlasPixels(FabricLoader.getInstance().getGameDir());
     }
 
     @Redirect(method="refreshTextures", at=@At(value="INVOKE", target=
@@ -23,6 +30,13 @@ abstract class AtlasReloadMixin {
     private void opt$dimensions(AtlasStitcher atlas) {
         if (opt$cache == null || atlas.getClass() != AtlasStitcher.class) atlas.preinit();
         else opt$cache.during(atlas::preinit);
+    }
+
+    @Redirect(method="refreshTextures", at=@At(value="INVOKE", target=
+            "Lnet/minecraft/client/render/TextureManager;initDynamicTextures(Ljava/util/Collection;)V"), allow=1)
+    private void opt$animations(TextureManager manager, Collection<? super Throwable> errors) {
+        if (opt$cache == null) manager.initDynamicTextures(errors);
+        else opt$cache.during(() -> manager.initDynamicTextures(errors));
     }
 
     @Redirect(method="refreshTextures", at=@At(value="INVOKE", target=
@@ -36,6 +50,6 @@ abstract class AtlasReloadMixin {
     private void opt$publish(List<Throwable> errors, CallbackInfo ci) {
         var cache = opt$cache;
         opt$cache = null;
-        if (cache != null) cache.finish(errors != null && errors.isEmpty());
+        if (cache != null) cache.finishAsync(errors != null && errors.isEmpty());
     }
 }

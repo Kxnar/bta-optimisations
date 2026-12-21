@@ -80,6 +80,36 @@ public final class PngFast {
         return buf;
     }
 
+    /** Decode verified PNG bytes directly into an STB-owned RGBA ByteBuffer (caller MUST call freeRgba). */
+    public static ByteBuffer decodeDirectRgba(byte[] png, int[] wh) {
+        if (!supported(png)) return null;
+        int expectedW = beInt(png, 16), expectedH = beInt(png, 20);
+        ByteBuffer input = direct(png.length);
+        input.put(png).flip();
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            IntBuffer pw = stack.mallocInt(1), ph = stack.mallocInt(1), pc = stack.mallocInt(1);
+            ByteBuffer rgba = STBImage.stbi_load_from_memory(input, pw, ph, pc, 4);
+            if (rgba == null) return null;
+            int w = pw.get(0), h = ph.get(0);
+            if (w != expectedW || h != expectedH) {
+                STBImage.stbi_image_free(rgba);
+                return null;
+            }
+            wh[0] = w;
+            wh[1] = h;
+            return rgba;
+        } catch (RuntimeException | UnsatisfiedLinkError fallback) {
+            return null;
+        }
+    }
+
+    public static void freeRgba(ByteBuffer rgba) {
+        if (rgba != null) {
+            rgba.clear();
+            STBImage.stbi_image_free(rgba);
+        }
+    }
+
     /** Decode verified PNG bytes into ARGB pixels, or return null to fall back to ImageIO. */
     public static Image decode(byte[] png) {
         if (!supported(png)) return null;

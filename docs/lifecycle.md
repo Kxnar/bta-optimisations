@@ -1,5 +1,7 @@
 # Local client lifecycle
 
+See [the subsequent startup and interaction trials](instant.md) for the current cache layout, preview spawn and prefetch changes.
+
 The comparison build is `ee777bb`. The tests use BTA 8.0.1, Fabric 0.18.4-bta.11 and the existing OpenJDK 17 tiered compiler. All runs use disposable directories. Nothing here changes an installed profile.
 
 ## Ownership and order

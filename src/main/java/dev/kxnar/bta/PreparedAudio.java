@@ -41,7 +41,7 @@ public final class PreparedAudio {
         byte[] ready=cache.read();
         if (ready==null) {
             var sound=codec.readAll();
-            if (sound!=null && sound.audioData!=null && sound.audioData.length>=524288) cache.write(sound.audioData);
+            if (sound!=null && sound.audioData!=null && sound.audioData.length>=524288) cache.writeAsync(sound.audioData);
             return sound;
         }
         if (Boolean.getBoolean("btaopt.audit")) {

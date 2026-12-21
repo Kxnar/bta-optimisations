@@ -30,7 +30,8 @@ public final class AtlasPixels {
     private record Pixels(int width, int height, int[] values) {
         BufferedImage image() {
             BufferedImage out = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
-            out.getRaster().setDataElements(0, 0, width, height, values);
+            int[] dst = ((java.awt.image.DataBufferInt) out.getRaster().getDataBuffer()).getData();
+            System.arraycopy(values, 0, dst, 0, values.length);
             return out;
         }
 
@@ -41,6 +42,7 @@ public final class AtlasPixels {
     }
 
     private final Map<Source,Pixels> loaded = new HashMap<>(), used = new LinkedHashMap<>();
+    private final Map<String, Pixels> sessionPaths = new HashMap<>(1536);
     private final Path directory;
     private int bytes, decoded, memoryHits, diskHits;
     private boolean changed;
@@ -71,19 +73,46 @@ public final class AtlasPixels {
         }
     }
 
+    public static BufferedImage readPath(String path, InputStream stream, Decoder original) throws IOException {
+        var cache = ACTIVE.get();
+        if (cache == null || stream == null || stream.getClass().getClassLoader() != null)
+            return original.read(stream);
+        if (path != null && !AUDIT) {
+            Pixels hit = cache.sessionPaths.get(path);
+            if (hit != null) {
+                stream.close();
+                return hit.image();
+            }
+        }
+        return cache.decode(stream, original, PngFast.defaultPack(), path);
+    }
+
+    public static boolean hasSessionImage(String path) {
+        var cache = ACTIVE.get();
+        return cache != null && cache.sessionPaths.containsKey(path);
+    }
+
+    public static BufferedImage getSessionImage(String path) {
+        if (path == null) return null;
+        var cache = ACTIVE.get();
+        if (cache == null) return null;
+        Pixels hit = cache.sessionPaths.get(path);
+        return hit != null ? hit.image() : null;
+    }
+
     public static BufferedImage read(InputStream stream, Decoder original) throws IOException {
         var cache = ACTIVE.get();
         // Only local JDK streams. Custom mod streams may observe reads or return partial data.
         if (cache == null || stream == null || stream.getClass().getClassLoader() != null)
             return original.read(stream);
-        return cache.decode(stream, original, PngFast.defaultPack());
+        return cache.decode(stream, original, PngFast.defaultPack(), null);
     }
 
     BufferedImage decode(InputStream stream, Decoder original) throws IOException {
-        return decode(stream, original, false);
+        return decode(stream, original, false, null);
     }
 
-    BufferedImage decode(InputStream stream, Decoder original, boolean fastPng) throws IOException {
+    BufferedImage decode(InputStream stream, Decoder original, boolean fastPng, String path) throws IOException {
         // Retain the prefix for oversized input and failures. Only the original decoder
         // consumes the stream on those paths and owns its usual close operation.
         int expected;
@@ -116,6 +145,7 @@ public final class AtlasPixels {
             remember(key, known);
         }
         if (known != null) {
+            if (path != null) sessionPaths.put(path, known);
             if (AUDIT) {
                 if (!known.matches(original.read(input))) throw new AssertionError("cached atlas pixel drift");
             } else input.close();
@@ -131,6 +161,7 @@ public final class AtlasPixels {
                 changed = true;
                 decoded++;
             }
+            if (path != null) sessionPaths.put(path, data);
             return data.image();
         }
         var image = original.read(input);
@@ -142,6 +173,7 @@ public final class AtlasPixels {
                 changed = true;
                 decoded++;
             }
+            if (path != null) sessionPaths.put(path, data);
         }
         return image;
     }
@@ -191,26 +223,45 @@ public final class AtlasPixels {
         if (in.remaining() != 4) throw new IOException("extra bytes");
     }
 
-    public void finish(boolean success) {
+    public void finishAsync(boolean success) {
+        sessionPaths.clear();
         if (AUDIT) System.out.println("AUDIT atlas decoded=" + decoded + " disk=" + diskHits + " memory=" + memoryHits);
         if (!success || !changed && used.size() == loaded.size()) return;
+        byte[] payload = encodeCache();
+        if (payload == null) return;
+        PreparedFile.runAsync(() -> writePayload(payload));
+    }
+
+    public void finish(boolean success) {
+        sessionPaths.clear();
+        if (AUDIT) System.out.println("AUDIT atlas decoded=" + decoded + " disk=" + diskHits + " memory=" + memoryHits);
+        if (!success || !changed && used.size() == loaded.size()) return;
+        byte[] payload = encodeCache();
+        if (payload != null) writePayload(payload);
+    }
+
+    private byte[] encodeCache() {
+        if (bytes + RUNTIME.length + 16 > MAX_BYTES) return null;
+        var buffer = ByteBuffer.allocate(bytes + RUNTIME.length + 16);
+        buffer.putInt(MAGIC).putInt(RUNTIME.length).put(RUNTIME).putInt(used.size());
+        for (var entry : used.entrySet()) {
+            byte[] source = entry.getKey().bytes;
+            var p = entry.getValue();
+            buffer.putInt(source.length).putInt(p.width).putInt(p.height).put(source);
+            buffer.asIntBuffer().put(p.values);
+            buffer.position(buffer.position() + p.values.length * 4);
+        }
+        buffer.putInt(crc(buffer.array(),buffer.position()));
+        return buffer.array();
+    }
+
+    private void writePayload(byte[] payload) {
         Path staging = null;
         try {
             if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(directory);
             if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(file())) return;
-            if (bytes + RUNTIME.length + 16 > MAX_BYTES) return;
-            var buffer = ByteBuffer.allocate(bytes + RUNTIME.length + 16);
-            buffer.putInt(MAGIC).putInt(RUNTIME.length).put(RUNTIME).putInt(used.size());
-            for (var entry : used.entrySet()) {
-                byte[] source = entry.getKey().bytes;
-                var p = entry.getValue();
-                buffer.putInt(source.length).putInt(p.width).putInt(p.height).put(source);
-                buffer.asIntBuffer().put(p.values);
-                buffer.position(buffer.position() + p.values.length * 4);
-            }
-            buffer.putInt(crc(buffer.array(),buffer.position()));
             staging = Files.createTempFile(directory, "atlas-", ".tmp");
-            Files.write(staging, buffer.array(), StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+            Files.write(staging, payload, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             Files.move(staging, file(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             staging = null;
         } catch (IOException | RuntimeException ignored) {

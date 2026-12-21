@@ -25,14 +25,53 @@ public final class PinnedClient implements IMixinConfigPlugin {
         try (InputStream file = getClass().getResourceAsStream("targets.properties")) {
             Properties pins = new Properties();
             pins.load(Objects.requireNonNull(file));
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (String path : pins.stringPropertyNames()) {
-                try (InputStream in = getClass().getResourceAsStream("/" + path)) {
-                    if (in == null || !pins.getProperty(path).equals(HexFormat.of().formatHex(digest.digest(in.readAllBytes())))) {
-                        System.err.println("[BTA Optimisations] Unsupported " + path + ", disabling all patches");
-                        return;
+            List<String> paths = new ArrayList<>(pins.stringPropertyNames());
+            int threads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
+            var failed = new java.util.concurrent.atomic.AtomicReference<String>();
+            var error = new java.util.concurrent.atomic.AtomicReference<Exception>();
+            if (threads == 1 || paths.size() < 16) {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                for (String path : paths) {
+                    if (!verifyPin(path, pins.getProperty(path), digest)) {
+                        failed.set(path);
+                        break;
                     }
                 }
+            } else {
+                var pool = java.util.concurrent.Executors.newFixedThreadPool(threads, r -> {
+                    var t = new Thread(null, r, "BTA pin verify", 0L, false);
+                    t.setDaemon(true);
+                    return t;
+                });
+                try {
+                    int chunk = (paths.size() + threads - 1) / threads;
+                    List<java.util.concurrent.Future<?>> futures = new ArrayList<>(threads);
+                    for (int s = 0; s < paths.size(); s += chunk) {
+                        int from = s, to = Math.min(paths.size(), s + chunk);
+                        futures.add(pool.submit(() -> {
+                            try {
+                                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                                for (int i = from; i < to && failed.get() == null && error.get() == null; i++) {
+                                    String path = paths.get(i);
+                                    if (!verifyPin(path, pins.getProperty(path), digest)) {
+                                        failed.compareAndSet(null, path);
+                                        return;
+                                    }
+                                }
+                            } catch (Exception ex) {
+                                error.compareAndSet(null, ex);
+                            }
+                        }));
+                    }
+                    for (var f : futures) f.get();
+                } finally {
+                    pool.shutdownNow();
+                }
+            }
+            if (error.get() != null) throw error.get();
+            if (failed.get() != null) {
+                System.err.println("[BTA Optimisations] Unsupported " + failed.get() + ", disabling all patches");
+                return;
             }
             knownStack = FabricLoader.getInstance().getAllMods().stream().allMatch(mod -> {
                 var meta = mod.getMetadata();
@@ -50,11 +89,20 @@ public final class PinnedClient implements IMixinConfigPlugin {
         }
     }
 
+    private boolean verifyPin(String path, String expected, MessageDigest digest) throws Exception {
+        try (InputStream in = getClass().getResourceAsStream("/" + path)) {
+            if (in == null) return false;
+            digest.reset();
+            return expected.equals(HexFormat.of().formatHex(digest.digest(in.readAllBytes())));
+        }
+    }
+
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
         if ((name.equals("SessionMixin") || name.equals("ViewerMixin") || name.equals("WorldKeysMixin") || name.equals("WorldAccessMixin")
-                || name.equals("BackgroundMixin")
+                || name.equals("BackgroundMixin") || name.equals("MenuBgMixin")
+                || name.equals("StartupMixin") || name.equals("CustomAnimMixin") || name.equals("TextureFileMixin")
                 || name.equals("PreloadMixin") || name.equals("PackDefaultMixin") || name.equals("MipmapMixin")
                 || name.equals("PerlinMixin")
                 || name.startsWith("ColorizerMixin$") || name.startsWith("ChunkSectionIndexMixin$"))

@@ -30,8 +30,43 @@ abstract class BackgroundMixin {
         var header=ByteBuffer.wrap(source);
         if (source.length<24 || source.length>1048576 || header.getLong()!=0x89504e470d0a1a0aL
                 || header.getInt(16)!=1024 || header.getInt(20)!=512) return ImageIO.read(in);
-        boolean audit = Boolean.getBoolean("btaopt.audit");
         var memKey = new PreparedFile.SourceKey(source);
+        if (MenuPixels.active()) {
+            byte[] cachedRgba = MenuPixels.getMem(memKey);
+            if (cachedRgba != null) {
+                MenuPixels.setCached(cachedRgba, source);
+                return MenuPixels.SENTINEL;
+            }
+            var cache = new PreparedFile(FabricLoader.getInstance().getGameDir(), false, "rgba1024x512", source);
+            byte[] diskRgba = cache.read();
+            if (diskRgba != null && diskRgba.length == MenuPixels.BYTES) {
+                MenuPixels.putMem(memKey, diskRgba);
+                MenuPixels.setCached(diskRgba, source);
+                return MenuPixels.SENTINEL;
+            }
+            if (PngFast.defaultPack()) {
+                int[] wh = new int[2];
+                ByteBuffer direct = PngFast.decodeDirectRgba(source, wh);
+                if (direct != null) {
+                    if (wh[0] == MenuPixels.WIDTH && wh[1] == MenuPixels.HEIGHT) {
+                        MenuPixels.setDirect(direct, source, memKey, cache);
+                        return MenuPixels.SENTINEL;
+                    }
+                    PngFast.freeRgba(direct);
+                }
+            }
+            var decoded = ImageIO.read(in);
+            if (decoded == null || decoded.getWidth() != MenuPixels.WIDTH || decoded.getHeight() != MenuPixels.HEIGHT)
+                return decoded;
+            ByteBuffer raw = ByteBuffer.allocate(MenuPixels.BYTES);
+            Pixels.write(decoded, raw);
+            byte[] rgba = raw.array();
+            MenuPixels.putMem(memKey, rgba);
+            cache.writeAsync(rgba);
+            MenuPixels.setCached(rgba, source);
+            return MenuPixels.SENTINEL;
+        }
+        boolean audit = Boolean.getBoolean("btaopt.audit");
         int[] cached = opt$mem.get(memKey);
         var image=new BufferedImage(1024,512,BufferedImage.TYPE_INT_ARGB);
         int[] argb=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
@@ -52,7 +87,7 @@ abstract class BackgroundMixin {
                 }
                 var raw=ByteBuffer.allocate(2097152);
                 raw.asIntBuffer().put(argb);
-                cache.write(raw.array());
+                cache.writeAsync(raw.array());
             }
             opt$mem.put(memKey,argb.clone());
         }

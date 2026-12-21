@@ -1,8 +1,11 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.ColorCache;
+import java.util.*;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.colorizer.*;
 import net.minecraft.client.render.texturepack.TexturePack;
+import net.minecraft.core.world.Dimension;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
@@ -10,6 +13,22 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 abstract class ColorizerMixin {
     @Mixin(value=Colorizers.class, remap=false)
     static abstract class Table {
+        @Shadow public static Minecraft mc;
+        @Shadow @Final private static List<Colorizer> allColorizers;
+        @Shadow private static Dimension lastDimension;
+
+        @Inject(method="reload", at=@At("HEAD"), cancellable=true, allow=1)
+        private static void opt$reloadEmpty(CallbackInfo ci) {
+            if (mc != null && mc.currentWorld == null && allColorizers.size() == 14) {
+                lastDimension = null;
+                for (int i = 0; i < allColorizers.size(); i++) {
+                    if (allColorizers.get(i) instanceof ColorCache.Resettable r) r.btaopt$clear();
+                    else return;
+                }
+                ci.cancel();
+            }
+        }
+
         @Inject(method="loadColorData", at=@At("HEAD"), cancellable=true, allow=1)
         private static void opt$load(TexturePack texturePack, String path, CallbackInfoReturnable<ColorMap> cir) {
             if (texturePack!=null && texturePack.getClass()==net.minecraft.client.render.texturepack.TexturePackDefault.class
@@ -19,8 +38,17 @@ abstract class ColorizerMixin {
     }
 
     @Mixin(value=Colorizer.class, remap=false)
-    static abstract class Single {
+    static abstract class Single implements ColorCache.Resettable {
         @Shadow @Final private ColorMap currentColor;
+        @Shadow private ColorMap defaultColor;
+        @Shadow private TexturePack texturePack;
+
+        public void btaopt$clear() {
+            this.texturePack = null;
+            this.defaultColor = null;
+            Arrays.fill(this.currentColor.buffer, 0);
+        }
+
         @Inject(method="update(Lnet/minecraft/client/render/colorizer/ColorMap;Lnet/minecraft/client/render/colorizer/ColorMap;F)V",
                 at=@At("HEAD"), cancellable=true, allow=1)
         private void opt$blendFast(ColorMap map1, ColorMap map2, float blend, CallbackInfo ci) {

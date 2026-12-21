@@ -1,0 +1,72 @@
+package dev.kxnar.bta.mixin;
+
+import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.*;
+import paulscode.sound.*;
+
+/**
+ * Replaces Paulscode's fixed-duration polling sleeps during OpenAL init (200ms + 400ms)
+ * and shutdown (100ms + 100ms) with condition notification and bounded Thread.join while
+ * keeping stock THREAD_SYNC synchronization, command ordering and cleanup untouched.
+ */
+abstract class SoundWakeMixin {
+    @Mixin(value = SoundSystem.class, remap = false)
+    static abstract class System {
+        @Shadow protected CommandThread commandThread;
+        @Unique private static final Object opt$initSync = new Object();
+        @Unique private static volatile boolean opt$initDone;
+
+        @Inject(method = "initialized(ZZ)Z", at = @At("RETURN"), allow = 1)
+        private static void opt$onInitialized(boolean action, boolean value, CallbackInfoReturnable<Boolean> cir) {
+            if (action) {
+                opt$initDone = value;
+                if (value) {
+                    synchronized (opt$initSync) {
+                        opt$initSync.notifyAll();
+                    }
+                }
+            }
+        }
+
+        // CommandThread.start() transitions the thread to RUNNABLE before returning;
+        // newLibrary() immediately enqueues INITIALIZE and sets the sticky interrupt flag.
+        @Redirect(method = "init(Ljava/lang/Class;)V",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        private void opt$skipStartupSnooze(long millis) {}
+
+        @Redirect(method = "newLibrary(Ljava/lang/Class;)Z",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        private void opt$waitInitialized(long millis) {
+            if (opt$initDone) return;
+            synchronized (opt$initSync) {
+                if (!opt$initDone) {
+                    try { opt$initSync.wait(millis); }
+                    catch (InterruptedException ignored) {}
+                }
+            }
+        }
+
+        @Redirect(method = "cleanup()V",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        private void opt$joinCommandThread(long millis) {
+            CommandThread t = this.commandThread;
+            if (t != null) {
+                try { t.join(millis); }
+                catch (InterruptedException ignored) {}
+            }
+        }
+    }
+
+    @Mixin(value = Library.class, remap = false)
+    static abstract class Lib {
+        @Shadow protected StreamThread streamThread;
+
+        @Redirect(method = "cleanup()V",
+                at = @At(value = "INVOKE", target = "Ljava/lang/Thread;sleep(J)V"), allow = 1)
+        private void opt$joinStreamThread(long millis) throws InterruptedException {
+            StreamThread t = this.streamThread;
+            if (t != null) t.join(millis);
+        }
+    }
+}

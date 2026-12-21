@@ -16,7 +16,9 @@ final class NeonLifecycleTests {
         testPinnedPngs();
         testPixelsFullAndSubimage();
         testPreparedDigest();
-        System.out.println("Perlin bit-exact, PngFast, ColorCache, Pixels and PreparedFile tests passed");
+        testMipmapBitExact();
+        testColorCacheBundleAndFence();
+        System.out.println("Perlin bit-exact, PngFast, ColorCache bundle, Pixels, MipmapFast, WriteFence and PreparedFile tests passed");
     }
 
     private static void testPerlinBitExact() throws Exception {
@@ -161,10 +163,148 @@ final class NeonLifecycleTests {
             new Random(5).nextBytes(payload);
             cache.write(payload);
             assert Arrays.equals(payload, cache3.read());
+            int[] ints = new int[4096];
+            var rng = new Random(99);
+            for (int i = 0; i < ints.length; i++) ints[i] = rng.nextInt();
+            var ic1 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            var ic2 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            assert Arrays.equals(ic1.keyCopy(), ic2.keyCopy());
+            ints[1234] ^= 1;
+            var ic3 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            assert !Arrays.equals(ic1.keyCopy(), ic3.keyCopy());
         } finally {
             try (var files = Files.walk(dir)) {
                 for (var f : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);
             }
         }
+    }
+
+    private static void testMipmapBitExact() {
+        var rng = new Random(2026);
+        int w = 64, h = 64, levels = 4;
+        int[] src = new int[w * h];
+        for (int i = 0; i < src.length; i++) {
+            int r = rng.nextInt(5);
+            src[i] = r == 0 ? (rng.nextInt() & 0x00FFFFFF) : (r == 1 ? ((1 + rng.nextInt(254)) << 24) | (rng.nextInt() & 0xFFFFFF) : (0xFF000000 | rng.nextInt()));
+        }
+        for (boolean smooth : new boolean[]{true, false}) {
+            byte[] got = MipmapFast.buildPyramid(src, w, h, levels, smooth);
+            // Reference stock algorithm from Texture.generateMipmaps
+            int[] data = src.clone();
+            for (int level = levels; level > 0; --level) {
+                int lod = 1 << level;
+                int tx = w / lod, ty = h / lod;
+                for (int x = 0; x < tx; ++x) for (int y = 0; y < ty; ++y) {
+                    Integer nonT = null;
+                    search:
+                    for (int i = 0; i < lod; ++i) for (int j = 0; j < lod; ++j) {
+                        int c = data[w * (y * lod + j) + (x * lod + i)];
+                        if ((c >> 24 & 0xFF) > 0) { nonT = c; break search; }
+                    }
+                    if (nonT == null) continue;
+                    int rgb = nonT & 0xFFFFFF;
+                    for (int i = 0; i < lod; ++i) for (int j = 0; j < lod; ++j) {
+                        int idx = w * (y * lod + j) + (x * lod + i);
+                        if ((data[idx] >> 24 & 0xFF) == 0) data[idx] = rgb;
+                    }
+                }
+            }
+            var expected = new ByteArrayOutputStream();
+            int prevW = w, nw = w, nh = h;
+            for (int level = 0; level <= levels; ++level) {
+                int[] next = new int[nw * nh];
+                for (int y = 0; y < nh; ++y) for (int x = 0; x < nw; ++x) {
+                    int c;
+                    if (level == 0) c = data[w * y + x];
+                    else if (smooth) {
+                        int x1 = x << 1, y1 = y << 1;
+                        c = MipmapFast.blendColor(
+                                MipmapFast.blendColor(data[prevW * y1 + x1], data[prevW * y1 + x1 + 1]),
+                                MipmapFast.blendColor(data[prevW * (y1 + 1) + x1], data[prevW * (y1 + 1) + x1 + 1]));
+                    } else c = data[prevW * (y << 1) + (x << 1)];
+                    next[y * nw + x] = c;
+                }
+                for (int c : next) {
+                    expected.write((c >> 16) & 0xFF);
+                    expected.write((c >> 8) & 0xFF);
+                    expected.write(c & 0xFF);
+                    expected.write((c >> 24) & 0xFF);
+                }
+                data = next;
+                prevW = nw;
+                nw /= 2;
+                nh /= 2;
+            }
+            if (!Arrays.equals(got, expected.toByteArray()))
+                throw new AssertionError("MipmapFast drift smooth=" + smooth);
+        }
+        // Also verify PngFast.decodeDirectRgba + get + freeRgba resets position cleanly.
+        var img = new BufferedImage(32, 16, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 16; y++) for (int x = 0; x < 32; x++) img.setRGB(x, y, rng.nextInt());
+        try {
+            byte[] png = encodePng(img);
+            int[] wh = new int[2];
+            ByteBuffer direct = PngFast.decodeDirectRgba(png, wh);
+            assert direct != null && wh[0] == 32 && wh[1] == 16;
+            byte[] copy = new byte[32 * 16 * 4];
+            direct.get(copy);
+            PngFast.freeRgba(direct);
+            ByteBuffer ref = ByteBuffer.allocate(32 * 16 * 4);
+            Pixels.write(img, ref);
+            assert Arrays.equals(copy, ref.array());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void testColorCacheBundleAndFence() throws Exception {
+        // Verify ColorCache bundle (menu-30.bin) round-trip + CRC rejection for non-STB colormaps.
+        var dir = Files.createTempDirectory("cmap-bundle-");
+        try {
+            var rng = new Random(31415);
+            var indexed = new BufferedImage(256, 256, BufferedImage.TYPE_BYTE_INDEXED);
+            for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) indexed.setRGB(x, y, rng.nextInt());
+            var gray = new BufferedImage(256, 256, BufferedImage.TYPE_BYTE_GRAY);
+            for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) gray.setRGB(x, y, 0xFF000000 | (rng.nextInt(256) * 0x010101));
+            byte[] raw1 = encodePng(indexed);
+            byte[] raw2 = encodePng(gray);
+            assert PngFast.decode(raw1) == null && PngFast.decode(raw2) == null;
+            ColorCache.resetForTest();
+            int[] first1 = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            int[] first2 = ColorCache.decodeWithDirForTest(dir, raw2, "gray.png");
+            Path bundle = dir.resolve(".bta-optimisations/menu-30.bin");
+            assert Files.isRegularFile(bundle);
+            // Reload into clean in-memory caches and verify bit-exact match.
+            ColorCache.resetForTest();
+            ColorCache.preloadBundle(dir);
+            int[] hit1 = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            int[] hit2 = ColorCache.decodeWithDirForTest(dir, raw2, "wide.png");
+            assert Arrays.equals(first1, hit1) && Arrays.equals(first2, hit2);
+            // Corrupt a single byte in menu-30.bin and confirm graceful rejection + exact fallback.
+            byte[] bytes = Files.readAllBytes(bundle);
+            bytes[bytes.length / 2] ^= 0x55;
+            Files.write(bundle, bytes);
+            ColorCache.resetForTest();
+            ColorCache.preloadBundle(dir);
+            int[] recovered = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            assert Arrays.equals(first1, recovered);
+        } finally {
+            ColorCache.resetForTest();
+            try (var files = Files.walk(dir)) {
+                for (var f : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);
+            }
+        }
+        // Verify WriteFence completes cleanly with zero latch deadlock on immediate await().
+        var fence = new WriteFence();
+        var done = new java.util.concurrent.atomic.AtomicInteger();
+        for (int i = 0; i < 8; i++) {
+            final int id = i;
+            fence.submit(() -> {
+                if (done.get() != id) throw new AssertionError("out-of-order publish");
+                done.incrementAndGet();
+            });
+        }
+        fence.await();
+        assert done.get() == 8 && !fence.busy();
     }
 }
