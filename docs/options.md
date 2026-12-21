@@ -43,10 +43,13 @@ See [the renderer notes](renderer.md) for the exact comparison procedure and bac
 |---|---|
 | `-Dbtaopt.renderer=gl` | Resident terrain on OpenGL 4.5 with shader draw parameters. Requires the pinned shaders and compatible client stack. |
 | `-Dbtaopt.renderer=vulkan` | Use the [full Java LWJGL Vulkan renderer](direct-vulkan.md) on Linux X11. Requires the separate Vulkan build and bindings. |
+| `-Dbtaopt.swapTarget=true` | Render the final pass directly into a Vulkan swapchain image. The driver option is `--vk-swap`. |
+| `-Dbtaopt.vulkanPackets=true` | Retain cube records, exact corner dictionaries, free-form quads and ordered indirect lists in Vulkan. The driver option is `--vk-packets`. |
+| `-Dbtaopt.vulkanCull=true` | Generate perspective terrain commands with Vulkan compute. Requires Vulkan packets and a graphics queue with compute. Use `--vk-cull` without `--greedy`. |
 | `-Dbtaopt.renderer=interop` | Historical [GL interop terrain experiment](vulkan.md). |
 | `-Dbtaopt.renderer=zink` | Diagnostic only. Request process-local Mesa Zink with the disposable driver. |
-| `-Dbtaopt.greedy=true` | Retain compatible two-dimensional opaque rectangles and use fragment derivatives across repeats. |
-| `-Dbtaopt.directional=true` | Test projected winding of packed cube faces. |
-| `-Dbtaopt.hiz=true` | Build a conservative same-pass depth hierarchy and test the suffix of each eligible list. |
+| `-Dbtaopt.greedy=true` | Retain compatible two-dimensional opaque rectangles and use fragment derivatives across repeats. Requires resident GL or Vulkan packets. Changes interpolation. |
+| `-Dbtaopt.directional=true` | Test projected winding of packed GL cube faces. Vulkan compute includes its own conservative direction test. |
+| `-Dbtaopt.hiz=true` | Build a depth hierarchy from current opaque draws. GL tests the suffix of eligible lists. Vulkan compute tests later lists against the existing depth attachment. |
 
 Do not combine the replacement with the earlier `gpuUpload` or `indirect` experiments. The separate native Vulkan replay and timing flags belong to disposable diagnostics only.
