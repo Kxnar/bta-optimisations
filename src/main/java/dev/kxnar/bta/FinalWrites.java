@@ -31,13 +31,24 @@ public final class FinalWrites {
     private static final ThreadLocal<byte[]> SCRATCH=ThreadLocal.withInitial(() -> new byte[MAX_PAGE]);
     // Accessed only under ChunkLoaderRegionAsync.lockChunksToSave.
     private static World closing;
+    // Admission runs under the pinned async loader's lock. The owner keeps the
+    // entire session intact until the last capture returns, even on failure.
+    private static volatile Closing pending;
+    private static final ThreadLocal<Closing> ADMITTED=new ThreadLocal<>();
+    private static final class Closing {
+        final Thread owner=Thread.currentThread();
+        final World world;
+        final CountDownLatch captured=new CountDownLatch(1);
+        Closing(World world) { this.world=world; }
+    }
+    private static Closing writing;
     private static int remaining;
 
     public static void menu(World world,Runnable action) {
         await();
         MENU.set(world);
         try { action.run(); }
-        finally { MENU.remove(); }
+        finally { MENU.remove(); ADMITTED.remove(); }
     }
 
     static boolean requested(World world) { return world!=null && MENU.get()==world; }
@@ -45,16 +56,77 @@ public final class FinalWrites {
         if (count>0 && requested(world)) {
             closing=world;
             remaining=count;
+            if (!Boolean.getBoolean("btaopt.disable.detach") && !Boolean.getBoolean("btaopt.disable.ResidencyMixin")
+                    && !Boolean.getBoolean("btaopt.disable.GeneratorMixin")) {
+                writing=new Closing(world);
+                ADMITTED.set(writing);
+            }
         }
     }
 
-    public static void await() { FENCE.await(); }
-    public static boolean busy() { return FENCE.busy(); }
+    static boolean detach(World world) {
+        Closing scope=ADMITTED.get();
+        if (scope==null || scope.world!=world) return false;
+        // Stop and join the generator before installing the read barrier. An
+        // in-flight region read must never wait for its own join.
+        world.close();
+        pending=scope;
+        return true;
+    }
+
+    public static boolean detached(World world) {
+        Closing scope=pending;
+        return scope!=null && scope.world==world && requested(world);
+    }
+
+    // World.onUnload calls updateEntities, releases skins and invokes listeners.
+    // Keep all of those callbacks on the owning game thread, after serialization.
+    public static void poll() {
+        Closing scope=pending;
+        if (scope==null || scope.captured.getCount()!=0 || scope.owner!=Thread.currentThread() || requested(scope.world)) return;
+        pending=null;
+        try {
+            scope.world.getChunkProvider().unloadAllChunks();
+            scope.world.onUnload();
+        } catch (Throwable failure) {
+            FENCE.fail(failure);
+            throw failure;
+        }
+    }
+
+    public static void await() {
+        Closing scope=pending;
+        if (scope!=null && CAPTURE.get()==null) {
+            boolean interrupted=false;
+            for (;;) {
+                try { scope.captured.await(); break; }
+                catch (InterruptedException ex) { interrupted=true; }
+            }
+            try { poll(); }
+            finally { if (interrupted) Thread.currentThread().interrupt(); }
+        }
+        FENCE.await();
+    }
+
+    public static boolean busy() {
+        Closing scope=pending;
+        return scope!=null && scope.captured.getCount()!=0 || FENCE.busy();
+    }
+
+    private static void completed() {
+        if (writing!=null) {
+            writing.captured.countDown();
+            writing=null;
+        }
+        SaveBatch.signalCaptureDone();
+    }
 
     static boolean capture(ChunkLoaderRegion loader,World world,Chunk chunk) {
         if (closing==null) return false;
         if (world!=closing || loader.getClass()!=ChunkLoaderRegion.class) {
             closing=null;
+            FENCE.fail(new IOException("Final save queue changed owner"));
+            completed();
             await();
             return false;
         }
@@ -70,7 +142,7 @@ public final class FinalWrites {
             FENCE.fail(error);
         } finally {
             CAPTURE.remove();
-            if (last) SaveBatch.signalCaptureDone();
+            if (last) completed();
         }
         return true;
     }

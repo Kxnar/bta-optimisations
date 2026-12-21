@@ -111,6 +111,7 @@ public final class SaveBatch {
 
     public static boolean await(World world, ChunkLoader loader) {
         if (FinalWrites.requested(world) && lock!=null && loader.getClass()==ChunkLoaderRegionAsync.class) {
+            if (FinalWrites.detach(world)) return false;
             // Wait for capture, including a last chunk already removed from the queue.
             // Publication has its own fence, joined on any conflicting storage operation.
             boolean interrupted=false;
