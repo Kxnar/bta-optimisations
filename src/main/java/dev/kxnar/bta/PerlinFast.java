@@ -119,6 +119,36 @@ public final class PerlinFast {
         }
     }
 
+    // Every corner chooses two signed coordinates. Precompute the selectors
+    // once, keeping the original order of the two operands (including -0).
+    // No callbacks inside the sampling loop. Chunk generation and the density
+    // worker must not share their scratch coordinates.
+    private static final ThreadLocal<double[]> AXES = ThreadLocal.withInitial(() -> new double[12]);
+    private static final byte[] FIRST = new byte[8 * 16], SECOND = new byte[8 * 16];
+    static {
+        for (int corner=0; corner<8; corner++) {
+            int x=(corner&1)*2, y=4+(corner&2), z=8+((corner&4)>>1);
+            for (int h=0; h<16; h++) {
+                int u=h<8 ? x : y;
+                int v=h<4 ? y : (h==12 || h==14 ? x : z);
+                FIRST[corner*16+h]=(byte)(u+(h&1));
+                SECOND[corner*16+h]=(byte)(v+((h>>1)&1));
+            }
+        }
+    }
+
+    private static void axis(double[] values, int base, double t) {
+        values[base]=t;
+        values[base+1]=-t;
+        values[base+2]=t-1.0;
+        values[base+3]=-(t-1.0);
+    }
+
+    private static double corner(double[] values, int corner, int hash) {
+        int k=corner*16+(hash&15);
+        return values[FIRST[k]]+values[SECOND[k]];
+    }
+
     private static void add3D(int[] p, double xo, double yo, double zo, boolean farLands,
                               double[] out, double x, double y, double z,
                               int xSize, int ySize, int zSize,
@@ -129,6 +159,7 @@ public final class PerlinFast {
         double lerpedXNegYNegZ = 0.0;
         int i = 0;
         int lastY = -1;
+        double[] values = AXES.get();
         for (int xi = 0; xi < xSize; ++xi) {
             double xx = (x + (double) xi) * xScale + xo;
             double fx = floor(xx, farLands);
@@ -137,14 +168,14 @@ public final class PerlinFast {
             double u = fade(xx);
             int pX = p[X];
             int pX1 = p[X + 1];
-            double xx1 = xx - 1.0;
+            axis(values, 0, xx);
             for (int zi = 0; zi < zSize; ++zi) {
                 double zz = (z + (double) zi) * zScale + zo;
                 double fz = floor(zz, farLands);
                 int Z = (int) fz & 0xFF;
                 zz -= fz;
                 double w = fade(zz);
-                double zz1 = zz - 1.0;
+                axis(values, 8, zz);
                 for (int yi = 0; yi < ySize; ++yi) {
                     double yy = (y + (double) yi) * yScale + yo;
                     double fy = floor(yy, farLands);
@@ -159,11 +190,11 @@ public final class PerlinFast {
                         int B = pX1 + Y;
                         int BA = p[B] + Z;
                         int BB = p[B + 1] + Z;
-                        double yy1 = yy - 1.0;
-                        lerpedX = lerp(u, grad(p[AA], xx, yy, zz), grad(p[BA], xx1, yy, zz));
-                        lerpedXNegY = lerp(u, grad(p[AB], xx, yy1, zz), grad(p[BB], xx1, yy1, zz));
-                        lerpedXNegZ = lerp(u, grad(p[AA + 1], xx, yy, zz1), grad(p[BA + 1], xx1, yy, zz1));
-                        lerpedXNegYNegZ = lerp(u, grad(p[AB + 1], xx, yy1, zz1), grad(p[BB + 1], xx1, yy1, zz1));
+                        axis(values, 4, yy);
+                        lerpedX = lerp(u, corner(values, 0, p[AA]), corner(values, 1, p[BA]));
+                        lerpedXNegY = lerp(u, corner(values, 2, p[AB]), corner(values, 3, p[BB]));
+                        lerpedXNegZ = lerp(u, corner(values, 4, p[AA + 1]), corner(values, 5, p[BA + 1]));
+                        lerpedXNegYNegZ = lerp(u, corner(values, 6, p[AB + 1]), corner(values, 7, p[BB + 1]));
                     }
                     double lerpedXY = lerp(v, lerpedX, lerpedXNegY);
                     double lerpedXYNegZ = lerp(v, lerpedXNegZ, lerpedXNegYNegZ);

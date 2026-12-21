@@ -34,16 +34,16 @@ final class NeonLifecycleTests {
             };
             int[][] dims = {{1,1,1}, {16, 1, 16}, {16, 16, 1}, {5, 33, 5}, {5, 17, 5}};
             for (double[] c : coords) {
-                for (int[] d : dims) {
+                for (int[] d : dims) for (double scale : new double[]{0.03125, 0.0, -0.625, 1, 128, 684.412}) {
                     int n = d[0] * d[1] * d[2];
                     double[] expected = new double[n];
                     double[] actual = new double[n];
                     var rng = new Random(13);
                     for (int i = 0; i < n; i++) expected[i] = actual[i] = rng.nextDouble() - 0.5;
-                    stock.addRegion(expected, c[0], c[1], c[2], d[0], d[1], d[2], 0.03125, 0.0625, 0.03125, 1.5);
+                    stock.addRegion(expected, c[0], c[1], c[2], d[0], d[1], d[2], scale, 2*scale, scale, 1.5);
                     PerlinFast.addRegion(p, stock.xo, stock.yo, stock.zo,
                             type.handleEdgeCaseY, type.handleEdgeCaseZ, type.doFarLands,
-                            actual, c[0], c[1], c[2], d[0], d[1], d[2], 0.03125, 0.0625, 0.03125, 1.5);
+                            actual, c[0], c[1], c[2], d[0], d[1], d[2], scale, 2*scale, scale, 1.5);
                     for (int i = 0; i < n; i++) {
                         if (Double.doubleToRawLongBits(expected[i]) != Double.doubleToRawLongBits(actual[i])) {
                             throw new AssertionError("Perlin drift type=" + type + " i=" + i
