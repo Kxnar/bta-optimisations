@@ -6,23 +6,58 @@ Only pass the run.py output files, in launch order. Add a line of the form
 import argparse
 import csv
 import math
+import json
 import re
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
-from report import read_run
+from report import read_run, lifecycle_values, quit_values
+from statistics import median
 
 
-def process(path):
+def engine_scene(m, values, log, deps, jar, vk, rss):
+    # Hold every recorded switch fixed across the four launches. Only the mod,
+    # launch directory and process duration may differ.
+    if m.get('source') or m.get('baseline'):
+        raise ValueError('Expected disposable, unprofiled worlds')
+    controls={k:v for k,v in m.items() if k not in ('elapsed','hashes')}
+    counters=dict(re.findall(r'([a-z_]+)=(\d+)',vk))
+    row=dict(backend='vulkan',rd=m['rd'],jar=jar,probe=deps['probe.jar'],
+             snapshot=m.get('snapshot') or '',rss_mib=round(rss/1024,2),
+             main_mb=round(values.pop('main_MB'),2))
+    for field,key in [('presentations','presents'),('staged_bytes','upload'),('dispatches','dispatches'),
+                      ('wait_ns','waits_ns'),('compiled_stages','compiled_stages'),('cached_stages','cached_stages')]:
+        row[field]=counters.get(key,'')
+    if m.get('drop_trial'):
+        passes=re.findall(r'DROPS (\d+) (\d+) ([0-9a-f]{64})',log)
+        if ([int(n) for n,t,d in passes]!=list(range(4)) or len({d for n,t,d in passes})!=1
+                or any(int(t)<=0 for n,t,d in passes)):
+            raise ValueError('Incomplete or inconsistent dense query results')
+        controls['query_digest']=row['query_digest']=passes[0][2]
+        values['drop_ms']=median(int(t) for n,t,d in passes[1:])/1e6
+    if m.get('lifecycle'):
+        if m.get('quit_trial'):
+            values.update(quit_values(m,log))
+        lifecycle_values(m,values,log,include_force=True)
+    row.update({k:round(v,4) for k,v in values.items()})
+    key=(tuple(sorted(deps.items())),json.dumps(controls,sort_keys=True))
+    return key,[row]
+
+
+def process(path, *, vulkan_pair=False):
     raw=path.read_text()
     folder,=[Path(p) for p in raw.splitlines() if p.startswith('/')]
-    m,_=read_run(folder)
+    m,values=read_run(folder)
+    log=(folder/'game.log').read_text()
+    engine=vulkan_pair and (m.get('lifecycle') or m.get('drop_trial'))
+    if ('Picked up JAVA_TOOL_OPTIONS' in log
+            or m.get('travel') and not engine or 'Traceback (most recent call last)' in raw):
+        raise ValueError('Unexpected replay or launch flags')
     if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
-                              'vk_profile','vk_inline','pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
-                              'gpu_terrain','lookahead','travel','bands','batch','pipeline','probes',
+                              'cds','vk_profile','vk_inline','pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
+                              'gpu_terrain','lookahead','bands','batch','pipeline','probes',
                               'density','population','directional','indirect','mesh','gpu_upload')):
         raise ValueError('Diagnostic process in performance matrix')
-    log=(folder/'game.log').read_text()
     deps=m['hashes'].copy()
     jars=[deps.pop(k) for k in list(deps) if k.startswith('bta-optimisations-')]
     vk=re.findall(r'VULKAN_EXIT (.*)',log)
@@ -44,6 +79,10 @@ def process(path):
     if re.search(r'recentres=[1-9]',log):
         raise ValueError('Unexpected correction')
     rss,=map(int,re.findall(r'^peak_rss_kb=\s*(\d+)',raw,re.M))
+    if engine:
+        if backend!='vulkan' or m.get('render_route') or m.get('moving_replay'):
+            raise ValueError('Expected Vulkan lifecycle or query launches')
+        return engine_scene(m,values,log,deps,jars[0],vk[0],rss)
     times=list(map(int,(folder/'frames.txt').read_text().splitlines()))
     if m['render_route']:
         workload='flat'
@@ -77,6 +116,12 @@ def process(path):
          tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle')),
          m.get('atlas_input'),tuple(sorted(m.get('prepared',{}).items())),
          tuple((win[0],win[1]) for win in windows))
+    if vulkan_pair:
+        common['main_bytes']=int(re.search(r'FIXTURE threadBytes=(\d+)',log)[1])
+        for field in ('groups','batched','ring_flush','syncs','reuse_bytes','table','ring_peak',
+                      'compiled_stages','cached_stages'):
+            match=re.search(r'\b'+field+r'=(\d+)',vk[0]) if vk else None
+            common['vk_'+field]=match[1] if match else ''
     rows=[]
     for label,n,start,ticks in windows:
         n=int(n)
@@ -114,11 +159,11 @@ def main(args):
         if folder in seen:
             raise ValueError('Same process reused')
         seen.add(folder)
-        key,launch=process(path)
+        key,launch=process(path,vulkan_pair=options.vulkan_pair)
         controls.add(key)
         hashes.append(launch[0]["jar"])
         order.append(launch[0]['backend'])
-        builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap','vk_cull','hiz')))
+        builds.add(tuple(launch[0].get(k) for k in ('jar','backend','vk_packets','greedy','vk_swap','vk_cull','hiz')))
         rows.extend(dict(order=i+1,**row) for row in launch)
     if options.vulkan_pair:
         if (len(controls)!=1 or order!=['vulkan']*4 or hashes!=hashes[::-1] or hashes[0]==hashes[1]
@@ -127,7 +172,7 @@ def main(args):
     elif not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
                                          or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]):
         raise ValueError('Unmatched controls, builds or order')
-    out=csv.DictWriter(sys.stdout,rows[0].keys(),lineterminator='\n')
+    out=csv.DictWriter(sys.stdout,dict.fromkeys(k for row in rows for k in row),lineterminator='\n')
     out.writeheader()
     out.writerows(rows)
 

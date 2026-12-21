@@ -523,8 +523,19 @@ def memory(folder, meta, values, samples):
     values['replay_MiB'] = median(middle)/1024
 
 
-def lifecycle_values(meta, values, log):
-    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
+def quit_values(meta, log):
+    idle=r'(?:true|false)' if meta.get('lifecycle') else 'true'
+    result = re.findall(rf'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn={idle} idleTitle={idle} reopen=(\d+) edits=81',log)
+    if len(result)!=1:
+        raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
+    opened,click,returned,reopen = map(int,result[0])
+    if not (opened>=click>=returned>0 and reopen>0):
+        raise ValueError('Invalid transition timestamps')
+    return dict(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
+
+
+def lifecycle_values(meta, values, log, *, include_force=False):
+    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu','cds')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
         raise ValueError('Separate storage checks and diagnostic launches from lifecycle timing')
     titles=re.findall(r'LIFE title_ms=(\d+)',log)
     records=re.findall(r'LIFE first_ns=(\d+) near_ns=(\d+) settle_ns=(\d+) swaps=(\d+) missing_3x3=(\d+) no_draw=(\d+)',log)
@@ -546,6 +557,18 @@ def lifecycle_values(meta, values, log):
         if not 0<write<=total or total/1e6<values['click_title_ms']+values['reopen_ms']:
             raise ValueError('Invalid write or reopen ordering')
         values.update(last_write_ms=write/1e6,click_reopened_ms=total/1e6)
+        phases=re.findall(r'LIFE menu_begin_ns=(\d+) menu_end_ns=(\d+) earlier_swaps=(\d+)',log)
+        if phases:
+            begin,end,swaps=map(int,phases[0])
+            if len(phases)!=1 or not values['handler_ms']<=begin/1e6<=end/1e6<=values['click_title_ms']:
+                raise ValueError('Invalid menu presentation order')
+            values.update(menu_begin_ms=begin/1e6,menu_end_ms=end/1e6,earlier_swaps=swaps)
+        force=re.findall(r'LIFE force_ns=(\d+)',log)
+        if force:
+            if len(force)!=1 or not write<=int(force[0])<=total:
+                raise ValueError('Invalid force receipt')
+            if include_force:
+                values['force_ms']=int(force[0])/1e6
 
 
 def exit_pair(fresh, reopened):
@@ -584,15 +607,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             raise ValueError('Use --quits only for menu transitions')
         if quits:
             log = (folder/'game.log').read_text(errors='replace')
-            idle=r'(?:true|false)' if meta.get('lifecycle') else 'true'
-            result = re.findall(rf'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn={idle} idleTitle={idle} reopen=(\d+) edits=81',log)
-            if len(result)!=1:
-                raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
-            opened,click,returned,reopen = map(int,result[0])
-            if not (opened>=click>=returned>0 and reopen>0):
-                raise ValueError('Invalid transition timestamps')
             values.clear()
-            values.update(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
+            values.update(quit_values(meta,log))
         if meta.get('lifecycle'):
             lifecycle_values(meta,values,(folder/'game.log').read_text(errors='replace'))
         if bool(meta.get('save_trial')) != saves:
@@ -705,7 +721,7 @@ def paired(rows):
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
-        if any(m.get(k) for k in ('jit_profile','render_profile','native_replay','vk_profile','vk_inline')):
+        if any(m.get(k) for k in ('jit_profile','render_profile','native_replay','cds','vk_profile','vk_inline')):
             raise ValueError('Diagnostic launches excluded from timing')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')

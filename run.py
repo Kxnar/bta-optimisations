@@ -47,6 +47,28 @@ def saved_input(folder):
     return digest.hexdigest()
 
 
+def shared_archive(folder, key):
+    # Only accept a complete training run owned by this fixture. The JVM also
+    # validates its base archive, class path and individual class identity.
+    folder=folder.absolute()
+    if folder.resolve()!=folder or folder.parent!=OUT.resolve() or not folder.name.startswith('mod-'):
+        raise ValueError('Expected a local disposable CDS training run')
+    archive=folder/'client.jsa'
+    record=folder/'run.json'
+    for path in (folder,record,archive):
+        if path.is_symlink() or path.stat().st_uid!=os.getuid() or path.stat().st_mode & 0o022:
+            raise ValueError('CDS training output must be private and unlinked')
+    if not record.is_file() or record.stat().st_size>1048576:
+        raise ValueError('Invalid CDS training record')
+    if not archive.is_file() or not 0<archive.stat().st_size<=256<<20:
+        raise ValueError('Unexpected CDS archive length')
+    training=json.loads(record.read_text())
+    if (training.get('cds')!='train' or training.get('cds_key')!=key
+            or digest(archive)!=training.get('cds_hash')):
+        raise ValueError('Stale CDS archive, retrain with matching Java and input files')
+    return archive
+
+
 def wait_for_exit(command, game, env, log):
     # subprocess.run(timeout=...) may sleep for 50 ms after a child exits.
     # Use a Linux process descriptor for the dedicated shutdown measurement.
@@ -300,6 +322,22 @@ def run(args, enabled, source=None):
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
     hashes.update({dep.name:digest(dep) for dep in classpath})
     baseline = digest(args.baseline) if args.baseline else None
+    cds=None
+    if args.cds_train or args.cds_source:
+        cds='train' if args.cds_train else 'reuse'
+        java=Path(shutil.which('java')).resolve()
+        root=java.parent.parent
+        inputs=[str(java),digest(root/'release'),digest(root/'lib/server/libjvm.so'),
+                [str(p.resolve()) for p in classpath],hashes,
+                [flag for flag in flags if not flag.startswith('-Dfixture.key=')]]
+        cds_key=hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()
+        if args.cds_train:
+            command.insert(3,'-XX:ArchiveClassesAtExit='+str(game/'client.jsa'))
+        else:
+            archive=shared_archive(args.cds_source,cds_key)
+            command[3:3]=['-XX:SharedArchiveFile='+str(archive),'-Xlog:cds=info']
+            if args.cds_trace:
+                command.insert(3,'-Xlog:class+load=info:file=cds-load.log')
     start = time.monotonic_ns()
     try:
         with (game/'game.log').open('w') as log:
@@ -338,6 +376,17 @@ def run(args, enabled, source=None):
                 steady_frames=args.steady_frames, long_replay=args.long_replay, after_create=args.after_create, moving_replay=args.moving_replay,
                 snapshot=args.snapshot, source=source.name if source else None)
     output = (game/'game.log').read_text(errors='replace')
+    if cds:
+        meta.update(cds=cds,cds_key=cds_key)
+        if cds=='reuse' and not result.returncode and 'Mapped dynamic region' not in output:
+            raise RuntimeError('No dynamic class archive mapped')
+        if args.cds_trace and not result.returncode:
+            trace=(game/'cds-load.log').read_text(errors='replace')
+            hits=[line for line in trace.splitlines() if 'source: shared objects file (top)' in line]
+            if not hits:
+                raise RuntimeError('No dynamic class reuse')
+            print('CDS shared classes',len(hits),'Fabric',sum('net.fabricmc.' in s for s in hits),
+                  'Minecraft',sum('net.minecraft.' in s for s in hits))
     if args.exit_at_menu and not result.returncode:
         meta.update(exit_times(output, start, end))
         print('EXIT', 'B' if enabled else 'A', f"click_exit_ms={meta['click_exit_ms']:.4f}",
@@ -503,6 +552,10 @@ if __name__ == '__main__':
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
     p.add_argument('--jit-profile',action='store_true',help='separate JFR and HotSpot diagnostic launch')
+    archive=p.add_mutually_exclusive_group()
+    archive.add_argument('--cds-train',action='store_true',help='record a disposable Java 17 class archive at exit')
+    archive.add_argument('--cds-source',type=Path,help='verify and map an identical CDS training run')
+    p.add_argument('--cds-trace',action='store_true',help='count class loads from the mapped archive')
     p.add_argument('--candidate',type=Path,help='select a frozen build with the same renderer flags as B')
     p.add_argument('--packed-lights',action='store_true',help='test a packed cold lighting stack')
     p.add_argument('--immediate',action='store_true',help='test adjacent compatible triangle merging')
@@ -638,6 +691,11 @@ if __name__ == '__main__':
         args.gpu_upload=args.mesh=args.mesh_trial=True
     if args.packed_trial:
         args.mesh = args.mesh_trial = True
+    if args.cds_trace and not args.cds_source:
+        p.error('Use --cds-trace with --cds-source')
+    if (args.cds_train or args.cds_source) and (args.order!='B' or args.cross or args.reopen
+            or args.exit_at_menu or args.write_fault or args.verify or args.jit_profile):
+        p.error('Use one ordinary B launch for class sharing diagnostics')
     if args.candidate:
         candidate=args.candidate.resolve()
         if candidate.name!=MOD.name or not candidate.is_file():
@@ -757,6 +815,11 @@ if __name__ == '__main__':
         p.error('Use an A/B order and render distance between 2 and 32')
     for variant in args.order:
         fresh = run(args, variant == 'B', args.steady)
+        if args.cds_train:
+            receipt=fresh/'run.json'
+            metadata=json.loads(receipt.read_text())
+            metadata['cds_hash']=digest(fresh/'client.jsa')
+            receipt.write_text(json.dumps(metadata,indent=2))
         if args.exit_at_menu:
             check = argparse.Namespace(**vars(args))
             check.quit_trial=check.exit_at_menu=False

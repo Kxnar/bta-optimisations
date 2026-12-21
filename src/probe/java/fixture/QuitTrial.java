@@ -14,6 +14,8 @@ public final class QuitTrial {
     private static final java.util.concurrent.atomic.AtomicBoolean failed=new java.util.concurrent.atomic.AtomicBoolean();
     private static long opened,clicked,returned,deadline;
     private static boolean idleOnReturn;
+    private static long titleBegin,titleEnd;
+    private static int interveningSwaps;
     private static Thread generator;
     private static net.minecraft.core.world.chunk.ChunkLoader loader;
 
@@ -49,13 +51,23 @@ public final class QuitTrial {
         mc.displayScreen(new ScreenPause());
     }
 
+    public static void rendering(Object screen) {
+        if (phase==4 && screen instanceof ScreenMainMenu) titleBegin=System.nanoTime();
+    }
+
     public static void rendered(Object screen) {
         if (phase==1 && screen instanceof ScreenPause) phase=2;
-        if (phase==4 && screen instanceof ScreenMainMenu) phase=5;
+        if (phase==4 && screen instanceof ScreenMainMenu) {
+            titleEnd=System.nanoTime();
+            phase=5;
+        }
     }
 
     public static void afterSwap() {
-        if (phase==0 || phase==3 || phase==6) return;
+        if (phase==0 || phase==6) return;
+        // Count swaps inside the handler too, including any loading screen.
+        if (phase==3 || phase==4) interveningSwaps++;
+        if (phase==3) return;
         var mc=Minecraft.getMinecraft();
         try {
             if (System.nanoTime()>deadline) throw new AssertionError("quit transition timeout");
@@ -121,6 +133,10 @@ public final class QuitTrial {
                             System.out.println("LIFE force_ns="+(forced-clicked));
                         }
                     } catch (ClassNotFoundException | NoSuchMethodException earlier) { /* stock or older build */ }
+                    if (titleBegin<returned || titleEnd<titleBegin || title<titleEnd)
+                        throw new AssertionError("menu render outside transition");
+                    System.out.println("LIFE menu_begin_ns="+(titleBegin-clicked)+" menu_end_ns="+(titleEnd-clicked)
+                            +" earlier_swaps="+interveningSwaps);
                     if (Lifecycle.lastWrite<clicked) throw new AssertionError("no committed final writes");
                     System.out.println("LIFE last_write_ns="+(Lifecycle.lastWrite-clicked)+" click_reopened_ns="+(end-clicked));
                 }

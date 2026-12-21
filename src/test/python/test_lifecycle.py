@@ -1,5 +1,5 @@
 import unittest
-from report import lifecycle_values
+from report import lifecycle_values, quit_values
 from run import exit_times
 
 
@@ -29,11 +29,27 @@ class LifecycleReports(unittest.TestCase):
                 self.check(bad)
 
     def test_diagnostics_and_faults_excluded(self):
-        for name in ('dimensions', 'exit_at_menu', 'write_fault'):
+        for name in ('dimensions', 'exit_at_menu', 'write_fault', 'cds'):
             with self.assertRaises(ValueError):
                 self.check(self.sample, **{name:True})
         with self.assertRaises(ValueError):
             self.check('Picked up JAVA_TOOL_OPTIONS: -XX:StartFlightRecording\n'+self.sample)
+
+    def test_force_receipt(self):
+        info=dict(elapsed=4.4, lifecycle=True, quit_trial=True)
+        event='QUIT open=91000000 click=54000000 return=14000000 idleReturn=false idleTitle=false reopen=66000000 edits=81'
+        values=quit_values(info,event)
+        menu='LIFE menu_begin_ns=20000000 menu_end_ns=42000000 earlier_swaps=0\n'
+        lifecycle_values(info,values,self.sample+menu+'LIFE force_ns=97000000',include_force=True)
+        self.assertEqual(values['menu_begin_ms'],20)
+        with self.assertRaises(ValueError):
+            lifecycle_values(info,values,self.sample+menu.replace('42000000','65000000'))
+        self.assertEqual(values['force_ms'],97)
+        for bad in ('LIFE force_ns=1','LIFE force_ns=120000001','LIFE force_ns=72000000\n'*2):
+            with self.assertRaises(ValueError):
+                self.check(self.sample+bad)
+        with self.assertRaises(ValueError):
+            quit_values(info,event.replace('edits=81','edits=80'))
 
     def test_process_exit_clock(self):
         row = 'FIXTURE shutdown from menu click_ns=3000000 menu_ns=7000000\n'
