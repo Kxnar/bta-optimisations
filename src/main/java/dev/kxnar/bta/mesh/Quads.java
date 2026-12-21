@@ -98,6 +98,7 @@ final class Quads {
         private final long[] mask=new long[6*4096];
         private final int[] used=new int[6*4096];
         private final int[] original=new int[6*4096],tiles=new int[6*4096];
+        private final byte[] templateDir=new byte[256*6];
         private int cells;
 
         int encode(Quads packet,ByteBuffer out,boolean greedy) {
@@ -186,6 +187,215 @@ final class Quads {
 
         private static void write(ByteBuffer out,int face,int lights,int scale) {
             out.putInt(face).putInt(lights).putInt(scale).putInt(template(face));
+        }
+
+        // Determine outward geometric axis direction (0=-X,1=+X,2=-Y,3=+Y,4=-Z,5=+Z,6=other)
+        // from the 4 unit corners packed in 12-bit 'bits'.
+        static int unitDirection(int bits) {
+            int x0=bits&1,y0=(bits>>>1)&1,z0=(bits>>>2)&1;
+            int x1=(bits>>>3)&1,y1=(bits>>>4)&1,z1=(bits>>>5)&1;
+            int x2=(bits>>>6)&1,y2=(bits>>>7)&1,z2=(bits>>>8)&1;
+            int x3=(bits>>>9)&1,y3=(bits>>>10)&1,z3=(bits>>>11)&1;
+            int ux=x1-x0,uy=y1-y0,uz=z1-z0;
+            int vx=x2-x0,vy=y2-y0,vz=z2-z0;
+            int nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx;
+            int wx=x3-x0,wy=y3-y0,wz=z3-z0;
+            int nx2=vy*wz-vz*wy,ny2=vz*wx-vx*wz,nz2=vx*wy-vy*wx;
+            if (nx!=nx2 || ny!=ny2 || nz!=nz2) return 6;
+            if (nx!=0 && ny==0 && nz==0) return nx<0 ? 0 : 1;
+            if (ny!=0 && nx==0 && nz==0) return ny<0 ? 2 : 3;
+            if (nz!=0 && nx==0 && ny==0) return nz<0 ? 4 : 5;
+            return 6;
+        }
+
+        // Compact 16-byte-aligned GPU cube layout in exact original quad order.
+        // Packs 3-bit outward face direction in bits 24..26 of tmpl.w and writes
+        // [minPacked, extentDir] into boundsOut when non-null.
+        int encodeCompactCubes(Quads packet,ByteBuffer out,int[] boundsOut) {
+            out.clear();
+            ByteBuffer b=packet.words();
+            int x=b.getInt(0),y=b.getInt(4),z=b.getInt(8),records=b.getInt(12),start=b.getInt(16);
+            int paletteCount=(start-6)/60;
+            int quadStart4=1+paletteCount*24;
+            out.putInt(x).putInt(y).putInt(z).putInt(quadStart4);
+            for (int p=0;p<paletteCount;p++) {
+                int pBase=4*(6+60*p);
+                for (int f=0;f<6;f++) {
+                    int fBase=pBase+40*f;
+                    int bits=b.getInt(fBase+32),normal=b.getInt(fBase+36)&0xffffff;
+                    int d=unitDirection(bits);
+                    templateDir[p*6+f]=(byte)d;
+                    int packedNormal=normal|(d<<24);
+                    for (int k=0;k<4;k++) {
+                        out.putInt(b.getInt(fBase+8*k)).putInt(b.getInt(fBase+8*k+4)).putInt(bits).putInt(packedNormal);
+                    }
+                }
+            }
+            b.position(start*4);
+            int ordinal=0,dirMask=0;
+            int minX=Integer.MAX_VALUE,minY=Integer.MAX_VALUE,minZ=Integer.MAX_VALUE;
+            int maxX=Integer.MIN_VALUE,maxY=Integer.MIN_VALUE,maxZ=Integer.MIN_VALUE;
+            for (int r=0;r<records;r++) {
+                int face=b.getInt(),lights=b.getInt();
+                b.getInt();
+                int length=1;
+                if (face<0) {
+                    length+=lights>>>8&15;
+                    lights=(lights&255)*0x01010101;
+                }
+                int key=face&Integer.MAX_VALUE;
+                if (boundsOut!=null) {
+                    int pal=((key>>>12)&255)-1,fi=(key>>>20)&7;
+                    dirMask|=1<<templateDir[pal*6+fi];
+                    int lx=key&15,ly=(key>>>8)&15,lz=(key>>>4)&15;
+                    if (lx<minX) minX=lx;
+                    if (lx+length>maxX) maxX=lx+length;
+                    if (ly<minY) minY=ly;
+                    if (ly+1>maxY) maxY=ly+1;
+                    if (lz<minZ) minZ=lz;
+                    if (lz+1>maxZ) maxZ=lz+1;
+                }
+                for (int j=0;j<length;j++) {
+                    out.putInt(key+j).putInt(lights);
+                    ordinal++;
+                }
+            }
+            if (ordinal!=packet.count) throw new IllegalStateException("incomplete face stream");
+            if ((ordinal&1)!=0) out.putLong(0L);
+            if (boundsOut!=null) {
+                int bx=x+minX,by=y+minY,bz=z+minZ;
+                int dx=maxX-minX,dy=maxY-minY,dz=maxZ-minZ;
+                if (ordinal>0 && bx>=0 && bx<=1023 && by>=0 && by<=511 && bz>=0 && bz<=1023
+                        && dx>=0 && dx<=31 && dy>=0 && dy<=31 && dz>=0 && dz<=31) {
+                    boundsOut[0]=bx|(by<<10)|(bz<<19);
+                    boundsOut[1]=dx|(dy<<5)|(dz<<10)|(dirMask<<15)|(1<<22);
+                } else {
+                    boundsOut[0]=boundsOut[1]=0;
+                }
+            }
+            return ordinal;
+        }
+
+        // Isolated --greedy path on the same uvec4 template layout: 1 uvec4 per merged rectangle.
+        int encodeGreedyCubes(Quads packet,ByteBuffer out) {
+            out.clear();
+            ByteBuffer b=packet.words();
+            int x=b.getInt(0),y=b.getInt(4),z=b.getInt(8),start=b.getInt(16);
+            int paletteCount=(start-6)/60;
+            int quadStart4=1+paletteCount*24;
+            out.putInt(x).putInt(y).putInt(z).putInt(quadStart4);
+            for (int p=0;p<paletteCount;p++) {
+                int pBase=4*(6+60*p);
+                for (int f=0;f<6;f++) {
+                    int fBase=pBase+40*f;
+                    int bits=b.getInt(fBase+32),normal=b.getInt(fBase+36);
+                    for (int k=0;k<4;k++) {
+                        out.putInt(b.getInt(fBase+8*k)).putInt(b.getInt(fBase+8*k+4)).putInt(bits).putInt(normal);
+                    }
+                }
+            }
+            b.position(start*4);
+            int n=0,ordinal=0;
+            while (b.hasRemaining()) {
+                int face=b.getInt(),lights=b.getInt();
+                b.getInt();
+                int length=1;
+                if (face<0) {
+                    length+=lights>>>8&15;
+                    lights=(lights&255)*0x01010101;
+                }
+                int dir=face<0 ? direction(b,4*template(face)) : -1;
+                for (int j=0;j<length;j++) {
+                    int key=(face&Integer.MAX_VALUE)+j;
+                    if (dir<0) {
+                        out.putInt(key).putInt(lights).putInt(0).putInt(0);
+                        n++;
+                    } else {
+                        int index=dir*4096+(key&4095);
+                        if (mask[index]!=0) {
+                            clear();
+                            return encodeGreedyFallback(packet,out);
+                        }
+                        used[cells++]=index;
+                        mask[index]=(long)lights<<32 | (key&0x7ffff000);
+                    }
+                    ordinal++;
+                }
+            }
+            for (int k=0;k<cells;k++) {
+                int i=used[k];
+                long material=mask[i];
+                if (material==0) continue;
+                int axis=(i>>12)/2;
+                int a=axis==0 ? 16 : 1, bStep=axis==1 ? 16 : 256;
+                int width=1,height=1;
+                int right=16-(i/a&15),bottom=16-(i/bStep&15);
+                while (width<right && mask[i+width*a]==material) width++;
+                outer: while (height<bottom) {
+                    int row=i+height*bStep;
+                    for (int u=0;u<width;u++) if (mask[row+u*a]!=material) break outer;
+                    height++;
+                }
+                for (int v=0;v<height;v++) for (int u=0;u<width;u++) mask[i+v*bStep+u*a]=0;
+                out.putInt((int)material | i&4095).putInt((int)(material>>>32))
+                        .putInt((width-1)*a+(height-1)*bStep).putInt(0);
+                n++;
+            }
+            cells=0;
+            if (ordinal!=packet.count) throw new IllegalStateException("incomplete face stream");
+            return n;
+        }
+
+        private int encodeGreedyFallback(Quads packet,ByteBuffer out) {
+            out.clear();
+            ByteBuffer b=packet.words();
+            int x=b.getInt(0),y=b.getInt(4),z=b.getInt(8),records=b.getInt(12),start=b.getInt(16);
+            int paletteCount=(start-6)/60;
+            out.putInt(x).putInt(y).putInt(z).putInt(1+paletteCount*24);
+            for (int p=0;p<paletteCount;p++) {
+                int pBase=4*(6+60*p);
+                for (int f=0;f<6;f++) {
+                    int fBase=pBase+40*f;
+                    int bits=b.getInt(fBase+32),normal=b.getInt(fBase+36);
+                    for (int k=0;k<4;k++)
+                        out.putInt(b.getInt(fBase+8*k)).putInt(b.getInt(fBase+8*k+4)).putInt(bits).putInt(normal);
+                }
+            }
+            b.position(start*4);
+            int ordinal=0;
+            for (int r=0;r<records;r++) {
+                int face=b.getInt(),lights=b.getInt();
+                b.getInt();
+                int length=1;
+                if (face<0) {
+                    length+=lights>>>8&15;
+                    lights=(lights&255)*0x01010101;
+                }
+                int key=face&Integer.MAX_VALUE;
+                for (int j=0;j<length;j++) {
+                    out.putInt(key+j).putInt(lights).putInt(0).putInt(0);
+                    ordinal++;
+                }
+            }
+            return ordinal;
+        }
+
+        // Pack 112-byte free-form quads into 7-uvec4 (112-byte) GPU-aligned groups: 3 uvec4 positions + 4 uvec4 attributes.
+        static int encodeFreeForm(Quads packet,ByteBuffer out) {
+            out.clear();
+            ByteBuffer src=packet.words();
+            for (int i=0,p=0;i<packet.count;i++,p+=112) {
+                for (int k=0;k<4;k++) {
+                    int v=p+28*k;
+                    out.putInt(src.getInt(v)).putInt(src.getInt(v+4)).putInt(src.getInt(v+8));
+                }
+                for (int k=0;k<4;k++) {
+                    int v=p+28*k;
+                    int packed=(src.getShort(v+16)&65535) | ((src.getShort(v+26)&65535)<<16);
+                    out.putInt(src.getInt(v+12)).putInt(packed).putInt(src.getInt(v+18)).putInt(src.getInt(v+22));
+                }
+            }
+            return packet.count;
         }
 
         // A constant coordinate, rectangular UVs and the two unit tangent axes.

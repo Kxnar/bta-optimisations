@@ -25,6 +25,7 @@ public final class MeshBatch {
 
     private static final ThreadLocal<MeshBatch> LOCAL=ThreadLocal.withInitial(MeshBatch::new);
     private final IdentityHashMap<Object,SectionJob> pending=new IdentityHashMap<>();
+    private final Set<Object> rejected=Collections.newSetFromMap(new IdentityHashMap<>());
     private final ArrayDeque<SectionJob.Scratch> available=new ArrayDeque<>();
     private final ChunkPos cursor=new ChunkPos();
     private int next;
@@ -52,14 +53,19 @@ public final class MeshBatch {
 
     private void offer(ChunkRenderer renderer) {
         if (pending.size()>=WINDOW || renderer==null || renderer.getClass()!=ChunkRendererMultiDraw.class || !renderer.isDirty()
-                || pending.containsKey(renderer) || !(renderer instanceof Candidate candidate)) return;
+                || pending.containsKey(renderer) || rejected.contains(renderer)
+                || !(renderer instanceof Candidate candidate)) return;
         var job=candidate.btaopt$snapshot();
         if (job!=null) {
             pending.put(renderer,job);
             submitted++;
             peak=Math.max(peak,pending.size());
+        } else {
+            rejected.add(renderer);
         }
     }
+
+    public boolean rejected(Object renderer) { return rejected.contains(renderer); }
 
     public void near(List<ChunkRenderer> list,int current) {
         for (; next<Math.min(list.size(),current+WINDOW); next++) offer(list.get(next));
@@ -87,6 +93,7 @@ public final class MeshBatch {
 
     public void finish() {
         next=0;
+        rejected.clear();
         if (pending.isEmpty()) return;
         for (SectionJob job:pending.values()) job.discard();
         cancelled+=pending.size();

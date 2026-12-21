@@ -30,10 +30,17 @@ public final class DrawShaders {
         String code=vs.substring(offset+main.length());
         for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"})
             code=code.replace("a"+name,"q"+name);
-        vs=vs.substring(0,offset).replace("#version 410 core",header)+VERTEX+code;
+        String vertexBody=Backend.GREEDY ? VERTEX_GREEDY : VERTEX;
+        if (!ResidentTerrain.NATIVE) {
+            vertexBody=vertexBody
+                    .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos, qColor, qNormal;")
+                    .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade, qUV;")
+                    .replace("// FALLBACK","else { qPos=aPos; qColor=aColor; qNormal=aNormal; qLightShade=aLightShade; qUV=aUV; }");
+        }
+        vs=vs.substring(0,offset).replace("#version 410 core",header)+vertexBody+code;
         fs=fs.replace("#version 410 core","#version 450 core");
         if (Boolean.getBoolean("btaopt.directional")) {
-            vs=vs.replace("// FACE",FACE).replace("// REJECT",REJECT);
+            vs=vs.replace("// FACE",FACE).replace("// REJECT",Backend.GREEDY ? REJECT_GREEDY : REJECT);
         }
         if (Backend.GREEDY) {
             vs=vs.replace("// VARYINGS","out vec2 repeatUV; flat out vec4 atlas;")
@@ -80,16 +87,28 @@ public final class DrawShaders {
         } finally { if (!ok) glDeleteProgram(program); }
     }
 
-    // X Z Y nibbles match the CPU halo walk. The high bit of baseInstance selects
-    // free-form corners. Zero selects ordinary vertices, including on fallback.
+    // X Z Y nibbles match the CPU halo walk. Bit 29 marks indexed quad draws (4 verts/quad),
+    // bit 30 selects CornerTable, bit 31 selects free-form. Zero selects stock VAO fallback.
     private static final String VERTEX="""
-        layout(std430,binding=7) readonly buffer TerrainQuads { uint words[]; };
+        layout(std430,binding=7) readonly buffer TerrainQuads { uvec4 words4[]; };
+        uniform vec4 uEyeCull;
         // FACE
         // VARYINGS
-        vec3 normalizedBytes(uint v,uint table) {
-            return uintBitsToFloat(uvec3(words[table+(v&255u)],words[table+((v>>8u)&255u)],words[table+((v>>16u)&255u)]));
+        vec3 normU8(uint v) {
+            vec3 f=vec3(v&255u,(v>>8u)&255u,(v>>16u)&255u);
+            precise vec3 hi=f*uintBitsToFloat(0x3b808000u);
+            precise vec3 lo=f*uintBitsToFloat(0x33808081u);
+            precise vec3 r=hi+lo;
+            return r;
         }
-        vec2 uvAt(uint i) { return uintBitsToFloat(uvec2(words[i],words[i+1u])); }
+        vec3 normS8(uint v) {
+            ivec3 s=bitfieldExtract(ivec3(int(v),int(v>>8u),int(v>>16u)),0,8);
+            vec3 f=vec3(s);
+            precise vec3 hi=f*uintBitsToFloat(0x3c010200u);
+            precise vec3 lo=f*uintBitsToFloat(0x31810204u);
+            precise vec3 r=hi+lo;
+            return max(vec3(-1.0),r);
+        }
         uvec3 xyz(uint b) { return uvec3(b,b>>8u,b>>4u)&15u; }
         uvec3 corner(uint b) { return uvec3(b,b>>1u,b>>2u)&1u; }
         void main() {
@@ -98,45 +117,174 @@ public final class DrawShaders {
             // DEFAULT
             uint address=uint(gl_BaseInstanceARB);
             if (address!=0u) {
-                uint base=(address&0x3fffffffu)-1u;
-                uint i=uint(gl_VertexID)/6u;
-                uint v=uint(gl_VertexID)%6u;
-                uint k=v<3u?v:(v==3u?0u:v-2u);
-                uint descriptor=base+4u*i;
-                bool table=(address&0x40000000u)!=0u;
-                if (table && (words[descriptor]&0x80000000u)==0u) {
-                    uint pos=words[descriptor],p=base+words[descriptor+1u]+4u*k;
-                    uint c=words[p],a=words[p+1u];
-                    qPos=vec3((uvec3(pos,pos>>10u,pos>>20u)&1023u)+corner(a>>16u));
-                    qColor=normalizedBytes(c,0u);
-                    qNormal=normalizedBytes((c>>24u)|(a<<8u),256u);
-                    qUV=uvAt(p+2u);
-                    qLightShade=vec2((words[descriptor+2u]>>(k*8u))&255u,(words[descriptor+3u]>>(k*8u))&255u);
-                } else if (table || (address&0x80000000u)!=0u) {
-                    uint p=base+(table ? words[descriptor+1u] : i*28u)+k*7u;
-                    qPos=uintBitsToFloat(uvec3(words[p],words[p+1u],words[p+2u]));
-                    uint c=words[p+3u],a=words[p+4u],b=words[p+5u],d=words[p+6u];
-                    qColor=normalizedBytes(c,0u);
-                    qNormal=normalizedBytes((c>>24u)|(a<<8u),256u);
-                    qUV=uintBitsToFloat(uvec2((a>>16u)|(b<<16u),(b>>16u)|(d<<16u)));
-                    qLightShade=vec2((d>>16u)&255u,d>>24u);
+                uint base4=(address&0x00ffffffu)-1u;
+                uint i,k;
+                if ((address&0x20000000u)!=0u) {
+                    i=uint(gl_VertexID)>>2u;
+                    k=uint(gl_VertexID)&3u;
                 } else {
-                    uint path=words[base+5u];
-                    uint tile=path==0u ? i : words[base+path+i];
-                    uint p=base+words[base+4u]+4u*(tile&65535u);
-                    uint key=words[p], f=base+words[p+3u], bits=words[f+8u];
-                    uvec3 origin=uvec3(words[base],words[base+1u],words[base+2u])+xyz(key);
-                    origin+=xyz(tile>>16u);
-                    uvec3 extent=path==0u ? 1u+xyz(words[p+2u]) : uvec3(1u);
+                    uint v=uint(gl_VertexID)%6u;
+                    i=uint(gl_VertexID)/6u;
+                    k=v<3u?v:(v==3u?0u:v-2u);
+                }
+                if ((address&0x40000000u)!=0u) {
+                    uvec4 desc=words4[base4+i];
+                    if ((desc.x&0x80000000u)==0u) {
+                        uvec4 attr=words4[base4+desc.y+k];
+                        qPos=vec3((uvec3(desc.x,desc.x>>10u,desc.x>>20u)&1023u)+corner(attr.y>>16u));
+                        if (uEyeCull.w!=0.0) {
+                            uint dir=(attr.y>>19u)&7u;
+                            if (dir<6u) {
+                                float diff=dir<2u ? (uEyeCull.x-qPos.x) : dir<4u ? (uEyeCull.y-qPos.y) : (uEyeCull.z-qPos.z);
+                                if ((dir&1u)==0u ? diff>0.5 : diff<-0.5) { gl_Position=vec4(0.0,0.0,2.0,1.0); return; }
+                            }
+                        }
+                        qColor=normU8(attr.x);
+                        qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                        qUV=uintBitsToFloat(attr.zw);
+                        qLightShade=vec2((desc.z>>(k*8u))&255u,(desc.w>>(k*8u))&255u);
+                    } else {
+                        uint p4=base4+desc.y;
+                        uvec3 pb=k==0u ? words4[p4].xyz
+                                : k==1u ? uvec3(words4[p4].w,words4[p4+1u].xy)
+                                : k==2u ? uvec3(words4[p4+1u].zw,words4[p4+2u].x)
+                                : words4[p4+2u].yzw;
+                        uvec4 attr=words4[p4+3u+k];
+                        qPos=uintBitsToFloat(pb);
+                        qColor=normU8(attr.x);
+                        qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                        qUV=uintBitsToFloat(attr.zw);
+                        qLightShade=vec2((attr.y>>16u)&255u,attr.y>>24u);
+                    }
+                } else if ((address&0x80000000u)==0u) {
+                    uvec4 hdr=words4[base4];
+                    uvec4 pair=words4[base4+hdr.w+(i>>1u)];
+                    uvec2 rec=(i&1u)==0u ? pair.xy : pair.zw;
+                    uint key=rec.x;
+                    uvec3 origin=hdr.xyz+xyz(key);
+                    uint tBase=base4+1u+24u*(((key>>12u)&255u)-1u)+4u*((key>>20u)&7u);
+                    uvec4 tmpl=words4[tBase+k];
+                    uint bits=tmpl.z;
                     // REJECT
-                    qPos=vec3(origin+corner(bits>>(3u*k))*extent);
-                    qNormal=normalizedBytes(words[f+9u],256u);
-                    qColor=vec3(1);
-                    qLightShade=vec2((1u+((key>>(23u+2u*k))&3u))*255u/4u,(words[p+1u]>>(8u*k))&255u);
-                    qUV=uvAt(f+2u*k);
-                    // TILE
+                    qPos=vec3(origin+corner(bits>>(3u*k)));
+                    if (uEyeCull.w!=0.0) {
+                        uint dir=tmpl.w>>24u;
+                        if (dir<6u) {
+                            float diff=dir<2u ? (uEyeCull.x-qPos.x) : dir<4u ? (uEyeCull.y-qPos.y) : (uEyeCull.z-qPos.z);
+                            if ((dir&1u)==0u ? diff>0.5 : diff<-0.5) { gl_Position=vec4(0.0,0.0,2.0,1.0); return; }
+                        }
+                    }
+                    qNormal=normS8(tmpl.w);
+                    qColor=vec3(1.0);
+                    qLightShade=vec2((1u+((key>>(23u+2u*k))&3u))*255u/4u,(rec.y>>(8u*k))&255u);
+                    qUV=uintBitsToFloat(tmpl.xy);
+                } else {
+                    uint p4=base4+7u*i;
+                    uvec3 pb=k==0u ? words4[p4].xyz
+                            : k==1u ? uvec3(words4[p4].w,words4[p4+1u].xy)
+                            : k==2u ? uvec3(words4[p4+1u].zw,words4[p4+2u].x)
+                            : words4[p4+2u].yzw;
+                    uvec4 attr=words4[p4+3u+k];
+                    qPos=uintBitsToFloat(pb);
+                    qColor=normU8(attr.x);
+                    qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                    qUV=uintBitsToFloat(attr.zw);
+                    qLightShade=vec2((attr.y>>16u)&255u,attr.y>>24u);
                 }
             }
+            // FALLBACK
+        """;
+
+    private static final String VERTEX_GREEDY="""
+        layout(std430,binding=7) readonly buffer TerrainQuads { uvec4 words4[]; };
+        // FACE
+        // VARYINGS
+        vec3 normU8(uint v) {
+            vec3 f=vec3(v&255u,(v>>8u)&255u,(v>>16u)&255u);
+            precise vec3 hi=f*uintBitsToFloat(0x3b808000u);
+            precise vec3 lo=f*uintBitsToFloat(0x33808081u);
+            precise vec3 r=hi+lo;
+            return r;
+        }
+        vec3 normS8(uint v) {
+            ivec3 s=bitfieldExtract(ivec3(int(v),int(v>>8u),int(v>>16u)),0,8);
+            vec3 f=vec3(s);
+            precise vec3 hi=f*uintBitsToFloat(0x3c010200u);
+            precise vec3 lo=f*uintBitsToFloat(0x31810204u);
+            precise vec3 r=hi+lo;
+            return max(vec3(-1.0),r);
+        }
+        uvec3 xyz(uint b) { return uvec3(b,b>>8u,b>>4u)&15u; }
+        uvec3 corner(uint b) { return uvec3(b,b>>1u,b>>2u)&1u; }
+        void main() {
+            vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;
+            vec2 qLightShade=aLightShade, qUV=aUV;
+            // DEFAULT
+            uint address=uint(gl_BaseInstanceARB);
+            if (address!=0u) {
+                uint base4=(address&0x00ffffffu)-1u;
+                uint i,k;
+                if ((address&0x20000000u)!=0u) {
+                    i=uint(gl_VertexID)>>2u;
+                    k=uint(gl_VertexID)&3u;
+                } else {
+                    uint v=uint(gl_VertexID)%6u;
+                    i=uint(gl_VertexID)/6u;
+                    k=v<3u?v:(v==3u?0u:v-2u);
+                }
+                if ((address&0x40000000u)!=0u) {
+                    uvec4 desc=words4[base4+i];
+                    if ((desc.x&0x80000000u)==0u) {
+                        uvec4 attr=words4[base4+desc.y+k];
+                        qPos=vec3((uvec3(desc.x,desc.x>>10u,desc.x>>20u)&1023u)+corner(attr.y>>16u));
+                        qColor=normU8(attr.x);
+                        qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                        qUV=uintBitsToFloat(attr.zw);
+                        qLightShade=vec2((desc.z>>(k*8u))&255u,(desc.w>>(k*8u))&255u);
+                    } else {
+                        uint p4=base4+desc.y;
+                        uvec3 pb=k==0u ? words4[p4].xyz
+                                : k==1u ? uvec3(words4[p4].w,words4[p4+1u].xy)
+                                : k==2u ? uvec3(words4[p4+1u].zw,words4[p4+2u].x)
+                                : words4[p4+2u].yzw;
+                        uvec4 attr=words4[p4+3u+k];
+                        qPos=uintBitsToFloat(pb);
+                        qColor=normU8(attr.x);
+                        qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                        qUV=uintBitsToFloat(attr.zw);
+                        qLightShade=vec2((attr.y>>16u)&255u,attr.y>>24u);
+                    }
+                } else if ((address&0x80000000u)==0u) {
+                    uvec4 hdr=words4[base4];
+                    uvec4 rec=words4[base4+hdr.w+i];
+                    uint key=rec.x;
+                    uvec3 origin=hdr.xyz+xyz(key);
+                    uvec3 extent=1u+xyz(rec.z);
+                    uint tBase=base4+1u+24u*(((key>>12u)&255u)-1u)+4u*((key>>20u)&7u);
+                    uvec4 tmpl=words4[tBase+k];
+                    uint bits=tmpl.z;
+                    // REJECT
+                    qPos=vec3(origin+corner(bits>>(3u*k))*extent);
+                    qNormal=normS8(tmpl.w);
+                    qColor=vec3(1.0);
+                    qLightShade=vec2((1u+((key>>(23u+2u*k))&3u))*255u/4u,(rec.y>>(8u*k))&255u);
+                    qUV=uintBitsToFloat(tmpl.xy);
+                    // TILE
+                } else {
+                    uint p4=base4+7u*i;
+                    uvec3 pb=k==0u ? words4[p4].xyz
+                            : k==1u ? uvec3(words4[p4].w,words4[p4+1u].xy)
+                            : k==2u ? uvec3(words4[p4+1u].zw,words4[p4+2u].x)
+                            : words4[p4+2u].yzw;
+                    uvec4 attr=words4[p4+3u+k];
+                    qPos=uintBitsToFloat(pb);
+                    qColor=normU8(attr.x);
+                    qNormal=normS8((attr.x>>24u)|(attr.y<<8u));
+                    qUV=uintBitsToFloat(attr.zw);
+                    qLightShade=vec2((attr.y>>16u)&255u,attr.y>>24u);
+                }
+            }
+            // FALLBACK
         """;
 
     // Test winding after projection. Keep eye-plane intersections, near-edge-on
@@ -149,6 +297,20 @@ public final class DrawShaders {
         }
         """;
     private static final String REJECT="""
+        if (discardBackfaces) {
+            mat4 m=matrices.projection*matrices.view*model;
+            vec4 a=m*vec4(vec3(origin+corner(bits)),1);
+            vec4 b=m*vec4(vec3(origin+corner(bits>>3u)),1);
+            vec4 c=m*vec4(vec3(origin+corner(bits>>6u)),1);
+            vec4 d=m*vec4(vec3(origin+corner(bits>>9u)),1);
+            if (min(min(a.w,b.w),min(c.w,d.w))>0.1 &&
+                    back(a.xy/a.w,b.xy/b.w,c.xy/c.w) && back(a.xy/a.w,c.xy/c.w,d.xy/d.w)) {
+                gl_Position=vec4(0,0,2,1);
+                return;
+            }
+        }
+        """;
+    private static final String REJECT_GREEDY="""
         if (discardBackfaces) {
             mat4 m=matrices.projection*matrices.view*model;
             vec4 a=m*vec4(vec3(origin+corner(bits)*extent),1);
@@ -164,12 +326,14 @@ public final class DrawShaders {
         """;
 
     private static final String TILE="""
-        if (words[p+2u]!=0u) {
+        if (rec.z!=0u) {
             vec3 size=vec3(extent), first=vec3(corner(bits));
             float w=dot(abs(vec3(corner(bits>>9u))-first),size);
             float h=dot(abs(vec3(corner(bits>>3u))-first),size);
             repeatUV=vec2(k>=2u?w:0.0,(k==1u||k==2u)?h:0.0);
-            atlas=vec4(uvAt(f),uvAt(f+4u)-uvAt(f));
+            vec2 uv0=uintBitsToFloat(words4[tBase].xy);
+            vec2 uv2=uintBitsToFloat(words4[tBase+2u].xy);
+            atlas=vec4(uv0,uv2-uv0);
         }
         """;
     private static final String FRAGMENT="""
@@ -186,13 +350,56 @@ public final class DrawShaders {
         #version 450 core
         layout(local_size_x=64) in;
         layout(std430,binding=5) readonly buffer Candidates { uvec4 range[]; };
-        layout(std430,binding=6) writeonly buffer Commands { uvec4 draw[]; };
+        layout(std430,binding=6) writeonly buffer Commands { uint draw[]; };
         layout(location=0) uniform uint size;
+        layout(location=1) uniform uint indexed;
+        layout(location=2) uniform vec3 eye;
+        layout(location=3) uniform uint cull;
+        layout(location=4) uniform vec4 planes[6];
         void main() {
             uint i=gl_GlobalInvocationID.x;
             if (i>=size) return;
             uvec4 r=range[i];
-            draw[i]=uvec4(r.y,1u,r.x,r.z);
+            if (indexed!=0u) {
+                uint count=r.y;
+                if (cull!=0u && (r.w&(1u<<22u))!=0u) {
+                    vec3 bmin=vec3(float(r.x&1023u),float((r.x>>10u)&511u),float((r.x>>19u)&1023u));
+                    vec3 bmax=bmin+vec3(float(r.w&31u),float((r.w>>5u)&31u),float((r.w>>10u)&31u));
+                    bool outside=false;
+                    for (int p=0;p<6;p++) {
+                        vec4 pl=planes[p];
+                        vec3 pv=vec3(pl.x>=0.0 ? bmax.x : bmin.x,
+                                     pl.y>=0.0 ? bmax.y : bmin.y,
+                                     pl.z>=0.0 ? bmax.z : bmin.z);
+                        if (dot(pl.xyz,pv)+pl.w < -1.0) { outside=true; break; }
+                    }
+                    if (!outside && (cull&2u)!=0u) {
+                        uint mask=(r.w>>15u)&127u;
+                        if ((mask&64u)==0u) {
+                            bool anyVis=((mask&1u)!=0u && eye.x<=bmax.x+0.5)
+                                     || ((mask&2u)!=0u && eye.x>=bmin.x-0.5)
+                                     || ((mask&4u)!=0u && eye.y<=bmax.y+0.5)
+                                     || ((mask&8u)!=0u && eye.y>=bmin.y-0.5)
+                                     || ((mask&16u)!=0u && eye.z<=bmax.z+0.5)
+                                     || ((mask&32u)!=0u && eye.z>=bmin.z-0.5);
+                            if (!anyVis) outside=true;
+                        }
+                    }
+                    if (outside) count=0u;
+                }
+                uint p=i*5u;
+                draw[p]=count;
+                draw[p+1u]=1u;
+                draw[p+2u]=0u;
+                draw[p+3u]=0u;
+                draw[p+4u]=r.z|0x20000000u;
+            } else {
+                uint p=i*4u;
+                draw[p]=r.y;
+                draw[p+1u]=1u;
+                draw[p+2u]=r.z==0u ? r.x : 0u;
+                draw[p+3u]=r.z;
+            }
         }
         """;
 }

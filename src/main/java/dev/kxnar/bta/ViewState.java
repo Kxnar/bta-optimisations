@@ -12,6 +12,7 @@ public final class ViewState {
     }
 
     private final Matrix4f projection = new Matrix4f();
+    private final VisibilityGraph graph = new VisibilityGraph();
     private boolean valid;
     private long x, y, z;
 
@@ -26,12 +27,14 @@ public final class ViewState {
     }
 
     public boolean outside(int x,int y,int z) {
+        if (planes==null) return false;
         // ChunkRenderer.setPosInner uses a six-block skirt on both sides.
-        return planes!=null && !planes.testAab((float)(x-6.0-cx),(float)(y-6.0-cy),(float)(z-6.0-cz),
-                (float)(x+22.0-cx),(float)(y+22.0-cy),(float)(z+22.0-cz));
+        float x0=(float)(x-6.0-cx),y0=(float)(y-6.0-cy),z0=(float)(z-6.0-cz);
+        float x1=(float)(x+22.0-cx),y1=(float)(y+22.0-cy),z1=(float)(z+22.0-cz);
+        return graph.reject(planes,x0,y0,z0,x1,y1,z1) || !planes.testAab(x0,y0,z0,x1,y1,z1);
     }
 
-    public void invalidate() { valid = false; planes=null; }
+    public void invalidate() { valid = false; planes=null; graph.reset(); }
 
     public boolean match(Matrix4f current, double cx, double cy, double cz) {
         if (!current.isFinite() || !Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) {
@@ -45,6 +48,7 @@ public final class ViewState {
         y = b;
         z = c;
         valid = true;
+        graph.reset();
         return false;
     }
 }

@@ -5,6 +5,7 @@ import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
 import net.minecraft.client.render.tessellator.TessellatorGeneral;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
 import net.minecraft.core.block.*;
+import net.minecraft.core.util.helper.Direction;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.pos.*;
@@ -15,8 +16,29 @@ import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 
 @Mixin(value=BlockModelGeneric.class,remap=false)
 abstract class BuriedMixin {
+    @Shadow public boolean forceCullSelf;
     @Unique private static final boolean opt$checkHidden=Boolean.getBoolean("btaopt.audit");
     @Unique private static int opt$hidden;
+
+    @Inject(method="cullSide",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$cullSide(WorldSource world,TilePosc pos,Direction dir,
+                              org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+        MixedEmitter m=MixedEmitter.current();
+        if (m==null) return;
+        Block<?> b=((BlockModelGeneric<?>)(Object)this).block;
+        int selfId=b!=null && b.getClass()==Block.class ? b.id() : -1;
+        if (forceCullSelf && selfId<0) return;
+        int r=m.cullSide(world,pos,dir,forceCullSelf,selfId);
+        if (r>=0) {
+            boolean res=r!=0;
+            if (opt$checkHidden) {
+                TilePos q=pos.add(dir,new TilePos());
+                boolean expected=(forceCullSelf && world.getBlockType(q)==b) || world.isBlockOpaqueCube(q);
+                if (res!=expected) throw new AssertionError("mixed cullSide");
+            }
+            cir.setReturnValue(res);
+        }
+    }
 
     // Rendering is already in BTA's live loop, after model resolution, metadata,
     // pass selection and any tile callback. Reject only faces whose six possible
@@ -36,11 +58,18 @@ abstract class BuriedMixin {
         short[] ids=section.blocks;
         int i=(y<<8)|(z<<4)|x;
         int current=ids[i]&0x3fff;
-        if (current==0 || (((ids[i-1]^current) | (ids[i+1]^current) | (ids[i-16]^current)
-                | (ids[i+16]^current) | (ids[i-256]^current) | (ids[i+256]^current)) & 0x3fff)!=0) return false;
+        if (current==0) return false;
         Block<?> block=source.block;
-        return block.getClass()==Block.class && Blocks.getBlock(current)==block && (source.forceCullSelf || Cubes.opaque(block))
-                && model instanceof CompiledView view && view.btaopt$cullable();
+        if (block.getClass()!=Block.class || Blocks.getBlock(current)!=block
+                || !(model instanceof CompiledView view) || !view.btaopt$cullable()) return false;
+        boolean same=(((ids[i-1]^current) | (ids[i+1]^current) | (ids[i-16]^current)
+                | (ids[i+16]^current) | (ids[i-256]^current) | (ids[i+256]^current)) & 0x3fff)==0;
+        if (same) return source.forceCullSelf || Cubes.opaque(block);
+        Cubes.Cache c=Cubes.cache();
+        c.ready(SectionJob.epoch());
+        return c.isOpaque(ids[i-1]&0x3fff) && c.isOpaque(ids[i+1]&0x3fff)
+                && c.isOpaque(ids[i-16]&0x3fff) && c.isOpaque(ids[i+16]&0x3fff)
+                && c.isOpaque(ids[i-256]&0x3fff) && c.isOpaque(ids[i+256]&0x3fff);
     }
 
     @Redirect(method="renderAttached",at=@At(value="INVOKE",target=

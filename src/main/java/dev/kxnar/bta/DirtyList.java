@@ -23,15 +23,23 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
     private long generation, passes, skipped;
     private static final boolean CACHE_DISTANCE=dev.kxnar.bta.mesh.Backend.ENABLED;
     private float[] distance;
+    private final ArrayList<ChunkRenderer> cachedNear = new ArrayList<>();
+    private int validPrefix, lastLimit;
+    private long lastCachedGen = -1;
 
     private static final class Run {
         final ChunkRenderer[] slots = new ChunkRenderer[64];
+        final float[] cachedDist = new float[64];
+        int index;
         int tail;
         long active;
         long generation = -1;
         ChunkRenderer best;
         float bestDistance;
         boolean hasNear;
+        ChunkRenderer[] afterFar;
+        float[] afterDist;
+        int afterNearCount;
     }
 
     public int size() { return fallback ? linear.size() : membership.size(); }
@@ -51,6 +59,8 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         for (ChunkRenderer r : linear) ((TrackedSlot)r).btaopt$owner(null);
         runs.clear();
         membership.clear();
+        cachedNear.clear();
+        validPrefix = 0;
         fallback = true;
     }
 
@@ -72,11 +82,16 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
             ordinary();
             linear.add(index, value);
         } else {
-            if (runs.isEmpty() || runs.get(runs.size()-1).tail == 64) runs.add(new Run());
+            if (runs.isEmpty() || runs.get(runs.size()-1).tail == 64) {
+                Run added = new Run();
+                added.index = runs.size();
+                runs.add(added);
+            }
             Run run = runs.get(runs.size()-1);
             run.active |= 1L << run.tail;
             run.slots[run.tail++] = value;
             run.generation = -1;
+            if (run.index < validPrefix) validPrefix = run.index;
             membership.put(value, run);
             slot.btaopt$owner(this);
             flattened = false;
@@ -113,7 +128,12 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
                 run.active &= ~(1L << index);
                 break;
             }
-            if (run.active == 0) runs.remove(run);
+            if (run.index < validPrefix) validPrefix = run.index;
+            if (run.active == 0) {
+                int removed = run.index;
+                runs.remove(removed);
+                for (int k = removed; k < runs.size(); k++) runs.get(k).index = k;
+            }
             if (run.best == value) {
                 run.best = null;
                 run.generation = -1;
@@ -130,13 +150,18 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         runs.clear();
         membership.clear();
         linear.clear();
+        cachedNear.clear();
+        validPrefix = 0;
         flattened = fallback = false;
         modCount++;
     }
 
     public void invalidate(ChunkRenderer renderer) {
         Run run = membership.get(renderer);
-        if (run != null) run.generation = -1;
+        if (run != null) {
+            run.generation = -1;
+            if (run.index < validPrefix) validPrefix = run.index;
+        }
     }
 
     /** Invoked after BTA has cleared its output buffers and selected the camera. */
@@ -158,6 +183,79 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
             y = cy;
             z = cz;
             radius = cutoff;
+            validPrefix = 0;
+        }
+        if (cached && !moved) {
+            if (limit != lastLimit || generation != lastCachedGen) {
+                validPrefix = 0;
+                lastLimit = limit;
+                lastCachedGen = generation;
+            }
+            int runCount = runs.size();
+            if (validPrefix > runCount) validPrefix = runCount;
+            int start = validPrefix;
+            if (start > 0) {
+                Run prev = runs.get(start - 1);
+                int nc = prev.afterNearCount;
+                for (int k = 0; k < nc; k++) near.add(cachedNear.get(k));
+                System.arraycopy(prev.afterFar, 0, far, 0, limit);
+                System.arraycopy(prev.afterDist, 0, distance, 0, limit);
+                if (start == runCount) {
+                    if (AUDIT) audit(camera, sorter, cutoff, limit, near, far);
+                    return true;
+                }
+                for (int k = cachedNear.size() - 1; k >= nc; k--) cachedNear.remove(k);
+            } else {
+                cachedNear.clear();
+            }
+            for (int i = start; i < runCount; i++) {
+                Run run = runs.get(i);
+                boolean refresh = run.generation != generation;
+                int beforeNear = near.size();
+                if (!refresh && !run.hasNear && far[1] != null && beats(far[1], distance[1], run.best, run.bestDistance)) {
+                    if (AUDIT) skipped += Long.bitCount(run.active);
+                } else {
+                    if (refresh) {
+                        run.hasNear = false;
+                        run.best = null;
+                    }
+                    for (long mask = run.active; mask != 0; mask &= mask - 1) {
+                        int slot = Long.numberOfTrailingZeros(mask);
+                        var r = run.slots[slot];
+                        float d;
+                        if (refresh) {
+                            d = ((TrackedSlot)r).btaopt$distSq(cx, cy, cz);
+                            run.cachedDist[slot] = d;
+                        } else {
+                            d = run.cachedDist[slot];
+                        }
+                        if (d <= cutoff) {
+                            near.add(r);
+                            if (refresh) run.hasNear = true;
+                            continue;
+                        }
+                        if (refresh && (run.best == null || beats(r, d, run.best, run.bestDistance))) {
+                            run.best = r;
+                            run.bestDistance = d;
+                        }
+                        ChunkRenderer f1 = far[1];
+                        if (f1 == null || !beats(f1, distance[1], r, d)) insert(far, limit, r, d);
+                    }
+                    if (refresh) run.generation = generation;
+                }
+                int afterNear = near.size();
+                for (int k = beforeNear; k < afterNear; k++) cachedNear.add(near.get(k));
+                run.afterNearCount = afterNear;
+                if (run.afterFar == null || run.afterFar.length < limit) {
+                    run.afterFar = new ChunkRenderer[limit];
+                    run.afterDist = new float[limit];
+                }
+                System.arraycopy(far, 0, run.afterFar, 0, limit);
+                System.arraycopy(distance, 0, run.afterDist, 0, limit);
+            }
+            validPrefix = runCount;
+            if (AUDIT) audit(camera, sorter, cutoff, limit, near, far);
+            return true;
         }
         for (int i = 0; i < runs.size(); i++) {
             Run run = runs.get(i);
@@ -178,18 +276,15 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
             }
             for (long mask = run.active; mask != 0; mask &= mask - 1) {
                 var r = run.slots[Long.numberOfTrailingZeros(mask)];
-                float d=r.distanceToCameraSquared(camera);
+                float d = cached ? ((TrackedSlot)r).btaopt$distSq(cx, cy, cz) : r.distanceToCameraSquared(camera);
                 if (d <= cutoff) {
                     near.add(r);
                     if (rebuild) run.hasNear = true;
                     continue;
                 }
                 if (cached) {
-                    if (rebuild && (run.best==null || beats(r,d,run.best,run.bestDistance))) {
-                        run.best=r;
-                        run.bestDistance=d;
-                    }
-                    insert(far,limit,r,d);
+                    ChunkRenderer f1 = far[1];
+                    if (f1 == null || !beats(f1, distance[1], r, d)) insert(far, limit, r, d);
                     continue;
                 }
                 if (rebuild && (run.best == null || sorter.compare(run.best, r) < 0)) run.best = r;
@@ -219,9 +314,13 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
         int at=0;
         while (at<limit && (far[at]==null || !beats(far[at],distance[at],r,d))) at++;
         if (at<2) return;
-        for (int j=at-2;j>0;j--) {
-            far[j-1]=far[j];
-            distance[j-1]=distance[j];
+        ChunkRenderer fill=far[at-2];
+        if (fill!=null || far[0]!=null) {
+            float fillD=distance[at-2];
+            for (int j=at-3;j>=0;j--) {
+                far[j]=fill;
+                distance[j]=fillD;
+            }
         }
         far[at-1]=r;
         distance[at-1]=d;

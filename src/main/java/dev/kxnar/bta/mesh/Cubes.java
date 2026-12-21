@@ -24,16 +24,112 @@ public final class Cubes {
         }
     };
 
+    private static final ClassValue<Boolean> AO_ORDINARY = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getAmbientOcclusionStrength", WorldSource.class, TilePosc.class)
+                        .getDeclaringClass() == BlockLogic.class;
+            } catch (ReflectiveOperationException unsupported) { return false; }
+        }
+    };
+
+    private static final ThreadLocal<Cache> CACHE = ThreadLocal.withInitial(Cache::new);
+
+    /** Per-thread epoch-validated cache of block opacity and baked cube templates. */
+    public static final class Cache {
+        static final byte UNKNOWN = 0, CUBE = 1, OPAQUE_BASE = 2, OPAQUE_SUB = 3, OTHER = 4, AIR_LIKE = 5;
+        private long epoch = Long.MIN_VALUE;
+        private boolean airOk;
+        final byte[] kind = new byte[16384];
+        final Shape[] shapes = new Shape[16384];
+        final BlockModel<?>[] models = new BlockModel<?>[16384];
+        final byte[] layer = new byte[16384];
+        final byte[] cullable = new byte[16384];
+
+        public boolean ready(long current) {
+            if (epoch != current) {
+                java.util.Arrays.fill(kind, UNKNOWN);
+                java.util.Arrays.fill(shapes, null);
+                java.util.Arrays.fill(models, null);
+                java.util.Arrays.fill(layer, (byte)0);
+                java.util.Arrays.fill(cullable, (byte)0);
+                airOk = air();
+                epoch = current;
+            }
+            return airOk;
+        }
+
+        public byte classify(int id) {
+            byte k = kind[id];
+            if (k != UNKNOWN) return k;
+            return resolve(id);
+        }
+
+        private byte resolve(int id) {
+            var block = Blocks.getBlock(id);
+            if (block == null || block.id() != id) {
+                layer[id] = 3;
+                cullable[id] = 2;
+                return kind[id] = OTHER;
+            }
+            var model = BlockModelDispatcher.getInstance().getDispatch(block);
+            models[id] = model;
+            if (model == null || block.isEntityTile()) {
+                layer[id] = 3;
+            } else {
+                int l = model.renderLayer();
+                layer[id] = (byte)(l == 0 ? 1 : l == 1 ? 2 : 3);
+            }
+            boolean isCullable = model != null && model.getClass() == BlockModelGeneric.class
+                    && ((BlockModelGeneric<?>)model).block == block
+                    && ((BlockModelGeneric<?>)model).staticModel.getClass() == StaticBlockModelMojang.class
+                    && ((BlockModelGeneric<?>)model).staticModel instanceof CompiledView view
+                    && view.btaopt$cullable();
+            cullable[id] = (byte)(isCullable ? 1 : 2);
+            if (id == 0) return kind[0] = AIR_LIKE;
+            if (!opaque(block)) {
+                if (block.getClass() == Block.class && !block.solid() && !block.isSolidRender()
+                        && !block.isLitInteriorSurface && block.emission == 0
+                        && AO_ORDINARY.get(block.getLogic().getClass()))
+                    return kind[id] = AIR_LIKE;
+                return kind[id] = OTHER;
+            }
+            Shape shape = bake(block, model, epoch);
+            if (shape != null && block.getClass() == Block.class) {
+                shapes[id] = shape;
+                return kind[id] = CUBE;
+            }
+            return kind[id] = block.getClass() == Block.class ? OPAQUE_BASE : OPAQUE_SUB;
+        }
+
+        public boolean isOpaque(int id) {
+            if (id == 0) return false;
+            byte k = kind[id];
+            if (k == UNKNOWN) k = resolve(id);
+            return k <= OPAQUE_SUB;
+        }
+
+        public Shape shape(int id) {
+            byte k = kind[id];
+            if (k == UNKNOWN) k = resolve(id);
+            return k == CUBE ? shapes[id] : null;
+        }
+    }
+
+    public static Cache cache() { return CACHE.get(); }
+
     public static boolean opaque(Block<?> block) {
         return block != null && ORDINARY.get(block.getLogic().getClass()) && block.solid()
                 && !block.isLitInteriorSurface && block.isSolidRender();
     }
 
     static boolean air() {
+        var airModel = BlockModelDispatcher.getInstance().getDispatch(Blocks.AIR);
         return Blocks.getBlock(0) == Blocks.AIR && Blocks.AIR.getLogic().getClass() == BlockLogicAir.class
                 && !Blocks.AIR.isEntityTile() && !Blocks.AIR.isLitInteriorSurface
                 && !Blocks.AIR.solid() && !Blocks.AIR.isSolidRender()
-                && BlockModelDispatcher.getInstance().getDispatch(Blocks.AIR).getClass() == BlockModelEmpty.class;
+                && airModel != null && airModel.getClass() == BlockModelEmpty.class && airModel.renderLayer() == 0
+                && opaque(Blocks.STONE) && Blocks.STONE.getClass() == Block.class;
     }
 
     private static boolean unit(double p) { return p == 0.0 || p == 1.0; }
@@ -88,5 +184,45 @@ public final class Cubes {
             faces.add(new Face(step, a, b, (byte)(n.x()*127f), (byte)(n.y()*127f), (byte)(n.z()*127f), vertices));
         }
         return new Shape(data.data.ambientOcclusion, faces);
+    }
+
+    public static MixedEmitter.FastModel fastModel(org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData data) {
+        if (data.elements.length == 0 || data.elements.length > 4) return null;
+        var list = new ArrayList<MixedEmitter.FastFace>(data.elements.length * 6);
+        boolean anyTint = false;
+        for (var element : data.elements) {
+            if (element.faces == 0 || element.flip || element.sourceElement.rotation != null
+                    || element.lightEmission != 0 || !element.shade || element.minX != 0 || element.minY != 0
+                    || element.minZ != 0 || element.maxX != 1 || element.maxY != 1 || element.maxZ != 1)
+                return null;
+            for (int f = 0; f < element.faces; f++) {
+                var direction = element.directions[f];
+                if (direction == null || element.cullfaces[f] != direction) return null;
+                var up = element.faceUps[f];
+                var left = element.faceLefts[f];
+                var n = element.faceNormals[f];
+                int step = stride(direction.offsetX(), direction.offsetY(), direction.offsetZ());
+                int a = stride(up.x(), up.y(), up.z()), b = stride(left.x(), left.y(), left.z());
+                if (step == 0 || a == 0 || b == 0 || Math.abs(a) == Math.abs(b)
+                        || Math.abs(step) == Math.abs(a) || Math.abs(step) == Math.abs(b)) return null;
+                var icon = element.textures[f];
+                if (icon == null || icon.getClass() != net.minecraft.client.render.texture.stitcher.IconCoordinate.class)
+                    return null;
+                var vertices = new ArrayList<Vertex>(4);
+                for (int k = 4*f; k < 4*f + 4; k++) {
+                    var v = element.vertexPoses[k];
+                    if (!(unit(v.x()) && unit(v.y()) && unit(v.z()))) return null;
+                    var uv = element.vertexUvs[k];
+                    vertices.add(new Vertex((float)v.x(), (float)v.y(), (float)v.z(),
+                            (float)icon.getSubIconU(uv.x()), (float)icon.getSubIconV(uv.y())));
+                }
+                int tint = element.tintIndices[f];
+                if (tint >= 0) anyTint = true;
+                Face face = new Face(step, a, b, (byte)(n.x()*127f), (byte)(n.y()*127f), (byte)(n.z()*127f), vertices);
+                list.add(new MixedEmitter.FastFace(face, direction, tint));
+            }
+        }
+        return list.isEmpty() || list.size() > 24 ? null
+                : new MixedEmitter.FastModel(data.data.ambientOcclusion, anyTint, list.toArray(new MixedEmitter.FastFace[0]));
     }
 }

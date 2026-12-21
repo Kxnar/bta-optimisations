@@ -29,6 +29,23 @@ public final class UniformValues {
     }
 
     private static int slot(String name) {
+        if (name=="model") return 14;
+        if (name=="texture") return 15;
+        if (name=="normalTransform") return 16;
+        if (name=="uColor") return 8;
+        if (name=="uLightMapStrength") return 0;
+        if (name=="uAlphaTest") return 1;
+        if (name=="uViewPortSize") return 7;
+        if (name=="lightModelAmbient") return 9;
+        if (name=="lightSourcePosition1") return 10;
+        if (name=="lightSourcePosition2") return 11;
+        if (name=="lightSourceDiffuse1") return 12;
+        if (name=="lightSourceDiffuse2") return 13;
+        if (name=="uCelestialAngle") return 2;
+        if (name=="uCurrentTick") return 3;
+        if (name=="uPartialTick") return 4;
+        if (name=="frameTimeCounter") return 5;
+        if (name=="uLineWidth") return 6;
         return switch (name) {
             case "uLightMapStrength" -> 0;
             case "uAlphaTest" -> 1;
@@ -73,14 +90,22 @@ public final class UniformValues {
 
     boolean repeat(int i,Matrix4fc matrix) {
         int offset=i<<4, mask=1<<i;
+        if ((valid&mask)!=0 && (!same(matrix.m30(),values[offset+12])
+                || !same(matrix.m31(),values[offset+13]) || !same(matrix.m32(),values[offset+14]))) {
+            matrix.get(next);
+            for (int j=0;j<16;j++) if (!Float.isFinite(next[j])) { valid&=~mask; return false; }
+            System.arraycopy(next,0,values,offset,16);
+            return false;
+        }
         matrix.get(next);
         boolean equal=(valid&mask)!=0;
         for (int j=0;j<16;j++) {
-            if (!Float.isFinite(next[j])) {
+            float v=next[j];
+            if (!Float.isFinite(v)) {
                 valid&=~mask;
                 return false;
             }
-            equal&=same(next[j],values[offset+j]);
+            if (equal && !same(v,values[offset+j])) equal=false;
         }
         if (!equal) {
             System.arraycopy(next,0,values,offset,16);

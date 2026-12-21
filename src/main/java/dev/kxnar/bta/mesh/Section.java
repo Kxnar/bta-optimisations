@@ -18,28 +18,64 @@ public final class Section {
     private final int originX, originY, originZ;
     private final boolean ambient;
     private final byte[] cells, levels;
+    private final short[] centerRaw;
+    private final byte[] centerLights, centerPalette;
     private final Shape[] shapes;
-    private final int[] filled = new int[Z * Z];
+    private final int[] filled;
+    private boolean filledReady;
 
     public Section(int x, int y, int z, boolean ao, byte[] cells, byte[] levels, Shape[] shapes) {
+        this(x, y, z, ao, cells.clone(), levels.clone(), null, null, null, shapes.clone(), new int[Z * Z]);
+    }
+
+    Section(int x, int y, int z, boolean ao, byte[] cells, byte[] levels,
+            short[] centerRaw, byte[] centerLights, byte[] centerPalette, Shape[] shapes, int[] filled) {
         if (cells.length != SIZE || levels.length != SIZE) throw new IllegalArgumentException();
-        this.cells = cells.clone();
-        this.levels = levels.clone();
-        this.shapes = shapes.clone();
+        this.cells = cells;
+        this.levels = levels;
+        this.centerRaw = centerRaw;
+        this.centerLights = centerLights;
+        this.centerPalette = centerPalette;
+        this.shapes = shapes;
+        this.filled = filled;
         originX = x & 511;
         originY = y;
         originZ = z & 511;
         ambient = ao;
+    }
+
+    void prepareFilled() {
+        if (filledReady) return;
+        if (centerRaw != null) {
+            short[] raw = centerRaw;
+            byte[] cl = centerLights, pal = centerPalette, c = cells, lv = levels;
+            for (int ly = 0; ly < 16; ly++) {
+                int ySrc = ly << 8;
+                int yDest = (ly + 1) * Y + 1;
+                for (int lz = 0; lz < 16; lz++) {
+                    int src = ySrc | (lz << 4);
+                    int dest = yDest + (lz + 1) * Z;
+                    System.arraycopy(cl, src, lv, dest, 16);
+                    for (int lx = 0; lx < 16; lx++) {
+                        int id = raw[src + lx] & 0x3fff;
+                        c[dest + lx] = id == 0 ? 0 : pal[id];
+                    }
+                }
+            }
+        }
         for (int row = 0; row < filled.length; row++) {
             int mask = 0;
-            for (int i = 0; i < Z; i++) if (this.cells[row * Z + i] != 0) mask |= 1 << i;
+            int base = row * Z;
+            for (int i = 0; i < Z; i++) if (this.cells[base + i] != 0) mask |= 1 << i;
             filled[row] = mask;
         }
+        filledReady = true;
     }
 
     // Estimate actual surface work after halo rejection. Use a single owner for tiny
     // sections and split other work at a complete Y plane to preserve emission order.
     int split() {
+        prepareFilled();
         int count=0;
         for (int y=0;y<16;y++) for (int z=0;z<16;z++)
             count+=Integer.bitCount(surface((y+1)*Z+z+1));
@@ -277,6 +313,7 @@ public final class Section {
     }
 
     private boolean walk(int first,int end,Output out,Packed packed) {
+        prepareFilled();
         for (int y = first; y < end; y++) for (int z = 0; z < 16; z++) {
             int row = (y + 1) * Z + z + 1;
             int visible=surface(row);
