@@ -8,7 +8,6 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.chunk.Chunk;
@@ -19,7 +18,15 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=ChunkProviderThreaded.class, remap=false)
-abstract class ResidencyMixin implements Neighbourhood,FrameStream {
+abstract class ResidencyMixin implements Neighbourhood,FrameStream,dev.kxnar.bta.StreamProvider.Hooks {
+    @Shadow private Chunk loadChunk(ChunkPosc pos) { throw new AssertionError(); }
+    @Shadow private boolean handleDecoration(Chunk c) { throw new AssertionError(); }
+    @Shadow private void saveChunk(Chunk c) { throw new AssertionError(); }
+    public Chunk btaopt$read(ChunkPosc key) { return loadChunk(key); }
+    public void btaopt$insert(Chunk c) { addChunk(c); }
+    public void btaopt$populate(Chunk c) { handleDecoration(c); }
+    public void btaopt$persist(Chunk c) { saveChunk(c); }
+
     @Shadow private void addChunk(Chunk chunk) { throw new AssertionError(); }
     @Unique private long opt$delivered;
     @Unique private boolean opt$publishing;
@@ -132,7 +139,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     // misses and all insert/remove operations. Aliases can only cost a lookup.
     @Unique private final Requests.Residents opt$residents=new Requests.Residents();
     public Requests.Residents btaopt$residents() {
-        return ((Object)this).getClass()==ChunkProviderThreadedClient.class && world.getClass()==WorldClient.class
+        return dev.kxnar.bta.StreamProvider.supported(((Object)this).getClass()) && world.getClass()==WorldClient.class
                 && loadedChunks.getClass()==it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap.class ? opt$residents:null;
     }
 
@@ -186,7 +193,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     @Unique private boolean opt$local() {
-        return ((Object)this).getClass() == ChunkProviderThreadedClient.class
+        return dev.kxnar.bta.StreamProvider.supported(((Object)this).getClass())
                 && world.getClass() == WorldClient.class && opt$owner == Thread.currentThread();
     }
 
@@ -287,9 +294,13 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Iterator;remove()V", ordinal=1), allow=1)
     private void opt$removed(Iterator<?> entries) {
         entries.remove();
-        opt$residents.remove(opt$evictedX,opt$evictedZ);
-        opt$nearby[opt$slot(opt$evictedX,opt$evictedZ)]=null;
-        if (opt$local()) opt$neighbours.change(opt$evictedX, opt$evictedZ, -1);
+        btaopt$evicted(opt$evictedX,opt$evictedZ);
+    }
+
+    public void btaopt$evicted(int x,int z) {
+        opt$residents.remove(x,z);
+        opt$nearby[opt$slot(x,z)]=null;
+        if (opt$local()) opt$neighbours.change(x, z, -1);
         else opt$neighbours.invalidate();
         opt$positions = null;
         opt$valid = opt$checking = false;
@@ -301,6 +312,10 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     // and tick counters remain ahead of this point and execute on every tick.
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Map;entrySet()Ljava/util/Set;"), allow=1)
     private Set<Map.Entry<ChunkPos,Chunk>> opt$residents(Map<ChunkPos,Chunk> loaded) {
+        return btaopt$sweep(loaded);
+    }
+
+    public Set<Map.Entry<ChunkPos,Chunk>> btaopt$sweep(Map<ChunkPos,Chunk> loaded) {
         opt$checking = false;
         if (!opt$local() || Minecraft.getMinecraft().thePlayer == null) {
             opt$valid = false;
@@ -326,7 +341,8 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     }
 
     @Inject(method="tick", at=@At("RETURN"), allow=1)
-    private void opt$checked(CallbackInfoReturnable<Boolean> cir) {
+    private void opt$checked(CallbackInfoReturnable<Boolean> cir) { btaopt$checked(); }
+    public void btaopt$checked() {
         if (opt$checking) opt$valid = true;
         opt$checking = false;
     }

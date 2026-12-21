@@ -8,7 +8,6 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.zip.*;
 import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePos;
@@ -48,7 +47,7 @@ public final class SpawnReads implements AutoCloseable {
     public static SpawnReads begin(WorldClient world, Player player) {
         closeActive();
         if (world == null || world.getClass() != WorldClient.class || world.isNewWorld
-                || world.getChunkProvider().getClass() != ChunkProviderThreadedClient.class
+                || !dev.kxnar.bta.StreamProvider.supported(world.getChunkProvider().getClass())
                 || Runtime.getRuntime().availableProcessors() < 4 || Boolean.getBoolean("btaopt.disable.spawnReads"))
             return null;
         int sx, sz;

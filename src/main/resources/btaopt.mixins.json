@@ -6,7 +6,7 @@
   "compatibilityLevel": "JAVA_17",
   "injectors": {"defaultRequire": 1},
   "client": [
-    "SessionMixin", "StartupMixin", "ViewerMixin", "WorldKeysMixin", "WorldAccessMixin", "LanguageMixin", "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "PackDefaultMixin", "MipmapMixin", "CustomAnimMixin", "TextureFileMixin", "TextureMixin", "RenderMixin", "GeneratorMixin",
+    "ProviderMixin", "SessionMixin", "StartupMixin", "ViewerMixin", "WorldKeysMixin", "WorldAccessMixin", "LanguageMixin", "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "PackDefaultMixin", "MipmapMixin", "CustomAnimMixin", "TextureFileMixin", "TextureMixin", "RenderMixin", "GeneratorMixin",
     "TickMixin", "PathMixin", "ScheduleMixin", "RegionMixin", "SaveMixin", "SaveWorkerMixin", "SaveAdmissionMixin", "CloseMixin",
     "FinalSaveMixin$Pause", "FinalSaveMixin$Frame", "FinalSaveMixin$Receipt", "FinalSaveMixin$Read",
     "FinalSaveMixin$Lock", "FinalSaveMixin$Delete", "FinalSaveMixin$Flush", "FinalSaveMixin$Client",

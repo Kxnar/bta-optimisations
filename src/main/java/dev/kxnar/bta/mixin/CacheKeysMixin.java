@@ -1,7 +1,6 @@
 package dev.kxnar.bta.mixin;
 
 import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.ChunkCache;
 import net.minecraft.core.world.pos.ChunkPos;
@@ -20,7 +19,7 @@ abstract class CacheKeysMixin {
             "(II)Lnet/minecraft/core/world/pos/ChunkPos;"),require=2,allow=2)
     private ChunkPos opt$query(int x,int z) {
         if (opt$cursor==null) {
-            if (world.getClass()!=WorldClient.class || world.getChunkProvider().getClass()!=ChunkProviderThreadedClient.class)
+            if (world.getClass()!=WorldClient.class || !dev.kxnar.bta.StreamProvider.supported(world.getChunkProvider().getClass()))
                 return new ChunkPos(x,z);
             opt$owner=Thread.currentThread();
             opt$cursor=new ChunkPos();

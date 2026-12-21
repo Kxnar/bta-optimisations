@@ -100,6 +100,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.equals("ProviderMixin") && (Boolean.getBoolean("btaopt.disable.ResidencyMixin")
+                || Boolean.getBoolean("btaopt.disable.GeneratorMixin")
+                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.equals("DecorationMixin") && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
         if ((name.equals("SessionMixin") || name.equals("ViewerMixin") || name.equals("WorldKeysMixin") || name.equals("WorldAccessMixin")
                 || name.equals("BackgroundMixin") || name.equals("MenuBgMixin")

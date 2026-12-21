@@ -1,7 +1,6 @@
 package dev.kxnar.bta.mixin;
 
 import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import net.minecraft.core.world.chunk.Chunk;
@@ -47,7 +46,7 @@ abstract class WorldKeysMixin {
     private void opt$initKeys(CallbackInfo ci) {
         if (((Object)this).getClass() == WorldClient.class
                 && chunkProvider != null
-                && chunkProvider.getClass() == ChunkProviderThreadedClient.class) {
+                && dev.kxnar.bta.StreamProvider.supported(chunkProvider.getClass())) {
             opt$keys = new ChunkPos[1024];
             if (chunkProvider instanceof Neighbourhood area && area.btaopt$residents()!=null
                     && !Boolean.getBoolean("btaopt.disable.directKeys")) opt$area=area;

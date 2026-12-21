@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Requests;
+import dev.kxnar.bta.StreamProvider;
+import net.minecraft.core.world.pos.ChunkPosc;
 import dev.kxnar.bta.RegionReadAhead;
 import dev.kxnar.bta.NoisePair;
 import dev.kxnar.bta.NoiseWindow;
@@ -41,6 +43,61 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
 
     @Shadow @Final private ChunkProviderThreaded chunkProvider;
     @Shadow private boolean running;
+    @Shadow @Final private AtomicBoolean sleeping;
+
+    @Inject(method="queueChunk",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$enqueue(ChunkPosc pos,CallbackInfo ci) {
+        if (!(chunkProvider instanceof StreamProvider provider)) return;
+        ci.cancel();
+        if (opt$window.closed() || provider.ready(pos)) return;
+        synchronized (chunkQueueSet) {
+            if (opt$window.closed() || chunkQueueSet.contains(pos)) return;
+            opt$parked=false;
+            chunkQueueSet.add(new ChunkPos(pos));
+            chunkQueueSet.notifyAll();
+        }
+    }
+
+    // One FIFO owns request order. Speculative density, base terrain and
+    // region lanes may finish out of order, but never publish a live column.
+    @Inject(method="run",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$run(CallbackInfo ci) {
+        if (!(chunkProvider instanceof StreamProvider provider)) return;
+        ci.cancel();
+        try {
+            while (!opt$window.closed()) {
+                boolean idle;
+                synchronized (chunkQueueSet) { idle=chunkQueueSet.isEmpty(); }
+                if (idle) {
+                    if (NoiseWindow.ENABLED) opt$window.idle();
+                    if (RegionReadAhead.ENABLED) opt$reads.idle();
+                }
+                ChunkPos next;
+                synchronized (chunkQueueSet) {
+                    if (chunkQueueSet.isEmpty() && !opt$window.closed()) {
+                        opt$parked=true;
+                        sleeping.set(true);
+                        try { chunkQueueSet.wait(Integer.MAX_VALUE); }
+                        catch (InterruptedException wake) { /* recheck queue and close */ }
+                        finally { sleeping.set(false); opt$parked=false; }
+                    }
+                    if (opt$window.closed()) break;
+                    if (chunkQueueSet.isEmpty()) continue;
+                    opt$prune(chunkQueueSet,chunkProvider::isChunkLoaded);
+                    if (chunkQueueSet.isEmpty()) continue;
+                    next=chunkQueueSet.remove(0);
+                }
+                while (!opt$window.closed() && ((dev.kxnar.bta.FrameStream)(Object)provider).btaopt$full())
+                    java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
+                if (!opt$window.closed()) provider.generate(next,opt$window);
+            }
+        } catch (Throwable failure) {
+            provider.failed(failure);
+            throw failure;
+        } finally {
+            synchronized (chunkQueueSet) { chunkQueueSet.clear(); }
+        }
+    }
 
     @Redirect(method="run",at=@At(value="INVOKE",target=
             "Ljava/util/ArrayList;removeIf(Ljava/util/function/Predicate;)Z"),allow=1)
@@ -112,6 +169,9 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
     @Inject(method="close", at=@At("HEAD"), allow=1)
     private void opt$close(CallbackInfo ci) {
         opt$window.close();
+        if (chunkProvider instanceof StreamProvider) {
+            synchronized (chunkQueueSet) { chunkQueueSet.notifyAll(); }
+        }
         opt$reads.close();
     }
 
