@@ -1,5 +1,7 @@
 # Java frame renderer
 
+This page records the first frame renderer. See [replacement passes and world ownership](engine-replacement.md) for the subsequent work and comparisons.
+
 This follows the [engine pass](engine.md) on the same pinned BTA 8.0.1 client, Java 17 HotSpot and Fabric 0.18.4-bta.11. It uses BTA's game loop and LWJGL Vulkan. There is no OpenGL context, interop device, Rust library or second simulation.
 
 ## Results at a glance

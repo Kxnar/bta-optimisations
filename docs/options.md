@@ -91,3 +91,26 @@ The pinned direct Vulkan client runs the Java frame renderer by default. These s
 | `-Dbtaopt.disable.indirectCount=true` | Issue fixed-size indirect command sequences on devices with counted draws. |
 | `-Dbtaopt.computeMinimum=16` | Set the smallest ordinary list eligible for compute culling. |
 | `-Dbtaopt.disable.directKeys=true` | Route world reads through the ordinary provider methods. |
+
+### Scene commands and local ownership
+
+These switches are useful for isolating the [replacement renderer and streaming work](engine-replacement.md). The standard build has the local world changes. Graphics switches apply to direct Vulkan only.
+
+| Java property | Effect |
+|---|---|
+| `-Dbtaopt.disable.scenePackets=true` | Record graphics directly on the client thread. Also disables the scene command builder and queue handoff. |
+| `-Dbtaopt.disable.sceneVisibility=true` | Keep ordered indirect graphics commands and remove the model, skinned mesh, text and particle compute stage. |
+| `-Dbtaopt.sceneMinimum=32` | Minimum scene records for a GPU command-building dispatch. Smaller sets use full indirect commands. |
+| `-Dbtaopt.disable.recorder=true` | Encode all graphics snapshot pages locally. |
+| `-Dbtaopt.recorderBatch=96` | Minimum draws before lending a page to the recorder, subject to page capacity. |
+| `-Dbtaopt.disable.frameFlight=true` | Keep queue submission and presentation on the game thread. |
+| `-Dbtaopt.alwaysFrameFlight=true` | Hand off every eligible uncapped gameplay frame. Early presentation uses the synchronous path and takes precedence. |
+| `-Dbtaopt.disable.ProviderMixin=true` | Use the threaded BTA provider and ordinary lighting implementation. |
+| `-Dbtaopt.disable.spawnSession=true` | Keep pre-player terrain and lighting preparation on the client. |
+| `-Dbtaopt.disable.EntryMixin$Session=true` | Read both metadata files in the constructor. Quote this property in a shell to protect the dollar sign. |
+| `-Dbtaopt.disable.clearMeshes=true` | Disable extra uncompiled air rebuilds on small direct Vulkan grids. |
+| `-Dbtaopt.disable.columnStage=true` | Skip frame-based height plans and mesh forecasts for incoming columns. |
+| `-Dbtaopt.disable.terrainAhead=true` | Disable the six-column fresh overworld preparation window. |
+| `-Dbtaopt.disable.sharedLight=true` | Keep independent light arrays for generated and loaded sections. |
+| `-Dbtaopt.disable.nearForecast=true` | Stop predicting density inputs for the next selected priority rebuilds. |
+| `-Dbtaopt.disable.veinOverlap=true` | Wait for the whole group of ore paths before consuming its results. |
