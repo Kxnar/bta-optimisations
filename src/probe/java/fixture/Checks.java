@@ -856,8 +856,9 @@ final class Checks {
         var cache = new ChunkCache(w, new TilePos(origin).sub(1,1,1), new TilePos(origin).add(17,17,17), true);
         var center = sections.get(13);
         var west = sections.get(4);
-        boolean batch=System.getProperty("btaopt.renderer")!=null &&
-                (boolean)Class.forName("dev.kxnar.bta.mesh.ResidentTerrain").getMethod("running").invoke(null);
+        String renderer=System.getProperty("btaopt.renderer");
+        boolean batch=renderer!=null && (renderer.equals("vulkan") || renderer.equals("direct") ||
+                (boolean)Class.forName("dev.kxnar.bta.mesh.ResidentTerrain").getMethod("running").invoke(null));
         for (int change = 0; change < 7; change++) {
             Object pending=batch ? type.getMethod("speculate",net.minecraft.core.world.World.class,TilePos.class,long.class)
                     .invoke(null,w,origin,11L) : null;

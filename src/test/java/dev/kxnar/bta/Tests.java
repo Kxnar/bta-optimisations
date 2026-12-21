@@ -15,6 +15,7 @@ public final class Tests {
     }
 
     public static void main(String[] args) throws Exception {
+        VulkanAudit.run();
         VisibilityTests.run();
         dev.kxnar.bta.mesh.ResidentTest.run();
         byte[] scratch=PcmPages.packet(8192);

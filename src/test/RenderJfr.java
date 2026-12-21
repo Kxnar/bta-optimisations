@@ -62,6 +62,31 @@ public class RenderJfr {
             for (int i=first;i<last;i++) order.add(i);
             order.sort(Comparator.comparingLong(i -> (i==0 ? 0 : times[i-1])-times[i]));
             System.out.println(phase==0 ? "Initial frames" : "Warmed frames");
+            long from=first==0?0:times[first-1],to=times[last-1];
+            var deoptimized=new HashMap<String,Integer>();
+            var allocated=new HashMap<String,Long>();
+            int collections=0;
+            long pauses=0,weights=0;
+            for (var e:events) {
+                if (e.start>=to || e.end<from) continue;
+                switch (e.type) {
+                    case "GCPhasePause" -> {
+                        collections++;
+                        pauses+=Math.min(to,e.end)-Math.max(from,e.start);
+                    }
+                    case "Deoptimization" -> deoptimized.merge(e.method,1,Integer::sum);
+                    case "ObjectAllocationSample" -> {
+                        weights+=e.weight;
+                        allocated.merge(e.method,e.weight,Long::sum);
+                    }
+                }
+            }
+            System.out.printf(Locale.ROOT,"frames=%d GC_pauses=%d paused_ms=%.3f sampled_MB=%.2f deopts=%d%n",
+                    last-first,collections,pauses/1e6,weights/1e6,deoptimized.values().stream().mapToInt(i->i).sum());
+            deoptimized.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed())
+                    .limit(5).forEach(e->System.out.println("deopt "+e));
+            allocated.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed())
+                    .limit(5).forEach(e->System.out.println("sampled_bytes "+e));
             for (int i:order.subList(0,Math.min(order.size(),12))) {
                 long a=i==0 ? 0 : times[i-1],b=times[i];
                 long pause=0,allocation=0,longest=0;

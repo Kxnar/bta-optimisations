@@ -76,6 +76,14 @@ def resident(meta,log):
             if (cubes+mixed+literal==0 or kept==0 or kept+raw>=total
                     or meta.get('terrain_views') and not restored or meta.get('greedy') and not merged):
                 raise ValueError('Inactive Vulkan packet path')
+        if meta.get('vk_cull'):
+            counters=re.findall(r'dispatches=(\d+) pyramids=(\d+) checked=(\d+) rejected=(\d+)',log)
+            if len(counters)!=1:
+                raise ValueError('Missing Vulkan draw generation counters')
+            dispatches,pyramids,checked,rejected=map(int,counters[0])
+            if (not dispatches or meta.get('hiz') and not pyramids or rejected>checked
+                    or meta.get('verify') and checked<dispatches):
+                raise ValueError('Incomplete Vulkan draw generation')
         return
     if meta.get('native_replay'):
         if not re.search(r'VULKAN_NATIVE device=.* draws=[1-9]\d* changed=[1-9]\d* ',log) or 'VULKAN_COMPARE pixels=' not in log:

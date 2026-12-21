@@ -13,6 +13,7 @@ import static dev.kxnar.bta.vk.Commands.*;
 /** Pipelines keyed by the linked stages, target formats, vertex layout and
  * fixed-function state. Geometry, descriptors and constants live in frame order. */
 final class Pipeline {
+    final DrawCommands commands=new DrawCommands();
     long set,layout,created,indexed;
     static final int INDEX_LIMIT=65532;
     Device.Buffer indices;
@@ -46,6 +47,7 @@ final class Pipeline {
     }
 
     void init() {
+        commands.init();
         indices=gpu.buffer(INDEX_LIMIT*2,true);
         var idx=indices.mapped.asShortBuffer();
         for (int i=0;i<INDEX_LIMIT;i+=6) {
@@ -290,6 +292,7 @@ final class Pipeline {
             long id=b.storage==null ? gpu.slot.arena.id : b.storage.id;
             if (packetBuffer!=id) {
                 packetBuffer=id;
+                need(b.storage==null || b.size<=Integer.toUnsignedLong(gpu.storageLimit),"terrain storage range too large");
                 var storage=VkDescriptorBufferInfo.malloc(1,s);
                 storage.get(0).set(id,0,VK_WHOLE_SIZE);
                 var next=writes.get(index++);
@@ -347,9 +350,20 @@ final class Pipeline {
                 }
             }
             int n=starts==null?0:starts.remaining();
-            required+=n*20;
+            required+=n==0?0:DrawCommands.budget(f,n);
+            need(required<=gpu.slot.arena.mapped.capacity()-DrawCommands.PREFIX,"draw exceeds upload ring");
             if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.sync();
             if (gpu.sent!=serial) resetBindings();
+            boolean share=n>0 && SHARE && p.terrain && mode==4 && input(0).buffer.pairs
+                    && input(0).buffer.size>=1<<20;
+            if (share) for (int i=0;i<n;i++) {
+                int size=counts.get(counts.position()+i);
+                if (size>INDEX_LIMIT || size%6!=0 || starts.get(starts.position()+i)%6!=0) {
+                    share=false; break;
+                }
+            }
+            var packets=TerrainPackets.ENABLED && p.terrain ? input(0).buffer.packets : null;
+            int indirect=share && packets!=null ? commands.prepare(s,p,f,starts,counts,packets) : -1;
             boolean depth=test && f.z!=null;
             var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
                     mode>=3 ? mode-1 : mode,
@@ -392,19 +406,10 @@ final class Pipeline {
             }
             if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
             else {
-                boolean share=SHARE && p.terrain && mode==4 && input(0).buffer.pairs
-                        && input(0).buffer.size>=1<<20;
-                if (share) for (int i=0;i<n;i++) {
-                    int vertices=counts.get(counts.position()+i);
-                    if (vertices>INDEX_LIMIT || vertices%6!=0 || starts.get(starts.position()+i)%6!=0) {
-                        share=false; break;
-                    }
-                }
                 int step=share?20:16;
-                int pos=gpu.reserve(n*step,16);
+                int pos=indirect>=0 ? indirect : gpu.reserve(n*step,16);
                 ByteBuffer arena=gpu.slot.arena.mapped;
-                var packets=TerrainPackets.ENABLED && p.terrain ? input(0).buffer.packets : null;
-                for (int i=0;i<n;i++) {
+                if (indirect<0) for (int i=0;i<n;i++) {
                     int base=pos+i*step,firstVertex=starts.get(starts.position()+i);
                     long command=packets==null?0:packets.command(firstVertex);
                     int vertices=command==0?counts.get(counts.position()+i):(int)(command>>>32);

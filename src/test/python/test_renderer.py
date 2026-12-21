@@ -60,6 +60,15 @@ class Resident(unittest.TestCase):
                         ('pending=0','pending=1'),('remaining=0','remaining=2'),('readbacks=2','readbacks=0')]:
             with self.subTest(old), self.assertRaises(ValueError):
                 resident(meta,log.replace(old,new))
+        opt=dict(meta,verify=True,vk_swap=True,vk_packets=True,vk_cull=True,hiz=True)
+        packed=(log+' packets=2/3/7 compressed=512/2048 raw=0 merged=0 restored=1000 direct=430 stale=0'
+                    ' reused=20 cmd_bytes=4000 dispatches=200 pyramids=7 checked=320 rejected=71')
+        resident(opt,packed)
+        for old,new in [('direct=430','direct=429'),('pyramids=7','pyramids=0'),('checked=320','checked=199'),
+                        ('512/2048','512/512'),('restored=1000','restored=0'),('raw=0','raw=1550'),
+                        ('rejected=71','rejected=321'),('dispatches=200','dispatches=0')]:
+            with self.subTest(old), self.assertRaises(ValueError):
+                resident(opt,packed.replace(old,new))
 
     def test_binding_trace(self):
         with TemporaryDirectory() as tmp:

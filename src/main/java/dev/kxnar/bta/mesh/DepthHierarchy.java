@@ -45,7 +45,7 @@ final class DepthHierarchy {
         if (range[0]!=0 || range[1]!=1 || viewport[0]!=0 || viewport[1]!=0
                 || w<=0 || h<=0 || w>4096 || h>4096) return false;
         if (reduce==0) {
-            reduce=DrawShaders.program(new int[]{GL_COMPUTE_SHADER},REDUCE);
+            reduce=DrawShaders.program(new int[]{GL_COMPUTE_SHADER},DepthShader.REDUCE);
             cull=DrawShaders.program(new int[]{GL_COMPUTE_SHADER},CULL);
             commands=ResidentTerrain.storage(65536*16);
             if (reduce==0 || cull==0 || commands==0) return disable();
@@ -122,32 +122,6 @@ final class DepthHierarchy {
         if (cull!=0) glDeleteProgram(cull);
         commands=reduce=cull=0;
     }
-
-    // Each 32x32 parent owns 64 exact 4x4 maxima. Outside the viewport is far.
-    private static final String REDUCE="""
-        #version 450 core
-        layout(local_size_x=8,local_size_y=8) in;
-        layout(binding=15) uniform sampler2D depth;
-        layout(std430,binding=4) writeonly buffer Pyramid { float values[]; };
-        shared float maximum[64];
-        void main() {
-            ivec2 p=ivec2(gl_GlobalInvocationID.xy)*4;
-            float z=0.0;
-            if (any(greaterThanEqual(p+3,textureSize(depth,0)))) z=1.0;
-            else for (int y=0;y<4;y++) for (int x=0;x<4;x++)
-                z=max(z,texelFetch(depth,p+ivec2(x,y),0).x);
-            uint i=gl_LocalInvocationIndex;
-            uint base=65u*(gl_WorkGroupID.x+gl_NumWorkGroups.x*gl_WorkGroupID.y);
-            values[base+1u+i]=z;
-            maximum[i]=z;
-            barrier();
-            for (uint step=32u;step!=0u;step>>=1u) {
-                if (i<step) maximum[i]=max(maximum[i],maximum[i+step]);
-                barrier();
-            }
-            if (i==0u) values[base]=maximum[0];
-        }
-        """;
 
     private static final String CULL="""
         #version 450 core

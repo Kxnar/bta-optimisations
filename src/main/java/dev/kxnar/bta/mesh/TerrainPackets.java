@@ -11,16 +11,22 @@ import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
  */
 public final class TerrainPackets {
     public static final boolean ENABLED=Backend.DIRECT && Boolean.getBoolean("btaopt.vulkanPackets");
+    public static final boolean COMPUTE=ENABLED && Boolean.getBoolean("btaopt.vulkanCull");
+    private static long revision;
+    private long version;
+    public long version() { return version; }
     private static final class Scratch {
         final ByteBuffer words=ByteBuffer.allocateDirect(2<<20).order(ByteOrder.nativeOrder());
         final ByteBuffer check=Backend.AUDIT ? ByteBuffer.allocate(2<<20).order(ByteOrder.nativeOrder()) : null;
         final Quads.Encoder encoder=new Quads.Encoder();
         final CornerTable table=new CornerTable();
+        final int[] bounds=COMPUTE ? new int[2] : null;
         ByteBuffer target;
         Quads staged;
     }
     private static final ThreadLocal<Scratch> LOCAL=ThreadLocal.withInitial(Scratch::new);
     private final Int2LongOpenHashMap ranges=new Int2LongOpenHashMap();
+    private final Int2LongOpenHashMap bounds=COMPUTE ? new Int2LongOpenHashMap() : null;
     private final TreeMap<Integer,Audit> oracles=Backend.AUDIT ? new TreeMap<>() : null;
     private record Audit(Quads packet,byte[] gpu) {}
     private static long cubes,mixed,literals,merged,kept,source,restored,raw;
@@ -45,9 +51,12 @@ public final class TerrainPackets {
 
     /** High word is the vertex count. The low word becomes firstInstance. */
     public long command(int firstVertex) { return ranges.get(firstVertex); }
+    public long bounds(int firstVertex) { return bounds.get(firstVertex); }
 
     public void remove(int offset) {
+        version=++revision;
         ranges.remove(offset/28);
+        if (COMPUTE) bounds.remove(offset/28);
         if (oracles!=null) oracles.remove(offset);
     }
 
@@ -55,12 +64,17 @@ public final class TerrainPackets {
         int length=data.remaining(),first=offset/28;
         var s=LOCAL.get();
         var packet=data==s.target ? s.staged : null;
+        version=++revision;
+        if (COMPUTE) {
+            s.bounds[0]=s.bounds[1]=0;
+            bounds.remove(first);
+        }
         s.target=null;
         s.staged=null;
         ranges.remove(first);
         if (oracles!=null) oracles.subMap(offset,true,offset+length,false).clear();
         source+=length;
-        if (packet==null) packet=s.table.factor(data,s.words);
+        if (packet==null) packet=s.table.factor(data,s.words,s.bounds);
         if (packet==null) packet=Quads.freeForm(data);
         int aligned=aligned(offset);
         if (packet==null || offset%28!=0 || (aligned>>>4)>=0xffffff) {
@@ -72,7 +86,7 @@ public final class TerrainPackets {
         int address=(aligned>>>4)+1;
         if (packet.cubes) {
             if (Backend.GREEDY) count=s.encoder.encodeGreedyCubes(packet,s.words);
-            else s.encoder.encodeCompactCubes(packet,s.words,null);
+            else s.encoder.encodeCompactCubes(packet,s.words,s.bounds);
             while ((s.words.position()&15)!=0) s.words.put((byte)0);
         } else if (packet.table) {
             address|=0x40000000;
@@ -98,6 +112,7 @@ public final class TerrainPackets {
         else literals++;
         kept+=size;
         merged+=packet.count-count;
+        if (COMPUTE && s.bounds[1]!=0) bounds.put(first,((long)s.bounds[1]<<32)|Integer.toUnsignedLong(s.bounds[0]));
         ranges.put(first,((long)count*6<<32)|Integer.toUnsignedLong(address));
         return s.words.flip();
     }

@@ -20,7 +20,7 @@ def process(path):
     if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
                               'pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
                               'gpu_terrain','lookahead','travel','bands','batch','pipeline','probes',
-                              'density','population','hiz','directional','indirect','mesh','gpu_upload')):
+                              'density','population','directional','indirect','mesh','gpu_upload')):
         raise ValueError('Diagnostic process in performance matrix')
     log=(folder/'game.log').read_text()
     deps=m['hashes'].copy()
@@ -60,10 +60,11 @@ def process(path):
                 title_ms=int(re.search(r'FIXTURE title ms=(\d+)',log)[1]),
                 first_ms=round(times[0]/1e6,4),drain_ms=round(times[int(windows[0][2])-180]/1e6,4),
                 process_s=round(m['elapsed'],4))
-    for key in ('presents','draws','terrain','indexed','upload','peak','waits_ns','direct','stale'):
+    for key in ('presents','draws','terrain','indexed','upload','peak','waits_ns','direct','stale',
+                'reused','cmd_bytes','dispatches','pyramids'):
         match=re.search(r'\b'+key+r'=(\d+)',vk[0]) if vk else None
         common['vk_'+key]=match[1] if match else ''
-    for key in ('vk_packets','greedy','vk_swap'):
+    for key in ('vk_packets','greedy','vk_swap','vk_cull','hiz'):
         common[key]=int(bool(m.get(key)))
     packed=re.search(r'(?:compressed|bytes)=(\d+)/(\d+)',vk[0] if vk else
                      (re.search(r'RESIDENT draws=.*',log)[0] if gl else ''))
@@ -109,7 +110,7 @@ def main(args):
         key,launch=process(path)
         controls.add(key)
         order.append(launch[0]['backend'])
-        builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap')))
+        builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap','vk_cull','hiz')))
         rows.extend(dict(order=i+1,**row) for row in launch)
     if not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
                                          or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]):
