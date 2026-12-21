@@ -45,8 +45,17 @@ public final class RegionInput extends InflaterInputStream {
         }
 
         public Source(InputStream in) { super(in); }
+        public com.mojang.nbt.tags.CompoundTag readTag() throws IOException {
+            if (ready!=null && ready.decoded!=null) {
+                var tag=ready.decoded;
+                ready.decoded=null;
+                return tag;
+            }
+            return NbtScratch.read(chunk());
+        }
+
         public DataInputStream chunk() throws IOException {
-            if (ready != null)
+            if (ready != null && ready.plain!=null)
                 return new DataInputStream(new ByteArrayInputStream(ready.plain,0,ready.size));
             if (in instanceof RegionInput compressed) {
                 DataInputStream fast = compressed.unpack();

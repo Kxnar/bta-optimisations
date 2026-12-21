@@ -42,7 +42,44 @@ final class RegionForecastTests {
         }
     }
 
+    private static void decoded() throws Exception {
+        var root=new com.mojang.nbt.tags.CompoundTag();
+        var level=new com.mojang.nbt.tags.CompoundTag();
+        level.putInt("xPos",-13);
+        level.putInt("zPos",42);
+        level.put("blocks",new com.mojang.nbt.tags.ShortArrayTag(new short[4096]));
+        level.put("temp",new com.mojang.nbt.tags.DoubleArrayTag(new double[256]));
+        root.put("Level",level);
+        var out=new ByteArrayOutputStream();
+        com.mojang.nbt.NbtIo.write(root,new DataOutputStream(out));
+        byte[] raw=out.toByteArray(), compressed=encoded(raw);
+        var scratch=new RegionReadAhead.Page();
+        scratch.length=compressed.length;
+        scratch.size=raw.length;
+        System.arraycopy(compressed,0,scratch.encoded,0,compressed.length);
+        System.arraycopy(raw,0,scratch.plain,0,raw.length);
+        var page=new RegionReadAhead.Page(scratch);
+        assert page.decoded!=null && page.encoded.length==compressed.length;
+        Arrays.fill(scratch.plain,(byte)-1);
+        Arrays.fill(scratch.encoded,(byte)0);
+        try (var stale=open(encoded(new byte[400]))) { assert !stale.accept(page); }
+        try (var current=open(compressed)) {
+            assert current.accept(page);
+            assert current.readTag().getCompound("Level").getInteger("xPos")==-13;
+            assert page.decoded==null;
+        }
+        for (int i=0;i<raw.length;i+=127) assert ChunkTag.prepare(raw,i)==null;
+        for (int type:new int[]{7,11,12,13,127}) {
+            byte[] invalid={10,0,0,(byte)type,0,0,127,-1,-1,-1,0};
+            assert ChunkTag.prepare(invalid,invalid.length)==null;
+        }
+        byte[] nested=new byte[256];
+        for (int i=0;i<60;i++) nested[3*i]=10;
+        assert ChunkTag.prepare(nested,nested.length)==null;
+    }
+
     static void run() throws Exception {
+        decoded();
         var path = Files.createTempDirectory("saved-sector");
         try {
             var root = path.toFile();

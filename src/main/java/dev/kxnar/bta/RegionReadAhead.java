@@ -22,8 +22,26 @@ public final class RegionReadAhead {
             });
 
     static final class Page {
-        final byte[] encoded = new byte[65536], plain = new byte[256 * 1024];
-        private final ByteBuffer buffer = ByteBuffer.wrap(encoded);
+        final byte[] encoded,plain;
+        private final ByteBuffer buffer;
+        com.mojang.nbt.tags.CompoundTag decoded;
+
+        Page() {
+            encoded=new byte[65536];
+            plain=new byte[256*1024];
+            buffer=ByteBuffer.wrap(encoded);
+        }
+
+        // A completed spawn job owns the exact compressed bytes for a
+        // subsequent identity check. The large inflater slab stays on its lane.
+        Page(Page source) {
+            length=source.length;
+            size=source.size;
+            encoded=java.util.Arrays.copyOf(source.encoded,length);
+            decoded=ChunkTag.prepare(source.plain,size);
+            plain=decoded==null || AUDIT ? java.util.Arrays.copyOf(source.plain,size) : null;
+            buffer=null;
+        }
         int length, size;
         volatile boolean leased;
 

@@ -35,6 +35,7 @@ public final class SpawnReads implements AutoCloseable {
     private final int centerX, centerZ;
     private final ConcurrentHashMap<Long, CompletableFuture<RegionReadAhead.Page>> pages = new ConcurrentHashMap<>(64);
     private boolean started;
+    private int decoded;
     private final List<CompletableFuture<Void>> workers=new ArrayList<>(2);
     private volatile boolean closed;
 
@@ -130,6 +131,7 @@ public final class SpawnReads implements AutoCloseable {
         Path regionDir = worldPath.resolve("region");
         Inflater inflater = new Inflater();
         ByteBuffer header = ByteBuffer.allocate(4096);
+        var scratch=new RegionReadAhead.Page();
         try {
             boolean dirOk = Files.isDirectory(regionDir, LinkOption.NOFOLLOW_LINKS);
             for (var entry : byRegion.entrySet()) {
@@ -149,7 +151,7 @@ public final class SpawnReads implements AutoCloseable {
                     header.flip();
                     for (Task t : list) {
                         if (closed || t.future.isDone()) { t.future.complete(null); continue; }
-                        RegionReadAhead.Page page = readChunk(ch, fileSize, header, t.x, t.z, inflater);
+                        RegionReadAhead.Page page = readChunk(ch, fileSize, header, t.x, t.z, inflater,scratch);
                         t.future.complete(page);
                     }
                 } catch (IOException | RuntimeException e) {
@@ -167,13 +169,12 @@ public final class SpawnReads implements AutoCloseable {
     }
 
     private static RegionReadAhead.Page readChunk(SeekableByteChannel ch, long fileSize, ByteBuffer header,
-                                                  int x, int z, Inflater inflater) {
+                                                  int x, int z, Inflater inflater, RegionReadAhead.Page page) {
         int slot = (x & 31) + ((z & 31) << 5);
         int location = header.getInt(slot * 4);
         int sector = location >>> 8, count = location & 255;
         long offset = sector * 4096L;
         if (sector < 2 || count == 0 || offset + count * 4096L > fileSize) return null;
-        RegionReadAhead.Page page = new RegionReadAhead.Page();
         try {
             ch.position(offset);
             ByteBuffer buf = ByteBuffer.wrap(page.encoded);
@@ -195,7 +196,7 @@ public final class SpawnReads implements AutoCloseable {
                 size += n;
             }
             page.size = size;
-            return page;
+            return new RegionReadAhead.Page(page);
         } catch (DataFormatException | IOException | RuntimeException stale) {
             return null;
         }
@@ -214,7 +215,7 @@ public final class SpawnReads implements AutoCloseable {
             // ready page, or decode directly instead of waiting on older work.
             RegionReadAhead.Page page=fut.getNow(null);
             if (page==null) fut.complete(null);
-            if (page != null) actual.accept(page);
+            if (page!=null && actual.accept(page) && page.decoded!=null) scope.decoded++;
             if (scope.pages.isEmpty()) scope.close();
         }
     }
@@ -231,5 +232,6 @@ public final class SpawnReads implements AutoCloseable {
             }
         }
         workers.clear();
+        if (started) System.out.println("SPAWN_READS decoded="+decoded);
     }
 }

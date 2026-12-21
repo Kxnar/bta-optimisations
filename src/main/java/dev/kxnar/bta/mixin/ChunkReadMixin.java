@@ -61,7 +61,7 @@ abstract class ChunkReadMixin {
     private CompoundTag opt$read(DataInput input) throws IOException {
         if (!(input instanceof DataInputStream source)) return NbtIo.read(input);
         try (source) {
-            return NbtScratch.read(source instanceof RegionInput.Source zlib ? zlib.chunk() : source);
+            return source instanceof RegionInput.Source zlib ? zlib.readTag() : NbtScratch.read(source);
         }
     }
 }
