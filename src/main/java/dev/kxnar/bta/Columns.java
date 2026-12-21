@@ -28,8 +28,9 @@ public final class Columns {
             cells[i]=section.blocks;
         }
         int[] opacity=Blocks.lightBlock;
+        boolean shared=SharedLight.enabled(chunk);
         CompletableFuture<byte[][]> work;
-        try { work=CompletableFuture.supplyAsync(()->initialSky(cells,opacity),SKY); }
+        try { work=CompletableFuture.supplyAsync(()->initialSky(cells,opacity,shared),SKY); }
         catch (RejectedExecutionException busy) { return false; }
         try { chunk.recalcHeightmapOnly(); }
         finally { work.join(); }
@@ -40,9 +41,14 @@ public final class Columns {
     }
 
     static byte[][] initialSky(short[][] cells,int[] opacity) {
+        return initialSky(cells,opacity,false);
+    }
+
+    private static byte[][] initialSky(short[][] cells,int[] opacity,boolean shared) {
         byte[][] result=new byte[16][];
         int top=15;
         while (top>0 && cells[top]==null && opacity[0]==0) {
+            if (shared) { result[top--]=SharedLight.sunlight(); continue; }
             byte[] page=new byte[4096];
             java.util.Arrays.fill(page,(byte)0xf0);
             result[top--]=page;
@@ -95,6 +101,7 @@ public final class Columns {
                     // Dark cells retain their previous bytes, including block light.
                     if (level <= 0) break;
                     if (section.lightData == null) section.lightData = new byte[4096];
+                    else if (SharedLight.unchanged(section,net.minecraft.core.enums.LightLayer.Sky,level)) continue;
                     section.lightData[index] = LightIndexHelper.setSkyLight(section.lightData[index], level);
                 }
             }

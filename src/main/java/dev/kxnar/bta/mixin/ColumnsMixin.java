@@ -50,6 +50,7 @@ abstract class ColumnsMixin implements BaseTerrain.Slot {
         if (x<1 || x>14 || z<1 || z>14 || c.getClass()!=Chunk.class || c.world.getClass()!=WorldClient.class
                 || c.pos.x < -2_000_000 || c.pos.x>=2_000_000 || c.pos.z < -2_000_000 || c.pos.z>=2_000_000
                 || c.world.getLightingEngine().getClass()!=LightingEngineLegacy.class
+                && !(c.world.getLightingEngine() instanceof dev.kxnar.bta.LocalLighting)
                 || !(c.world.getChunkProvider() instanceof Neighbourhood provider) || provider.btaopt$hit(c.pos,true)!=c) {
             lightGaps(x,z);
             return;

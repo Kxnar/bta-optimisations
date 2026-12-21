@@ -19,7 +19,30 @@ public abstract class LightStack extends LightingEngineLegacy {
     static int z(long p) { return (int)(p<<12>>38); }
 
     public static final class Queue extends AbstractList<LightUpdate> {
-        private int size;
+        private int size,peak;
+        // Only removed or sealed records can be borrowed. The 12 newest
+        // records remain live for expansion, including nested schedules.
+        private final LightUpdate[][] free=new LightUpdate[2][256];
+        private final int[] recycled=new int[2];
+        int peak() { return peak; }
+        void recycle(LightUpdate b) {
+            if (b.layer==null || b.getClass()!=LightUpdate.class) return;
+            int k=b.layer.ordinal();
+            if (recycled[k]<free[k].length) free[k][recycled[k]++]=b;
+        }
+        private LightUpdate acquire(LightLayer layer,int x,int y,int z,int x1,int y1,int z1) {
+            if (layer==null || recycled[layer.ordinal()]==0) return new LightUpdate(layer,x,y,z,x1,y1,z1);
+            int k=layer.ordinal(),j=--recycled[k];
+            LightUpdate b=free[k][j];
+            free[k][j]=null;
+            b.minX=x; b.minY=y; b.minZ=z;
+            b.maxX=x1; b.maxY=y1; b.maxZ=z1;
+            return b;
+        }
+        void push(LightLayer layer,int x,int y,int z,int x1,int y1,int z1) {
+            add(acquire(layer,x,y,z,x1,y1,z1));
+        }
+
         private long[] positions=new long[128];
         private LightUpdate[] live=new LightUpdate[64];
 
@@ -32,6 +55,7 @@ public abstract class LightStack extends LightingEngineLegacy {
             }
             if (size>=12) seal(size-12);
             live[size++]=value;
+            peak=Math.max(size,peak);
             modCount++;
             return true;
         }
@@ -46,13 +70,14 @@ public abstract class LightStack extends LightingEngineLegacy {
             positions[2*i]=lo | (b.layer==LightLayer.Sky?Long.MIN_VALUE:0);
             positions[2*i+1]=hi;
             live[i]=null;
+            recycle(b);
         }
 
         @Override public LightUpdate get(int i) {
             Objects.checkIndex(i,size);
             if (live[i]!=null) return live[i];
             long a=positions[2*i],b=positions[2*i+1];
-            return live[i]=new LightUpdate(a<0?LightLayer.Sky:LightLayer.Block,
+            return live[i]=acquire(a<0?LightLayer.Sky:LightLayer.Block,
                     x(a),y(a),z(a),x(b),y(b),z(b));
         }
 

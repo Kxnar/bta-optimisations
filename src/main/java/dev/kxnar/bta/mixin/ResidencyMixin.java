@@ -279,6 +279,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream,dev.kxnar.bta
     @Inject(method="addChunk", at=@At("HEAD"), allow=1)
     private void opt$arrival(Chunk chunk, CallbackInfo ci) {
         if (chunk.getClass() != Chunk.class) opt$customChunk = true;
+        else if ((Object)this instanceof dev.kxnar.bta.StreamProvider) dev.kxnar.bta.SharedLight.accept(chunk);
         opt$positions = null;
         opt$valid = opt$checking = false;
     }

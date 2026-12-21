@@ -42,6 +42,7 @@ public final class SectionWire {
             p+=4096;
         }
         if (packet[p++]==1) {
+            SharedLight.write(s);
             if (s.lightData==null) s.lightData=new byte[4096];
             System.arraycopy(packet,p,s.lightData,0,4096);
             p+=4096;

@@ -100,6 +100,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
         if (!knownStack) return false;
+        if (name.equals("LocalLightMixin") && (Boolean.getBoolean("btaopt.lightBounds")
+                || Boolean.getBoolean("btaopt.disable.ProviderMixin")
+                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
         if (name.equals("ProviderMixin") && (Boolean.getBoolean("btaopt.disable.ResidencyMixin")
                 || Boolean.getBoolean("btaopt.disable.GeneratorMixin")
                 || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;

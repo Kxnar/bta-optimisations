@@ -34,6 +34,12 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     private final Neighbourhood hints=(Neighbourhood)(Object)this;
     private long commits,evictions,loads;
     private volatile Throwable failure;
+    // Cave generation probes the biome of a *loaded* column. Pair its
+    // membership test with its own read even if the owner evicts between
+    // the two calls. Never touch the owner's two-field cursor or decorate
+    // from a worker. Clear the borrow on completion, including a failed job.
+    private Chunk generationHit;
+    private int backgroundReads;
     private volatile TerrainAhead ahead;
     private volatile int entry=25;
     private int sx,sz;
@@ -108,13 +114,26 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
 
     @Override public boolean isChunkLoaded(ChunkPosc key) {
         if (Thread.currentThread()!=owner) {
-            synchronized (loadedChunks) { return loadedChunks.containsKey(key); }
+            synchronized (loadedChunks) {
+                Chunk c=loadedChunks.get(key);
+                if (Thread.currentThread()==genThread) generationHit=c;
+                return c!=null;
+            }
         }
         return find(key,true)!=null;
     }
 
     @Override public Chunk provideChunk(ChunkPosc key,boolean priority) {
-        if (Thread.currentThread()!=owner) return super.provideChunk(key,priority);
+        if (Thread.currentThread()!=owner) {
+            if (Thread.currentThread()==genThread) {
+                backgroundReads++;
+                if (generationHit!=null && generationHit.pos.equals(key)) return generationHit;
+            }
+            synchronized (loadedChunks) {
+                Chunk resident=loadedChunks.get(key);
+                return resident!=null?resident:empty;
+            }
+        }
         Chunk c=find(key,false);
         if (c!=null) return c;
         if (!(world.findingSpawnPoint || isChunkValid(key))) return empty;
@@ -134,7 +153,9 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
     }
 
     public void generate(ChunkPos key, NoiseWindow cancellation) {
-        Chunk chunk=hooks.btaopt$read(key);
+        Chunk chunk;
+        try { chunk=hooks.btaopt$read(key); }
+        finally { generationHit=null; }
         TerrainAhead a=ahead;
         if (a!=null) a.discard(key.x,key.z);
         synchronized (preparedUndecoratedChunks) {
@@ -205,7 +226,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
             ahead.close();
             ahead=null;
         }
+        if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
-                " commits="+commits+" evictions="+evictions);
+                " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads);
     }
 }
