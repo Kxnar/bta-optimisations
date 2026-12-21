@@ -7,7 +7,7 @@ import net.minecraft.core.entity.vehicle.EntityBoat;
 import org.joml.primitives.AABBd;
 
 /**
- * Two-block cells on each axis, addressed modulo 16 blocks. Aliases add candidates
+ * One-block cells on each axis, addressed modulo 16 blocks. Aliases add candidates
  * but never remove them. Set bit positions are the original section list indexes.
  */
 public final class ItemGrid {
@@ -19,21 +19,21 @@ public final class ItemGrid {
     }
 
     private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
-    private final int[] masks;
+    private final long[] masks;
     private final long[] axes, moving, others;
     private final List<Entity> source;
     private final Thread owner=Thread.currentThread();
     private volatile boolean escaped;
     private int checks, mixed;
-    private int emptyMask;
+    private long emptyMask;
     private long revision,emptyRevision=-1;
     private boolean emptyItemsOnly;
 
     private ItemGrid(List<Entity> entities) {
         source=entities;
-        masks=new int[entities.size()];
+        masks=new long[entities.size()];
         moving=new long[(masks.length+63)/64];
-        axes=new long[moving.length*24];
+        axes=new long[moving.length*48];
         others=new long[moving.length];
     }
 
@@ -66,12 +66,15 @@ public final class ItemGrid {
     }
 
     static int coverage(double lo,double hi) {
-        if (!(lo<=hi && lo>=-33554432 && hi<=33554432)) return 255;
-        int a=((int)Math.floor(lo))>>1;
-        int b=((int)Math.floor(hi))>>1;
-        if (b-a>=7) return 255;
-        int bits=((1<<(b-a+1))-1)<<(a&7);
-        return (bits | bits>>>8)&255;
+        if (!(lo<=hi && lo>=-33554432 && hi<=33554432)) return 65535;
+        int a=(int)Math.floor(lo), b=(int)Math.floor(hi);
+        if (b-a>=15) return 65535;
+        int bits=((1<<(b-a+1))-1)<<(a&15);
+        return (bits | bits>>>16)&65535;
+    }
+
+    private static long mask(int x,int y,int z) {
+        return x | (long)y<<16 | (long)z<<32;
     }
 
     public void moving(int index) {
@@ -85,11 +88,11 @@ public final class ItemGrid {
         if (Thread.currentThread()!=owner) { escaped=true; return; }
         int word=index>>>6;
         long bit=1L<<index;
-        int cells=coverage(box.minX,box.maxX) | coverage(box.minY,box.maxY)<<8 | coverage(box.minZ,box.maxZ)<<16;
-        int change=masks[index]^cells;
+        long cells=mask(coverage(box.minX,box.maxX),coverage(box.minY,box.maxY),coverage(box.minZ,box.maxZ));
+        long change=masks[index]^cells;
         if (change!=0 || (moving[word]&bit)!=0) revision++;
         while (change!=0) {
-            axes[24*word+Integer.numberOfTrailingZeros(change)]^=bit;
+            axes[48*word+Long.numberOfTrailingZeros(change)]^=bit;
             change&=change-1;
         }
         masks[index]=cells;
@@ -109,26 +112,27 @@ public final class ItemGrid {
         if (escaped || source!=entities || source.size()!=masks.length || Thread.currentThread()!=owner) return false;
         int x=coverage(box.minX,box.maxX), y=coverage(box.minY,box.maxY), z=coverage(box.minZ,box.maxZ);
         int start=out.size();
-        int mask=x | y<<8 | z<<16;
+        long mask=mask(x,y,z);
         // Cache a proof that no occupied cells overlap. A miss on exact
         // coordinates within occupied cells cannot be reused after motion.
-        boolean empty=true;
-        if (emptyRevision!=revision || emptyItemsOnly!=itemsOnly || (mask&~emptyMask)!=0)
-        for (int word=0;word<moving.length;word++) {
-            int base=word*24;
-            long bits=union(base,x) & union(base+8,y) & union(base+16,z) | moving[word];
-            if (!itemsOnly) bits|=others[word];
-            if (bits!=0) empty=false;
-            while (bits!=0) {
-                Entity e=source.get((word<<6)+Long.numberOfTrailingZeros(bits));
-                if (e!=exclude && e.bb.intersectsAABB(box)) out.add(e);
-                bits&=bits-1;
+        if (emptyRevision!=revision || emptyItemsOnly!=itemsOnly || (mask&~emptyMask)!=0) {
+            long candidates=0;
+            for (int word=0;word<moving.length;word++) {
+                int base=word*48;
+                long bits=union(base,x) & union(base+16,y) & union(base+32,z) | moving[word];
+                if (!itemsOnly) bits|=others[word];
+                candidates|=bits;
+                while (bits!=0) {
+                    Entity e=source.get((word<<6)+Long.numberOfTrailingZeros(bits));
+                    if (e!=exclude && e.bb.intersectsAABB(box)) out.add(e);
+                    bits&=bits-1;
+                }
             }
-        }
-        if (empty) {
-            emptyMask=mask;
-            emptyItemsOnly=itemsOnly;
-            emptyRevision=revision;
+            if (candidates==0) {
+                emptyMask=mask;
+                emptyItemsOnly=itemsOnly;
+                emptyRevision=revision;
+            }
         }
         if (AUDIT) {
             for (Entity e : source) {

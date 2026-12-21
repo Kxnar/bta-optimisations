@@ -108,11 +108,15 @@ public final class Tests {
             assert (mask & ItemGrid.coverage(x,x))!=0;
             assert (ItemGrid.coverage(a,x)&ItemGrid.coverage(x,b))!=0;
         }
-        assert ItemGrid.coverage(-.001,0)==129;
-        assert ItemGrid.coverage(0,16)==255;
-        assert ItemGrid.coverage(0,Double.NaN)==255;
-        assert ItemGrid.coverage(1,-1)==255;
-        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==255;
+        assert ItemGrid.coverage(-.001,0)==32769;
+        assert ItemGrid.coverage(15.25,17)==32771;
+        assert ItemGrid.coverage(-16,-2)==32767;
+        assert ItemGrid.coverage(0,1)==3;
+        assert ItemGrid.coverage(0.5,0.5)==1;
+        assert ItemGrid.coverage(0,16)==65535;
+        assert ItemGrid.coverage(0,Double.NaN)==65535;
+        assert ItemGrid.coverage(1,-1)==65535;
+        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==65535;
         System.out.println("Conservative moving-item cells and 300,000 signed intervals passed");
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
