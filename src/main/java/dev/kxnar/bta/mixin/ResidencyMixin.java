@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Neighbourhood;
+import dev.kxnar.bta.Requests;
 import dev.kxnar.bta.FrameStream;
 import dev.kxnar.bta.DecorationCounts;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -129,6 +130,26 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     }
     // Direct-mapped positive hints. The authoritative map still owns ordering,
     // misses and all insert/remove operations. Aliases can only cost a lookup.
+    @Unique private final Requests.Residents opt$residents=new Requests.Residents();
+    public Requests.Residents btaopt$residents() {
+        return ((Object)this).getClass()==ChunkProviderThreadedClient.class && world.getClass()==WorldClient.class
+                && loadedChunks.getClass()==it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap.class ? opt$residents:null;
+    }
+
+    // The game thread is the sole publisher and evictor. Return only a
+    // positive coordinate match. A different undecorated key must still
+    // execute provideChunk's synchronous attempt at decoration.
+    public Chunk btaopt$hit(ChunkPos key,boolean allowUndecorated) {
+        if (!opt$local() || opt$customChunk) return null;
+        if (key.equals(lastQueriedChunkPos)) return lastQueriedChunk;
+        Chunk hit=opt$nearby[opt$slot(key.x,key.z)];
+        if (hit==null || !hit.pos.equals(key.x,key.z) || !allowUndecorated && !hit.isTerrainPopulated) return null;
+        if (opt$audit && loadedChunks.get(key)!=hit) throw new AssertionError("stale chunk read");
+        lastQueriedChunkPos=opt$key(key);
+        lastQueriedChunk=hit;
+        return hit;
+    }
+
     @Unique private final Chunk[] opt$nearby=new Chunk[64*64];
 
     @Unique private static int opt$slot(int x,int z) { return (x&63) | (z&63)<<6; }
@@ -192,6 +213,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     private Object opt$record(Map<ChunkPos, Chunk> loaded, Object key, Object value) {
         var pos = (ChunkPos)key;
         Chunk previous = loaded.put(pos, (Chunk)value);
+        opt$residents.add(pos);
         opt$nearby[opt$slot(pos.x,pos.z)]=value.getClass()==Chunk.class?(Chunk)value:null;
         if (previous == null && opt$local()) opt$neighbours.change(pos.x, pos.z, 1);
         else opt$neighbours.invalidate();
@@ -233,6 +255,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     @Inject(method="unloadAllChunks", at=@At("RETURN"), allow=1)
     private void opt$empty(CallbackInfo ci) {
         Arrays.fill(opt$nearby,null);
+        opt$residents.clear();
         opt$neighbours.clear();
     }
 
@@ -264,6 +287,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream {
     @Redirect(method="tick", at=@At(value="INVOKE", target="Ljava/util/Iterator;remove()V", ordinal=1), allow=1)
     private void opt$removed(Iterator<?> entries) {
         entries.remove();
+        opt$residents.remove(opt$evictedX,opt$evictedZ);
         opt$nearby[opt$slot(opt$evictedX,opt$evictedZ)]=null;
         if (opt$local()) opt$neighbours.change(opt$evictedX, opt$evictedZ, -1);
         else opt$neighbours.invalidate();

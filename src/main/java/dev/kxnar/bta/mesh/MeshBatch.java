@@ -11,7 +11,7 @@ public final class MeshBatch {
     public interface Residents { Chunk btaopt$peek(ChunkPos key); }
     public interface Candidate {
         SectionJob btaopt$snapshot();
-        boolean btaopt$outside(dev.kxnar.bta.ViewState view);
+        int btaopt$visibility(dev.kxnar.bta.ViewState view);
     }
 
     private static final int WINDOW=6;
@@ -29,7 +29,9 @@ public final class MeshBatch {
     private final ArrayDeque<SectionJob.Scratch> available=new ArrayDeque<>();
     private final ChunkPos cursor=new ChunkPos();
     private int next;
-    long submitted,used,cancelled,peak;
+    long submitted,used,cancelled,peak,waitNs;
+    static final boolean TIMED=Boolean.getBoolean("btaopt.vkProfile");
+    public long waitTime() { return waitNs; }
 
     public static MeshBatch owner() { return LOCAL.get(); }
     public long accepted() { return used; }

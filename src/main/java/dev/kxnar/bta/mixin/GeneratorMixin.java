@@ -41,6 +41,16 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
 
     @Shadow @Final private ChunkProviderThreaded chunkProvider;
     @Shadow private boolean running;
+
+    @Redirect(method="run",at=@At(value="INVOKE",target=
+            "Ljava/util/ArrayList;removeIf(Ljava/util/function/Predicate;)Z"),allow=1)
+    private boolean opt$prune(ArrayList<ChunkPos> queue,java.util.function.Predicate<ChunkPos> test) {
+        if (queue instanceof Requests pending && chunkProvider instanceof dev.kxnar.bta.Neighbourhood area) {
+            Requests.Residents residents=area.btaopt$residents();
+            if (residents!=null) return residents.prune(pending);
+        }
+        return queue.removeIf(test);
+    }
     @Unique private volatile boolean opt$parked;
 
     public boolean btaopt$parked() { return opt$parked; }

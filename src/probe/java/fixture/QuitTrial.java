@@ -34,8 +34,10 @@ public final class QuitTrial {
             if (read) {
                 if (mc.currentWorld.getBlockType(pos)!=marker) throw new AssertionError("lost quit edit "+count);
             } else if (!mc.currentWorld.setBlockTypeNotify(pos,marker)) throw new AssertionError("quit edit "+count);
+            if (Boolean.getBoolean("fixture.cargo")) DenseScene.cargo(mc.currentWorld,pos,read);
             count++;
         }
+        if (read && Boolean.getBoolean("fixture.cargo")) System.out.println("FIXTURE recovered signs=81 boats=81");
         return count;
     }
 

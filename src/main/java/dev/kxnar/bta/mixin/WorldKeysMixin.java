@@ -4,6 +4,8 @@ import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
+import net.minecraft.core.world.chunk.Chunk;
+import dev.kxnar.bta.Neighbourhood;
 import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
@@ -19,6 +21,24 @@ abstract class WorldKeysMixin {
     @Shadow @Final private ChunkProvider chunkProvider;
     @Unique private final Thread opt$reader=Thread.currentThread();
     @Unique private ChunkPos[] opt$keys;
+    @Unique private Neighbourhood opt$area;
+
+    @Redirect(method="getChunk(Lnet/minecraft/core/world/pos/ChunkPosc;)Lnet/minecraft/core/world/chunk/Chunk;",
+            at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;provideChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),allow=1)
+    private Chunk opt$get(ChunkProvider provider,ChunkPosc key,boolean priority) {
+        if (opt$area!=null && key instanceof ChunkPos p) {
+            Chunk hit=opt$area.btaopt$hit(p,false);
+            if (hit!=null) return hit;
+        }
+        return provider.provideChunk(key,priority);
+    }
+
+    @Redirect(method="isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z",
+            at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"),allow=1)
+    private boolean opt$test(ChunkProvider provider,ChunkPosc key) {
+        return opt$area!=null && key instanceof ChunkPos p && opt$area.btaopt$hit(p,true)!=null
+                || provider.isChunkLoaded(key);
+    }
 
     @Inject(method="<init>(Lnet/minecraft/core/world/Dimension;Lnet/minecraft/core/world/save/LevelStorage;Lnet/minecraft/core/world/settings/WorldConfiguration;Lnet/minecraft/core/world/save/LevelData;Lnet/minecraft/core/world/save/DimensionData;)V",
             at=@At(value="FIELD",
@@ -29,6 +49,8 @@ abstract class WorldKeysMixin {
                 && chunkProvider != null
                 && chunkProvider.getClass() == ChunkProviderThreadedClient.class) {
             opt$keys = new ChunkPos[1024];
+            if (chunkProvider instanceof Neighbourhood area && area.btaopt$residents()!=null
+                    && !Boolean.getBoolean("btaopt.disable.directKeys")) opt$area=area;
         }
     }
 

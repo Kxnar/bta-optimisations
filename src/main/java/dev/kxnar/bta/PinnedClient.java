@@ -219,7 +219,10 @@ public final class PinnedClient implements IMixinConfigPlugin {
             list.add("FrameScene");
             if (!Boolean.getBoolean("btaopt.uniforms") && !Boolean.getBoolean("btaopt.disable.frameMaterials"))
                 list.add("FrameMaterials");
-            list.add("FrameScene$Update");
+            if (Boolean.getBoolean("btaopt.vkProfile")) {
+                list.add("FrameScene$Update");
+                list.add("FrameScene$Input");
+            }
             list.add("FrameScene$Actors");
             list.add("FrameScene$Particles");
             list.add("FrameTerrain");

@@ -44,12 +44,14 @@ abstract class FrameScene implements GameFrame.Hooks {
             target="Lnet/minecraft/client/Minecraft;resolution:Lnet/minecraft/client/ScaledResolution;"),
             cancellable=true,allow=1)
     private void opt$frame(float t,CallbackInfo ci) {
+        if (opt$scene().busy()) return;
         systemTime=opt$scene().draw(t,systemTime);
         ci.cancel();
     }
 
     @Inject(method="renderWorld",at=@At("HEAD"),cancellable=true,allow=1)
     private void opt$world(float t,long end,CallbackInfo ci) {
+        if (opt$scene().busy()) return;
         opt$scene().world(t,end);
         ci.cancel();
     }
@@ -60,8 +62,22 @@ abstract class FrameScene implements GameFrame.Hooks {
             shift=At.Shift.AFTER),allow=1)
     private void opt$overlay(float t,CallbackInfo ci) { FrameStats.mark(FrameStats.OVERLAY); }
 
+    @Mixin(value=net.minecraft.client.render.window.GameWindowGLFW.class,remap=false)
+    static abstract class Input {
+        @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwPollEvents()V"),allow=1)
+        private void opt$events(CallbackInfo ci) { FrameStats.mark(FrameStats.EVENTS); }
+        @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwPollEvents()V",shift=At.Shift.AFTER),allow=1)
+        private void opt$keyboard(CallbackInfo ci) { FrameStats.mark(FrameStats.KEYS); }
+        @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/input/Mouse;poll()V"),allow=1)
+        private void opt$mouse(CallbackInfo ci) { FrameStats.mark(FrameStats.MOUSE); }
+        @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/input/Mouse;poll()V",shift=At.Shift.AFTER),allow=1)
+        private void opt$driver(CallbackInfo ci) { FrameStats.mark(FrameStats.DRIVER); }
+    }
+
     @Mixin(value=Minecraft.class,remap=false)
     static abstract class Update {
+        @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
+        private void opt$light(CallbackInfo ci) { FrameStats.mark(FrameStats.LIGHT); }
         @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/Renderer;endRenderGame(F)V",
                 shift=At.Shift.AFTER),allow=1)
         private void opt$finish(CallbackInfo ci) { FrameStats.mark(FrameStats.UPDATE); }

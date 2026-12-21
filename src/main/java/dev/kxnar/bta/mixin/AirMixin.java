@@ -28,8 +28,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
 abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, MixedEmitter.Host {
     @Unique private static final boolean opt$resident=dev.kxnar.bta.mesh.Backend.FAST_SCENE;
-    public boolean btaopt$outside(dev.kxnar.bta.ViewState view) {
-        return size.equals(16,16,16) && view.outside(pos.x,pos.y,pos.z);
+    public int btaopt$visibility(dev.kxnar.bta.ViewState view) {
+        return !size.equals(16,16,16) ? -1 : view.outside(pos.x,pos.y,pos.z) ? 0 : 1;
     }
 
     public SectionJob btaopt$snapshot() {

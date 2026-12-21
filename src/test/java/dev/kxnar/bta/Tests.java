@@ -221,6 +221,24 @@ public final class Tests {
         }
         q.clear();
         for (var item : ref) assert !q.contains(item);
+        var residents=new Requests.Residents();
+        var present=new java.util.HashSet<ChunkPos>();
+        ref.clear();
+        for (int i=0;i<20000;i++) {
+            var p=new ChunkPos(r.nextInt(20)-10,r.nextInt(20)-10);
+            if (i%197==0) { residents.clear(); present.clear(); }
+            if (i%3==0) { residents.add(p); present.add(p); }
+            if (i%7==0) { residents.remove(p.x,p.z); present.remove(p); }
+            q.add(p);
+            ref.add(p);
+            if (i%5==0) {
+                assert residents.prune(q)==ref.removeIf(present::contains);
+                assert !residents.prune(q);
+                assert q.equals(ref);
+                if (!q.isEmpty()) assert ref.remove(0).equals(q.remove(0));
+            }
+            if (i%100==0) { q.clear(); ref.clear(); }
+        }
         var drawn = new DrawEntries<Object>();
         var ordered = new ArrayList<Object>();
         for (int i = 0; i < 50000; i++) {

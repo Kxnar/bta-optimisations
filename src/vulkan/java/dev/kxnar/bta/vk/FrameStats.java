@@ -8,11 +8,27 @@ import static org.lwjgl.vulkan.VK13.*;
  * for query availability and stage boundaries never close a render pass. */
 public final class FrameStats {
     public static final int SETUP=0,SKY=1,VISIBILITY=2,REBUILD=3,OPAQUE=4,ENTITIES=5,TILES=6,
-        PARTICLES=7,OUTLINE=8,WATER=9,WEATHER=10,HAND=11,POST=12,OVERLAY=13,PACE=14,HUD=15,SCREEN=16,UPDATE=17,TICKS=18,AUDIO=19,POLL=20;
+        PARTICLES=7,OUTLINE=8,WATER=9,WEATHER=10,HAND=11,POST=12,OVERLAY=13,PACE=14,HUD=15,SCREEN=16,UPDATE=17,TICKS=18,AUDIO=19,POLL=20,
+        LIGHT=21,EVENTS=22,KEYS=23,MOUSE=24,DRIVER=25;
     private static final String[] NAMES={"setup","sky","visibility","rebuild","opaque","entities","tiles",
-        "particles","outline","water","weather","hand","post","overlay","pace","hud","screen","update","ticks","audio","poll"};
+        "particles","outline","water","weather","hand","post","overlay","pace","hud","screen","update","ticks","audio","poll",
+        "light","events","keys","mouse","driver"};
     static final int LIMIT=48;
+    private static long start,meshBase;
+    private static final long[] frame=new long[NAMES.length];
+    private static final class Slow {
+        int count;
+        long waitMesh;
+        final long[] total=new long[NAMES.length];
+        void add(long start,long mesh) {
+            if (System.nanoTime()-start<8_000_000L) return;
+            count++;
+            waitMesh+=mesh;
+            for (int i=0;i<total.length;i++) total[i]+=frame[i];
+        }
+    }
     private static final class Window {
+        final Slow slow=new Slow();
         long frames,device,wait,acquire,submit,present,primitives,fonts,groups;
         final long[] cpu=new long[NAMES.length],gpuNs=new long[NAMES.length],draws=new long[NAMES.length];
     }
@@ -29,6 +45,9 @@ public final class FrameStats {
             active=request;
             last=-1;
             if (active!=0) {
+                start=System.nanoTime();
+                meshBase=dev.kxnar.bta.mesh.MeshBatch.owner().waitTime();
+                java.util.Arrays.fill(frame,0);
                 waitBase=gpu.waitNs;
                 acquireBase=gpu.acquireNs;
                 submitBase=gpu.submitNs;
@@ -41,6 +60,7 @@ public final class FrameStats {
         if (last>=0) {
             var w=windows[active];
             w.cpu[last]+=now-begin;
+            frame[last]+=now-begin;
             w.draws[last]+=Commands.draws-drawBase;
         }
         var slot=gpu.slot;
@@ -65,6 +85,7 @@ public final class FrameStats {
         if (active==0) return;
         var w=windows[active];
         w.frames++;
+        w.slow.add(start,dev.kxnar.bta.mesh.MeshBatch.owner().waitTime()-meshBase);
         w.wait+=gpu.waitNs-waitBase;
         w.acquire+=gpu.acquireNs-acquireBase;
         w.submit+=gpu.submitNs-submitBase;
@@ -93,9 +114,10 @@ public final class FrameStats {
             System.out.println("FRAME_WINDOW phase="+i+" frames="+w.frames+" gpu_ns="+w.device+
                     " wait_ns="+w.wait+" acquire_ns="+w.acquire+" submit_ns="+w.submit+
                     " present_ns="+w.present+" groups="+w.groups+" indirect_entries="+w.primitives+" fonts="+w.fonts);
+            System.out.println("FRAME_SLOW phase="+i+" count="+w.slow.count+" mesh_wait_ns="+w.slow.waitMesh);
             for (int j=0;j<NAMES.length;j++)
                 System.out.println("FRAME_PASS phase="+i+" stage="+NAMES[j]+" draws="+w.draws[j]+
-                        " cpu_ns="+w.cpu[j]+" gpu_ns="+w.gpuNs[j]);
+                        " cpu_ns="+w.cpu[j]+" gpu_ns="+w.gpuNs[j]+" slow_ns="+w.slow.total[j]);
         }
     }
 }

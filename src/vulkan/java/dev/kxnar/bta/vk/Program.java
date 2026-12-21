@@ -26,6 +26,7 @@ final class Program {
     final ArrayList<Stage> stages=new ArrayList<>();
     final long[] modules=new long[3];
     long tableModule;
+    PostVariant neutral;
     Materials material;
     Pipeline.Key lastKey;
     long lastHandle;
@@ -139,6 +140,7 @@ final class Program {
             try (var s=MemoryStack.stackPush()) {
                 modules[slot]=ShaderCache.module(s,header+src,slot==0?shaderc_vertex_shader:
                         slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta");
+                if (slot==1) neutral=PostVariant.link(s,this,stage.text,header+src);
                 // Pure corner-table batches need no raw VBO fetches. Preserve
                 // the original descriptor, index, shader math and all varyings.
                 if (slot==0 && terrain && TerrainPackets.ENABLED && !Backend.GREEDY
@@ -186,6 +188,7 @@ final class Program {
     }
 
     void release() {
+        if (neutral!=null) vkDestroyShaderModule(gpu.dev,neutral.module,null);
         if (tableModule!=0) vkDestroyShaderModule(gpu.dev,tableModule,null);
         for (long module:modules) if (module!=0) vkDestroyShaderModule(gpu.dev,module,null);
     }

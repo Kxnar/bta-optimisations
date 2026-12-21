@@ -16,6 +16,7 @@ abstract class CullMixin {
     @Shadow int cullStep;
     @Unique private ChunkRenderer[] opt$tracked;
     @Unique private BitSet opt$candidates;
+    @Unique private dev.kxnar.bta.VisibilityRows opt$rows;
 
     @Unique private BitSet opt$pending;
     @Unique private final ViewState opt$view = new ViewState();
@@ -29,11 +30,16 @@ abstract class CullMixin {
         opt$view.invalidate();
         opt$pending = new BitSet(chunkRenderers.length);
         BitSet slots = new BitSet(chunkRenderers.length);
+        boolean grouped=opt$fast && !Boolean.getBoolean("btaopt.disable.visibilityRows");
         for (int i = 0; i < chunkRenderers.length; ++i) {
             ChunkRenderer r = chunkRenderers[i];
             if (r.getClass() != ChunkRendererMultiDraw.class || !(r instanceof TrackedSlot slot)
                     || (opt$fast && !(r instanceof dev.kxnar.bta.mesh.MeshBatch.Candidate))) return;
-            slot.btaopt$track(slots, opt$pending, i);
+            if (grouped && slot.btaopt$position()==null) grouped=false;
+        }
+        opt$rows=grouped?new dev.kxnar.bta.VisibilityRows(chunkRenderers.length):null;
+        for (int i=0;i<chunkRenderers.length;i++) {
+            ((TrackedSlot)chunkRenderers[i]).btaopt$track(slots, opt$pending, i,opt$rows);
         }
         opt$candidates = slots;
     }
@@ -63,13 +69,19 @@ abstract class CullMixin {
         BitSet active = stable ? opt$pending : slots;
         int step = cullStep;
         ChunkRenderer[] list = chunkRenderers;
+        if (!stable && opt$rows!=null && opt$view.bound()) {
+            opt$rows.cull(list,opt$pending,step,frustum,partial,opt$view);
+            cullStep=step+1;
+            ci.cancel();
+            return;
+        }
         for (int i = active.nextSetBit(0); i >= 0; i = active.nextSetBit(i + 1)) {
             ChunkRenderer r = list[i];
             if (!r.visible || ((i + step) & 15) == 0) {
                 if (opt$fast && opt$view.bound()) {
-                    boolean expected=!((dev.kxnar.bta.mesh.MeshBatch.Candidate)r).btaopt$outside(opt$view);
-                    if (opt$auditFrustum || expected!=r.visible) r.cull(frustum,partial);
-                    if (opt$auditFrustum && expected!=r.visible) throw new AssertionError("changed visible slot "+i);
+                    int expected=((dev.kxnar.bta.mesh.MeshBatch.Candidate)r).btaopt$visibility(opt$view);
+                    if (opt$auditFrustum || expected<0 || (expected!=0)!=r.visible) r.cull(frustum,partial);
+                    if (opt$auditFrustum && expected>=0 && (expected!=0)!=r.visible) throw new AssertionError("changed visible slot "+i);
                 } else r.cull(frustum, partial);
                 if (stable) active.clear(i);
             } else if (!stable) {

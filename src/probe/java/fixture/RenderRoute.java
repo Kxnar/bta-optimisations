@@ -19,6 +19,9 @@ final class RenderRoute {
         catch (ReflectiveOperationException e) { throw new AssertionError(e); }
     }
 
+    private static boolean finished;
+    static boolean measuring() { return first!=0 && !finished; }
+
     static void anchor(int y) { height=y; }
 
     static boolean advance(Minecraft mc,int frame,int quiet,long[] times) {
@@ -36,6 +39,7 @@ final class RenderRoute {
         }
         if (first==0) {
             if (quiet<180) return false;
+            DenseScene.check(mc);
             first=frame;
             window(1);
             ticks=mc.ticksRan;
@@ -58,7 +62,12 @@ final class RenderRoute {
             double angle=(i-N)*2*Math.PI/N;
             mc.thePlayer.moveTo(8.5+5*Math.sin(angle),height,8.5+5*Math.cos(angle),360f*(i-N)/N,20);
         }
-        if (i==2*N && TerrainTimers.ENABLED) TerrainTimers.finish();
+        if (i==2*N) {
+            if (TerrainTimers.ENABLED) TerrainTimers.finish();
+            // Require the ordinary 180 clean intervals, including a final
+            // coverage record. Never write a drain message on every timed swap.
+            finished=true;
+        }
         return i<=2*N;
     }
 }

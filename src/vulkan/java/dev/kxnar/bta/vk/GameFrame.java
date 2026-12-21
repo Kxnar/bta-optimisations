@@ -41,10 +41,9 @@ public final class GameFrame {
         this.mc=renderer.mc;
     }
 
-    // A screen or a preview can re-enter rendering. Each invocation owns its
-    // own locals. The outer invocation alone measures swap-to-swap cost.
+    // A nested preview keeps BTA's original camera traversal.
+    public boolean busy() { return entered; }
     public long draw(float t,long clock) {
-        if (entered) throw new IllegalStateException("recursive game frame");
         entered=true;
         try {
             frames++;

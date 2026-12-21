@@ -85,7 +85,7 @@ def process(path, *, vulkan_pair=False):
         return engine_scene(m,values,log,deps,jars[0],vk[0],rss)
     times=list(map(int,(folder/'frames.txt').read_text().splitlines()))
     if m['render_route']:
-        workload='flat'
+        workload='dense' if m.get('dense_scene') else 'flat'
         windows=re.findall(r'RENDER_ROUTE (stationary|moving) n=(\d+) start=(\d+) ticks=(\d+)',log)
         if len(windows)!=2 or 'FIXTURE route mode=creative' not in log:
             raise ValueError('Missing route')
@@ -113,7 +113,7 @@ def process(path, *, vulkan_pair=False):
     for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
         common[key]=jobs[i+1] if jobs else ''
     key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
-         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle')),
+         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle','dense_scene','stock_frame','cargo')),
          m.get('atlas_input'),tuple(sorted(m.get('prepared',{}).items())),
          tuple((win[0],win[1]) for win in windows))
     if vulkan_pair:

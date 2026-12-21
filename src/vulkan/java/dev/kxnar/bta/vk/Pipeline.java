@@ -20,7 +20,7 @@ final class Pipeline {
     Device.Buffer indices;
     static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
-               int mask,int src,int dst,boolean offset,long formats,long strides,boolean table) {}
+               int mask,int src,int dst,boolean offset,long formats,long strides,boolean table,boolean neutral) {}
     final Map<Key,Long> pipelines=new HashMap<>();
     // All programs share a compatible push descriptor layout. Keep bindings
     // only inside one command buffer. Retired handles cannot be reused in it.
@@ -266,7 +266,8 @@ final class Pipeline {
     private long build(MemoryStack s,Key key,Program p) {
         var stages=VkPipelineShaderStageCreateInfo.calloc(p.modules[2]==0?2:3,s);
         for (int i=0;i<stages.capacity();i++)
-            stages.get(i).sType$Default().module(i==0 && key.table?p.tableModule:p.modules[i]).pName(s.UTF8("main"))
+            stages.get(i).sType$Default().module(i==0 && key.table?p.tableModule:
+                    i==1 && key.neutral?p.neutral.module:p.modules[i]).pName(s.UTF8("main"))
                     .stage(i==0?VK_SHADER_STAGE_VERTEX_BIT:i==1?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_GEOMETRY_BIT);
         int n=key.table?0:Integer.bitCount(p.attributes);
         var attribs=VkVertexInputAttributeDescription.calloc(n,s);
@@ -444,13 +445,14 @@ final class Pipeline {
             int topology=mode>=3?mode-1:mode, culling=cull?face:0, winding=surfaceHeight==0?front:front^1;
             int depthTest=depth?compare-512:-1,from=blend?src:-1,to=blend?dst:-1;
             boolean writeZ=depth && writeDepth;
+            boolean neutral=p.neutral!=null && p.neutral.enabled(p.data);
             var key=p.lastKey;
             long pipeline=p.lastHandle;
             if (key==null || key.color!=color || key.depth!=depthFormat || key.mode!=topology ||
                     key.face!=culling || key.front!=winding || key.compare!=depthTest || key.writeZ!=writeZ ||
                     key.mask!=mask || key.src!=from || key.dst!=to || key.offset!=offset ||
-                    key.formats!=formats || key.strides!=strides || key.table!=table) {
-                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table);
+                    key.formats!=formats || key.strides!=strides || key.table!=table || key.neutral!=neutral) {
+                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table,neutral);
                 var cached=pipelines.get(key);
                 pipeline=cached!=null?cached:build(s,key,p);
                 p.lastKey=key;

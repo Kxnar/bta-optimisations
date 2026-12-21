@@ -12,7 +12,6 @@ public final class ViewState {
     }
 
     private final Matrix4f projection = new Matrix4f();
-    private final VisibilityGraph graph = new VisibilityGraph();
     private boolean valid;
     private long x, y, z;
 
@@ -29,14 +28,18 @@ public final class ViewState {
     public boolean bound() { return planes!=null; }
 
     public boolean outside(int x,int y,int z) {
+        return outside(x,y,z,x,y,z);
+    }
+
+    boolean outside(int x,int y,int z,int right,int top,int back) {
         if (planes==null) return false;
         // ChunkRenderer.setPosInner uses a six-block skirt on both sides.
         float x0=(float)((float)x-6f-cx),y0=(float)((float)y-6f-cy),z0=(float)((float)z-6f-cz);
-        float x1=(float)((float)(x+16)+6f-cx),y1=(float)((float)(y+16)+6f-cy),z1=(float)((float)(z+16)+6f-cz);
-        return graph.reject(planes,x0,y0,z0,x1,y1,z1) || !planes.testAab(x0,y0,z0,x1,y1,z1);
+        float x1=(float)((float)(right+16)+6f-cx),y1=(float)((float)(top+16)+6f-cy),z1=(float)((float)(back+16)+6f-cz);
+        return !planes.testAab(x0,y0,z0,x1,y1,z1);
     }
 
-    public void invalidate() { valid = false; planes=null; graph.reset(); }
+    public void invalidate() { valid = false; planes=null; }
 
     public boolean match(Matrix4f current, double cx, double cy, double cz) {
         if (!current.isFinite() || !Double.isFinite(cx) || !Double.isFinite(cy) || !Double.isFinite(cz)) {
@@ -50,7 +53,6 @@ public final class ViewState {
         y = b;
         z = c;
         valid = true;
-        graph.reset();
         return false;
     }
 }

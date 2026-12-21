@@ -26,6 +26,9 @@ abstract class SlotMixin extends ChunkRenderer implements TrackedSlot {
     }
     @Unique private BitSet opt$slots, opt$pending;
     @Unique private int opt$slot;
+    @Unique private dev.kxnar.bta.VisibilityRows opt$rows;
+
+    public net.minecraft.core.world.pos.TilePosc btaopt$position() { return size.equals(16,16,16)?pos:null; }
 
     @Unique private DirtyList opt$owner;
     @Unique private boolean opt$visible;
@@ -37,6 +40,7 @@ abstract class SlotMixin extends ChunkRenderer implements TrackedSlot {
 
     @Inject(method="cull", at=@At("RETURN"), allow=1)
     private void opt$visibility(CallbackInfo ci) {
+        if (opt$rows!=null) opt$rows.seen(opt$slot,visible);
         if (opt$owner == null) return;
         ChunkRendererMultiDraw renderer = (ChunkRendererMultiDraw)(Object)this;
         if (opt$visible != renderer.visible) {
@@ -45,7 +49,8 @@ abstract class SlotMixin extends ChunkRenderer implements TrackedSlot {
         }
     }
 
-    public void btaopt$track(BitSet slots, BitSet pending, int index) {
+    public void btaopt$track(BitSet slots, BitSet pending, int index,dev.kxnar.bta.VisibilityRows rows) {
+        opt$rows=rows;
         opt$slots = slots;
         opt$pending = pending;
         opt$slot = index;
@@ -55,6 +60,7 @@ abstract class SlotMixin extends ChunkRenderer implements TrackedSlot {
     @Unique private void opt$refresh() {
         if (opt$slots == null) return;
         boolean active = !((ChunkRendererMultiDraw)(Object)this).isEmpty();
+        if (opt$rows!=null) opt$rows.change(opt$slot,active,visible);
         opt$slots.set(opt$slot, active);
         opt$pending.set(opt$slot, active);
     }

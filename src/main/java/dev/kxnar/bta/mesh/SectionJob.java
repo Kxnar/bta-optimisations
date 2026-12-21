@@ -96,7 +96,10 @@ public final class SectionJob {
         // If the pool is saturated the owner can claim a queued task, exactly once.
         future.run();
         try {
-            if (future.get() && scratch.lane.size()<=capacity) return true;
+            long start=MeshBatch.TIMED && !future.isDone() ? System.nanoTime():0;
+            boolean done=future.get();
+            if (start!=0) MeshBatch.owner().waitNs+=System.nanoTime()-start;
+            if (done && scratch.lane.size()<=capacity) return true;
         } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         catch (java.util.concurrent.ExecutionException e) {
             if (AUDIT) throw new AssertionError(e.getCause());
