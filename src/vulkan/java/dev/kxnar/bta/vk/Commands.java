@@ -4,6 +4,7 @@ import java.nio.*;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
+import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.vulkan.VK13.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -42,6 +43,7 @@ public final class Commands {
         long serial=-1;
         int staticStride;
         boolean pairs=true;
+        TerrainPackets packets;
         // A buffer version may feed many text, item or terrain draws in a frame.
         int expose(int from,int n,int stride) {
             if (serial==gpu.sent && arenaStride==stride && origin==from && length==n) return arenaAt;
@@ -69,6 +71,7 @@ public final class Commands {
             if (storage!=null) gpu.slot.retired.add(storage::free);
             serial=-1;
             pairs=true;staticStride=0;
+            packets=null;
             storage=null;
             shadow=null;
         }
@@ -117,19 +120,28 @@ public final class Commands {
             int w=x.get(0),h=y.get(0);
             if (w<1 || h<1 || (width==w && height==h)) return;
             width=w; height=h;
-            if (screen.rgba==null) { screen.rgba=new Texture(); screen.z=new Texture(); }
-            screen.rgba.allocate(w,h,VK_FORMAT_R8G8B8A8_UNORM,false);
+            if (screen.z==null) screen.z=new Texture();
+            if (!Swapchain.DIRECT) {
+                if (screen.rgba==null) screen.rgba=new Texture();
+                screen.rgba.allocate(w,h,VK_FORMAT_R8G8B8A8_UNORM,false);
+            }
             screen.z.allocate(w,h,VK_FORMAT_D32_SFLOAT,false);
             viewport(0,0,w,h);
             scissor(0,0,w,h);
             System.out.println("VULKAN_SIZE "+w+"x"+h);
         }
     }
+    static Target target(int id) {
+        if (id!=0) return targets.get(id);
+        if (screen.rgba==null) screen.rgba=swap.target(width,height);
+        return screen;
+    }
     public static void vsync(int interval) { sync=interval!=0; }
     public static void present(long handle) {
         try (var s=MemoryStack.stackPush()) {
             gpu.endPass();
             if (!swap.present(s,screen.rgba,width,height)) gpu.sync();
+            if (Swapchain.DIRECT) screen.rgba=null;
             if (swap.presents==1) System.out.println("VULKAN_FIRST draws="+draws);
             resize();
         }
@@ -141,13 +153,15 @@ public final class Commands {
             for (var b:buffers.values()) b.free();
             for (var tex:images.values()) tex.release();
             white.release();
-            screen.rgba.release(); screen.z.release();
+            if (screen.rgba!=null && !screen.rgba.surface) screen.rgba.release();
+            screen.z.release();
             for (var p:programs.values()) p.release();
             pipe.close();
             gpu.close();
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
                     " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
-                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.MeshBatch.owner().stats());
+                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.MeshBatch.owner().stats()
+                    +(TerrainPackets.ENABLED?TerrainPackets.stats():"")+" direct="+swap.direct+" stale="+swap.stale);
         }
         glfwDestroyWindow(handle);
     }
@@ -312,13 +326,16 @@ public final class Commands {
     }
     public static void blitFramebuffer(int x,int y,int x1,int y1,int u,int v,int u1,int v1,int bits,int filter) {
         gpu.endPass();
-        Target a=targets.get(read),b=targets.get(write);
+        Target a=target(read),b=target(write);
+        if (a.rgba!=null && a.rgba.surface) { y=a.rgba.h-y;y1=a.rgba.h-y1; }
+        if (b.rgba!=null && b.rgba.surface) { v=b.rgba.h-v;v1=b.rgba.h-v1; }
         for (int i=0;i<2;i++) {
             if ((bits&(i==0 ? 16384 : 256))==0) continue;
             Texture from=i==0?a.rgba:a.z,to=i==0?b.rgba:b.z;
             if (from==null || to==null) continue;
             need(from!=to,"overlapping blit");
-            from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); to.transfer(0,Math.min(u,u1),Math.min(v,v1),Math.abs(u1-u),Math.abs(v1-v));
+            from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            to.transfer(0,Math.min(u,u1),Math.min(v,v1),Math.abs(u1-u),Math.abs(v1-v));
             try (var s=MemoryStack.stackPush()) {
                 var region=VkImageBlit.calloc(1,s);
                 var rect=region.get(0);
@@ -333,10 +350,18 @@ public final class Commands {
     public static void readBuffer(int source) { need(source==1029 || source==36064,"read buffer "+source); }
     public static void readPixels(int x,int y,int w,int h,int kind,int type,ByteBuffer dst) {
         reads++;
-        var t=targets.get(read);
+        var t=target(read);
         var a=kind==6402?t.z:t.rgba;
-        a.read(0,x,y,w,h,dst);
-        if (kind==32993) for (int i=dst.position();i<dst.position()+4*w*h;i+=4) {
+        boolean flip=t.rgba!=null && t.rgba.surface;
+        a.read(0,x,flip?a.h-y-h:y,w,h,dst);
+        if (flip) for (int row=0;row<h/2;row++) {
+            int j=dst.position()+row*w*4,k=dst.position()+(h-1-row)*w*4;
+            for (int col=0;col<w;col++,j+=4,k+=4) {
+                int value=dst.getInt(j);
+                dst.putInt(j,dst.getInt(k)).putInt(k,value);
+            }
+        }
+        if ((kind==32993)!=a.surface) for (int i=dst.position();i<dst.position()+4*w*h;i+=4) {
             byte red=dst.get(i);
             dst.put(i,dst.get(i+2)).put(i+2,red);
         }
@@ -397,12 +422,33 @@ public final class Commands {
         buf.asFloatBuffer().put(src);
         bufferData(t,buf,usage);
     }
+    public static void removed(boolean removed,int id,net.minecraft.client.render.terrain.VertexBuffer.Entry<?> entry) {
+        if (!TerrainPackets.ENABLED || !removed || entry==null) return;
+        Data b=buffers.get(id);
+        if (b!=null && b.packets!=null) b.packets.remove(Math.toIntExact(entry.position));
+    }
+    public static void entry(int t,long at,ByteBuffer src,boolean terrain) {
+        if (TerrainPackets.ENABLED && terrain && src.hasRemaining()) {
+            var b=data(t);
+            if (b.packets==null) b.packets=new TerrainPackets();
+            ByteBuffer words=b.packets.encode(Math.toIntExact(at),src);
+            if (words!=null) {
+                store(b,TerrainPackets.aligned((int)at),words);
+                return;
+            }
+        }
+        bufferSubData(t,at,src);
+    }
     public static void bufferSubData(int t,long at,ByteBuffer src) {
         var b=data(t);
         int n=src.remaining();
         if (n==0) return;
         if (b.shadow!=null) { b.serial=-1; b.shadow.put((int)at,src,src.position(),n); return; }
         if (b.pairs && t==34962 && b.size>=1<<20) b.pairs=pairOrder(src);
+        store(b,at,src);
+    }
+    static void store(Data b,long at,ByteBuffer src) {
+        int n=src.remaining();
         int start=gpu.reserve(n,16);
         gpu.slot.arena.mapped.put(start,src,src.position(),n);
         copy(gpu.slot.arena.id,b.storage.id,start,at,n);
@@ -427,17 +473,28 @@ public final class Commands {
         }
     }
     public static void copyBufferSubData(int from,int to,long a,long b,long n) {
-        if (n>0) copy(data(from).storage.id,data(to).storage.id,a,b,n);
+        if (n<=0) return;
+        Data src=data(from),dst=data(to);
+        if (src.packets!=null) {
+            need(a==0 && b==0 && n==src.size && dst.packets==null,"unexpected packet relocation");
+            dst.packets=src.packets;
+        }
+        dst.pairs&=src.pairs;
+        copy(src.storage.id,dst.storage.id,a,b,n);
     }
     public static ByteBuffer mapBuffer(int t,int access) { return data(t).shadow; }
     public static boolean unmapBuffer(int t) { return true; }
     public static void getBufferSubData(int t,long at,ByteBuffer dst) {
         Data b=data(t);
         if (b.shadow!=null) { dst.put(dst.position(),b.shadow,(int)at,dst.remaining()); return; }
-        var host=gpu.buffer(dst.remaining(),true);
+        var read=b.packets==null ? null : b.packets.probe(Math.toIntExact(at),dst.remaining());
+        int n=read==null?dst.remaining():read.expected().length;
+        var host=gpu.buffer(n,true);
         try {
-            copy(b.storage.id,host.id,at,0,dst.remaining()); gpu.sync();
-            dst.put(dst.position(),host.mapped,0,dst.remaining());
+            copy(b.storage.id,host.id,read==null?at:read.offset(),0,n); gpu.sync();
+            if (read!=null && host.mapped.mismatch(ByteBuffer.wrap(read.expected()))!=-1)
+                throw new AssertionError("device terrain packet mismatch");
+            dst.put(dst.position(),read==null?host.mapped:read.result(),0,dst.remaining());
         } finally { host.free(); }
     }
     public static int genVertexArrays() { int id=next++; meshes.put(id,new Mesh());return id; }

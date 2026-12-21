@@ -18,6 +18,17 @@ final class VulkanCalls {
                     continue;
                 }
                 if (!(op instanceof MethodInsnNode call)) continue;
+                if (method.name.equals("removeEntry") && node.name.equals("net/minecraft/client/render/terrain/VertexBuffer")
+                        && call.owner.equals("java/util/List") && call.name.equals("remove")) {
+                    var after=new InsnList();
+                    after.add(new InsnNode(DUP));
+                    after.add(new VarInsnNode(ALOAD,0));
+                    after.add(new FieldInsnNode(GETFIELD,node.name,"vbo","I"));
+                    after.add(new VarInsnNode(ALOAD,1));
+                    after.add(new MethodInsnNode(INVOKESTATIC,DEVICE,"removed",
+                            "(ZILnet/minecraft/client/render/terrain/VertexBuffer$Entry;)V",false));
+                    code.insert(op,after);
+                }
                 if (call.owner.equals("org/lwjgl/glfw/GLFW")) {
                     String target=switch(call.name) {
                         case "glfwCreateWindow" -> "createWindow";
@@ -43,6 +54,14 @@ final class VulkanCalls {
                     if (op.getOpcode()!=INVOKESTATIC) throw new IllegalStateException("Unexpected graphics call "+call.name);
                     call.owner=DEVICE;
                     call.name=Character.toLowerCase(call.name.charAt(2))+call.name.substring(3);
+                    if (call.name.equals("bufferSubData") && method.name.equals("insertAtIndex")
+                            && node.name.equals("net/minecraft/client/render/terrain/VertexBuffer")) {
+                        code.insertBefore(op,new VarInsnNode(ALOAD,1));
+                        code.insertBefore(op,new TypeInsnNode(INSTANCEOF,
+                                "net/minecraft/client/render/tessellator/TessellatorTerrainImpl$TerrainVertexData"));
+                        call.name="entry";
+                        call.desc="(IJLjava/nio/ByteBuffer;Z)V";
+                    }
                     count++;
                 }
             }

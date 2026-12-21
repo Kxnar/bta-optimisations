@@ -4,6 +4,7 @@ import java.nio.*;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
+import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.vulkan.VK13.*;
 import static org.lwjgl.vulkan.KHRPushDescriptor.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -21,10 +22,10 @@ final class Pipeline {
     final Map<Key,Long> pipelines=new HashMap<>();
     // All programs share a compatible push descriptor layout. Keep bindings
     // only inside one command buffer. Retired handles cannot be reused in it.
-    private long serial=-1;
+    private long serial=-1,packetBuffer;
     private final long[] samplerIds=new long[8],views=new long[8],vertices=new long[8];
     private final int[] uniformOffsets=new int[4],vertexOffsets=new int[8],lastViewport=new int[4];
-    private int left,bottom,width,height;
+    private int left,bottom,width,height,flip;
     private float biasSlope,biasUnits;
     private boolean indexedBound;
 
@@ -34,8 +35,10 @@ final class Pipeline {
         Arrays.fill(vertices,0);
         Arrays.fill(uniformOffsets,-1);
         lastViewport[2]=width=-1;
+        flip=-1;
         biasSlope=Float.NaN;
         indexedBound=false;
+        packetBuffer=0;
     }
     private static int stride(Attribute a) {
         if (a.buffer.staticStride>0) return a.buffer.staticStride;
@@ -51,14 +54,22 @@ final class Pipeline {
         }
         gpu.cleanup.push(indices::free);
         try (var s=MemoryStack.stackPush()) {
-            var desc=VkDescriptorSetLayoutBinding.calloc(12,s);
+            var desc=VkDescriptorSetLayoutBinding.calloc(TerrainPackets.ENABLED?13:12,s);
+            if (TerrainPackets.ENABLED) desc.get(12).binding(12).descriptorCount(1)
+                    .stageFlags(VK_SHADER_STAGE_VERTEX_BIT).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
             for (int i=0;i<12;i++) desc.get(i).binding(i).descriptorCount(1).stageFlags(VK_SHADER_STAGE_ALL_GRAPHICS)
                     .descriptorType(i<4 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
             var out=s.mallocLong(1);
             check(vkCreateDescriptorSetLayout(gpu.dev,VkDescriptorSetLayoutCreateInfo.calloc(s).sType$Default()
                     .flags(VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR).pBindings(desc),null,out));
             set=out.get(0);
-            check(vkCreatePipelineLayout(gpu.dev,VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(set)),null,out));
+            var create=VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(set));
+            if (Swapchain.DIRECT) {
+                var range=VkPushConstantRange.calloc(1,s);
+                range.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(4);
+                create.pPushConstantRanges(range);
+            }
+            check(vkCreatePipelineLayout(gpu.dev,create,null,out));
             layout=out.get(0);
             gpu.cleanup.push(()->{
                 vkDestroyPipelineLayout(gpu.dev,layout,null);
@@ -121,12 +132,12 @@ final class Pipeline {
             h=Math.min(h,clip[1]+clip[3])-y;
         }
         if (w<=0 || h<=0) return false;
-        rect.offset().set(x,y);rect.extent().set(w,h);
+        rect.offset().set(x,image.surface?image.h-h-y:y);rect.extent().set(w,h);
         return true;
     }
 
     void clear(int bits) {
-        var f=targets.get(write);
+        var f=target(write);
         if (!writeDepth || f.z==null) bits&=~256;
         if (mask==0 || f.rgba==null) bits&=~16384;
         if ((bits&(16384|256))==0) return;
@@ -226,7 +237,8 @@ final class Pipeline {
     }
 
     private void descriptors(MemoryStack s,Program p,Target f) {
-        int count=1+p.samplers;
+        boolean packets=TerrainPackets.ENABLED && p.terrain;
+        int count=1+p.samplers+(packets?1:0);
         for (boolean b:p.blocks) if (b) count++;
         var writes=VkWriteDescriptorSet.malloc(count,s);
         int index=0;
@@ -273,15 +285,32 @@ final class Pipeline {
             next.sType$Default().dstBinding(4+i).descriptorCount(1)
                     .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(sample);
         }
+        if (packets) {
+            var b=input(0).buffer;
+            long id=b.storage==null ? gpu.slot.arena.id : b.storage.id;
+            if (packetBuffer!=id) {
+                packetBuffer=id;
+                var storage=VkDescriptorBufferInfo.malloc(1,s);
+                storage.get(0).set(id,0,VK_WHOLE_SIZE);
+                var next=writes.get(index++);
+                next.clear();
+                next.sType$Default().dstBinding(12).descriptorCount(1)
+                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(storage);
+            }
+        }
         if (index>0) vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes.limit(index));
     }
 
-    private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor) {
-        if (!Arrays.equals(lastViewport,viewport)) {
+    private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor,int surfaceHeight) {
+        if (flip!=surfaceHeight || !Arrays.equals(lastViewport,viewport)) {
             var vp=VkViewport.malloc(1,s);
-            vp.get(0).set(viewport[0],viewport[1],viewport[2],viewport[3],0,1);
+            vp.get(0).set(viewport[0],surfaceHeight>0?surfaceHeight-viewport[1]:viewport[1],
+                    viewport[2],surfaceHeight>0?-viewport[3]:viewport[3],0,1);
             vkCmdSetViewport(gpu.cmd,0,vp);
             System.arraycopy(viewport,0,lastViewport,0,4);
+            if (Swapchain.DIRECT && flip!=surfaceHeight)
+                vkCmdPushConstants(gpu.cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,s.floats(surfaceHeight));
+            flip=surfaceHeight;
         }
         var rect=scissor.get(0);
         int x=rect.offset().x(),y=rect.offset().y(),w=rect.extent().width(),h=rect.extent().height();
@@ -298,7 +327,8 @@ final class Pipeline {
     void draw(int mode,int start,int count,int instances,IntBuffer starts,IntBuffer counts) {
         var p=programs.get(program);
         need(p!=null,"draw without shader");
-        Target f=targets.get(write);
+        Target f=target(write);
+        int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
         if (viewport[2]<=0 || viewport[3]<=0) return;
         try (var s=MemoryStack.stackPush()) {
             var scissor=VkRect2D.calloc(1,s);
@@ -323,7 +353,7 @@ final class Pipeline {
             boolean depth=test && f.z!=null;
             var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
                     mode>=3 ? mode-1 : mode,
-                    cull?face:0,front,depth?compare-512:-1,depth && writeDepth,mask,blend?src:-1,blend?dst:-1,offset,formats,strides);
+                    cull?face:0,surfaceHeight==0?front:front^1,depth?compare-512:-1,depth && writeDepth,mask,blend?src:-1,blend?dst:-1,offset,formats,strides);
             var cached=pipelines.get(key);
             long pipeline=cached!=null?cached:build(s,key,p);
             descriptors(s,p,f);
@@ -332,7 +362,7 @@ final class Pipeline {
                 vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
                 gpu.lastPipeline=pipeline;
             }
-            dynamicState(s,scissor);
+            dynamicState(s,scissor,surfaceHeight);
             var buf=s.mallocLong(1); var off=s.mallocLong(1);
             Data last=null;
             int mapped=0;
@@ -373,11 +403,15 @@ final class Pipeline {
                 int step=share?20:16;
                 int pos=gpu.reserve(n*step,16);
                 ByteBuffer arena=gpu.slot.arena.mapped;
+                var packets=TerrainPackets.ENABLED && p.terrain ? input(0).buffer.packets : null;
                 for (int i=0;i<n;i++) {
                     int base=pos+i*step,firstVertex=starts.get(starts.position()+i);
-                    arena.putInt(base,counts.get(counts.position()+i)).putInt(base+4,1);
-                    if (share) arena.putInt(base+8,0).putInt(base+12,firstVertex).putInt(base+16,0);
-                    else arena.putInt(base+8,firstVertex).putInt(base+12,0);
+                    long command=packets==null?0:packets.command(firstVertex);
+                    int vertices=command==0?counts.get(counts.position()+i):(int)(command>>>32);
+                    if (command!=0) firstVertex=0;
+                    arena.putInt(base,vertices).putInt(base+4,1);
+                    if (share) arena.putInt(base+8,0).putInt(base+12,firstVertex).putInt(base+16,(int)command);
+                    else arena.putInt(base+8,firstVertex).putInt(base+12,(int)command);
                 }
                 if (share) {
                     if (!indexedBound) {

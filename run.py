@@ -88,6 +88,8 @@ def run(args, enabled, source=None):
     flags.append('-Dfixture.distance='+str(args.rd))
     if enabled and args.renderer in ('vulkan','direct'):
         flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
+        if args.vk_packets: flags.append('-Dbtaopt.vulkanPackets=true')
+        if args.vk_swap: flags.append('-Dbtaopt.swapTarget=true')
         if args.verify:
             flags.append('-Xlog:class+init=info:file=init.log')
     if enabled and args.renderer:
@@ -249,7 +251,7 @@ def run(args, enabled, source=None):
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
     meta = dict(protocol=13, native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
-                renderer=args.renderer if enabled else None,
+                renderer=args.renderer if enabled else None,vk_packets=args.vk_packets and enabled,vk_swap=args.vk_swap and enabled,
                 greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
                 terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
                 render_profile=args.render_profile,jit_profile=args.jit_profile,
@@ -405,6 +407,8 @@ if __name__ == '__main__':
     p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
     p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
+    p.add_argument('--vk-packets',action='store_true',help='retain packed quads in the Vulkan terrain buffer on B')
+    p.add_argument('--vk-swap',action='store_true',help='render directly into Vulkan presentation images on B')
     p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
     p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
@@ -485,7 +489,9 @@ if __name__ == '__main__':
     args = p.parse_args()
     if args.long_replay and (not args.steady or args.rd!=8 or args.upload_trial):
         p.error('--long-replay requires an ordinary RD8 --steady replay')
-    if args.renderer in ('vulkan','direct','interop') and (args.greedy or args.hiz or args.directional):
+    if (args.vk_packets or args.vk_swap) and args.renderer not in ('vulkan','direct'):
+        p.error('--vk-packets and --vk-swap require the standalone Vulkan client')
+    if args.renderer in ('vulkan','direct','interop') and (args.greedy and not args.vk_packets or args.hiz or args.directional):
         p.error('Vulkan uses its own pass layout')
     if args.native_replay:
         args.native_replay=args.native_replay.resolve(strict=True)

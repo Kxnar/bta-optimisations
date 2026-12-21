@@ -64,6 +64,18 @@ def resident(meta,log):
             submitted,used,cancelled,high,pending=map(int,row)
             if pending or high>6 or submitted!=used+cancelled:
                 raise ValueError('Incomplete Vulkan mesh batch')
+        if meta.get('vk_swap'):
+            evidence=re.findall(r' direct=(\d+) stale=(\d+)',log)
+            if len(evidence)!=1 or int(evidence[0][0])!=presents or (not meta.get('verify') and int(evidence[0][1])):
+                raise ValueError('Incomplete direct swapchain rendering')
+        if meta.get('vk_packets'):
+            packed=re.findall(r'packets=(\d+)/(\d+)/(\d+) compressed=(\d+)/(\d+) raw=(\d+) merged=(\d+) restored=(\d+)',log)
+            if len(packed)!=1:
+                raise ValueError('Missing Vulkan packet accounting')
+            cubes,mixed,literal,kept,total,raw,merged,restored=map(int,packed[0])
+            if (cubes+mixed+literal==0 or kept==0 or kept+raw>=total
+                    or meta.get('terrain_views') and not restored or meta.get('greedy') and not merged):
+                raise ValueError('Inactive Vulkan packet path')
         return
     if meta.get('native_replay'):
         if not re.search(r'VULKAN_NATIVE device=.* draws=[1-9]\d* changed=[1-9]\d* ',log) or 'VULKAN_COMPARE pixels=' not in log:

@@ -13,7 +13,7 @@ final class Texture {
     int w,h,format,aspect,levels,layout;
     int min=9986,mag=9729,u=10497,v=10497,max=1000,base;
     float bias;
-    boolean depth;
+    boolean depth,surface;
     private int written;
     private int[] bounds;
 

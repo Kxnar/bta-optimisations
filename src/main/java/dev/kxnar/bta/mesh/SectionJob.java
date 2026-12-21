@@ -280,6 +280,7 @@ public final class SectionJob {
             int bytes = scratch.lane.size();
             ByteBuffer target=output.data.getBuffer();
             if (!(Backend.ENABLED && ResidentTerrain.stage(scratch.lane,target))
+                    && !(TerrainPackets.ENABLED && TerrainPackets.stage(scratch.lane,target))
                     && (!PackedUpload.ENABLED || !PackedUpload.stage(scratch.lane,target))) scratch.lane.write(target);
             output.data.vertexCount = bytes / 28;
             if (AUDIT) {

@@ -11,9 +11,13 @@ import static dev.kxnar.bta.vk.Device.*;
 /** Use the existing GLFW X11 window. Acquire semaphores belong to submission
  * slots, render-finished semaphores to swapchain images. */
 final class Swapchain {
+    static final boolean DIRECT=Boolean.getBoolean("btaopt.swapTarget");
     private final Device v;
     private long chain;
     private long[] images,finished;
+    private Texture[] targets;
+    private int acquired=-1;
+    long direct,stale;
     private int width,height;
     private boolean vsync,outdated;
     long presents;
@@ -22,6 +26,9 @@ final class Swapchain {
     void close() {
         if (chain==0) return;
         check(vkDeviceWaitIdle(v.dev));
+        if (targets!=null) for (var t:targets) if (t!=null) vkDestroyImageView(v.dev,t.target,null);
+        targets=null;
+        acquired=-1;
         if (finished!=null) for (long sem:finished) vkDestroySemaphore(v.dev,sem,null);
         vkDestroySwapchainKHR(v.dev,chain,null);
         finished=null;
@@ -33,7 +40,9 @@ final class Swapchain {
         var caps=VkSurfaceCapabilitiesKHR.malloc(s);
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical,v.surface,caps));
         if (caps.currentExtent().width()!=w || caps.currentExtent().height()!=h) return false;
-        need((caps.supportedUsageFlags()&VK_IMAGE_USAGE_TRANSFER_DST_BIT)!=0
+        int usage=DIRECT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT
+                         : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        need((caps.supportedUsageFlags()&usage)==usage
                 && (caps.supportedCompositeAlpha()&VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)!=0
                 && caps.currentTransform()==VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,"unsupported surface");
         var count=s.ints(0);
@@ -57,7 +66,7 @@ final class Swapchain {
         if (caps.maxImageCount()!=0) n=Math.min(n,caps.maxImageCount());
         var info=VkSwapchainCreateInfoKHR.calloc(s).sType$Default().surface(v.surface).minImageCount(n)
                 .imageFormat(VK_FORMAT_B8G8R8A8_UNORM).imageColorSpace(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-                .imageExtent(caps.currentExtent()).imageArrayLayers(1).imageUsage(VK_IMAGE_USAGE_TRANSFER_DST_BIT)
+                .imageExtent(caps.currentExtent()).imageArrayLayers(1).imageUsage(usage)
                 .preTransform(caps.currentTransform()).compositeAlpha(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
                 .presentMode(mode).clipped(true);
         var out=s.mallocLong(1);
@@ -68,16 +77,30 @@ final class Swapchain {
         check(vkGetSwapchainImagesKHR(v.dev,chain,count,handles));
         images=new long[count.get(0)];
         finished=new long[images.length];
+        if (DIRECT) targets=new Texture[images.length];
         for (int i=0;i<images.length;i++) {
             images[i]=handles.get(i);
             finished[i]=v.semaphore(s);
+            if (DIRECT) {
+                var t=new Texture();
+                t.id=images[i];t.w=w;t.h=h;t.levels=1;
+                t.aspect=VK_IMAGE_ASPECT_COLOR_BIT;
+                t.format=VK_FORMAT_B8G8R8A8_UNORM;
+                t.surface=true;
+                var vi=VkImageViewCreateInfo.calloc(s).sType$Default().image(t.id).format(t.format)
+                        .viewType(VK_IMAGE_VIEW_TYPE_2D);
+                vi.subresourceRange().set(t.aspect,0,1,0,1);
+                check(vkCreateImageView(v.dev,vi,null,out));
+                t.target=t.view=out.get(0);
+                targets[i]=t;
+            }
         }
         width=w; height=h; vsync=limit; outdated=false;
         System.out.println("VK_SWAPCHAIN "+w+"x"+h+" images="+images.length+" mode="+mode);
         return true;
     }
 
-    boolean present(MemoryStack s,Texture target,int w,int h) {
+    private boolean acquire(MemoryStack s,int w,int h) {
         boolean limit=Commands.sync;
         if ((chain==0 || w!=width || h!=height || limit!=vsync || outdated) && !create(s,w,h,limit)) return false;
         var index=s.ints(0);
@@ -85,7 +108,28 @@ final class Swapchain {
         int r=vkAcquireNextImageKHR(v.dev,chain,5_000_000_000L,acquire,0,index);
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }
         if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);
-        int i=index.get(0);
+        acquired=index.get(0);
+        v.waitAcquire=true;
+        return true;
+    }
+
+    Texture target(int w,int h) {
+        try (var s=MemoryStack.stackPush()) {
+            if (acquire(s,w,h)) {
+                Texture t=targets[acquired];
+                t.layout=VK_IMAGE_LAYOUT_UNDEFINED;
+                return t;
+            }
+            // The native surface already changed size. Finish executing this
+            // frame at BTA's old size while waiting for the resize callback.
+            stale++;
+            Texture old=new Texture();
+            old.allocate(w,h,VK_FORMAT_R8G8B8A8_UNORM,false);
+            return old;
+        }
+    }
+
+    private void blit(MemoryStack s,Texture target,int w,int h,int i) {
         long image=images[i];
         target.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         v.barrier(image,VK_IMAGE_ASPECT_COLOR_BIT,0,1,VK_IMAGE_LAYOUT_UNDEFINED,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -98,14 +142,31 @@ final class Swapchain {
         blit.dstOffsets(1).set(w,h,1);
         vkCmdBlitImage(v.cmd,target.id,VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,image,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,region,VK_FILTER_NEAREST);
         v.barrier(image,VK_IMAGE_ASPECT_COLOR_BIT,0,1,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    }
+
+    boolean present(MemoryStack s,Texture target,int w,int h) {
+        if (DIRECT) {
+            if (acquired<0) {
+                if (target!=null) target.release();
+                return false;
+            }
+            need(target==targets[acquired],"present target changed");
+            target.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        } else {
+            if (!acquire(s,w,h)) return false;
+            blit(s,target,w,h,acquired);
+        }
+        int i=acquired;
+        acquired=-1;
         v.send(finished[i]);
         v.begin();
         var info=VkPresentInfoKHR.calloc(s).sType$Default().pWaitSemaphores(s.longs(finished[i]))
-                .swapchainCount(1).pSwapchains(s.longs(chain)).pImageIndices(index);
-        r=vkQueuePresentKHR(v.queue,info);
+                .swapchainCount(1).pSwapchains(s.longs(chain)).pImageIndices(s.ints(i));
+        int r=vkQueuePresentKHR(v.queue,info);
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }
         if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);
         presents++;
+        if (DIRECT) direct++;
         return true;
     }
 }

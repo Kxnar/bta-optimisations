@@ -4,6 +4,7 @@ import java.nio.*;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
+import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.vulkan.VK13.*;
 import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.*;
@@ -40,7 +41,7 @@ final class Device {
     int cursor;
     long sent,allocated,peak,upload,waitNs;
     VkCommandBuffer cmd;
-    boolean rendering;
+    boolean rendering,waitAcquire;
     Texture color,depth;
     long lastPipeline;
 
@@ -72,7 +73,8 @@ final class Device {
                 vkGetPhysicalDeviceFeatures2(candidate,f);
                 if (props.apiVersion()<VK_API_VERSION_1_3 || props.deviceType()==VK_PHYSICAL_DEVICE_TYPE_CPU ||
                         !f.features().geometryShader() || !f.features().multiDrawIndirect() ||
-                        !dyn.dynamicRendering() || !clip.depthClipControl()) continue;
+                        !dyn.dynamicRendering() || !clip.depthClipControl()
+                        || TerrainPackets.ENABLED && !f.features().drawIndirectFirstInstance()) continue;
                 vkGetPhysicalDeviceQueueFamilyProperties(candidate,count,null);
                 var families=VkQueueFamilyProperties.calloc(count.get(0),s);
                 vkGetPhysicalDeviceQueueFamilyProperties(candidate,count,families);
@@ -90,7 +92,8 @@ final class Device {
             nsPerTick=props.limits().timestampPeriod();
             var queues=VkDeviceQueueCreateInfo.calloc(1,s);
             queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1));
-            var enabled=VkPhysicalDeviceFeatures.calloc(s).geometryShader(true).multiDrawIndirect(true);
+            var enabled=VkPhysicalDeviceFeatures.calloc(s).geometryShader(true).multiDrawIndirect(true)
+                    .drawIndirectFirstInstance(TerrainPackets.ENABLED);
             var create=VkDeviceCreateInfo.calloc(s).sType$Default().pNext(dyn.address()).pEnabledFeatures(enabled)
                     .pQueueCreateInfos(queues).ppEnabledExtensionNames(s.pointers(s.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                         s.UTF8("VK_KHR_push_descriptor"),s.UTF8("VK_EXT_depth_clip_control")));
@@ -162,7 +165,8 @@ final class Device {
             var out=s.mallocLong(1);
             check(vkCreateBuffer(dev,VkBufferCreateInfo.calloc(s).sType$Default().size(length)
                     .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|
-                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT),null,out));
+                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|
+                           (TerrainPackets.ENABLED?VK_BUFFER_USAGE_STORAGE_BUFFER_BIT:0)),null,out));
             b.id=out.get(0);
             var r=VkMemoryRequirements.malloc(s);
             vkGetBufferMemoryRequirements(dev,b.id,r);
@@ -222,8 +226,14 @@ final class Device {
         check(vkEndCommandBuffer(cmd));
         try (var s=MemoryStack.stackPush()) {
             var info=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(cmd));
-            if (signal!=0) info.pWaitSemaphores(s.longs(slot.acquire)).waitSemaphoreCount(1)
-                    .pWaitDstStageMask(s.ints(VK_PIPELINE_STAGE_TRANSFER_BIT)).pSignalSemaphores(s.longs(signal));
+            // A screenshot or an arena flush can submit before presentation.
+            // Wait on the acquire semaphore exactly once, at the first use.
+            if (waitAcquire) {
+                int mask=VK_PIPELINE_STAGE_TRANSFER_BIT|(Swapchain.DIRECT?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:0);
+                info.pWaitSemaphores(s.longs(slot.acquire)).waitSemaphoreCount(1).pWaitDstStageMask(s.ints(mask));
+                waitAcquire=false;
+            }
+            if (signal!=0) info.pSignalSemaphores(s.longs(signal));
             check(vkQueueSubmit(queue,info,slot.fence));
         }
         slot.busy=true;

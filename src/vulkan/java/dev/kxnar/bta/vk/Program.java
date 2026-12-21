@@ -5,6 +5,9 @@ import java.util.*;
 import java.util.regex.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
+import dev.kxnar.bta.mesh.Backend;
+import dev.kxnar.bta.mesh.QuadShader;
+import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 import static org.lwjgl.vulkan.VK13.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -49,6 +52,7 @@ final class Program {
         Pattern fields=Pattern.compile("(?m)^(in|out) (vec[234]|float|int) (\\w+);");
         StringBuilder header=new StringBuilder("#version 450\nlayout(std140,binding=0) uniform Parameters {\n");
         for (var stage:stages) {
+            if (stage.kind==35633 && stage.text.contains("aLightShade")) terrain=true;
             var m=UNIFORM.matcher(stage.text);
             while (m.find()) {
                 String type=m.group(1),key=m.group(2);
@@ -80,25 +84,28 @@ final class Program {
             int slot=switch(stage.kind) {
                 case 35633 -> 0; case 35632 -> 1; case 36313 -> 2; default -> throw new IllegalStateException("stage");
             };
+            if (Swapchain.DIRECT && slot==1 && src.contains("gl_FragCoord.xy")) {
+                src="layout(push_constant) uniform ScreenOrigin { float btaHeight; };\n"+
+                        src.replace("gl_FragCoord.xy","vec2(gl_FragCoord.x,btaHeight>0.0?btaHeight-gl_FragCoord.y:gl_FragCoord.y)");
+            }
             if (slot==0) {
                 // BTA stores two floats at byte 18. Fetch aligned words and
                 // reconstruct them exactly, without requiring unaligned VK input.
                 if (src.contains("aLightShade")) {
                     src=src.replaceAll("(?m)^layout \\(location = [1-4]\\) in [^;]+;","")
-                        .replace("void main() {","""
-                            layout(location=1) in uvec4 attributes;
-                            void main() {
-                                vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
-                                uint normal=(attributes.x>>24)|(attributes.y<<8);
-                                vec3 aNormal=unpackSnorm4x8(normal).xyz;
-                                vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
-                                vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
-                            """);
+                        .replace("void main() {","layout(location=1) in uvec4 attributes;\nvoid main() {");
+                    src=TerrainPackets.ENABLED ? packed(src) : src.replace("void main() {","void main() {\n"+RAW);
                 }
                 var in=INPUT.matcher(src);
                 while (in.find()) attributes|=1<<Integer.parseInt(in.group(1));
-                terrain=src.contains("aLightShade");
                 name=terrain?"terrain":src.contains("aConfig")?"font":src.contains("abone")?"entity":src.contains("aScale")?"particle":"draw";
+            }
+            if (slot==1 && terrain && TerrainPackets.ENABLED && Backend.GREEDY) {
+                src=src.replace("void main() {",QuadShader.FRAGMENT
+                        .replace("in vec2 repeatUV;","layout(location=12) in vec2 repeatUV;")
+                        .replace("flat in vec4 atlas;","layout(location=13) flat in vec4 atlas;")+"void main() {");
+                for (String sampler:new String[]{"colortex","emissivetex","colormasktex"})
+                    src=src.replace("texture("+sampler+", TexCoord)","atlasSample("+sampler+")");
             }
             if (stages.size()==2) src=fields.matcher(src).replaceAll(m->{
                 boolean vertexOut=slot==0 && m.group(1).equals("out");
@@ -119,6 +126,34 @@ final class Program {
                 modules[slot]=out.get(0);
             } finally { shaderc_result_release(result); }
         }
+    }
+
+    private static final String RAW="""
+        vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
+        uint normal=(attributes.x>>24)|(attributes.y<<8);
+        vec3 aNormal=unpackSnorm4x8(normal).xyz;
+        vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
+        vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
+        """;
+
+    private static String packed(String src) {
+        String main="void main() {";
+        int start=src.indexOf(main);
+        String code=src.substring(start+main.length());
+        for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"})
+            code=code.replace("a"+name,"q"+name);
+        String unpack=(Backend.GREEDY?QuadShader.VERTEX_GREEDY:QuadShader.VERTEX)
+                .replace("binding=7","binding=12")
+                .replace("uniform vec4 uEyeCull;","const vec4 uEyeCull=vec4(0);")
+                .replace("gl_BaseInstanceARB","gl_InstanceIndex").replace("gl_VertexID","gl_VertexIndex")
+                .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos,qColor,qNormal;")
+                .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade,qUV;")
+                .replace("// FALLBACK","else {\n"+RAW+"qPos=aPos;qColor=aColor;qNormal=aNormal;qLightShade=aLightShade;qUV=aUV; }");
+        if (Backend.GREEDY) unpack=unpack
+                .replace("// VARYINGS","layout(location=12) out vec2 repeatUV; layout(location=13) flat out vec4 atlas;")
+                .replace("// DEFAULT","repeatUV=vec2(0); atlas=vec4(0);")
+                .replace("// TILE",QuadShader.TILE);
+        return src.substring(0,start)+unpack+code;
     }
 
     void release() {

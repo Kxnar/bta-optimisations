@@ -3,6 +3,7 @@
 Only pass the run.py output files, in launch order. Add a line of the form
 'peak_rss_kb= <integer>' to each from RUSAGE_CHILDREN of its own fresh launcher.
 """
+import argparse
 import csv
 import math
 import re
@@ -17,7 +18,9 @@ def process(path):
     folder,=[Path(p) for p in raw.splitlines() if p.startswith('/')]
     m,_=read_run(folder)
     if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
-                              'pipeline_trace','trace','gl41','ablate')):
+                              'pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
+                              'gpu_terrain','lookahead','travel','bands','batch','pipeline','probes',
+                              'density','population','hiz','directional','indirect','mesh','gpu_upload')):
         raise ValueError('Diagnostic process in performance matrix')
     log=(folder/'game.log').read_text()
     deps=m['hashes'].copy()
@@ -54,11 +57,21 @@ def process(path):
         windows=[('moving' if m['moving_replay'] else 'stationary',n,i,ticks)]
     common=dict(backend=backend,rd=m['rd'],scene=workload,jar=jars[0] if jars else 'stock',
                 probe=deps['probe.jar'],snapshot=m.get('snapshot') or '',peak_rss_kib=rss,
+                title_ms=int(re.search(r'FIXTURE title ms=(\d+)',log)[1]),
                 first_ms=round(times[0]/1e6,4),drain_ms=round(times[int(windows[0][2])-180]/1e6,4),
                 process_s=round(m['elapsed'],4))
-    for key in ('presents','draws','terrain','indexed','upload','peak','waits_ns'):
+    for key in ('presents','draws','terrain','indexed','upload','peak','waits_ns','direct','stale'):
         match=re.search(r'\b'+key+r'=(\d+)',vk[0]) if vk else None
         common['vk_'+key]=match[1] if match else ''
+    for key in ('vk_packets','greedy','vk_swap'):
+        common[key]=int(bool(m.get(key)))
+    packed=re.search(r'(?:compressed|bytes)=(\d+)/(\d+)',vk[0] if vk else
+                     (re.search(r'RESIDENT draws=.*',log)[0] if gl else ''))
+    common['packed_bytes']=packed[1] if packed else ''
+    common['logical_bytes']=packed[2] if packed else ''
+    jobs=re.search(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
+    for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
+        common[key]=jobs[i+1] if jobs else ''
     key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
          tuple((win[0],win[1]) for win in windows))
     rows=[]
@@ -76,19 +89,30 @@ def process(path):
 
 
 def main(args):
-    if len(args)!=6:
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--diagnostic-series',action='store_true',
+                        help='emit individual clean launches without claiming matched controls')
+    parser.add_argument('logs',nargs='+',type=Path)
+    options=parser.parse_args(args)
+    if not options.diagnostic_series and len(options.logs)!=6:
         raise SystemExit('Expected two opposite-order triples')
     rows=[]
     order=[]
     controls=set()
     builds=set()
-    for i,path in enumerate(args):
-        key,launch=process(Path(path))
+    seen=set()
+    for i,path in enumerate(options.logs):
+        folder,=[Path(line).resolve() for line in path.read_text().splitlines() if line.startswith('/')]
+        if folder in seen:
+            raise ValueError('Same process reused')
+        seen.add(folder)
+        key,launch=process(path)
         controls.add(key)
         order.append(launch[0]['backend'])
-        builds.add(launch[0]['jar'])
+        builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap')))
         rows.extend(dict(order=i+1,**row) for row in launch)
-    if len(controls)!=1 or len(builds)!=3 or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]:
+    if not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
+                                         or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]):
         raise ValueError('Unmatched controls, builds or order')
     out=csv.DictWriter(sys.stdout,rows[0].keys(),lineterminator='\n')
     out.writeheader()
