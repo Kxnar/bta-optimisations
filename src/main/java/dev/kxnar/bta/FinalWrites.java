@@ -43,6 +43,52 @@ public final class FinalWrites {
         Closing(World world) { this.world=world; }
     }
     private static Closing writing;
+    private static final ThreadLocal<Closing> SESSION=new ThreadLocal<>();
+
+    // There is at most one detached local world. The game thread has stopped
+    // its ticks and generator and holds the empty save queue lock. The next
+    // opener cannot pass pending until the last capture and force are done.
+    static boolean transfer(World world,java.util.concurrent.locks.Lock lock,java.util.Queue<Chunk> queue) {
+        if (METADATA.get()==null || pending!=null || closing!=null || writing!=null) return false;
+        Closing session=new Closing(world);
+        Thread worker=new Thread(null,()->saveSession(session,lock,queue),"BTA closing world",0,false);
+        worker.setDaemon(false);
+        pending=session;
+        try { worker.start(); }
+        catch (RuntimeException unavailable) {
+            pending=null;
+            return false;
+        }
+        return true;
+    }
+
+    private static void saveSession(Closing session,java.util.concurrent.locks.Lock lock,java.util.Queue<Chunk> queue) {
+        SESSION.set(session);
+        METADATA.set(session.receipt);
+        lock.lock();
+        try {
+            if (!queue.isEmpty()) throw new IllegalStateException("save queue changed during session transfer");
+            // Reenter the pinned save lock when each eligible chunk is
+            // appended. Metadata, player NBT, eligibility and FIFO admission
+            // now belong to the same exclusive session as chunk capture.
+            session.world.saveWorldIndirectly(null);
+        } catch (Throwable e) {
+            FENCE.fail(e);
+        } finally {
+            try {
+                writing=session;
+                remaining=queue.size();
+                if (remaining==0) completed();
+                else closing=session.world;
+                System.out.println("CLOSE_SESSION background=true chunks="+remaining);
+            } finally {
+                lock.unlock();
+                METADATA.remove();
+                SESSION.remove();
+            }
+        }
+    }
+
     private static final ThreadLocal<SaveReceipt> METADATA=new ThreadLocal<>();
     private static volatile long lastForced;
     public static long lastForced() { return lastForced; }
@@ -114,6 +160,7 @@ public final class FinalWrites {
 
     public static void await() {
         Closing scope=pending;
+        if (scope!=null && SESSION.get()==scope) return;
         if (scope!=null && CAPTURE.get()==null) {
             boolean interrupted=false;
             for (;;) {
@@ -135,9 +182,12 @@ public final class FinalWrites {
         if (writing!=null) {
             // The last producer is still under the BTA save lock. Submit the
             // flush before waking an opener, even if other writes failed.
-            if (writing.receipt!=null) FENCE.submit(writing.receipt);
-            writing.captured.countDown();
-            writing=null;
+            try { if (writing.receipt!=null) FENCE.submit(writing.receipt); }
+            catch (Throwable e) { FENCE.fail(e); }
+            finally {
+                writing.captured.countDown();
+                writing=null;
+            }
         }
         SaveBatch.signalCaptureDone();
     }

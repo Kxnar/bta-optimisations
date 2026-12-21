@@ -68,6 +68,9 @@ abstract class FinalSaveMixin {
     static abstract class Delete {
         @Inject(method={"deleteSave","renameWorld"},at=@At("HEAD"),require=2,allow=2)
         private void opt$modify(CallbackInfo ci) { FinalWrites.await(); }
+
+        @Inject(method={"getLevelDataRaw","getDimensionDataRaw","getSaveFileList"},at=@At("HEAD"),require=3,allow=3)
+        private void opt$metadataRead(CallbackInfoReturnable<?> cir) { FinalWrites.await(); }
     }
 
     @Mixin(value=SaveFormat19135.class,remap=false)

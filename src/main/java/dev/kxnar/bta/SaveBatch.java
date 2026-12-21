@@ -4,7 +4,6 @@ import java.io.*;
 import java.util.Queue;
 import java.util.concurrent.locks.Lock;
 import net.minecraft.client.render.LoadingScreenRenderer;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import java.util.concurrent.atomic.AtomicReference;
@@ -84,6 +83,17 @@ public final class SaveBatch {
             world.saveWorldIndirectly(progress);
             return;
         }
+        if (lock!=null && world.getChunkProvider() instanceof StreamProvider && FinalWrites.requested(world)
+                && !Boolean.getBoolean("btaopt.disable.detach") && !Boolean.getBoolean("btaopt.disable.sessionOwner")) {
+            // The generation worker can read pending saves. Join it before
+            // acquiring the writer lock or making the read barrier visible.
+            world.close();
+            if (lock.tryLock()) {
+                try {
+                    if (chunks.isEmpty() && FinalWrites.transfer(world,lock,chunks)) return;
+                } finally { lock.unlock(); }
+            }
+        }
         FINAL_SAVE.set(world);
         boolean menu=FinalWrites.requested(world) && !Boolean.getBoolean("btaopt.disable.detach")
                 && !Boolean.getBoolean("btaopt.disable.ResidencyMixin")
@@ -96,7 +106,7 @@ public final class SaveBatch {
     // complete. Submit the original eligible chunks as a single lock interval.
     // The progress callbacks and Java's three queues remain in original order.
     public static boolean admit(World world,ChunkProvider provider,boolean immediate,ProgressListener progress) {
-        if (!immediate || FINAL_SAVE.get()!=world || provider.getClass()!=ChunkProviderThreadedClient.class
+        if (!immediate || FINAL_SAVE.get()!=world || !dev.kxnar.bta.StreamProvider.supported(provider.getClass())
                 || progress==null || progress.getClass()!=LoadingScreenRenderer.class && !(progress instanceof SaveProgress)
                 || lock==null || !lock.tryLock()) {
             if (progress instanceof SaveProgress pending) pending.show();
@@ -118,7 +128,7 @@ public final class SaveBatch {
 
     public static boolean await(World world, ChunkLoader loader) {
         if (FinalWrites.requested(world) && lock!=null && loader.getClass()==ChunkLoaderRegionAsync.class) {
-            if (FinalWrites.detach(world)) return false;
+            if (FinalWrites.detached(world) || FinalWrites.detach(world)) return false;
             // Wait for capture, including a last chunk already removed from the queue.
             // Publication has its own fence, joined on any conflicting storage operation.
             boolean interrupted=false;
