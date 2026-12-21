@@ -16,7 +16,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * unstable_if deoptimizations when the chunk generation thread queries World.
  */
 @Mixin(value=World.class, remap=false)
-abstract class WorldKeysMixin {
+abstract class WorldKeysMixin implements dev.kxnar.bta.SpawnSession.Guard {
+    @Shadow @Final private java.util.List<?> listeners;
+    public boolean btaopt$detached() { return listeners.isEmpty(); }
     @Shadow @Final private ChunkProvider chunkProvider;
     @Unique private final Thread opt$reader=Thread.currentThread();
     @Unique private ChunkPos[] opt$keys;
@@ -65,7 +67,8 @@ abstract class WorldKeysMixin {
 
     @Unique private ChunkPos opt$lookup(int x,int z) {
         ChunkPos[] table;
-        if (Thread.currentThread()!=opt$reader || (table=opt$keys)==null) return new ChunkPos(x,z);
+        if ((table=opt$keys)==null || (chunkProvider instanceof dev.kxnar.bta.StreamProvider stream
+                ? !stream.owns() : Thread.currentThread()!=opt$reader)) return new ChunkPos(x,z);
         int slot=(x&31)|((z&31)<<5);
         ChunkPos key=table[slot];
         if (key!=null && key.x==x && key.z==z) return key;

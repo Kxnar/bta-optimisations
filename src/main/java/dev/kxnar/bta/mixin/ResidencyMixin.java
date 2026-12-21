@@ -193,6 +193,7 @@ abstract class ResidencyMixin implements Neighbourhood,FrameStream,dev.kxnar.bta
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     @Unique private boolean opt$local() {
+        if ((Object)this instanceof dev.kxnar.bta.StreamProvider stream) return stream.owns();
         return dev.kxnar.bta.StreamProvider.supported(((Object)this).getClass())
                 && world.getClass() == WorldClient.class && opt$owner == Thread.currentThread();
     }

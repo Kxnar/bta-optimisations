@@ -69,6 +69,8 @@ public final class SpawnReads implements AutoCloseable {
         return begin(world, null);
     }
 
+    void bind() { ACTIVE.set(this); }
+
     public static void closeActive() {
         SpawnReads active = ACTIVE.get();
         if (active != null) active.close();

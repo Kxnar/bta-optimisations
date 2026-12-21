@@ -12,10 +12,9 @@ import net.minecraft.core.world.lighting.LightingEngineLegacy;
 public final class LocalLighting extends LightingEngineLegacy {
     private final LightStack.Queue lightingToUpdate=new LightStack.Queue();
     private int scheduling,processing;
-    private final Thread owner=Thread.currentThread();
 
     private Chunk loaded(int x,int z) {
-        if (Thread.currentThread()==owner && world.getChunkProvider() instanceof StreamProvider stream
+        if (world.getChunkProvider() instanceof StreamProvider stream && stream.owns()
                 && Integer.compareUnsigned(x+32000000,64000000)<=0 && Integer.compareUnsigned(z+32000000,64000000)<=0) {
             Chunk hit=stream.lightColumn(x>>4,z>>4);
             if (AUDIT && ((hit!=null)!=world.isBlockLoaded(x,0,z)

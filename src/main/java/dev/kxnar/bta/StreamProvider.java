@@ -29,7 +29,14 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
         return type==StreamProvider.class || type==ChunkProviderThreadedClient.class;
     }
 
-    private final Thread owner=Thread.currentThread();
+    // Mutated only before Thread.start and after join, never during play.
+    private Thread owner=Thread.currentThread();
+    public boolean owns() { return owner==Thread.currentThread(); }
+    void handoff(Thread from,Thread to) {
+        if (owner!=from || from.isAlive() && Thread.currentThread()!=from)
+            throw new IllegalStateException("Invalid spawn owner");
+        owner=to;
+    }
     private final Hooks hooks=(Hooks)(Object)this;
     private final Neighbourhood hints=(Neighbourhood)(Object)this;
     private long commits,evictions,loads;

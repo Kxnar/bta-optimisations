@@ -73,9 +73,10 @@ abstract class SessionMixin {
     @WrapMethod(method="prepareLevel")
     private void opt$prepare(String title,Operation<Void> original) {
         boolean failed = true;
-        boolean started = SpawnReads.begin(currentWorld, thePlayer) != null;
+        SpawnReads reads=SpawnReads.begin(currentWorld,thePlayer);
+        boolean started=reads!=null;
         try {
-            original.call(title);
+            if (!dev.kxnar.bta.SpawnSession.prepare((Minecraft)(Object)this,title,reads)) original.call(title);
             failed = false;
             if (started) opt$spawnTicks = 2;
         } finally {
