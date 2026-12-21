@@ -35,7 +35,7 @@ final class Program {
     final int[] units=new int[8];
     final HashMap<String,Integer> locations=new HashMap<>();
     final ByteBuffer data=ByteBuffer.allocate(2048).order(ByteOrder.nativeOrder());
-    int bytes,samplers,attributes;
+    int bytes,samplers,attributes,clipKind,modelAt,zAt;
     // The mapped ring can be write-combined. Compare against a CPU copy,
     // never read it back from the GPU allocation. Compare raw bits, including
     // padding, signed zeros and NaNs. Offsets expire at every submission.
@@ -86,6 +86,9 @@ final class Program {
                 }
             }
         }
+        for (var stage:stages) if (stage.kind==35633) clipKind=SceneVisibility.identify(stage.text);
+        modelAt=locations.getOrDefault("model",-1);
+        zAt=locations.getOrDefault("uZ",-1);
         material=new Materials(this);
         if (bytes==0) { header.append("vec4 unused;\n"); bytes=16; }
         header.append("};\n");

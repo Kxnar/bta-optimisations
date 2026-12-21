@@ -46,6 +46,7 @@ public final class Commands {
         int staticStride;
         boolean pairs=true;
         TerrainPackets packets;
+        SceneVisibility.Bound bound;
         // A buffer version may feed many text, item or terrain draws in a frame.
         int expose(int from,int n,int stride) {
             if (serial==gpu.sent && arenaStride==stride && origin==from && length==n) return arenaAt;
@@ -77,7 +78,7 @@ public final class Commands {
             if (storage!=null) gpu.slot.retired.add(storage::free);
             serial=-1;
             pairs=true;staticStride=0;
-            packets=null;
+            packets=null; bound=null;
             storage=null;
             shadow=null;
         }
@@ -204,6 +205,8 @@ public final class Commands {
                     +" layouts="+pipe.layoutHits+" layout_changes="+pipe.layoutMisses);
             System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
                     +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
+            System.out.println(pipe.stream.stats());
+            System.out.println(pipe.commands.scene.stats());
             if (PROFILE) FrameStats.report();
             if (PROFILE) System.out.println("VULKAN_PROGRAMS "+pipe.categories);
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
@@ -506,11 +509,13 @@ public final class Commands {
     }
     static void store(Data b,long at,ByteBuffer src) {
         int n=src.remaining();
+        b.bound=null;
         int start=gpu.reserve(n,16);
         gpu.slot.arena.mapped.put(start,src,src.position(),n);
         copy(gpu.slot.arena.id,b.storage.id,start,at,n);
     }
     static void freeze(Data b,int stride) {
+        b.bound=SceneVisibility.Bound.capture(b,stride);
         int from=b.expose(0,b.size,stride);
         int aligned=(stride+3)&-4;
         int n=b.size/stride*aligned;
@@ -536,6 +541,7 @@ public final class Commands {
             need(a==0 && b==0 && n==src.size && dst.packets==null,"unexpected packet relocation");
             dst.packets=src.packets;
         }
+        dst.bound=null;
         dst.pairs&=src.pairs;
         copy(src.storage.id,dst.storage.id,a,b,n);
     }

@@ -58,7 +58,9 @@ final class DrawCommands {
     private static final boolean GROUP=!Boolean.getBoolean("btaopt.disable.groupCompute");
     boolean table,counted;
     private long small,passBreaks,zeroReject;
-    private long layout,reduce,generate,compact,depthSampler;
+    final SceneVisibility scene=new SceneVisibility();
+    private long layout,reduce,generate,compact,depthSampler,objects;
+    void buildScene(MemoryStack s) { scene.emit(s,objects,layout); }
     private long reused,uploads,dispatches,pyramids,checked,rejected,orthographic;
     private final int[] view=new int[20];
     private final float[] values=new float[16];
@@ -102,6 +104,7 @@ final class DrawCommands {
             layout=out.get(0);
             gpu.cleanup.push(()->vkDestroyPipelineLayout(gpu.dev,layout,null));
             generate=compile(s,ComputeShader.generate(Backend.HIZ));
+            if (SceneVisibility.ACTIVE) objects=compile(s,SceneVisibility.SHADER);
             if (gpu.countDraws) compact=compile(s,ComputeShader.compact(Backend.HIZ));
             if (Backend.HIZ) {
                 reduce=compile(s,ComputeShader.REDUCE);
@@ -219,7 +222,7 @@ final class DrawCommands {
         return pos;
     }
 
-    private static void buffer(MemoryStack s,VkWriteDescriptorSet write,int binding,int offset,int length) {
+    static void buffer(MemoryStack s,VkWriteDescriptorSet write,int binding,int offset,int length) {
         var span=VkDescriptorBufferInfo.malloc(1,s);
         span.get(0).set(gpu.slot.arena.id,offset,length);
         write.sType$Default().dstBinding(binding).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
@@ -243,6 +246,8 @@ final class DrawCommands {
             if (gpu.rendering) passBreaks++;
             gpu.endPass();
         }
+        // Visibility and primary buffers use the same externally synchronized pool.
+        if (ScenePackets.ENABLED) pipe.stream.drain();
         var cmd=group?gpu.visibility(s):gpu.cmd;
         if (group) gpu.slot.hasDispatch=true;
         var writes=VkWriteDescriptorSet.calloc(Backend.HIZ?4:2,s);

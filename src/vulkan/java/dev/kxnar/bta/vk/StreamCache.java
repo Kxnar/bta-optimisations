@@ -24,7 +24,7 @@ final class StreamCache {
         int slot=(key*0x9e3779b9)>>>24;
         Entry page=pages[slot];
         if (page==null) pages[slot]=page=new Entry();
-        int offset=DrawCommands.PREFIX+slot*PAGE;
+        int offset=DrawCommands.PREFIX+SceneVisibility.EXTRA+slot*PAGE;
         if (page.stride==stride && page.copy.limit()==n) {
             int limit=source.limit(),position=source.position();
             boolean same;

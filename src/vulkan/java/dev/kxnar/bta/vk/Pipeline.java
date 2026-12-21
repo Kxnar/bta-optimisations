@@ -13,6 +13,9 @@ import static dev.kxnar.bta.vk.Commands.*;
 /** Pipelines keyed by the linked stages, target formats, vertex layout and
  * fixed-function state. Geometry, descriptors and constants live in frame order. */
 final class Pipeline {
+    final ScenePackets stream=new ScenePackets();
+    private static final boolean SCENE=ScenePackets.ENABLED;
+    private final int[] ranges=new int[4];
     final DrawCommands commands=new DrawCommands();
     final Map<String,Long> categories=new TreeMap<>();
     long set,layout,created,indexed;
@@ -143,6 +146,7 @@ final class Pipeline {
             for (var b:bufferInfo) b.free();
             for (var b:imageInfo) b.free();
         });
+        stream.init();
         commands.init();
         indices=gpu.buffer(INDEX_LIMIT*2,true);
         var idx=indices.mapped.asShortBuffer();
@@ -256,6 +260,7 @@ final class Pipeline {
             if (n==0) return;
             begin(s,f,0);
             flush();
+            if (SCENE) stream.drain();
             vkCmdClearAttachments(gpu.cmd,clear.limit(n),rect);
         }
     }
@@ -346,7 +351,7 @@ final class Pipeline {
     private void descriptors(MemoryStack s,Program p,Target f) {
         boolean packets=TerrainPackets.ENABLED && p.terrain;
         var writes=pendingWrites.clear();
-        int index=0;
+        int index=0,changed=0;
         for (int i=0;i<4;i++) {
             if (i!=0 && !p.blocks[i-1]) continue;
             int size=p.bytes,off;
@@ -361,8 +366,10 @@ final class Pipeline {
             }
             // Allocations are immutable and uniquely identified by offset
             // until the slot is submitted. A changed size gets a new offset.
-            if (uniformOffsets[i]==off) continue;
+            if (uniformOffsets[i]==off && ranges[i]==size) continue;
+            ranges[i]=size;
             uniformOffsets[i]=off;
+            if (SCENE) { changed|=1<<i; continue; }
             var descriptor=bufferInfo[i];
             descriptor.get(0).set(gpu.slot.arena.id,off,size);
             var next=writes.get(index++);
@@ -378,6 +385,7 @@ final class Pipeline {
             if (samplerIds[i]==sampler && views[i]==image.view) continue;
             views[i]=image.view;
             samplerIds[i]=sampler;
+            if (SCENE) { changed|=16<<i; continue; }
             var sample=imageInfo[i];
             sample.get(0).set(sampler,image.view,image.layout);
             var next=writes.get(index++);
@@ -391,14 +399,18 @@ final class Pipeline {
             if (packetBuffer!=id) {
                 packetBuffer=id;
                 need(b.storage==null || b.size<=Integer.toUnsignedLong(gpu.storageLimit),"terrain storage range too large");
+                if (SCENE) changed|=1<<12;
+                else {
                 var storage=bufferInfo[4];
                 storage.get(0).set(id,0,VK_WHOLE_SIZE);
                 var next=writes.get(index++);
                 next.clear();
                 next.sType$Default().dstBinding(12).descriptorCount(1)
                         .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(storage);
+                }
             }
         }
+        if (changed!=0) stream.descriptors(changed,uniformOffsets,ranges,views,samplerIds,packetBuffer);
         if (index>0) {
             flush();
             vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes.limit(index));
@@ -407,26 +419,31 @@ final class Pipeline {
 
     private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor,int surfaceHeight) {
         if (flip!=surfaceHeight || !Arrays.equals(lastViewport,viewport)) {
-            var vp=VkViewport.malloc(1,s);
-            vp.get(0).set(viewport[0],surfaceHeight>0?surfaceHeight-viewport[1]:viewport[1],
-                    viewport[2],surfaceHeight>0?-viewport[3]:viewport[3],0,1);
-            flush();
-            vkCmdSetViewport(gpu.cmd,0,vp);
+            boolean origin=Swapchain.DIRECT && flip!=surfaceHeight;
+            if (SCENE) stream.viewport(viewport,surfaceHeight,origin);
+            else {
+                var vp=VkViewport.malloc(1,s);
+                vp.get(0).set(viewport[0],surfaceHeight>0?surfaceHeight-viewport[1]:viewport[1],
+                        viewport[2],surfaceHeight>0?-viewport[3]:viewport[3],0,1);
+                flush();
+                vkCmdSetViewport(gpu.cmd,0,vp);
+                if (origin) vkCmdPushConstants(gpu.cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,s.floats(surfaceHeight));
+            }
             System.arraycopy(viewport,0,lastViewport,0,4);
-            if (Swapchain.DIRECT && flip!=surfaceHeight)
-                vkCmdPushConstants(gpu.cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,s.floats(surfaceHeight));
             flip=surfaceHeight;
         }
         var rect=scissor.get(0);
         int x=rect.offset().x(),y=rect.offset().y(),w=rect.extent().width(),h=rect.extent().height();
         if (width!=w || height!=h || left!=x || bottom!=y) {
             flush();
-            vkCmdSetScissor(gpu.cmd,0,scissor);
+            if (SCENE) stream.scissor(x,y,w,h);
+            else vkCmdSetScissor(gpu.cmd,0,scissor);
             left=x;bottom=y;width=w;height=h;
         }
         if (biasUnits!=constant || biasSlope!=slope) {
             flush();
-            vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
+            if (SCENE) stream.bias(constant,slope);
+            else vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
             biasUnits=constant;biasSlope=slope;
         }
     }
@@ -512,8 +529,7 @@ final class Pipeline {
             }
             if (vertices[i]!=id || vertexOffsets[i]!=at) {
                 changed|=1<<i;
-                buf.put(i,id);
-                off.put(i,at);
+                if (!SCENE) { buf.put(i,id); off.put(i,at); }
                 vertices[i]=id;
                 vertexOffsets[i]=at;
             }
@@ -521,7 +537,8 @@ final class Pipeline {
         while (changed!=0) {
             int first=Integer.numberOfTrailingZeros(changed);
             int end=first+Integer.numberOfTrailingZeros(~(changed>>>first));
-            vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
+            if (SCENE) stream.vertices(first,end,vertices,vertexOffsets);
+            else vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
             changed&=-1<<end;
         }
         return mapped;
@@ -579,7 +596,8 @@ final class Pipeline {
             begin(s,f,0);
             if (pipeline!=gpu.lastPipeline) {
                 flush();
-                vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+                if (SCENE) stream.pipeline(pipeline);
+                else vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
                 gpu.lastPipeline=pipeline;
             }
             dynamicState(s,scissor,surfaceHeight);
@@ -595,7 +613,12 @@ final class Pipeline {
                 recordSize=size;
                 bindings=Integer.bitCount(p.attributes);
                 for (int i=0;i<bindings;i++) offsets[i]=input(i).offset;
-            } else if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
+            } else if (starts==null && SCENE) {
+                int pos=SceneVisibility.ACTIVE ? commands.scene.packet(p,mesh,start,count,instances,uniformOffsets,ranges) : -1;
+                if (pos>=0) stream.indirect(pos,!p.vertexIdentity);
+                else stream.draw(count,instances,start,!p.vertexIdentity);
+            }
+            else if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
             else {
                 int step=share?20:16;
                 int pos=indirect>=0 ? indirect : gpu.reserve(n*step,16);
@@ -611,16 +634,20 @@ final class Pipeline {
                 }
                 if (share) {
                     if (!indexedBound) {
-                        vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
+                        if (SCENE) stream.index(indices.id);
+                        else vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
                         indexedBound=true;
                     }
                     if (indirect>=0 && commands.counted) {
                         long id=gpu.slot.arena.id;
-                        vkCmdDrawIndexedIndirectCount(gpu.cmd,id,pos,id,pos+n*20L,n,step);
+                        if (SCENE) stream.terrain(pos,n,true,true);
+                        else vkCmdDrawIndexedIndirectCount(gpu.cmd,id,pos,id,pos+n*20L,n,step);
                         countDraws++;
-                    } else vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+                    } else if (SCENE) stream.terrain(pos,n,true,false);
+                    else vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
                     indexed++;
-                } else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+                } else if (SCENE) stream.terrain(pos,n,false,false);
+                else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
             }
             if (Device.PROFILE) {
                 categories.merge(p.name,1L,Long::sum);

@@ -81,6 +81,7 @@ public final class FrameStats {
         var slot=gpu.slot;
         FrameStats log=slot.stats;
         if (slot.timestamps!=0 && log.count<LIMIT) {
+            if (ScenePackets.ENABLED) Commands.pipe.stream.drain();
             log.bucket=active;
             vkCmdWriteTimestamp(gpu.cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,slot.timestamps,2+log.count);
             log.stamps[log.count++]=stage;

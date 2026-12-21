@@ -14,7 +14,7 @@ import static org.lwjgl.glfw.GLFWNativeX11.*;
 /** Single Vulkan queue, two independently fenced upload rings. Resources die
  * after the frame that last referenced them, even on a live atlas rebuild. */
 final class Device {
-    static final int START=DrawCommands.PREFIX+StreamCache.BYTES;
+    static final int START=DrawCommands.PREFIX+StreamCache.BYTES+SceneVisibility.EXTRA;
     static final int M=1<<20;
     static void check(int r) { if (r!=VK_SUCCESS) throw new IllegalStateException("VkResult "+r); }
     static void need(boolean b,String reason) { if (!b) throw new IllegalStateException(reason); }
@@ -318,6 +318,7 @@ final class Device {
     void endPass() {
         if (rendering) {
             Commands.pipe.flush();
+            if (ScenePackets.ENABLED) Commands.pipe.stream.drain();
             vkCmdEndRendering(cmd);
             rendering=false;
         }
@@ -330,6 +331,7 @@ final class Device {
         highWater=Math.max(highWater,slot.used);
         check(vkEndCommandBuffer(cmd));
         try (var s=MemoryStack.stackPush()) {
+            if (SceneVisibility.ACTIVE) Commands.pipe.commands.buildScene(s);
             if (slot.hasDispatch) {
                 groups++;
                 var barrier=VkMemoryBarrier.calloc(1,s);
