@@ -705,7 +705,7 @@ def paired(rows):
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
-        if m.get('jit_profile') or m.get('render_profile') or m.get('native_replay'):
+        if any(m.get(k) for k in ('jit_profile','render_profile','native_replay','vk_profile','vk_inline')):
             raise ValueError('Diagnostic launches excluded from timing')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
@@ -713,6 +713,7 @@ def paired(rows):
                       tuple(sorted(m.get('prepared',{}).items())), bool(m.get('render_route')), bool(m.get('long_replay')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
+                      bool(m.get('frame_streaming')),bool(m.get('packed_lights')),bool(m.get('immediate')),bool(m.get('single_rebuild')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')

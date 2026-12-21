@@ -74,7 +74,7 @@ def process(path):
     for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
         common[key]=jobs[i+1] if jobs else ''
     key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
-         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','lifecycle')),
+         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','single_rebuild','lifecycle')),
          m.get('atlas_input'),tuple(sorted(m.get('prepared',{}).items())),
          tuple((win[0],win[1]) for win in windows))
     rows=[]

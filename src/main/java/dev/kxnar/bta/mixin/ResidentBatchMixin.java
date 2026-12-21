@@ -11,6 +11,7 @@ import net.minecraft.client.render.camera.ICamera;
 import net.minecraft.client.render.terrain.ChunkRenderer;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=RenderGlobal.class,remap=false)
@@ -20,12 +21,29 @@ abstract class ResidentBatchMixin {
     @Shadow @Final private ChunkRenderer[] toAdd;
     @Unique private int opt$index;
     @Unique private boolean opt$far;
+    @Unique private long opt$initialMeshes;
+    @Unique private boolean opt$largeBacklog;
+
+    @Inject(method="setWorld",at=@At("HEAD"),allow=1)
+    private void opt$beginScene(CallbackInfo ci) {
+        opt$initialMeshes=MeshBatch.owner().accepted();
+        opt$largeBacklog=false;
+    }
+
+    @Unique private boolean opt$canBurst() {
+        if (!FrameStream.BURST || dirtyChunks.size()<=128 || !dev.kxnar.bta.mesh.Backend.activeScene()) return false;
+        // A short, all-owner queue has no worker latency to overlap. Multiple
+        // full selections per frame regressed small-scene FPS. Drain a large
+        // wave through its tail once it crosses 512 full column equivalents.
+        if (dirtyChunks.size()>512*16) opt$largeBacklog=true;
+        return FrameStream.INSERT || opt$largeBacklog || MeshBatch.owner().accepted()!=opt$initialMeshes;
+    }
 
     @WrapMethod(method="updateDirtyChunks")
     private boolean opt$batch(ICamera camera,Operation<Boolean> original) {
         // Reapply the real selection pass only while the backlog is large.
         // Spare frame time can service many cheap empty or missing sections.
-        boolean burst=FrameStream.BURST && dirtyChunks.size()>128 && dev.kxnar.bta.mesh.Backend.activeScene();
+        boolean burst=opt$canBurst();
         long start=burst?System.nanoTime():0;
         for (int pass=1;;pass++) {
             opt$index=0;

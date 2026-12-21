@@ -32,6 +32,7 @@ public final class MeshBatch {
     long submitted,used,cancelled,peak;
 
     public static MeshBatch owner() { return LOCAL.get(); }
+    public long accepted() { return used; }
 
     SectionJob.Scratch borrow() {
         var scratch=available.poll();
