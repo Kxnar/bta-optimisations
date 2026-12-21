@@ -16,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=RenderGlobal.class,remap=false)
 abstract class ResidentBatchMixin {
+    @Shadow private ChunkRenderer[] chunkRenderers;
     @Shadow @Final private List<ChunkRenderer> dirtyChunks;
     @Shadow @Final private List<ChunkRenderer> nearChunks;
     @Shadow @Final private ChunkRenderer[] toAdd;
@@ -36,7 +37,11 @@ abstract class ResidentBatchMixin {
         // full selections per frame regressed small-scene FPS. Drain a large
         // wave through its tail once it crosses 512 full column equivalents.
         if (dirtyChunks.size()>512*16) opt$largeBacklog=true;
-        return FrameStream.INSERT || opt$largeBacklog || MeshBatch.owner().accepted()!=opt$initialMeshes;
+        // Small grids have little spare work per selection. Repeating the
+        // selection there increases p99 while moving between overlapping
+        // views. Keep BTA's one selection per call throughout such a view.
+        return FrameStream.INSERT || opt$largeBacklog ||
+                chunkRenderers.length>128*16 && MeshBatch.owner().accepted()!=opt$initialMeshes;
     }
 
     @WrapMethod(method="updateDirtyChunks")

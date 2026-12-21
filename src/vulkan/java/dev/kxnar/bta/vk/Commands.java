@@ -89,6 +89,11 @@ public final class Commands {
     }
     static final class Mesh {
         final Attribute[] input=new Attribute[16];
+        // Only the input layout is retained. No program, native handle,
+        // upload position or mutable buffer contents belong to this cache.
+        boolean valid,terrain;
+        int attributes,sources;
+        long formats,strides,fields;
         Mesh() { Arrays.setAll(input,i->new Attribute()); }
     }
     private static boolean pairOrder(ByteBuffer data) {
@@ -195,7 +200,8 @@ public final class Commands {
             if (PROFILE) System.out.println("POST_NEUTRAL hits="+PostVariant.matches+" other="+PostVariant.other);
             System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes+" early="+advanced
                     +" hud="+GameFrame.huds+" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses
-                    +" interleaved="+pipe.interleaved+" constants="+pipe.constantHits);
+                    +" interleaved="+pipe.interleaved+" constants="+pipe.constantHits
+                    +" layouts="+pipe.layoutHits+" layout_changes="+pipe.layoutMisses);
             System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
                     +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
             if (PROFILE) FrameStats.report();
@@ -553,21 +559,34 @@ public final class Commands {
     public static void deleteVertexArrays(int id) { if(id!=0)meshes.remove(id); }
     public static void bindVertexArray(int id) { array=id; }
     static Attribute input(int index) { return meshes.get(array).input[index]; }
-    public static void enableVertexAttribArray(int i) { input(i).enabled=true; }
-    public static void disableVertexAttribArray(int i) { input(i).enabled=false; }
-    public static void vertexAttribDivisor(int i,int divisor) { input(i).divisor=divisor; }
+    private static void enabled(int i,boolean value) {
+        Mesh m=meshes.get(array);
+        if (m.input[i].enabled!=value) { m.input[i].enabled=value; m.valid=false; }
+    }
+    public static void enableVertexAttribArray(int i) { enabled(i,true); }
+    public static void disableVertexAttribArray(int i) { enabled(i,false); }
+    public static void vertexAttribDivisor(int i,int divisor) {
+        Mesh m=meshes.get(array);
+        if (m.input[i].divisor!=divisor) { m.input[i].divisor=divisor; m.valid=false; }
+    }
     public static void vertexAttribPointer(int i,int width,int type,boolean normalized,int stride,long offset) {
-        Attribute a=input(i);
-        a.buffer=data(34962);
-        a.width=width;
-        a.type=type;
-        a.normalized=normalized;
-        a.stride=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
+        Mesh m=meshes.get(array);
+        Attribute a=m.input[i];
+        Data source=data(34962);
+        int bytes=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
         // BTA switches texture pages by moving all five glyph pointers by
         // start * 17. The uploaded instance rows are padded to twenty bytes.
         // Map the complete row index as well as the offset inside the row.
         if (stride==17 && offset>=17) offset+=(offset/17)*3;
-        a.offset=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
+        int at=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
+        if (a.buffer!=source || a.width!=width || a.type!=type || a.normalized!=normalized
+                || a.stride!=bytes || a.offset!=at) m.valid=false;
+        a.buffer=source;
+        a.width=width;
+        a.type=type;
+        a.normalized=normalized;
+        a.stride=bytes;
+        a.offset=at;
         if ((a.stride&3)!=0 && a.buffer.storage!=null && a.buffer.shadow==null && a.buffer.size>0) {
             // Static interleaved meshes can be allocated before their format is specified.
             need(a.type!=5126 || (a.offset&3)==0,"unaligned static vertex");

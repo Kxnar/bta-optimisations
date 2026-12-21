@@ -431,6 +431,102 @@ final class Pipeline {
         }
     }
 
+    long layoutHits,layoutMisses;
+
+    // A buffer can be orphaned or frozen without another attribute-pointer
+    // call. Validate the effective stride and charge the live size every time.
+    private int inputs(Mesh m,Program p) {
+        if (!m.valid || m.attributes!=p.attributes || m.terrain!=p.terrain) return describe(m,p);
+        int required=0;
+        for (int mask=m.sources;mask!=0;mask&=mask-1) {
+            int i=Integer.numberOfTrailingZeros(mask);
+            Attribute a=m.input[i];
+            if (!a.enabled) continue;
+            Data b=a.buffer;
+            if (b.staticStride<0 || stride(a)!=((m.strides>>>(i*8))&127)) return describe(m,p);
+            if (b.shadow!=null) required+=((b.size+a.stride-1)/a.stride)*stride(a)+16;
+        }
+        layoutHits++;
+        return required;
+    }
+
+    private int describe(Mesh m,Program p) {
+        long formats=0,strides=0,fields=0;
+        Attribute base=null;
+        int required=0,sources=p.attributes&255;
+        m.valid=false;
+        for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
+            Attribute a=m.input[i];
+            formats|=(long)format(a)<<(i*8);
+            if (!a.enabled) { base=null; continue; }
+            if (a.buffer.staticStride<0) freeze(a.buffer,a.stride);
+            need(a.stride<128 && a.divisor<=1,"vertex layout");
+            int step=stride(a);
+            strides|=(long)(step|a.divisor<<7)<<(i*8);
+            int delta=base==null?0:a.offset-base.offset;
+            if (FIELDS && !p.terrain && !BATCH && delta>0 && delta<step
+                    && a.buffer==base.buffer && a.stride==base.stride && a.divisor==base.divisor) {
+                fields|=(long)delta<<(i*8);
+                sources&=~(1<<i);
+            } else {
+                base=a;
+                if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*step+16;
+            }
+        }
+        m.formats=formats;
+        m.strides=strides;
+        m.fields=fields;
+        m.sources=sources;
+        m.attributes=p.attributes;
+        m.terrain=p.terrain;
+        m.valid=true;
+        layoutMisses++;
+        return required;
+    }
+
+    private int bind(Mesh mesh) {
+        // Bind adjacent changed attributes in one native call. Preserve
+        // gaps: disabled locations may retain bindings from another VAO.
+        var buf=bindIds.clear(); var off=bindAt.clear();
+        int changed=0;
+        Data last=null;
+        int mapped=0;
+        if (mesh.fields!=0) interleaved++;
+        for (int mask=mesh.sources;mask!=0;mask&=mask-1) {
+            int i=Integer.numberOfTrailingZeros(mask);
+            var a=mesh.input[i];
+            long id=gpu.slot.arena.id;
+            int at=0;
+            if (a.enabled) {
+                Data b=a.buffer;
+                if (b.shadow!=null) {
+                    if (b!=last) {
+                        mapped=b.expose(0,b.size,a.stride);
+                        last=b;
+                    }
+                    at=mapped;
+                } else id=b.storage.id;
+                at+=a.offset;
+            } else {
+                at=constant(i);
+            }
+            if (vertices[i]!=id || vertexOffsets[i]!=at) {
+                changed|=1<<i;
+                buf.put(i,id);
+                off.put(i,at);
+                vertices[i]=id;
+                vertexOffsets[i]=at;
+            }
+        }
+        while (changed!=0) {
+            int first=Integer.numberOfTrailingZeros(changed);
+            int end=first+Integer.numberOfTrailingZeros(~(changed>>>first));
+            vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
+            changed&=-1<<end;
+        }
+        return mapped;
+    }
+
     void draw(int mode,int start,int count,int instances,IntBuffer starts,IntBuffer counts) {
         var p=programs.get(program);
         need(p!=null,"draw without shader");
@@ -440,29 +536,10 @@ final class Pipeline {
         try (var s=MemoryStack.stackPush()) {
             var scissor=clipRect;
             if (!bounds(scissor.get(0),f)) return;
-            long formats=0,strides=0,fields=0;
-            Attribute baseField=null;
-            int required=p.bytes+4*gpu.alignment+256;
+            Mesh mesh=meshes.get(array);
+            int required=p.bytes+4*gpu.alignment+256+inputs(mesh,p);
             for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
-            for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
-                var a=input(i);
-                formats|=(long)format(a)<<(i*8);
-                if (a.enabled) {
-                    if (a.buffer.staticStride<0) freeze(a.buffer,a.stride);
-                    need(a.stride<128 && a.divisor<=1,"vertex layout");
-                    strides|=(long)(stride(a)|a.divisor<<7)<<(i*8);
-                    // Pack a run of fields into one binding. A change in
-                    // buffer, rate, stride or relative offset changes the key.
-                    int delta=baseField==null?0:a.offset-baseField.offset;
-                    if (FIELDS && !p.terrain && !BATCH && delta>0 && delta<stride(a)
-                            && a.buffer==baseField.buffer && a.stride==baseField.stride && a.divisor==baseField.divisor)
-                        fields|=(long)delta<<(i*8);
-                    else {
-                        baseField=a;
-                        if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*stride(a)+16;
-                    }
-                } else baseField=null;
-            }
+            long formats=mesh.formats,strides=mesh.strides,fields=mesh.fields;
             int n=starts==null?0:starts.remaining();
             required+=n==0?0:DrawCommands.budget(f,n);
             need(required<=gpu.slot.arena.mapped.capacity()-Device.START,"draw exceeds upload ring");
@@ -511,44 +588,7 @@ final class Pipeline {
                 if (size!=0 && append(size,count)) return;
                 flush();
             }
-            // Bind adjacent changed attributes in one native call. Preserve
-            // gaps: disabled locations may retain bindings from another VAO.
-            var buf=bindIds.clear(); var off=bindAt.clear();
-            int changed=0;
-            Data last=null;
-            int mapped=0;
-            if (fields!=0) interleaved++;
-            for (int i=0;!table && i<8;i++) if ((p.attributes&(1<<i))!=0 && (fields&(255L<<(8*i)))==0) {
-                var a=input(i);
-                long id=gpu.slot.arena.id;
-                int at=0;
-                if (a.enabled) {
-                    Data b=a.buffer;
-                    if (b.shadow!=null) {
-                        if (b!=last) {
-                            mapped=b.expose(0,b.size,a.stride);
-                            last=b;
-                        }
-                        at=mapped;
-                    } else id=b.storage.id;
-                    at+=a.offset;
-                } else {
-                    at=constant(i);
-                }
-                if (vertices[i]!=id || vertexOffsets[i]!=at) {
-                    changed|=1<<i;
-                    buf.put(i,id);
-                    off.put(i,at);
-                    vertices[i]=id;
-                    vertexOffsets[i]=at;
-                }
-            }
-            while (changed!=0) {
-                int first=Integer.numberOfTrailingZeros(changed);
-                int end=first+Integer.numberOfTrailingZeros(~(changed>>>first));
-                vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
-                changed&=-1<<end;
-            }
+            int mapped=table?0:bind(mesh);
             if (size!=0) {
                 pending=count;
                 base=mapped;
