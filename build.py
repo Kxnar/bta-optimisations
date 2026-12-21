@@ -75,7 +75,7 @@ def compile_set(name, target, extra=(), vulkan=False):
         if vulkan:
             compile_deps += vulkan_deps()
             sources += sorted((ROOT/'src/vulkan/java').rglob('*.java'))
-        if name == 'main':
+        if name in ('main','probe'):
             # Use exactly the MixinExtras version already bundled in the pinned loader.
             with zipfile.ZipFile(LOADER) as loader:
                 annotations = Path(tmp)/'mixinextras.jar'
@@ -84,7 +84,7 @@ def compile_set(name, target, extra=(), vulkan=False):
         subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', os.pathsep.join(map(str, compile_deps)), '-d', tmp,
                         *sources], check=True)
-        if name == 'main':
+        if name in ('main','probe'):
             annotations.unlink()
         with zipfile.ZipFile(target, 'w') as jar:
             for base in (Path(tmp), src/'resources'):

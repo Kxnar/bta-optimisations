@@ -15,7 +15,7 @@
     "PackedScopeMixin", "PackedBufferMixin", "PackedWindowMixin",
     "BuriedMixin", "ModelLightMixin", "ModelDataMixin",
     "AirMixin", "FluidCacheMixin", "FluidBoundsMixin", "FluidModelMixin", "CacheKeysMixin", "SectionWireMixin", "EmptyTilesMixin", "SlotMixin", "CullMixin", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
-    "BiomeMixin", "SoundMixin", "SoundWakeMixin$System", "SoundWakeMixin$Lib", "PreloadMixin", "BackgroundMixin", "MenuBgMixin", "ColorizerMixin$Table", "ColorizerMixin$Single", "CodecMixin", "GlyphIndexMixin", "FontInitMixin", "TextWidthsMixin",
+    "BiomeMixin", "SoundMixin", "SoundWakeMixin$System", "SoundWakeMixin$Lib", "SoundWakeMixin$Commands", "PreloadMixin", "BackgroundMixin", "MenuBgMixin", "ColorizerMixin$Table", "ColorizerMixin$Single", "CodecMixin", "GlyphIndexMixin", "FontInitMixin", "TextWidthsMixin",
     "WorldMixin", "ProbeMixin$Light", "ProbeMixin$Tick", "ResidencyMixin", "PortalMixin", "BiomeReaderMixin", "ChunkSectionIndexMixin$Writer", "ChunkSectionIndexMixin$Reader", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "LightPagesMixin", "PayloadMixin", "BlockReadMixin",
     "ProgramMixin", "UniformMixin", "AnimationMixin", "FrameMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",

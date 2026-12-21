@@ -85,7 +85,10 @@ public final class SaveBatch {
             return;
         }
         FINAL_SAVE.set(world);
-        try { world.saveWorldIndirectly(progress); }
+        boolean menu=FinalWrites.requested(world) && !Boolean.getBoolean("btaopt.disable.detach")
+                && !Boolean.getBoolean("btaopt.disable.ResidencyMixin")
+                && !Boolean.getBoolean("btaopt.disable.GeneratorMixin");
+        try { world.saveWorldIndirectly(menu ? new SaveProgress(progress,System.nanoTime()) : progress); }
         finally { FINAL_SAVE.remove(); }
     }
 
@@ -94,10 +97,14 @@ public final class SaveBatch {
     // The progress callbacks and Java's three queues remain in original order.
     public static boolean admit(World world,ChunkProvider provider,boolean immediate,ProgressListener progress) {
         if (!immediate || FINAL_SAVE.get()!=world || provider.getClass()!=ChunkProviderThreadedClient.class
-                || progress==null || progress.getClass()!=LoadingScreenRenderer.class || lock==null || !lock.tryLock())
+                || progress==null || progress.getClass()!=LoadingScreenRenderer.class && !(progress instanceof SaveProgress)
+                || lock==null || !lock.tryLock()) {
+            if (progress instanceof SaveProgress pending) pending.show();
             return provider.saveChunks(immediate,progress);
+        }
         if (!chunks.isEmpty()) {
             lock.unlock();
+            if (progress instanceof SaveProgress pending) pending.show();
             return provider.saveChunks(immediate,progress);
         }
         FINAL_SAVE.remove();

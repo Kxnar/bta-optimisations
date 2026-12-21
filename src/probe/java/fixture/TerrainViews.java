@@ -108,6 +108,17 @@ final class TerrainViews {
                 var timer=net.minecraft.client.render.WorldRenderer.class.getDeclaredField("tick");
                 timer.setAccessible(true);
                 int saved=timer.getInt(mc.worldRenderer);
+                // RenderGlobal integrates wind independently of precipitation.
+                // Use identical non-zero displacement at both interpolation endpoints.
+                String[] cloud={"lastCloudOffsetX","cloudOffsetX","lastCloudOffsetZ","cloudOffsetZ"};
+                float[] sample={53.25f,54.5f,-15.5f,-16.75f},prior=new float[4];
+                var fields=new java.lang.reflect.Field[4];
+                for (int i=0;i<4;i++) {
+                    fields[i]=mc.renderGlobal.getClass().getDeclaredField(cloud[i]);
+                    fields[i].setAccessible(true);
+                    prior[i]=fields[i].getFloat(mc.renderGlobal);
+                }
+                System.out.println("FIXTURE wind prior="+Arrays.toString(prior)+" sample="+Arrays.toString(sample));
                 var wm=w.getWeatherManager();
                 var current=wm.getCurrentWeather();
                 var next=wm.getNextWeather();
@@ -123,6 +134,7 @@ final class TerrainViews {
                     mc.thePlayer.yRotO=0;
                     mc.thePlayer.xRotO=-12;
                     timer.setInt(mc.worldRenderer,137);
+                    for (int i=0;i<4;i++) fields[i].setFloat(mc.renderGlobal,sample[i]);
                     for (int i=0;i<variants.size();i++) {
                         wm.overrideWeather(variants.get(i),next,1200L,1,1);
                         Checks.settle(mc);
@@ -132,6 +144,7 @@ final class TerrainViews {
                         System.out.println("CHECK weather-view-"+i+" "+HexFormat.of().formatHex(hash.digest()));
                     }
                 } finally {
+                    for (int i=0;i<4;i++) fields[i].setFloat(mc.renderGlobal,prior[i]);
                     timer.setInt(mc.worldRenderer,saved);
                     wm.overrideWeather(previous,next,duration,strength,power);
                     wm.overrideWeather(current,next,duration,strength,power);

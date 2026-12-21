@@ -89,6 +89,29 @@ final class LifecycleTests {
                 for (var file:files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
             }
         }
+        var events=new ArrayList<String>();
+        var visible=new net.minecraft.core.world.ProgressListener() {
+            public void progressStart(String title) { events.add(title); }
+            public void progressStage(String stage) { events.add(stage); }
+            public void progressStagePercentage(int n) { events.add(""+n); }
+            public void progressStop() { events.add("stop"); }
+        };
+        long start=System.nanoTime()+1_000_000_000L;
+        var quick=new SaveProgress(visible,start);
+        quick.progressStart("save");
+        quick.progressStage("chunks");
+        quick.progressStagePercentage(50);
+        quick.progressStop();
+        assert events.equals(List.of("save","stop"));
+        events.clear();
+        var slow=new SaveProgress(visible,start);
+        slow.progressStart("save");
+        slow.progressStage("chunks");
+        slow.refresh(start+20_000_000L);
+        slow.progressStagePercentage(20);
+        slow.show();
+        slow.progressStop();
+        assert events.equals(List.of("save","chunks","20","stop"));
         var fence=new WriteFence();
         var entered=new CountDownLatch(1);
         var release=new CountDownLatch(1);

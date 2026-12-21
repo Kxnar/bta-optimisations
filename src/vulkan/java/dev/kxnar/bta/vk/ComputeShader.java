@@ -13,6 +13,49 @@ final class ComputeShader {
                 "if (width>0 && hidden(lo,hi)) return true;":"");
     }
 
+    // One workgroup per list. Two 32-bit ballots produce stable ranks within
+    // a stripe. All lanes advance by the same live count before the next stripe.
+    // An atomic append per survivor would change translucent primitive order.
+    static String compact(boolean depth) {
+        String source=generate(depth);
+        return source.substring(0,source.lastIndexOf("void main()"))+COMPACT;
+    }
+
+    private static final String COMPACT="""
+        shared uint ballot[2];
+        void main() {
+            uint lane=gl_LocalInvocationIndex, word=lane>>5, bit=1u<<(lane&31u);
+            uint emitted=0;
+            for (uint start=0;start<count;start+=64u) {
+                if (lane<2u) ballot[lane]=0u;
+                barrier();
+                uint i=start+lane;
+                uvec4 r=uvec4(0);
+                bool live=false;
+                if (i<count) {
+                    r=ranges[i];
+                    live=!culled(r);
+                    if (live) atomicOr(ballot[word],bit);
+                }
+                barrier();
+                uint low=ballot[0], high=ballot[1];
+                if (live) {
+                    uint rank=uint(bitCount((word==0u?low:high)&(bit-1u)));
+                    if (word!=0u) rank+=uint(bitCount(low));
+                    uint p=(emitted+rank)*5u;
+                    draw[p]=r.y;
+                    draw[p+1u]=1u;
+                    draw[p+2u]=0u;
+                    draw[p+3u]=r.z==0u?r.x:0u;
+                    draw[p+4u]=r.z;
+                }
+                emitted+=uint(bitCount(low)+bitCount(high));
+                barrier();
+            }
+            if (lane==0u) draw[count*5u]=emitted;
+        }
+        """;
+
     private static final String INPUT="""
         #version 450
         layout(local_size_x=64) in;

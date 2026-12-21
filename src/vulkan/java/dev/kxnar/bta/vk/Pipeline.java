@@ -31,9 +31,16 @@ final class Pipeline {
     private float biasSlope,biasUnits;
     private boolean indexedBound;
     private static final boolean BATCH=Boolean.getBoolean("btaopt.immediate");
-    long mergedDraws,tableDraws;
+    long mergedDraws,tableDraws,countDraws;
     private int pending,base,recordSize,bindings;
     private final int[] offsets=new int[8];
+    // Marshaling scratch is read synchronously by vkCmd*. It never backs
+    // submitted data, and there is just one command recording owner.
+    private final LongBuffer bindIds=MemoryUtil.memAllocLong(8),bindAt=MemoryUtil.memAllocLong(8);
+    private final VkRect2D.Buffer clipRect=VkRect2D.calloc(1);
+    private final VkWriteDescriptorSet.Buffer pendingWrites=VkWriteDescriptorSet.calloc(13);
+    private final VkDescriptorBufferInfo.Buffer[] bufferInfo=new VkDescriptorBufferInfo.Buffer[5];
+    private final VkDescriptorImageInfo.Buffer[] imageInfo=new VkDescriptorImageInfo.Buffer[8];
 
     // Only triangle lists with one interleaved stream and no vertex, draw or
     // primitive ID observations. The first draw already has immutable input.
@@ -105,6 +112,14 @@ final class Pipeline {
     }
 
     void init() {
+        for (int i=0;i<bufferInfo.length;i++) bufferInfo[i]=VkDescriptorBufferInfo.calloc(1);
+        for (int i=0;i<imageInfo.length;i++) imageInfo[i]=VkDescriptorImageInfo.calloc(1);
+        gpu.cleanup.push(()->{
+            MemoryUtil.memFree(bindIds); MemoryUtil.memFree(bindAt);
+            clipRect.free(); pendingWrites.free();
+            for (var b:bufferInfo) b.free();
+            for (var b:imageInfo) b.free();
+        });
         commands.init();
         indices=gpu.buffer(INDEX_LIMIT*2,true);
         var idx=indices.mapped.asShortBuffer();
@@ -299,9 +314,7 @@ final class Pipeline {
 
     private void descriptors(MemoryStack s,Program p,Target f) {
         boolean packets=TerrainPackets.ENABLED && p.terrain;
-        int count=1+p.samplers+(packets?1:0);
-        for (boolean b:p.blocks) if (b) count++;
-        var writes=VkWriteDescriptorSet.malloc(count,s);
+        var writes=pendingWrites.clear();
         int index=0;
         for (int i=0;i<4;i++) {
             if (i!=0 && !p.blocks[i-1]) continue;
@@ -319,7 +332,7 @@ final class Pipeline {
             // until the slot is submitted. A changed size gets a new offset.
             if (uniformOffsets[i]==off) continue;
             uniformOffsets[i]=off;
-            var descriptor=VkDescriptorBufferInfo.malloc(1,s);
+            var descriptor=bufferInfo[i];
             descriptor.get(0).set(gpu.slot.arena.id,off,size);
             var next=writes.get(index++);
             next.clear();
@@ -334,7 +347,7 @@ final class Pipeline {
             if (samplerIds[i]==sampler && views[i]==image.view) continue;
             views[i]=image.view;
             samplerIds[i]=sampler;
-            var sample=VkDescriptorImageInfo.malloc(1,s);
+            var sample=imageInfo[i];
             sample.get(0).set(sampler,image.view,image.layout);
             var next=writes.get(index++);
             next.clear();
@@ -347,7 +360,7 @@ final class Pipeline {
             if (packetBuffer!=id) {
                 packetBuffer=id;
                 need(b.storage==null || b.size<=Integer.toUnsignedLong(gpu.storageLimit),"terrain storage range too large");
-                var storage=VkDescriptorBufferInfo.malloc(1,s);
+                var storage=bufferInfo[4];
                 storage.get(0).set(id,0,VK_WHOLE_SIZE);
                 var next=writes.get(index++);
                 next.clear();
@@ -394,7 +407,7 @@ final class Pipeline {
         int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
         if (viewport[2]<=0 || viewport[3]<=0) return;
         try (var s=MemoryStack.stackPush()) {
-            var scissor=VkRect2D.calloc(1,s);
+            var scissor=clipRect;
             if (!bounds(scissor.get(0),f)) return;
             long formats=0,strides=0;
             int required=p.bytes+4*gpu.alignment+256;
@@ -427,11 +440,22 @@ final class Pipeline {
             boolean table=indirect>=0 && commands.table && p.tableModule!=0;
             if (table) tableDraws++;
             boolean depth=test && f.z!=null;
-            var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
-                    mode>=3 ? mode-1 : mode,
-                    cull?face:0,surfaceHeight==0?front:front^1,depth?compare-512:-1,depth && writeDepth,mask,blend?src:-1,blend?dst:-1,offset,formats,strides,table);
-            var cached=pipelines.get(key);
-            long pipeline=cached!=null?cached:build(s,key,p);
+            int color=f.rgba==null?0:f.rgba.format, depthFormat=f.z==null?0:f.z.format;
+            int topology=mode>=3?mode-1:mode, culling=cull?face:0, winding=surfaceHeight==0?front:front^1;
+            int depthTest=depth?compare-512:-1,from=blend?src:-1,to=blend?dst:-1;
+            boolean writeZ=depth && writeDepth;
+            var key=p.lastKey;
+            long pipeline=p.lastHandle;
+            if (key==null || key.color!=color || key.depth!=depthFormat || key.mode!=topology ||
+                    key.face!=culling || key.front!=winding || key.compare!=depthTest || key.writeZ!=writeZ ||
+                    key.mask!=mask || key.src!=from || key.dst!=to || key.offset!=offset ||
+                    key.formats!=formats || key.strides!=strides || key.table!=table) {
+                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table);
+                var cached=pipelines.get(key);
+                pipeline=cached!=null?cached:build(s,key,p);
+                p.lastKey=key;
+                p.lastHandle=pipeline;
+            }
             descriptors(s,p,f);
             begin(s,f,0);
             if (pipeline!=gpu.lastPipeline) {
@@ -447,7 +471,7 @@ final class Pipeline {
             }
             // Bind adjacent changed attributes in one native call. Preserve
             // gaps: disabled locations may retain bindings from another VAO.
-            var buf=s.mallocLong(8); var off=s.mallocLong(8);
+            var buf=bindIds.clear(); var off=bindAt.clear();
             int changed=0;
             Data last=null;
             int mapped=0;
@@ -508,11 +532,18 @@ final class Pipeline {
                         vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
                         indexedBound=true;
                     }
-                    vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+                    if (indirect>=0 && commands.counted) {
+                        long id=gpu.slot.arena.id;
+                        vkCmdDrawIndexedIndirectCount(gpu.cmd,id,pos,id,pos+n*20L,n,step);
+                        countDraws++;
+                    } else vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
                     indexed++;
                 } else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
             }
-            if (Device.PROFILE) categories.merge(p.name,1L,Long::sum);
+            if (Device.PROFILE) {
+                categories.merge(p.name,1L,Long::sum);
+                FrameStats.issued(p.name,n);
+            }
             draws++;
             if (p.terrain && terrain++==0) {
                 first=swap.presents;

@@ -1,0 +1,101 @@
+package dev.kxnar.bta.vk;
+
+import org.lwjgl.system.MemoryStack;
+import static dev.kxnar.bta.vk.Device.*;
+import static org.lwjgl.vulkan.VK13.*;
+
+/** A diagnostic query stream per fenced submission. The CPU never blocks
+ * for query availability and stage boundaries never close a render pass. */
+public final class FrameStats {
+    public static final int SETUP=0,SKY=1,VISIBILITY=2,REBUILD=3,OPAQUE=4,ENTITIES=5,TILES=6,
+        PARTICLES=7,OUTLINE=8,WATER=9,WEATHER=10,HAND=11,POST=12,OVERLAY=13,PACE=14,HUD=15,SCREEN=16,UPDATE=17,TICKS=18,AUDIO=19,POLL=20;
+    private static final String[] NAMES={"setup","sky","visibility","rebuild","opaque","entities","tiles",
+        "particles","outline","water","weather","hand","post","overlay","pace","hud","screen","update","ticks","audio","poll"};
+    static final int LIMIT=48;
+    private static final class Window {
+        long frames,device,wait,acquire,submit,present,primitives,fonts,groups;
+        final long[] cpu=new long[NAMES.length],gpuNs=new long[NAMES.length],draws=new long[NAMES.length];
+    }
+    private static final Window[] windows={new Window(),new Window(),new Window()};
+    private static int request,active,last=-1;
+    private static long begin,drawBase,waitBase,acquireBase,submitBase,presentBase,groupBase;
+    final int[] stamps=new int[LIMIT];
+    int count,bucket;
+    public static void window(int i) { request=i; }
+
+    public static void mark(int stage) {
+        if (!PROFILE) return;
+        if (stage==SETUP) {
+            active=request;
+            last=-1;
+            if (active!=0) {
+                waitBase=gpu.waitNs;
+                acquireBase=gpu.acquireNs;
+                submitBase=gpu.submitNs;
+                presentBase=gpu.presentNs;
+                groupBase=gpu.groups;
+            }
+        }
+        if (active==0) return;
+        long now=System.nanoTime();
+        if (last>=0) {
+            var w=windows[active];
+            w.cpu[last]+=now-begin;
+            w.draws[last]+=Commands.draws-drawBase;
+        }
+        var slot=gpu.slot;
+        FrameStats log=slot.stats;
+        if (slot.timestamps!=0 && log.count<LIMIT) {
+            log.bucket=active;
+            vkCmdWriteTimestamp(gpu.cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,slot.timestamps,2+log.count);
+            log.stamps[log.count++]=stage;
+        }
+        last=stage;
+        begin=now;
+        drawBase=Commands.draws;
+    }
+
+    static void issued(String shader,int commands) {
+        if (active==0) return;
+        if (shader.equals("font")) windows[active].fonts++;
+        windows[active].primitives+=commands;
+    }
+
+    static void finish() {
+        if (active==0) return;
+        var w=windows[active];
+        w.frames++;
+        w.wait+=gpu.waitNs-waitBase;
+        w.acquire+=gpu.acquireNs-acquireBase;
+        w.submit+=gpu.submitNs-submitBase;
+        w.present+=gpu.presentNs-presentBase;
+        w.groups+=gpu.groups-groupBase;
+        active=0;
+    }
+
+    void resolve(MemoryStack s,long pool,long duration) {
+        if (count==0) return;
+        var ticks=s.mallocLong(count);
+        check(vkGetQueryPoolResults(gpu.dev,pool,2,count,ticks,8,VK_QUERY_RESULT_64_BIT));
+        var w=windows[bucket];
+        w.device+=duration;
+        for (int i=1;i<count;i++) {
+            int phase=stamps[i-1];
+            if (phase>=0) w.gpuNs[phase]+=Math.round((double)gpu.nsPerTick*((ticks.get(i)-ticks.get(i-1))&gpu.timeMask));
+        }
+        count=0;
+    }
+
+    static void report() {
+        for (int i=1;i<=2;i++) {
+            var w=windows[i];
+            if (w.frames==0) continue;
+            System.out.println("FRAME_WINDOW phase="+i+" frames="+w.frames+" gpu_ns="+w.device+
+                    " wait_ns="+w.wait+" acquire_ns="+w.acquire+" submit_ns="+w.submit+
+                    " present_ns="+w.present+" groups="+w.groups+" indirect_entries="+w.primitives+" fonts="+w.fonts);
+            for (int j=0;j<NAMES.length;j++)
+                System.out.println("FRAME_PASS phase="+i+" stage="+NAMES[j]+" draws="+w.draws[j]+
+                        " cpu_ns="+w.cpu[j]+" gpu_ns="+w.gpuNs[j]);
+        }
+    }
+}

@@ -66,11 +66,10 @@ abstract class CullMixin {
         for (int i = active.nextSetBit(0); i >= 0; i = active.nextSetBit(i + 1)) {
             ChunkRenderer r = list[i];
             if (!r.visible || ((i + step) & 15) == 0) {
-                if (opt$fast && !r.visible && ((dev.kxnar.bta.mesh.MeshBatch.Candidate)r).btaopt$outside(opt$view)) {
-                    if (opt$auditFrustum) {
-                        r.cull(frustum, partial);
-                        if (r.visible) throw new AssertionError("rejected visible slot " + i);
-                    }
+                if (opt$fast && opt$view.bound()) {
+                    boolean expected=!((dev.kxnar.bta.mesh.MeshBatch.Candidate)r).btaopt$outside(opt$view);
+                    if (opt$auditFrustum || expected!=r.visible) r.cull(frustum,partial);
+                    if (opt$auditFrustum && expected!=r.visible) throw new AssertionError("changed visible slot "+i);
                 } else r.cull(frustum, partial);
                 if (stable) active.clear(i);
             } else if (!stable) {

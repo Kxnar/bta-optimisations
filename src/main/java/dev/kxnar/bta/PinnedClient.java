@@ -212,8 +212,20 @@ public final class PinnedClient implements IMixinConfigPlugin {
         if (!knownStack || !verified || getClass().getResource("vk/Commands.class")==null
                 || FabricLoader.getInstance().isModLoaded("halplibe"))
             throw new IllegalStateException("Vulkan client requires the pinned standalone build. Start stock separately.");
-        return FabricLoader.getInstance().isModLoaded("optfixture")
-                ? List.of("VulkanClient","VulkanFixture") : List.of("VulkanClient");
+        var list=new ArrayList<String>();
+        list.add("VulkanClient");
+        if (FabricLoader.getInstance().isModLoaded("optfixture")) list.add("VulkanFixture");
+        if (Boolean.parseBoolean(System.getProperty("btaopt.frameRenderer","true"))) {
+            list.add("FrameScene");
+            if (!Boolean.getBoolean("btaopt.uniforms") && !Boolean.getBoolean("btaopt.disable.frameMaterials"))
+                list.add("FrameMaterials");
+            list.add("FrameScene$Update");
+            list.add("FrameScene$Actors");
+            list.add("FrameScene$Particles");
+            list.add("FrameTerrain");
+            list.add("FrameTerrain$Entries");
+        }
+        return list;
     }
     public void acceptTargets(Set<String> own, Set<String> others) {}
     public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {

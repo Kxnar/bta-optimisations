@@ -250,6 +250,7 @@ public final class Scenario {
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
+                    RenderRoute.window(MovingReplay.ENABLED?2:1);
                     if (TerrainTimers.ENABLED) TerrainTimers.start();
                     stableTicks = mc.ticksRan;
                     System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
@@ -262,6 +263,7 @@ public final class Scenario {
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
                     if (elapsed == length) {
+                        RenderRoute.window(0);
                         if (TerrainTimers.ENABLED) TerrainTimers.finish();
                         System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.

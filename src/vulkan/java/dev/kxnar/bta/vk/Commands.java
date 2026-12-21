@@ -123,7 +123,10 @@ public final class Commands {
         try (var s=MemoryStack.stackPush()) {
             var x=s.ints(0); var y=s.ints(0);
             glfwGetFramebufferSize(window,x,y);
-            int w=x.get(0),h=y.get(0);
+            resize(x.get(0),y.get(0));
+        }
+    }
+    private static void resize(int w,int h) {
             if (w<1 || h<1 || (width==w && height==h)) return;
             width=w; height=h;
             if (screen.z==null) screen.z=new Texture();
@@ -135,7 +138,6 @@ public final class Commands {
             viewport(0,0,w,h);
             scissor(0,0,w,h);
             System.out.println("VULKAN_SIZE "+w+"x"+h);
-        }
     }
     static Target target(int id) {
         if (id!=0) return targets.get(id);
@@ -146,10 +148,18 @@ public final class Commands {
     public static void present(long handle) {
         try (var s=MemoryStack.stackPush()) {
             gpu.endPass();
+            if (PROFILE) FrameStats.mark(-1);
             if (!swap.present(s,screen.rgba,width,height)) gpu.sync();
+            if (PROFILE) FrameStats.finish();
             if (Swapchain.DIRECT) screen.rgba=null;
             if (swap.presents==1) System.out.println("VULKAN_FIRST draws="+draws);
-            resize();
+            // GLFW just polled events. The pinned callback already published both
+            // pixel dimensions. Don't make a synchronous X11 request each frame.
+            var game=net.minecraft.client.Minecraft.getMinecraft().gameWindow;
+            if (game instanceof net.minecraft.client.render.window.GameWindowGLFW win && win.window==window
+                    && game.getWidthPixels()>1 && game.getHeightPixels()>1 && !swap.invalid())
+                resize(game.getWidthPixels(),game.getHeightPixels());
+            else resize();
         }
     }
     public static void close(long handle) {
@@ -164,6 +174,10 @@ public final class Commands {
             for (var p:programs.values()) p.release();
             pipe.close();
             gpu.close();
+            System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes);
+            System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
+                    +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
+            if (PROFILE) FrameStats.report();
             if (PROFILE) System.out.println("VULKAN_PROGRAMS "+pipe.categories);
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
                     " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+

@@ -26,6 +26,9 @@ final class Program {
     final ArrayList<Stage> stages=new ArrayList<>();
     final long[] modules=new long[3];
     long tableModule;
+    Materials material;
+    Pipeline.Key lastKey;
+    long lastHandle;
     final int[] bindings=new int[3];
     final boolean[] blocks=new boolean[3];
     final int[] units=new int[8];
@@ -82,6 +85,7 @@ final class Program {
                 }
             }
         }
+        material=new Materials(this);
         if (bytes==0) { header.append("vec4 unused;\n"); bytes=16; }
         header.append("};\n");
         for (var stage:stages) {

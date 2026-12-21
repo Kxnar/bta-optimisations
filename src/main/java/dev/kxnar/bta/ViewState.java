@@ -26,11 +26,13 @@ public final class ViewState {
         cz=z;
     }
 
+    public boolean bound() { return planes!=null; }
+
     public boolean outside(int x,int y,int z) {
         if (planes==null) return false;
         // ChunkRenderer.setPosInner uses a six-block skirt on both sides.
-        float x0=(float)(x-6.0-cx),y0=(float)(y-6.0-cy),z0=(float)(z-6.0-cz);
-        float x1=(float)(x+22.0-cx),y1=(float)(y+22.0-cy),z1=(float)(z+22.0-cz);
+        float x0=(float)((float)x-6f-cx),y0=(float)((float)y-6f-cy),z0=(float)((float)z-6f-cz);
+        float x1=(float)((float)(x+16)+6f-cx),y1=(float)((float)(y+16)+6f-cy),z1=(float)((float)(z+16)+6f-cz);
         return graph.reject(planes,x0,y0,z0,x1,y1,z1) || !planes.testAab(x0,y0,z0,x1,y1,z1);
     }
 

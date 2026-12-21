@@ -21,6 +21,7 @@ final class Swapchain {
     private int width,height;
     private boolean vsync,outdated;
     long presents;
+    boolean invalid() { return chain==0 || outdated; }
     Swapchain(Device v) { this.v=v; }
 
     void close() {

@@ -18,6 +18,7 @@ final class Device {
     static final int M=1<<20;
     static void check(int r) { if (r!=VK_SUCCESS) throw new IllegalStateException("VkResult "+r); }
     static void need(boolean b,String reason) { if (!b) throw new IllegalStateException(reason); }
+    static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
     static final Device gpu=new Device();
     VkInstance instance;
     VkPhysicalDevice physical;
@@ -25,7 +26,7 @@ final class Device {
     VkQueue queue;
     long surface,commandPool;
     int family,alignment,maximum,storageAlignment,storageLimit;
-    static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
+    boolean countDraws;
     float nsPerTick;
     long timeMask, measured, deviceNs, acquireNs, submitNs, presentNs, groups, overflows, syncs;
     int highWater;
@@ -44,6 +45,7 @@ final class Device {
         VkCommandBuffer cmd,visibility;
         boolean grouped,hasDispatch;
         long timestamps;
+        final FrameStats stats=PROFILE?new FrameStats():null;
         Buffer arena;
         long fence,acquire;
         boolean busy;
@@ -101,7 +103,8 @@ final class Device {
             var props=VkPhysicalDeviceProperties.malloc(s);
             var clip=VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(s).sType$Default();
             var dyn=VkPhysicalDeviceDynamicRenderingFeatures.calloc(s).sType$Default().pNext(clip.address());
-            var f=VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(dyn.address());
+            var features12=VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().pNext(dyn.address());
+            var f=VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(features12.address());
             for (int i=0;i<devices.capacity();i++) {
                 var candidate=new VkPhysicalDevice(devices.get(i),instance);
                 vkGetPhysicalDeviceProperties(candidate,props);
@@ -136,7 +139,12 @@ final class Device {
             queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1));
             var enabled=VkPhysicalDeviceFeatures.calloc(s).geometryShader(true).multiDrawIndirect(true)
                     .drawIndirectFirstInstance(TerrainPackets.ENABLED);
-            var create=VkDeviceCreateInfo.calloc(s).sType$Default().pNext(dyn.address()).pEnabledFeatures(enabled)
+            countDraws=TerrainPackets.COMPUTE && features12.drawIndirectCount()
+                    && !Boolean.getBoolean("btaopt.disable.indirectCount");
+            // Query support separately. Never enable all features reported by a driver.
+            var requested12=VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().pNext(dyn.address())
+                    .drawIndirectCount(countDraws);
+            var create=VkDeviceCreateInfo.calloc(s).sType$Default().pNext(requested12.address()).pEnabledFeatures(enabled)
                     .pQueueCreateInfos(queues).ppEnabledExtensionNames(s.pointers(s.UTF8(VK_KHR_SWAPCHAIN_EXTENSION_NAME),
                         s.UTF8("VK_KHR_push_descriptor"),s.UTF8("VK_EXT_depth_clip_control")));
             check(vkCreateDevice(physical,create,null,p));
@@ -160,7 +168,7 @@ final class Device {
                 frame.visibility=new VkCommandBuffer(cmds.get(),dev);
                 if (PROFILE && timeMask!=0) {
                     check(vkCreateQueryPool(dev,VkQueryPoolCreateInfo.calloc(s).sType$Default()
-                            .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2),null,out));
+                            .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2+FrameStats.LIMIT),null,out));
                     frame.timestamps=out.get(0);
                     cleanup.push(()->vkDestroyQueryPool(dev,frame.timestamps,null));
                 }
@@ -269,7 +277,9 @@ final class Device {
         try (var s=MemoryStack.stackPush()) {
             var pair=s.mallocLong(2);
             check(vkGetQueryPoolResults(dev,frame.timestamps,0,2,pair,8,VK_QUERY_RESULT_64_BIT));
-            deviceNs+=Math.round((double)nsPerTick*((pair.get(1)-pair.get(0))&timeMask));
+            long duration=Math.round((double)nsPerTick*((pair.get(1)-pair.get(0))&timeMask));
+            deviceNs+=duration;
+            frame.stats.resolve(s,frame.timestamps,duration);
             measured++;
         }
     }
@@ -300,7 +310,7 @@ final class Device {
         lastPipeline=0;
         if (slot.timestamps!=0) try (var s=MemoryStack.stackPush()) {
             var first=visibility(s);
-            vkCmdResetQueryPool(first,slot.timestamps,0,2);
+            vkCmdResetQueryPool(first,slot.timestamps,0,2+FrameStats.LIMIT);
             vkCmdWriteTimestamp(first,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,slot.timestamps,0);
         }
     }

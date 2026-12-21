@@ -12,6 +12,13 @@ final class RenderRoute {
     private static double height;
     private static int recentres;
 
+    static void window(int phase) {
+        if (!Boolean.getBoolean("btaopt.vkProfile")) return;
+        try { Class.forName("dev.kxnar.bta.vk.FrameStats").getMethod("window",int.class).invoke(null,phase); }
+        catch (ClassNotFoundException old) { /* Earlier build. */ }
+        catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+    }
+
     static void anchor(int y) { height=y; }
 
     static boolean advance(Minecraft mc,int frame,int quiet,long[] times) {
@@ -30,12 +37,14 @@ final class RenderRoute {
         if (first==0) {
             if (quiet<180) return false;
             first=frame;
+            window(1);
             ticks=mc.ticksRan;
             height=mc.thePlayer.y;
             if (TerrainTimers.ENABLED) TerrainTimers.start();
         }
         int i=frame-first;
         if (i==N || i==2*N) {
+            window(i==N?2:0);
             long[] dt=new long[N];
             int start=frame-N-1;
             for (int j=0;j<N;j++) dt[j]=times[start+j+1]-times[start+j];

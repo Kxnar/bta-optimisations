@@ -45,6 +45,11 @@ abstract class ResidentBatchMixin {
         // Spare frame time can service many cheap empty or missing sections.
         boolean burst=opt$canBurst();
         long start=burst?System.nanoTime():0;
+        // Don't launch another full selection after a costly near pass. During
+        // new travel waves favor a single cheap follow-up over a long burst.
+        int limit=opt$largeBacklog || FrameStream.INSERT ? 12:8;
+        long budget=limit==12?FrameStream.REBUILD_NS:535_000L;
+        long prior=start;
         for (int pass=1;;pass++) {
             opt$index=0;
             opt$far=false;
@@ -52,8 +57,10 @@ abstract class ResidentBatchMixin {
             int before=dirtyChunks.size();
             try { done=original.call(camera); }
             finally { MeshBatch.owner().finish(); }
-            if (!burst || done || pass>=12 || dirtyChunks.size()>=before || dirtyChunks.size()<=128
-                    || System.nanoTime()-start>=FrameStream.REBUILD_NS) return done;
+            if (!burst || done || pass>=limit || dirtyChunks.size()>=before || dirtyChunks.size()<=128) return done;
+            long now=System.nanoTime();
+            if (now-start+(now-prior)>=budget) return done;
+            prior=now;
         }
     }
 
