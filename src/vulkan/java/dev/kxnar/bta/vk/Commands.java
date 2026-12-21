@@ -50,12 +50,16 @@ public final class Commands {
         int expose(int from,int n,int stride) {
             if (serial==gpu.sent && arenaStride==stride && origin==from && length==n) return arenaAt;
             int padded=(stride+3)&-4;
-            if (stride==padded) {
-                arenaAt=gpu.reserve(n,stride==0 ? gpu.alignment : 16);
+            int bytes=stride==padded?n:n/stride*padded;
+            int retained=StreamCache.BYTES==0?-1:gpu.slot.streams.store(shadow,from,n,stride,bytes);
+            if (retained>=0) {
+                arenaAt=retained;
+            } else if (stride==padded) {
+                arenaAt=retained==-1?gpu.reserve(n,stride==0 ? gpu.alignment : 16):~retained;
                 gpu.slot.arena.mapped.put(arenaAt,shadow,from,n);
             } else {
                 need(n%stride==0,"partial vertex "+stride+"/"+n);
-                arenaAt=gpu.reserve(n/stride*padded,16);
+                arenaAt=retained==-1?gpu.reserve(bytes,16):~retained;
                 ByteBuffer dst=gpu.slot.arena.mapped;
                 for (int i=0,j=arenaAt;i<n;i+=stride,j+=padded) {
                     int k=0;
@@ -160,11 +164,12 @@ public final class Commands {
             for (var p:programs.values()) p.release();
             pipe.close();
             gpu.close();
+            if (PROFILE) System.out.println("VULKAN_PROGRAMS "+pipe.categories);
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
                     " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
                     " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.MeshBatch.owner().stats()
                     +(TerrainPackets.ENABLED?TerrainPackets.stats():"")+" direct="+swap.direct+" stale="+swap.stale
-                    +pipe.commands.stats());
+                    +pipe.commands.stats()+gpu.stats()+" batched="+pipe.mergedDraws+" table="+pipe.tableDraws);
         }
         glfwDestroyWindow(handle);
     }

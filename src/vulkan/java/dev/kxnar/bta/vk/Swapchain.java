@@ -105,7 +105,9 @@ final class Swapchain {
         if ((chain==0 || w!=width || h!=height || limit!=vsync || outdated) && !create(s,w,h,limit)) return false;
         var index=s.ints(0);
         long acquire=v.slot.acquire;
+        long start=PROFILE?System.nanoTime():0;
         int r=vkAcquireNextImageKHR(v.dev,chain,5_000_000_000L,acquire,0,index);
+        if (PROFILE) v.acquireNs+=System.nanoTime()-start;
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }
         if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);
         acquired=index.get(0);
@@ -159,10 +161,12 @@ final class Swapchain {
         int i=acquired;
         acquired=-1;
         v.send(finished[i]);
-        v.begin();
         var info=VkPresentInfoKHR.calloc(s).sType$Default().pWaitSemaphores(s.longs(finished[i]))
                 .swapchainCount(1).pSwapchains(s.longs(chain)).pImageIndices(s.ints(i));
+        long start=PROFILE?System.nanoTime():0;
         int r=vkQueuePresentKHR(v.queue,info);
+        if (PROFILE) v.presentNs+=System.nanoTime()-start;
+        v.begin();
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }
         if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);
         presents++;

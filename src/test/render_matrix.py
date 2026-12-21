@@ -18,7 +18,7 @@ def process(path):
     folder,=[Path(p) for p in raw.splitlines() if p.startswith('/')]
     m,_=read_run(folder)
     if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
-                              'pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
+                              'vk_profile','vk_inline','pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
                               'gpu_terrain','lookahead','travel','bands','batch','pipeline','probes',
                               'density','population','directional','indirect','mesh','gpu_upload')):
         raise ValueError('Diagnostic process in performance matrix')
@@ -74,6 +74,8 @@ def process(path):
     for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
         common[key]=jobs[i+1] if jobs else ''
     key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
+         tuple(bool(m.get(k)) for k in ('frame_streaming','packed_lights','immediate','lifecycle')),
+         m.get('atlas_input'),tuple(sorted(m.get('prepared',{}).items())),
          tuple((win[0],win[1]) for win in windows))
     rows=[]
     for label,n,start,ticks in windows:
@@ -91,15 +93,20 @@ def process(path):
 
 def main(args):
     parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--vulkan-pair',action='store_true',
+                        help='check four Vulkan processes in opposite pair order with identical driver options')
     parser.add_argument('--diagnostic-series',action='store_true',
                         help='emit individual clean launches without claiming matched controls')
     parser.add_argument('logs',nargs='+',type=Path)
     options=parser.parse_args(args)
-    if not options.diagnostic_series and len(options.logs)!=6:
+    if options.vulkan_pair and (options.diagnostic_series or len(options.logs)!=4):
+        raise SystemExit('Expected exactly four Vulkan launches')
+    if not options.diagnostic_series and not options.vulkan_pair and len(options.logs)!=6:
         raise SystemExit('Expected two opposite-order triples')
     rows=[]
     order=[]
     controls=set()
+    hashes=[]
     builds=set()
     seen=set()
     for i,path in enumerate(options.logs):
@@ -109,10 +116,15 @@ def main(args):
         seen.add(folder)
         key,launch=process(path)
         controls.add(key)
+        hashes.append(launch[0]["jar"])
         order.append(launch[0]['backend'])
         builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap','vk_cull','hiz')))
         rows.extend(dict(order=i+1,**row) for row in launch)
-    if not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
+    if options.vulkan_pair:
+        if (len(controls)!=1 or order!=['vulkan']*4 or hashes!=hashes[::-1] or hashes[0]==hashes[1]
+                or len({b[1:] for b in builds})!=1):
+            raise ValueError('Expected two different Vulkan builds in ABBA order on matched inputs')
+    elif not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
                                          or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]):
         raise ValueError('Unmatched controls, builds or order')
     out=csv.DictWriter(sys.stdout,rows[0].keys(),lineterminator='\n')

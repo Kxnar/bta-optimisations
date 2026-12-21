@@ -136,10 +136,15 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.writeFault=true')
     if args.exit_at_menu:
         flags.append('-Dfixture.exitAtMenu=true')
+    if enabled and args.packed_lights: flags.append('-Dbtaopt.packedLights=true')
+    if enabled and args.immediate: flags.append('-Dbtaopt.immediate=true')
+    if enabled and args.frame_streaming: flags.append('-Dbtaopt.frameStreaming=true')
     if enabled and args.renderer in ('vulkan','direct'):
         flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
         if args.vk_packets: flags.append('-Dbtaopt.vulkanPackets=true')
         if args.vk_swap: flags.append('-Dbtaopt.swapTarget=true')
+        if args.vk_profile: flags.append('-Dbtaopt.vkProfile=true')
+        if args.vk_inline: flags.extend(['-Dbtaopt.disable.groupCompute=true','-Dbtaopt.computeMinimum=0'])
         if args.vk_cull: flags.append('-Dbtaopt.vulkanCull=true')
         if args.verify:
             flags.append('-Xlog:class+init=info:file=init.log')
@@ -310,7 +315,8 @@ def run(args, enabled, source=None):
     meta = dict(protocol=14, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
                 native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
                 renderer=args.renderer if enabled else None,vk_packets=args.vk_packets and enabled,vk_swap=args.vk_swap and enabled,
-                vk_cull=args.vk_cull and enabled,
+                vk_cull=args.vk_cull and enabled,vk_profile=args.vk_profile,vk_inline=args.vk_inline,frame_streaming=args.frame_streaming,
+                packed_lights=args.packed_lights,immediate=args.immediate,
                 greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
                 terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
                 render_profile=args.render_profile,jit_profile=args.jit_profile,
@@ -486,12 +492,18 @@ if __name__ == '__main__':
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
     p.add_argument('--vk-packets',action='store_true',help='retain packed quads in the Vulkan terrain buffer on B')
     p.add_argument('--vk-swap',action='store_true',help='render directly into Vulkan presentation images on B')
+    p.add_argument('--frame-streaming',action='store_true',help='experiment with additional frame-based column adoption')
+    p.add_argument('--vk-profile',action='store_true',help='measure fenced Vulkan timestamps separately from timing runs')
+    p.add_argument('--vk-inline',action='store_true',help='diagnose per-list dispatches and barriers')
     p.add_argument('--vk-cull',action='store_true',help='generate packed Vulkan terrain commands with compute on B')
     p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
     p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
     p.add_argument('--jit-profile',action='store_true',help='separate JFR and HotSpot diagnostic launch')
+    p.add_argument('--candidate',type=Path,help='select a frozen build with the same renderer flags as B')
+    p.add_argument('--packed-lights',action='store_true',help='test a packed cold lighting stack')
+    p.add_argument('--immediate',action='store_true',help='test adjacent compatible triangle merging')
     p.add_argument('--baseline', type=Path, help='use a frozen earlier mod JAR as A for paired timing')
     p.add_argument('--native-spawn',action='store_true',help='keep the actual spawn or saved player coordinates')
     p.add_argument('--dimensions',action='store_true',help='visit the Nether and return in a disposable world')
@@ -624,6 +636,11 @@ if __name__ == '__main__':
         args.gpu_upload=args.mesh=args.mesh_trial=True
     if args.packed_trial:
         args.mesh = args.mesh_trial = True
+    if args.candidate:
+        candidate=args.candidate.resolve()
+        if candidate.name!=MOD.name or not candidate.is_file():
+            p.error('Expected a frozen bta-optimisations build with its original filename')
+        MOD=candidate
     if args.baseline:
         args.baseline = args.baseline.resolve()
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
@@ -671,7 +688,7 @@ if __name__ == '__main__':
         args.atlas_input = digest(cache)
         if args.lifecycle:
             for blob in cache.parent.glob('*.bin'):
-                if re.fullmatch(r'(?:pcm-[0-7]|menu-(?:[0-9]|[12][0-9]|3[01]))[.]bin',blob.name):
+                if re.fullmatch(r'(?:stage-(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|pcm-[0-7]|menu-(?:[0-9]|[12][0-9]|3[01]))[.]bin',blob.name):
                     if blob.resolve()!=blob or not blob.is_file() or blob.stat().st_size>(12<<20)+44:
                         p.error('Invalid prepared file')
                     args.prepared[blob.name] = digest(blob)

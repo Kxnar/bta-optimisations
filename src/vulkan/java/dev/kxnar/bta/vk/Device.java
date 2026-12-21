@@ -14,6 +14,7 @@ import static org.lwjgl.glfw.GLFWNativeX11.*;
 /** Single Vulkan queue, two independently fenced upload rings. Resources die
  * after the frame that last referenced them, even on a live atlas rebuild. */
 final class Device {
+    static final int START=DrawCommands.PREFIX+StreamCache.BYTES;
     static final int M=1<<20;
     static void check(int r) { if (r!=VK_SUCCESS) throw new IllegalStateException("VkResult "+r); }
     static void need(boolean b,String reason) { if (!b) throw new IllegalStateException(reason); }
@@ -24,17 +25,30 @@ final class Device {
     VkQueue queue;
     long surface,commandPool;
     int family,alignment,maximum,storageAlignment,storageLimit;
+    static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
     float nsPerTick;
+    long timeMask, measured, deviceNs, acquireNs, submitNs, presentNs, groups, overflows, syncs;
+    int highWater;
+    String stats() {
+        return " groups="+groups+" ring_flush="+overflows+" syncs="+syncs+" ring_peak="+highWater
+                +" cached_stages="+ShaderCache.hits+" compiled_stages="+ShaderCache.misses
+                +" reuse_bytes="+(frames[0].streams.saved+frames[1].streams.saved)
+                +" samples="+measured+" gpu_ns="+deviceNs+" acquire_ns="+acquireNs
+                +" submit_ns="+submitNs+" present_ns="+presentNs;
+    }
     String name;
     int[] types;
     final Deque<Runnable> cleanup=new ArrayDeque<>();
     final Slot[] frames={new Slot(),new Slot()};
     static final class Slot {
-        VkCommandBuffer cmd;
+        VkCommandBuffer cmd,visibility;
+        boolean grouped,hasDispatch;
+        long timestamps;
         Buffer arena;
         long fence,acquire;
         boolean busy;
         int used;
+        final StreamCache streams=new StreamCache();
         final DrawCommands.Cache cache=new DrawCommands.Cache();
         final List<Runnable> retired=new ArrayList<>();
     }
@@ -106,7 +120,10 @@ final class Device {
                     int required=VK_QUEUE_GRAPHICS_BIT|(TerrainPackets.COMPUTE?VK_QUEUE_COMPUTE_BIT:0);
                     if (ok.get(0)!=0 && (families.get(family).queueFlags()&required)==required) break;
                 }
-                if (family<families.capacity()) { physical=candidate; break; }
+                if (family<families.capacity()) { physical=candidate;
+                    int bits=families.get(family).timestampValidBits();
+                    if (bits>0) timeMask=-1L>>>(64-bits);
+                    break; }
             }
             need(physical!=null,"No suitable Vulkan 1.3 device for these features. Start the separate stock client.");
             name=props.deviceNameString();
@@ -135,11 +152,18 @@ final class Device {
                     .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT),null,out));
             commandPool=out.get(0);
             cleanup.push(()->vkDestroyCommandPool(dev,commandPool,null));
-            var cmds=s.mallocPointer(frames.length);
+            var cmds=s.mallocPointer(frames.length*2);
             check(vkAllocateCommandBuffers(dev,VkCommandBufferAllocateInfo.calloc(s).sType$Default()
-                    .commandPool(commandPool).commandBufferCount(frames.length),cmds));
+                    .commandPool(commandPool).commandBufferCount(frames.length*2),cmds));
             for (Slot frame:frames) {
                 frame.cmd=new VkCommandBuffer(cmds.get(),dev);
+                frame.visibility=new VkCommandBuffer(cmds.get(),dev);
+                if (PROFILE && timeMask!=0) {
+                    check(vkCreateQueryPool(dev,VkQueryPoolCreateInfo.calloc(s).sType$Default()
+                            .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(2),null,out));
+                    frame.timestamps=out.get(0);
+                    cleanup.push(()->vkDestroyQueryPool(dev,frame.timestamps,null));
+                }
                 check(vkCreateFence(dev,VkFenceCreateInfo.calloc(s).sType$Default(),null,out));
                 frame.fence=out.get(0);
                 frame.acquire=semaphore(s);
@@ -210,13 +234,44 @@ final class Device {
     int reserve(int bytes,int align) {
         int start=(slot.used+align-1)&-align;
         if (start+bytes>slot.arena.mapped.capacity()) {
-            sync();
-            start=0;
+            flushUploads();
+            start=(slot.used+align-1)&-align;
         }
-        need(bytes<=slot.arena.mapped.capacity(),"upload exceeds ring "+bytes);
+        if (bytes<0 || bytes>slot.arena.mapped.capacity()-start) throw new IllegalArgumentException("upload exceeds ring "+bytes);
         slot.used=start+bytes;
         upload+=bytes;
         return start;
+    }
+
+    // A transfer can advance to the other slot without stalling the queue.
+    // The fence protects its entire range, including the retained prefix.
+    void flushUploads() {
+        overflows++;
+        send(0);
+        begin();
+    }
+
+    // Frustum-only compute reads immutable host inputs. It never references
+    // the scene, textures or attachments being built by the graphics buffer.
+    VkCommandBuffer visibility(MemoryStack s) {
+        if (!slot.grouped) {
+            check(vkResetCommandBuffer(slot.visibility,0));
+            check(vkBeginCommandBuffer(slot.visibility,VkCommandBufferBeginInfo.calloc(s).sType$Default()
+                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
+            slot.grouped=true;
+
+        }
+        return slot.visibility;
+    }
+
+    private void sample(Slot frame) {
+        if (frame.timestamps==0) return;
+        try (var s=MemoryStack.stackPush()) {
+            var pair=s.mallocLong(2);
+            check(vkGetQueryPoolResults(dev,frame.timestamps,0,2,pair,8,VK_QUERY_RESULT_64_BIT));
+            deviceNs+=Math.round((double)nsPerTick*((pair.get(1)-pair.get(0))&timeMask));
+            measured++;
+        }
     }
 
     void begin() {
@@ -227,13 +282,15 @@ final class Device {
                 check(vkWaitForFences(dev,slot.fence,true,10_000_000_000L));
                 waitNs+=System.nanoTime()-t;
             }
+            sample(slot);
             check(vkResetFences(dev,slot.fence));
             slot.busy=false;
         }
         for (var free:slot.retired) free.run();
         slot.retired.clear();
+        slot.grouped=slot.hasDispatch=false;
         slot.cache.begin();
-        slot.used=DrawCommands.PREFIX;
+        slot.used=START;
         cmd=slot.cmd;
         try (var s=MemoryStack.stackPush()) {
             check(vkResetCommandBuffer(cmd,0));
@@ -241,17 +298,39 @@ final class Device {
                     .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
         }
         lastPipeline=0;
+        if (slot.timestamps!=0) try (var s=MemoryStack.stackPush()) {
+            var first=visibility(s);
+            vkCmdResetQueryPool(first,slot.timestamps,0,2);
+            vkCmdWriteTimestamp(first,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,slot.timestamps,0);
+        }
     }
 
     void endPass() {
-        if (rendering) { vkCmdEndRendering(cmd); rendering=false; }
+        if (rendering) {
+            Commands.pipe.flush();
+            vkCmdEndRendering(cmd);
+            rendering=false;
+        }
     }
 
     void send(long signal) {
         endPass();
+        if (slot.timestamps!=0)
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,slot.timestamps,1);
+        highWater=Math.max(highWater,slot.used);
         check(vkEndCommandBuffer(cmd));
         try (var s=MemoryStack.stackPush()) {
-            var info=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(s.pointers(cmd));
+            if (slot.hasDispatch) {
+                groups++;
+                var barrier=VkMemoryBarrier.calloc(1,s);
+                barrier.get(0).sType$Default().srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+                        .dstAccessMask(VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+                vkCmdPipelineBarrier(slot.visibility,VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,barrier,null,null);
+            }
+            if (slot.grouped) check(vkEndCommandBuffer(slot.visibility));
+            var info=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(
+                    slot.grouped?s.pointers(slot.visibility,cmd):s.pointers(cmd));
             // A screenshot or an arena flush can submit before presentation.
             // Wait on the acquire semaphore exactly once, at the first use.
             if (waitAcquire) {
@@ -260,13 +339,16 @@ final class Device {
                 waitAcquire=false;
             }
             if (signal!=0) info.pSignalSemaphores(s.longs(signal));
+            long start=PROFILE?System.nanoTime():0;
             check(vkQueueSubmit(queue,info,slot.fence));
+            if (PROFILE) submitNs+=System.nanoTime()-start;
         }
         slot.busy=true;
         sent++;
     }
 
     void sync() {
+        syncs++;
         send(0);
         check(vkQueueWaitIdle(queue));
         begin();
@@ -276,6 +358,7 @@ final class Device {
         if (dev!=null) {
             if (cmd!=null) send(0);
             vkDeviceWaitIdle(dev);
+            for (var frame:frames) if (frame.busy) sample(frame);
             for (var frame:frames) for (var r:frame.retired) r.run();
         }
         while (!cleanup.isEmpty()) cleanup.pop().run();

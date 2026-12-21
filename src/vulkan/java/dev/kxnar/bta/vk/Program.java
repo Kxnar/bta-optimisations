@@ -25,6 +25,7 @@ final class Program {
     static long compiler,options;
     final ArrayList<Stage> stages=new ArrayList<>();
     final long[] modules=new long[3];
+    long tableModule;
     final int[] bindings=new int[3];
     final boolean[] blocks=new boolean[3];
     final int[] units=new int[8];
@@ -48,7 +49,7 @@ final class Program {
         return parameterOffset;
     }
     int parameterOffset;
-    boolean terrain;
+    boolean terrain,vertexIdentity;
     String name="";
 
     static void init() {
@@ -84,6 +85,8 @@ final class Program {
         if (bytes==0) { header.append("vec4 unused;\n"); bytes=16; }
         header.append("};\n");
         for (var stage:stages) {
+            vertexIdentity|=stage.text.contains("gl_Vertex") || stage.text.contains("gl_Primitive")
+                    || stage.text.contains("gl_Draw") || stage.text.contains("gl_Base");
             String src=stage.text.replaceFirst("(?m)^#version[^\\n]*","").replace("gl_VertexID","gl_VertexIndex")
                     .replace("gl_InstanceID","gl_InstanceIndex");
             src=UNIFORM.matcher(src).replaceAll(m->m.group(1).equals("sampler2D")
@@ -129,17 +132,21 @@ final class Program {
                 int index=varying.computeIfAbsent(m.group(3),key->varying.size());
                 return "layout(location="+index+") "+m.group();
             });
-            long result=shaderc_compile_into_spv(compiler,header+src,slot==0?shaderc_vertex_shader:
-                    slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta","main",options);
-            need(result!=0,"shaderc");
             try (var s=MemoryStack.stackPush()) {
-                need(shaderc_result_get_compilation_status(result)==shaderc_compilation_status_success,
-                        shaderc_result_get_error_message(result));
-                var out=s.mallocLong(1);
-                check(vkCreateShaderModule(gpu.dev,VkShaderModuleCreateInfo.calloc(s).sType$Default()
-                        .pCode(shaderc_result_get_bytes(result)),null,out));
-                modules[slot]=out.get(0);
-            } finally { shaderc_result_release(result); }
+                modules[slot]=ShaderCache.module(s,header+src,slot==0?shaderc_vertex_shader:
+                        slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta");
+                // Pure corner-table batches need no raw VBO fetches. Preserve
+                // the original descriptor, index, shader math and all varyings.
+                if (slot==0 && terrain && TerrainPackets.ENABLED && !Backend.GREEDY
+                        && !Boolean.getBoolean("btaopt.disable.tableShader")) {
+                    String table=src.replace("layout (location = 0) in vec3 aPos;","")
+                            .replace("layout(location=1) in uvec4 attributes;","")
+                            .replace(FALLBACK,"")
+                            .replace("uint address=uint(gl_InstanceIndex);","uint address=uint(gl_InstanceIndex)|0x40000000u;");
+                    if (!INPUT.matcher(table).find() && !table.contains("attributes"))
+                        tableModule=ShaderCache.module(s,header+table,shaderc_vertex_shader,"table");
+                }
+            }
         }
     }
 
@@ -150,6 +157,9 @@ final class Program {
         vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
         vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
         """;
+
+    private static final String FALLBACK="else {\n"+RAW+
+            "qPos=aPos;qColor=aColor;qNormal=aNormal;qLightShade=aLightShade;qUV=aUV; }";
 
     private static String packed(String src) {
         String main="void main() {";
@@ -163,7 +173,7 @@ final class Program {
                 .replace("gl_BaseInstanceARB","gl_InstanceIndex").replace("gl_VertexID","gl_VertexIndex")
                 .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos,qColor,qNormal;")
                 .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade,qUV;")
-                .replace("// FALLBACK","else {\n"+RAW+"qPos=aPos;qColor=aColor;qNormal=aNormal;qLightShade=aLightShade;qUV=aUV; }");
+                .replace("// FALLBACK",FALLBACK);
         if (Backend.GREEDY) unpack=unpack
                 .replace("// VARYINGS","layout(location=12) out vec2 repeatUV; layout(location=13) flat out vec4 atlas;")
                 .replace("// DEFAULT","repeatUV=vec2(0); atlas=vec4(0);")
@@ -172,6 +182,7 @@ final class Program {
     }
 
     void release() {
+        if (tableModule!=0) vkDestroyShaderModule(gpu.dev,tableModule,null);
         for (long module:modules) if (module!=0) vkDestroyShaderModule(gpu.dev,module,null);
     }
 }
