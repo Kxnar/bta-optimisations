@@ -23,6 +23,7 @@ final class Device {
     VkQueue queue;
     long surface,commandPool;
     int family,alignment,maximum;
+    float nsPerTick;
     String name;
     int[] types;
     final Deque<Runnable> cleanup=new ArrayDeque<>();
@@ -86,6 +87,7 @@ final class Device {
             name=props.deviceNameString();
             alignment=Math.max(16,(int)props.limits().minUniformBufferOffsetAlignment());
             maximum=props.limits().maxImageDimension2D();
+            nsPerTick=props.limits().timestampPeriod();
             var queues=VkDeviceQueueCreateInfo.calloc(1,s);
             queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1));
             var enabled=VkPhysicalDeviceFeatures.calloc(s).geometryShader(true).multiDrawIndirect(true);
@@ -160,7 +162,7 @@ final class Device {
             var out=s.mallocLong(1);
             check(vkCreateBuffer(dev,VkBufferCreateInfo.calloc(s).sType$Default().size(length)
                     .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|
-                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT),null,out));
+                           VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT),null,out));
             b.id=out.get(0);
             var r=VkMemoryRequirements.malloc(s);
             vkGetBufferMemoryRequirements(dev,b.id,r);

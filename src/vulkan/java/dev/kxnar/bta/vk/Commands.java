@@ -38,8 +38,37 @@ public final class Commands {
         Device.Buffer storage;
         int size;
         ByteBuffer shadow;
+        int arenaAt,arenaStride,origin,length;
+        long serial=-1;
+        int staticStride;
+        boolean pairs=true;
+        // A buffer version may feed many text, item or terrain draws in a frame.
+        int expose(int from,int n,int stride) {
+            if (serial==gpu.sent && arenaStride==stride && origin==from && length==n) return arenaAt;
+            int padded=(stride+3)&-4;
+            if (stride==padded) {
+                arenaAt=gpu.reserve(n,stride==0 ? gpu.alignment : 16);
+                gpu.slot.arena.mapped.put(arenaAt,shadow,from,n);
+            } else {
+                need(n%stride==0,"partial vertex "+stride+"/"+n);
+                arenaAt=gpu.reserve(n/stride*padded,16);
+                ByteBuffer dst=gpu.slot.arena.mapped;
+                for (int i=0,j=arenaAt;i<n;i+=stride,j+=padded) {
+                    int k=0;
+                    for (;k+8<=stride;k+=8) dst.putLong(j+k,shadow.getLong(from+i+k));
+                    for (;k<stride;k++) dst.put(j+k,shadow.get(from+i+k));
+                    // Entity positions and UVs occupy 20 bytes, followed by
+                    // three normal bytes and an unaligned float bone number.
+                    if (stride==27) dst.putInt(j+24,shadow.getInt(from+i+23));
+                }
+            }
+            serial=gpu.sent; arenaStride=stride; origin=from; length=n;
+            return arenaAt;
+        }
         void free() {
             if (storage!=null) gpu.slot.retired.add(storage::free);
+            serial=-1;
+            pairs=true;staticStride=0;
             storage=null;
             shadow=null;
         }
@@ -52,6 +81,14 @@ public final class Commands {
     static final class Mesh {
         final Attribute[] input=new Attribute[16];
         Mesh() { Arrays.setAll(input,i->new Attribute()); }
+    }
+    private static boolean pairOrder(ByteBuffer data) {
+        if (data.remaining()%168!=0) return false;
+        for (int i=data.position();i<data.limit();i+=168) {
+            for (int j=0;j<28;j+=4)
+                if (data.getInt(i+j)!=data.getInt(i+84+j) || data.getInt(i+56+j)!=data.getInt(i+112+j)) return false;
+        }
+        return true;
     }
     static final float[][] constants=new float[16][4];
 
@@ -109,7 +146,7 @@ public final class Commands {
             pipe.close();
             gpu.close();
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
-                    " first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
+                    " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
                     " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created);
         }
         glfwDestroyWindow(handle);
@@ -143,6 +180,40 @@ public final class Commands {
     public static void clearColor(float r,float g,float b,float a) { red=r;green=g;blue=b;alpha=a; }
     public static void clearDepth(double z) { clearZ=(float)z; }
     public static void clear(int bits) { pipe.clear(bits); }
+    private static long queryPool;
+    private static long[] queryFrames;
+    public static void genQueries(int[] ids) {
+        try (var s=MemoryStack.stackPush()) {
+            var out=s.mallocLong(1);
+            check(vkCreateQueryPool(gpu.dev,VkQueryPoolCreateInfo.calloc(s).sType$Default()
+                    .queryType(VK_QUERY_TYPE_TIMESTAMP).queryCount(ids.length),null,out));
+            queryPool=out.get(0);
+            queryFrames=new long[ids.length];
+            Arrays.setAll(ids,i->i);
+        }
+    }
+    public static void deleteQueries(int[] ids) {
+        long pool=queryPool;
+        gpu.slot.retired.add(()->vkDestroyQueryPool(gpu.dev,pool,null));
+        queryPool=0;
+    }
+    public static void queryCounter(int id,int type) {
+        gpu.endPass();
+        vkCmdResetQueryPool(gpu.cmd,queryPool,id,1);
+        vkCmdWriteTimestamp(gpu.cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queryPool,id);
+        queryFrames[id]=gpu.sent;
+    }
+    public static int getQueryObjecti(int id,int type) {
+        return gpu.sent-queryFrames[id]>=gpu.frames.length?1:0;
+    }
+    public static long getQueryObjectui64(int id,int type) {
+        if (gpu.sent==queryFrames[id]) gpu.sync();
+        try (var s=MemoryStack.stackPush()) {
+            var result=s.mallocLong(1);
+            check(vkGetQueryPoolResults(gpu.dev,queryPool,id,1,result,8,VK_QUERY_RESULT_64_BIT|VK_QUERY_RESULT_WAIT_BIT));
+            return Math.round(result.get(0)*(double)gpu.nsPerTick);
+        }
+    }
     public static void finish() { gpu.sync(); }
     public static int getError() { return 0; }
     public static String getString(int what) { return what==7937 ? gpu.name : what==7936 ? "Vulkan" : "Vulkan 1.3"; }
@@ -240,6 +311,7 @@ public final class Commands {
         texture().allocate(w,h,format(fmt),false);
     }
     public static void blitFramebuffer(int x,int y,int x1,int y1,int u,int v,int u1,int v1,int bits,int filter) {
+        gpu.endPass();
         Target a=targets.get(read),b=targets.get(write);
         for (int i=0;i<2;i++) {
             if ((bits&(i==0 ? 16384 : 256))==0) continue;
@@ -302,7 +374,16 @@ public final class Commands {
         var b=data(t);
         int n=src.remaining();
         if (n==0) return;
-        if (t==34962 && usage!=35044) {
+        b.serial=-1;
+        if (t==34962 && usage==35044) {
+            // Static tessellator vertices can have a non-word stride. Store
+            // them once, after the VAO establishes the exact byte layout.
+            b.free();
+            b.shadow=ByteBuffer.allocateDirect(n).order(ByteOrder.nativeOrder());
+            b.staticStride=-1;
+            b.size=n;
+            b.shadow.put(0,src,src.position(),n);
+        } else if (t==34962) {
             if (b.shadow==null || b.shadow.capacity()<n) b.shadow=ByteBuffer.allocateDirect(Integer.highestOneBit(n-1)<<1).order(ByteOrder.nativeOrder());
             b.shadow.put(0,src,src.position(),n);
             b.size=n;
@@ -320,10 +401,21 @@ public final class Commands {
         var b=data(t);
         int n=src.remaining();
         if (n==0) return;
-        if (b.shadow!=null) { b.shadow.put((int)at,src,src.position(),n); return; }
+        if (b.shadow!=null) { b.serial=-1; b.shadow.put((int)at,src,src.position(),n); return; }
+        if (b.pairs && t==34962 && b.size>=1<<20) b.pairs=pairOrder(src);
         int start=gpu.reserve(n,16);
         gpu.slot.arena.mapped.put(start,src,src.position(),n);
         copy(gpu.slot.arena.id,b.storage.id,start,at,n);
+    }
+    static void freeze(Data b,int stride) {
+        int from=b.expose(0,b.size,stride);
+        int aligned=(stride+3)&-4;
+        int n=b.size/stride*aligned;
+        need(n>0 && b.size%stride==0,"partial static mesh "+b.size+"/"+stride);
+        b.storage=gpu.buffer(n,false);
+        copy(gpu.slot.arena.id,b.storage.id,from,0,n);
+        b.staticStride=aligned;
+        b.shadow=null;
     }
     static void copy(long src,long dst,long a,long b,long n) {
         try (var s=MemoryStack.stackPush()) {
@@ -363,7 +455,11 @@ public final class Commands {
         a.type=type;
         a.normalized=normalized;
         a.stride=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
-        a.offset=Math.toIntExact(offset);
+        a.offset=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
+        if ((a.stride&3)!=0 && a.buffer.storage!=null && a.buffer.shadow==null && a.buffer.size>0) {
+            // Static interleaved meshes can be allocated before their format is specified.
+            need(a.type!=5126 || (a.offset&3)==0,"unaligned static vertex");
+        }
     }
     public static void vertexAttrib1f(int i,float f) { vertexAttrib4f(i,f,0,0,1); }
     public static void vertexAttrib3f(int i,float x,float y,float z) { vertexAttrib4f(i,x,y,z,1); }

@@ -143,6 +143,7 @@ final class Texture {
                 dst.put(at+i,data.get(j)).put(at+i+1,data.get(j+1)).put(at+i+2,data.get(j+2)).put(at+i+3,(byte)255);
             }
         } else throw new IllegalStateException("unsupported pixel format "+pixelFormat);
+        gpu.endPass();
         layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         try (var s=MemoryStack.stackPush()) {
             vkCmdCopyBufferToImage(gpu.cmd,gpu.slot.arena.id,id,layout,region(s,at,level,x,y,width,height));
@@ -151,6 +152,7 @@ final class Texture {
 
     void read(int level,int x,int y,int width,int height,ByteBuffer out) {
         int n=width*height*4;
+        gpu.endPass();
         var dst=gpu.buffer(n,true);
         try (var s=MemoryStack.stackPush()) {
             layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);

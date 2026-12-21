@@ -12,13 +12,26 @@ import static dev.kxnar.bta.vk.Commands.*;
 /** Pipelines keyed by the linked stages, target formats, vertex layout and
  * fixed-function state. Geometry, descriptors and constants live in frame order. */
 final class Pipeline {
-    long set,layout,created;
+    long set,layout,created,indexed;
+    static final int INDEX_LIMIT=65532;
+    Device.Buffer indices;
+    static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
                int mask,int src,int dst,boolean offset,long formats,long strides) {}
     final Map<Key,Long> pipelines=new HashMap<>();
-    final Texture[] sampled=new Texture[8];
+    private static int stride(Attribute a) {
+        if (a.buffer.staticStride>0) return a.buffer.staticStride;
+        return a.buffer.shadow!=null ? (a.stride+3)&-4 : a.stride;
+    }
 
     void init() {
+        indices=gpu.buffer(INDEX_LIMIT*2,true);
+        var idx=indices.mapped.asShortBuffer();
+        for (int i=0;i<INDEX_LIMIT;i+=6) {
+            idx.put((short)i).put((short)(i+1)).put((short)(i+2))
+                    .put((short)i).put((short)(i+2)).put((short)(i+5));
+        }
+        gpu.cleanup.push(indices::free);
         try (var s=MemoryStack.stackPush()) {
             var desc=VkDescriptorSetLayoutBinding.calloc(12,s);
             for (int i=0;i<12;i++) desc.get(i).binding(i).descriptorCount(1).stageFlags(VK_SHADER_STAGE_ALL_GRAPHICS)
@@ -141,7 +154,7 @@ final class Pipeline {
         var bindings=VkVertexInputBindingDescription.calloc(n,s);
         for (int i=0,j=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
             var a=input(i);
-            bindings.get(j).binding(i).stride(a.enabled?a.stride:0)
+            bindings.get(j).binding(i).stride(a.enabled?stride(a):0)
                     .inputRate(a.enabled && a.divisor!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
             attribs.get(j++).location(i).binding(i).format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : format(a));
         }
@@ -187,16 +200,17 @@ final class Pipeline {
         int index=0;
         for (int i=0;i<4;i++) {
             if (i!=0 && !p.blocks[i-1]) continue;
-            int size=p.bytes,from=0;
-            ByteBuffer data=p.data;
-            if (i!=0) {
+            int size=p.bytes,off;
+            if (i==0) {
+                off=gpu.reserve(size,gpu.alignment);
+                gpu.slot.arena.mapped.put(off,p.data,0,size);
+            } else {
                 int slot=p.bindings[i-1];
                 Data b=blocks[slot];
                 need(b!=null && b.shadow!=null,"unbound "+Program.BLOCKS[i-1]);
-                size=blockSizes[slot];from=blockAt[slot];data=b.shadow;
+                size=blockSizes[slot];
+                off=b.expose(blockAt[slot],size,0);
             }
-            int off=gpu.reserve(size,gpu.alignment);
-            gpu.slot.arena.mapped.put(off,data,from,size);
             var descriptor=VkDescriptorBufferInfo.calloc(1,s);
             descriptor.get(0).set(gpu.slot.arena.id,off,size);
             writes.get(index++).sType$Default().dstBinding(i).descriptorCount(1)
@@ -228,13 +242,14 @@ final class Pipeline {
                 var a=input(i);
                 formats|=(long)format(a)<<(i*8);
                 if (a.enabled) {
+                    if (a.buffer.staticStride<0) freeze(a.buffer,a.stride);
                     need(a.stride<128 && a.divisor<=1,"vertex layout");
-                    strides|=(long)(a.stride|a.divisor<<7)<<(i*8);
-                    if (a.buffer.shadow!=null) required+=a.buffer.size+16;
+                    strides|=(long)(stride(a)|a.divisor<<7)<<(i*8);
+                    if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*stride(a)+16;
                 }
             }
             int n=starts==null?0:starts.remaining();
-            required+=n*16;
+            required+=n*20;
             if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.sync();
             boolean depth=test && f.z!=null;
             var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
@@ -264,8 +279,7 @@ final class Pipeline {
                     Data b=a.buffer;
                     if (b.shadow!=null) {
                         if (b!=last) {
-                            mapped=gpu.reserve(b.size,16);
-                            gpu.slot.arena.mapped.put(mapped,b.shadow,0,b.size);
+                            mapped=b.expose(0,b.size,a.stride);
                             last=b;
                         }
                         at=mapped;
@@ -279,14 +293,28 @@ final class Pipeline {
             }
             if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
             else {
-                int pos=gpu.reserve(n*16,16);
+                boolean share=SHARE && p.terrain && mode==4 && input(0).buffer.pairs
+                        && input(0).buffer.size>=1<<20;
+                if (share) for (int i=0;i<n;i++) {
+                    int vertices=counts.get(counts.position()+i);
+                    if (vertices>INDEX_LIMIT || vertices%6!=0 || starts.get(starts.position()+i)%6!=0) {
+                        share=false; break;
+                    }
+                }
+                int step=share?20:16;
+                int pos=gpu.reserve(n*step,16);
                 ByteBuffer arena=gpu.slot.arena.mapped;
                 for (int i=0;i<n;i++) {
-                    int base=pos+i*16;
-                    arena.putInt(base,counts.get(counts.position()+i)).putInt(base+4,1)
-                            .putInt(base+8,starts.get(starts.position()+i)).putInt(base+12,0);
+                    int base=pos+i*step,firstVertex=starts.get(starts.position()+i);
+                    arena.putInt(base,counts.get(counts.position()+i)).putInt(base+4,1);
+                    if (share) arena.putInt(base+8,0).putInt(base+12,firstVertex).putInt(base+16,0);
+                    else arena.putInt(base+8,firstVertex).putInt(base+12,0);
                 }
-                vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,16);
+                if (share) {
+                    vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
+                    vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+                    indexed++;
+                } else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
             }
             draws++;
             if (p.terrain && terrain++==0) {

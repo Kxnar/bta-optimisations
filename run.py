@@ -48,7 +48,7 @@ def saved_input(folder):
 
 def run(args, enabled, source=None):
     from build import vulkan_deps
-    classpath = DEPS + (vulkan_deps() if args.renderer in ('vulkan','direct') else [])
+    classpath = DEPS + (vulkan_deps() if args.renderer in ('vulkan','direct','interop') else [])
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
@@ -86,7 +86,7 @@ def run(args, enabled, source=None):
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     flags.append('-Dfixture.distance='+str(args.rd))
-    if enabled and args.renderer=='direct':
+    if enabled and args.renderer in ('vulkan','direct'):
         flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
         if args.verify:
             flags.append('-Xlog:class+init=info:file=init.log')
@@ -105,6 +105,9 @@ def run(args, enabled, source=None):
         flags.extend(['-Dfixture.jitProfile=true',
                       '-XX:StartFlightRecording=filename=render.jfr,settings=profile,dumponexit=true',
                       '-XX:+UnlockDiagnosticVMOptions','-XX:+LogCompilation','-XX:LogFile=render.xml',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::draw',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::descriptors',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Device::reserve',
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.mesh.ResidentTerrain$Batch::draw',
                       '-XX:CompileCommand=PrintInlining,net.minecraft.client.render.RenderGlobal::cull',
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.ViewState::outside'])
@@ -278,7 +281,7 @@ def run(args, enabled, source=None):
         raise RuntimeError('Unexpected renderer hook state')
     if (args.pending_trial or args.verify and not args.overworld) and 'FIXTURE ordered pending writes=129' not in output:
         raise RuntimeError('Incomplete queued writes')
-    if enabled and args.renderer=='direct' and args.verify:
+    if enabled and args.renderer in ('vulkan','direct') and args.verify:
         initialized=(game/'init.log').read_text()
         if re.search(r"Initializing 'org/lwjgl/opengl/(GL[0-9]*C?|GLCapabilities|GLX|ARB\w+)'",initialized):
             raise RuntimeError('OpenGL binding initialized during Vulkan verification')
@@ -397,7 +400,7 @@ def run(args, enabled, source=None):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--native-replay',type=Path,help='diagnostic native Vulkan library built from src/native')
-    p.add_argument('--renderer',choices=('direct','vulkan','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
+    p.add_argument('--renderer',choices=('direct','vulkan','interop','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
     p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
     p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
@@ -480,7 +483,7 @@ if __name__ == '__main__':
     args = p.parse_args()
     if args.long_replay and (not args.steady or args.rd!=8 or args.upload_trial):
         p.error('--long-replay requires an ordinary RD8 --steady replay')
-    if args.renderer=='vulkan' and (args.greedy or args.hiz or args.directional):
+    if args.renderer in ('vulkan','direct','interop') and (args.greedy or args.hiz or args.directional):
         p.error('Vulkan uses its own pass layout')
     if args.native_replay:
         args.native_replay=args.native_replay.resolve(strict=True)
@@ -489,6 +492,8 @@ if __name__ == '__main__':
     if args.terrain_views: args.angles=True
     if args.render_route and (args.verify or args.angles or args.steady or args.trace or args.travel):
         p.error('run terrain route separately from verification, replay or travel')
+    if args.renderer in ('vulkan','direct') and (args.legacy or args.gl41 or args.gpu_terrain or args.visibility or args.uniforms):
+        p.error('Direct Vulkan requires a pinned standalone client without GL-only experiments')
     if args.renderer and (args.indirect or args.gpu_upload or args.pace_uploads):
         p.error('resident submission replaces the earlier transfer and indirect experiments')
     if (args.hiz or args.greedy or args.directional) and not args.renderer:

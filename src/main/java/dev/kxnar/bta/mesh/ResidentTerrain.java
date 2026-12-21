@@ -273,7 +273,7 @@ public final class ResidentTerrain {
         }
         glVertexArrayElementBuffer(emptyVao,quadEbo);
         active=new ResidentTerrain(program,compute,id,emptyVao,quadEbo);
-        if (Backend.VULKAN) {
+        if (Backend.INTEROP) {
             LiveTerrain.link(program);
             if (!LiveTerrain.active()) {
                 release(false);
@@ -365,7 +365,7 @@ public final class ResidentTerrain {
             int offset=a.allocator.allocate(size);
             if (offset>=0) {
                 glNamedBufferSubData(a.arena,offset,a.buffer.flip());
-                if (Backend.VULKAN) LiveTerrain.upload(a.arena,offset,size);
+                if (Backend.INTEROP) LiveTerrain.upload(a.arena,offset,size);
                 if (Backend.AUDIT) {
                     glGetNamedBufferSubData(a.arena,offset,a.check.clear().limit(size));
                     if (a.check.mismatch(a.buffer)!=-1) throw new AssertionError("resident upload");
@@ -412,7 +412,7 @@ public final class ResidentTerrain {
     public static final class Batch {
         private int source,indirect,capacity,count;
         private boolean valid,complete,indexed,allSolid,hasBounds;
-        private final LiveTerrain.Cull cull=Backend.VULKAN ? new LiveTerrain.Cull() : null;
+        private final LiveTerrain.Cull cull=Backend.INTEROP ? new LiveTerrain.Cull() : null;
         private boolean deferred;
         private int lastCullFlags;
         private float lastEyeX,lastEyeY,lastEyeZ;
@@ -580,7 +580,7 @@ public final class ResidentTerrain {
         }
 
         private void dispatchCompute(ResidentTerrain a,int cmdCount,float ex,float ey,float ez,int cullFlags) {
-            if (Backend.VULKAN) {
+            if (Backend.INTEROP) {
                 cull.flags=cullFlags;
                 cull.source=source;
                 cull.x=ex; cull.y=ey; cull.z=ez;
@@ -675,7 +675,7 @@ public final class ResidentTerrain {
         }
 
         public boolean fastDraw(VertexBuffer vbo) {
-            if (!valid || !indexed || Backend.AUDIT || Backend.VULKAN) return false;
+            if (!valid || !indexed || Backend.AUDIT || Backend.INTEROP) return false;
             var a=active;
             if (a==null || vbo!=a.owner || boundProgram!=a.program || a.direction>=0 || !auditDrawState(a,vbo)
                     || glIsEnabled(GL_PRIMITIVE_RESTART) || glIsEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX)) return false;
@@ -702,7 +702,7 @@ public final class ResidentTerrain {
         public boolean draw(VertexBuffer vbo,int mode,IntBuffer first,IntBuffer sizes) {
             var a=active;
             if (a==null || vbo!=a.owner || a.slices.isEmpty()) return false;
-            if (Backend.VULKAN && !LiveTerrain.active()) { unlink(); return false; }
+            if (Backend.INTEROP && !LiveTerrain.active()) { unlink(); return false; }
             int n=first.remaining();
             if (indexed && (glIsEnabled(GL_PRIMITIVE_RESTART) || glIsEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX))) valid=false;
             if (mode!=GL_TRIANGLES || n!=sizes.remaining() || n==0
@@ -715,13 +715,13 @@ public final class ResidentTerrain {
             refreshView(a);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,a.arena);
             glBindBuffer(GL_DRAW_INDIRECT_BUFFER,indirect);
-            if (Backend.VULKAN && complete && LiveTerrain.draw(indirect,count,indexed,allSolid,cull)) {
+            if (Backend.INTEROP && complete && LiveTerrain.draw(indirect,count,indexed,allSolid,cull)) {
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER,0);
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER,7,0);
                 a.draws++;
                 return true;
             }
-            if (Backend.VULKAN) {
+            if (Backend.INTEROP) {
                 LiveTerrain.flush();
                 if (deferred) {
                     dispatchGL(a,count,cull.x,cull.y,cull.z,cull.flags,cull.planes);
@@ -763,9 +763,9 @@ public final class ResidentTerrain {
     private static void release(boolean restore) {
         var a=active;
         if (a==null) return;
-        if (Backend.VULKAN) LiveTerrain.flush();
+        if (Backend.INTEROP) LiveTerrain.flush();
         active=null;
-        if (Backend.VULKAN) LiveTerrain.close();
+        if (Backend.INTEROP) LiveTerrain.close();
         // A shader pack may unlink without rebuilding any section. Recreate every
         // logical VBO range before returning control to a different shader.
         if (restore) for (var e:a.slices.long2ObjectEntrySet()) {

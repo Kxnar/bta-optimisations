@@ -26,10 +26,10 @@ class Resident(unittest.TestCase):
             resident(dict(renderer='vulkan'), self.record.replace('backend=gl','backend=vulkan'))
 
     def test_native_draws(self):
-        log=self.record.replace('backend=gl','backend=vulkan')+(
+        log=self.record.replace('backend=gl','backend=interop')+(
             'VK_DEVICE AMD uuid=matched queue=0\nVK_SWAPCHAIN 854x480 images=3 mode=0\n'
             'VK_LIVE device=AMD draws=9 commands=10 presents=3 dispatches=9 checked=200 batches=4 opaque=5 translucent=4 skipped=0')
-        meta=dict(renderer='vulkan',verify=True)
+        meta=dict(renderer='interop',verify=True)
         resident(meta,log)
         for field in ('dispatches=9','checked=200','presents=3','translucent=4','uuid=matched','VK_SWAPCHAIN'):
             with self.subTest(field), self.assertRaises(ValueError):

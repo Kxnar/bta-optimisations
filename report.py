@@ -38,7 +38,7 @@ def resident(meta,log):
     backend=meta.get('renderer')
     if not backend:
         return
-    if backend=='direct':
+    if backend in ('vulkan','direct'):
         if ('VULKAN_ONLY api=none' not in log or 'RESIDENT backend=' in log
                 or not re.search(r'VULKAN_EXIT presents=[1-9]\d* draws=[1-9]\d* terrain=[1-9]\d*',log)):
             raise ValueError('Missing direct Vulkan client coverage')
@@ -52,7 +52,7 @@ def resident(meta,log):
         if drivers or rows:
             raise ValueError('Unexpected resident renderer on unsupported configuration')
         return
-    if backend=='vulkan':
+    if backend=='interop':
         batches=re.findall(r'VK_LIVE device=.+ draws=(\d+) commands=(\d+) presents=(\d+) dispatches=(\d+) checked=(\d+) batches=(\d+) opaque=(\d+) translucent=(\d+) skipped=(\d+)',log)
         if (not batches or 'VK_SWAPCHAIN ' not in log or 'uuid=matched' not in log
                 or not any(int(r[0]) and int(r[2]) for r in batches)):

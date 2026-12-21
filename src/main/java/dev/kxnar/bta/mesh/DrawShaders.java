@@ -31,7 +31,7 @@ public final class DrawShaders {
         for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"})
             code=code.replace("a"+name,"q"+name);
         String vertexBody=Backend.GREEDY ? VERTEX_GREEDY : VERTEX;
-        if (!ResidentTerrain.NATIVE && !Backend.VULKAN) {
+        if (!ResidentTerrain.NATIVE && !Backend.INTEROP) {
             vertexBody=vertexBody
                     .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos, qColor, qNormal;")
                     .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade, qUV;")
@@ -54,7 +54,7 @@ public final class DrawShaders {
         if (check==0) return false;
         glDeleteProgram(check);
         VulkanReplay.sources(vs,fs);
-        if (Backend.VULKAN) LiveTerrain.sources(vs,fs);
+        if (Backend.INTEROP) LiveTerrain.sources(vs,fs);
         glShaderSource(vertex,vs);
         glShaderSource(fragment,fs);
         return true;

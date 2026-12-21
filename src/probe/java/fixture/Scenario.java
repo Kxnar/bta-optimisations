@@ -68,12 +68,30 @@ public final class Scenario {
         return queue.get(null).getClass().getName();
     }
 
+    private static int menuFrames;
+
     public static void step() {
         Minecraft mc = Minecraft.getMinecraft();
         if (state == -1 || mc == null || !mc.running) return;
         try {
             if (state == 0) {
                 if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
+                if (Boolean.getBoolean("fixture.resizeCheck") && ++menuFrames<=200) {
+                    if (menuFrames==20) mc.gameWindow.setWindowSize(960,540);
+                    if (menuFrames==100) mc.gameWindow.setWindowSize(854,480);
+                    if (menuFrames==70 || menuFrames==170) {
+                        int w=mc.gameWindow.getWidthPixels(),h=mc.gameWindow.getHeightPixels();
+                        if (w!=(menuFrames==70 ? 960 : 854) || h!=(menuFrames==70 ? 540 : 480))
+                            throw new AssertionError("window resize "+w+"x"+h);
+                        var data=org.lwjgl.BufferUtils.createByteBuffer(w*h*4);
+                        org.lwjgl.opengl.GL41.glReadPixels(0,0,w,h,6408,5121,data);
+                        try (var stream=new java.io.FileOutputStream("menu-"+w+".rgba")) {
+                            while (data.hasRemaining()) stream.getChannel().write(data);
+                        }
+                        System.out.println("FIXTURE menu resize="+w+"x"+h);
+                    }
+                    return;
+                }
                 state = -1;
                 Path root = mc.getMinecraftDir().toPath().toRealPath();
                 if (!root.equals(Path.of("").toRealPath()) ||

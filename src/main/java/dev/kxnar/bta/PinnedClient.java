@@ -86,9 +86,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
             if (FabricLoader.getInstance().isModLoaded("halplibe")
                     || !Boolean.parseBoolean(System.getProperty("btaopt.mixed","true"))) return false;
         }
-        if (name.equals("ResidentPassMixin") && !"vulkan".equals(System.getProperty("btaopt.renderer"))) return false;
+        if (name.equals("ResidentPassMixin") && !"interop".equals(System.getProperty("btaopt.renderer"))) return false;
         if (name.startsWith("Resident")) {
-            if (!Set.of("gl","vulkan","zink").contains(System.getProperty("btaopt.renderer","stock"))
+            if (!Set.of("gl","interop","zink").contains(System.getProperty("btaopt.renderer","stock"))
                     || FabricLoader.getInstance().isModLoaded("halplibe")
                     || Boolean.getBoolean("btaopt.indirect") || Boolean.getBoolean("btaopt.gpuUpload")) return false;
             for (String dependency : List.of("ResidentBatchMixin","ResidentChunksMixin","ResidentProgramMixin",
@@ -145,7 +145,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
     }
 
     public String getRefMapperConfig() { return null; }
-    private static final boolean DIRECT="direct".equals(System.getProperty("btaopt.renderer"));
+    private static final boolean DIRECT=Set.of("vulkan","direct").contains(System.getProperty("btaopt.renderer","stock"));
 
     public List<String> getMixins() {
         if (!DIRECT) return null;

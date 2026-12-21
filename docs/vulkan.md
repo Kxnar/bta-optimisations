@@ -1,4 +1,6 @@
-# Java terrain and Vulkan presentation
+# Historical GL interop terrain experiment
+
+This report covers commit `85f48ab`. Later builds use `--renderer interop` to select this experiment. The current `--renderer vulkan` path creates a GLFW window without a graphics context and renders the whole Java client on Vulkan. See [the context-free renderer](direct-vulkan.md).
 
 This is a Linux X11 experiment for the pinned BTA 8.0.1 client, Fabric 0.18.4-bta.11 and OpenJDK 17. **Keep it opt-in.** Stock image comparisons fail and the interop cost is considerable. The ordinary build and installed profile do not require Vulkan.
 
@@ -36,16 +38,16 @@ trial() {
         env PRISM=/home/kenar/.local/share/PrismLauncher \
         bash src/test/isolated-renderer.sh taskset -c 0,2,4,6 "$@"
 }
-trial python3 run.py --rd 4 --order BA --renderer vulkan --terrain-views --packs >build/vk-pair.log
+trial python3 run.py --rd 4 --order BA --renderer interop --terrain-views --packs >build/vk-pair.log
 python3 report.py --exact build/vk-pair.log
 trial python3 run.py --rd 4 --order AB --renderer gl --terrain-views --packs >build/gl-pair.log
 python3 report.py --exact build/gl-pair.log
-trial python3 run.py --rd 4 --order BA --renderer vulkan --gl41 --angles >build/fallback.log
+trial python3 run.py --rd 4 --order BA --renderer interop --gl41 --angles >build/fallback.log
 python3 report.py --exact build/fallback.log
 trial java -cp "$(python3 -c 'import build;print(":".join(map(str,[build.OUT/"test.jar",build.MOD,*build.DEPS])))')" dev.kxnar.bta.mesh.DepthTest
 reference=build/baseline/bta-optimisations-0.1.0.jar
 for rd in 8 16 32; do
-    trial python3 run.py --order BAAB --baseline "$reference" --renderer vulkan --rd "$rd" --render-route >"build/vk-rd$rd.log"
+    trial python3 run.py --order BAAB --baseline "$reference" --renderer interop --rd "$rd" --render-route >"build/vk-rd$rd.log"
     python3 report.py "build/vk-rd$rd.log"
 done
 ```
@@ -90,9 +92,9 @@ A separate RD8 Creative route pair covered 2,048 opaque and 2,048 translucent ti
 The separate tiered HotSpot JFR run covered both drained windows. In the first 489.6 ms world frame, 26 deoptimizations and 203.17 MB of sampled allocation weight coincided with a 307 ms ASM class-reader compilation. The second frame overlapped a 718 ms compilation of renderAttached. Frame 97 included an 8.85 ms GC pause. The slowest warmed interval was 8.71 ms at the start of movement with six deoptimizations, 0.52 MB of sampled allocation weight and no GC pause. None of the twelve longest warmed intervals overlapped GC. These are temporal correlations. Generation, visibility and tick code also appear in the world samples. Inlining diagnostics rejected the 241-byte batch preparation and 942-byte Vulkan submit method at their call sites. No JVM flags or warm-up steps changed for the timing series.
 
 ```bash
-trial python3 run.py --rd 8 --order AB --renderer vulkan --baseline "$reference" \
+trial python3 run.py --rd 8 --order AB --renderer interop --baseline "$reference" \
     --render-route --render-profile --pipeline-trace >build/diagnostic.log
-trial python3 run.py --rd 8 --order B --renderer vulkan --render-route --jit-profile >build/jit.log
+trial python3 run.py --rd 8 --order B --renderer interop --render-route --jit-profile >build/jit.log
 java src/test/RenderJfr.java "$(head -1 build/jit.log)"
 ```
 
@@ -104,7 +106,7 @@ The original saved Survival trials hit their safety timeouts. The first unbatche
 
 ```bash
 trial python3 run.py --rd 8 --order B --overworld >build/seed.log
-replay=(--rd 8 --overworld --steady "$(head -1 build/seed.log)" --long-replay --renderer vulkan --baseline "$reference")
+replay=(--rd 8 --overworld --steady "$(head -1 build/seed.log)" --long-replay --renderer interop --baseline "$reference")
 trial python3 run.py "${replay[@]}" --order BAAB >build/saved.log
 trial python3 run.py "${replay[@]}" --order ABBA --moving-replay --steady-frames 16384 >build/move.log
 python3 report.py build/saved.log

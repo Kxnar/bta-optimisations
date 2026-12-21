@@ -2,7 +2,7 @@
 
 The player configuration still uses the renderer from [the previous client phase](client-phase.md). This branch targets the pinned 8.0.1 client and loader on Java 17. The comparison build is `ee777bb`, SHA-256 `d11ff67018000c1d32ca16edcb6728e766a366d3699debd3f63bef50b3f8b943`. No user instance needs to change.
 
-The following describes the frozen `bc2ae2d` baseline. [The independent Java Vulkan module and later results](vulkan.md) supersede its Vulkan tests. [Raw baseline runs](renderer-runs.csv) include all 20 alternating distance and saved-world launches.
+The following describes the frozen `bc2ae2d` baseline. [The independent Java Vulkan module and later results](direct-vulkan.md) supersede its Vulkan tests. [Raw baseline runs](renderer-runs.csv) include all 20 alternating distance and saved-world launches.
 
 ## What runs
 
