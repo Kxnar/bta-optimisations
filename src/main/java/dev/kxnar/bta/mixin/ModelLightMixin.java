@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.mesh.MixedEmitter;
 import net.minecraft.client.render.LightingCache;
+import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.util.helper.LightIndexHelper;
 import net.minecraft.core.world.WorldSource;
@@ -19,6 +21,16 @@ abstract class ModelLightMixin {
     @Redirect(method="getLightIndex",at=@At(value="INVOKE",target=
         "Lnet/minecraft/core/world/WorldSource;getLightIndex(Lnet/minecraft/core/world/pos/TilePosc;I)B"),allow=1)
     private byte opt$combined(WorldSource world,TilePosc pos,int emission) {
+        MixedEmitter m=MixedEmitter.current();
+        if (m!=null) {
+            int fast=m.lightIndex(world,pos,emission);
+            if (fast!=Integer.MIN_VALUE) {
+                byte result=(byte)fast;
+                if (opt$verifyModelLight && result!=world.getLightIndex(pos,emission))
+                    throw new AssertionError("mixed model light");
+                return result;
+            }
+        }
         if (world.getClass()==ChunkCache.class && pos.getClass()==TilePos.class
                 && pos.inBounds(world) && pos.y()<256 && ((ChunkCache)world).isChunkLoaded(pos)) {
             Chunk chunk=((ChunkCache)world).getChunk(pos);
@@ -40,5 +52,38 @@ abstract class ModelLightMixin {
             }
         }
         return world.getLightIndex(pos,emission);
+    }
+
+    @Redirect(method="getOpacity",at=@At(value="INVOKE",target=
+        "Lnet/minecraft/core/world/WorldSource;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),allow=1)
+    private Block<?> opt$opacityBlock(WorldSource world,TilePosc pos) {
+        MixedEmitter m=MixedEmitter.current();
+        if (m!=null) {
+            int fast=m.solidAt(world,pos);
+            if (fast>=0) {
+                Block<?> proxy=fast==0 ? Blocks.AIR : Blocks.STONE;
+                if (opt$verifyModelLight && proxy.solid()!=world.getBlockType(pos).solid())
+                    throw new AssertionError("mixed opacity");
+                return proxy;
+            }
+        }
+        return world.getBlockType(pos);
+    }
+
+    @Redirect(method="calcBrightness",at=@At(value="INVOKE",target=
+        "Lnet/minecraft/core/world/WorldSource;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),allow=1)
+    private Block<?> opt$brightnessBlock(WorldSource world,TilePosc pos) {
+        MixedEmitter m=MixedEmitter.current();
+        if (m!=null) {
+            int fast=m.solidAt(world,pos);
+            if (fast>=0) {
+                Block<?> proxy=fast==0 ? Blocks.AIR : Blocks.STONE;
+                if (opt$verifyModelLight && proxy.getAmbientOcclusionStrength(world,pos)
+                        !=world.getBlockType(pos).getAmbientOcclusionStrength(world,pos))
+                    throw new AssertionError("mixed brightness");
+                return proxy;
+            }
+        }
+        return world.getBlockType(pos);
     }
 }

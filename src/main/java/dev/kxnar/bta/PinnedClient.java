@@ -140,6 +140,17 @@ public final class PinnedClient implements IMixinConfigPlugin {
             if (FabricLoader.getInstance().isModLoaded("halplibe")
                     || !Boolean.parseBoolean(System.getProperty("btaopt.mixed","true"))) return false;
         }
+        if (DIRECT && (name.equals("ResidentBatchMixin") || name.equals("ResidentChunksMixin")))
+            return verified && !Boolean.getBoolean("btaopt.disable.AirMixin");
+        if (name.equals("ResidentPassMixin") && !"interop".equals(System.getProperty("btaopt.renderer"))) return false;
+        if (name.startsWith("Resident")) {
+            if (!Set.of("gl","interop","zink").contains(System.getProperty("btaopt.renderer","stock"))
+                    || FabricLoader.getInstance().isModLoaded("halplibe")
+                    || Boolean.getBoolean("btaopt.indirect") || Boolean.getBoolean("btaopt.gpuUpload")) return false;
+            for (String dependency : List.of("ResidentBatchMixin","ResidentChunksMixin","ResidentProgramMixin",
+                    "ResidentListMixin","ResidentBufferMixin","ResidentWindowMixin","AirMixin","CompiledMixin","UvMixin"))
+                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        }
         if (name.startsWith("Packed")) {
             if (!Boolean.getBoolean("btaopt.gpuUpload") || FabricLoader.getInstance().isModLoaded("halplibe")) return false;
             for (String dependency : List.of("PackedBufferMixin","PackedScopeMixin","PackedWindowMixin","AirMixin"))
@@ -193,7 +204,16 @@ public final class PinnedClient implements IMixinConfigPlugin {
     }
 
     public String getRefMapperConfig() { return null; }
-    public List<String> getMixins() { return null; }
+    private static final boolean DIRECT=Set.of("vulkan","direct").contains(System.getProperty("btaopt.renderer","stock"));
+
+    public List<String> getMixins() {
+        if (!DIRECT) return null;
+        if (!knownStack || !verified || getClass().getResource("vk/Commands.class")==null
+                || FabricLoader.getInstance().isModLoaded("halplibe"))
+            throw new IllegalStateException("Vulkan client requires the pinned standalone build. Start stock separately.");
+        return FabricLoader.getInstance().isModLoaded("optfixture")
+                ? List.of("VulkanClient","VulkanFixture") : List.of("VulkanClient");
+    }
     public void acceptTargets(Set<String> own, Set<String> others) {}
     public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {
         // Mixin's NEW injector handles constructors, not primitive NEWARRAY.
@@ -214,5 +234,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
             }
         }
     }
-    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
+    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {
+        if (DIRECT && (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")))
+            VulkanCalls.lower(node);
+    }
 }

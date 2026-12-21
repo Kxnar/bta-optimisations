@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.*;
 abstract class FrustumMixin implements ViewState.Source {
     @Shadow @Final private ICamera camera;
     @Shadow @Final private static Matrix4f matrix4f;
+    @Shadow @Final private static FrustumIntersection frustum;
     @Unique private static boolean opt$calculated, opt$escaped;
 
     @Inject(method="recalcFrustrum", at=@At("RETURN"), allow=1)
@@ -36,6 +37,8 @@ abstract class FrustumMixin implements ViewState.Source {
             previous.invalidate();
             return false;
         }
-        return previous.match(matrix4f, camera.getX(partial), camera.getY(partial), camera.getZ(partial));
+        double x=camera.getX(partial),y=camera.getY(partial),z=camera.getZ(partial);
+        previous.bind(frustum,x,y,z);
+        return previous.match(matrix4f,x,y,z);
     }
 }

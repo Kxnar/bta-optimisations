@@ -1,0 +1,142 @@
+package fixture;
+
+import java.security.MessageDigest;
+import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.option.GameSettings;
+import net.minecraft.client.render.renderer.Shaders;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.world.pos.TilePos;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL41;
+
+/** Only disposable, drained worlds. The elevated pad spans the negative and positive
+ * regions and supplies large coplanar quads surrounded by independently lit edges. */
+final class TerrainViews {
+    private static void save(java.nio.ByteBuffer rgba,int w,int h,String name) throws java.io.IOException {
+        var frame=new java.awt.image.BufferedImage(w,h,java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        for (int y=0;y<h;y++) for (int x=0;x<w;x++) {
+            int p=(y*w+x)*4;
+            frame.setRGB(x,h-1-y,(rgba.get(p+3)&255)<<24 | (rgba.get(p)&255)<<16
+                    | (rgba.get(p+1)&255)<<8 | (rgba.get(p+2)&255));
+        }
+        javax.imageio.ImageIO.write(frame,"png",new java.io.File(name+".png"));
+    }
+
+    static void run(Minecraft mc) throws Exception {
+        var w=mc.currentWorld;
+        var dirty=(List<?>)Scenario.field(mc.renderGlobal,"dirtyChunks");
+        var pos=new TilePos();
+        int width=mc.gameWindow.getWidthPixels(),height=mc.gameWindow.getHeightPixels();
+        var pixels=BufferUtils.createByteBuffer(width*height*4);
+        var hash=MessageDigest.getInstance("SHA-256");
+        var original=GameSettings.FOV.value;
+        var deadline=System.nanoTime()+45_000_000_000L;
+        try {
+            for (int x=-32;x<32;x++) for (int z=-32;z<32;z++) {
+                w.setBlockTypeNotify(pos.set(x,113,z),Blocks.STONE);
+                if (x>=0 && z>=0) {
+                    w.setBlockTypeNotify(pos.set(x,65,z),Blocks.BASALT);
+                    w.setBlockTypeNotify(pos.set(x,49,z),Blocks.STONE);
+                }
+                if (z==24 || z==-24 || x==27 || x==-27) for (int y=114;y<124;y++)
+                    w.setBlockTypeNotify(pos.set(x,y,z),Blocks.GRANITE);
+            }
+            for (int pass=0;pass<6;pass++) {
+                if (pass==2) {
+                    for (int x=-2;x<=2;x++) for (int z=13;z<=18;z++)
+                        w.setBlockTypeNotify(pos.set(x,113,z),Blocks.AIR);
+                    w.setBlockTypeNotify(pos.set(0,114,14),Blocks.GLOWSTONE);
+                }
+                if (pass==5) Shaders.reload();
+                GameSettings.FOV.value=pass==4 ? original*0.75f : original;
+                int yaw=pass==5 ? 180 : pass==1 ? 45 : 0;
+                double x=pass==1 ? 12.5 : 4.5,z=pass==5 ? 12.5 : 4.5;
+                int pitch=pass==3 ? 78 : 22;
+                mc.thePlayer.moveTo(x,118,z,yaw,pitch);
+                mc.thePlayer.yRotO=yaw;
+                mc.thePlayer.xRotO=pitch;
+                mc.renderGlobal.resortChunks((int)Math.floor(x),118,(int)Math.floor(z));
+                while (w.updatingLighting()) if (System.nanoTime()>deadline) throw new AssertionError("pad light");
+                int attempts=0;
+                while (!dirty.isEmpty()) {
+                    mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
+                    if (++attempts>4096 || System.nanoTime()>deadline) throw new AssertionError("pad build "+pass+" left="+dirty.size());
+                }
+                for (int frame=0;frame<17;frame++) {
+                    Checks.settle(mc);
+                    GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                    hash.update(pixels);
+                    if (frame==0 || frame==16) {
+                        if (frame==16) save(pixels,width,height,"pad-"+pass);
+                        System.out.println("CHECK pad-"+pass+"-"+frame+" "+HexFormat.of().formatHex(hash.digest()));
+                    }
+                }
+                if (pass==4) {
+                    var renderer=mc.renderer;
+                    var screen=new net.minecraft.client.gui.ScreenPhotoMode();
+                    int tick=mc.thePlayer.tickCount;
+                    System.out.println("FIXTURE photo input tick="+tick+" body="+mc.thePlayer.yBodyRot
+                            +" walk="+mc.thePlayer.walkAnimPos+" speed="+mc.thePlayer.walkAnimSpeed);
+                    try {
+                        mc.displayScreen(screen);
+                        if (!(mc.renderer instanceof net.minecraft.client.render.shader.PhotoModeRenderer photo))
+                            throw new AssertionError("photo renderer");
+                        int effects=Boolean.getBoolean("fixture.allEffects") ?
+                                net.minecraft.client.render.shader.PhotoModeRenderer.shaders.length : 2;
+                        for (int effect=0;effect<effects;effect++) {
+                            if (effect!=0) photo.next();
+                            // MobRenderer.getLimbPitch uses tickCount + partialTick.
+                            // No simulation runs inside this render-only fixture.
+                            mc.thePlayer.tickCount=64+effect*23;
+                            Checks.settle(mc);
+                            GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                            hash.update(pixels);
+                            save(pixels,width,height,"photo-"+effect);
+                            System.out.println("CHECK photo-"+effect+" "+HexFormat.of().formatHex(hash.digest()));
+                        }
+                    } finally {
+                        mc.thePlayer.tickCount=tick;
+                        mc.displayScreen(null);
+                    }
+                    if (mc.renderer!=renderer) throw new AssertionError("photo restore");
+                }
+            }
+            if (Boolean.getBoolean("fixture.allEffects")) {
+                // Freeze only the diagnostic renderer inputs. Precipitation's UVs
+                // use WorldRenderer.tick, independent of the world clock.
+                var timer=net.minecraft.client.render.WorldRenderer.class.getDeclaredField("tick");
+                timer.setAccessible(true);
+                int saved=timer.getInt(mc.worldRenderer);
+                var wm=w.getWeatherManager();
+                var current=wm.getCurrentWeather();
+                var next=wm.getNextWeather();
+                var previous=wm.getLastWeather();
+                long duration=wm.getWeatherDuration();
+                float strength=wm.getWeatherIntensity(),power=wm.getWeatherPower();
+                var variants=List.of(net.minecraft.core.world.weather.Weathers.OVERWORLD_CLEAR,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_RAIN,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_SNOW,
+                        net.minecraft.core.world.weather.Weathers.OVERWORLD_FOG);
+                try {
+                    mc.thePlayer.moveTo(4.5,118,4.5,0,-12);
+                    mc.thePlayer.yRotO=0;
+                    mc.thePlayer.xRotO=-12;
+                    timer.setInt(mc.worldRenderer,137);
+                    for (int i=0;i<variants.size();i++) {
+                        wm.overrideWeather(variants.get(i),next,1200L,1,1);
+                        Checks.settle(mc);
+                        GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                        save(pixels,width,height,"weather-view-"+i);
+                        hash.update(pixels);
+                        System.out.println("CHECK weather-view-"+i+" "+HexFormat.of().formatHex(hash.digest()));
+                    }
+                } finally {
+                    timer.setInt(mc.worldRenderer,saved);
+                    wm.overrideWeather(previous,next,duration,strength,power);
+                    wm.overrideWeather(current,next,duration,strength,power);
+                }
+            }
+        } finally { GameSettings.FOV.value=original; }
+    }
+}

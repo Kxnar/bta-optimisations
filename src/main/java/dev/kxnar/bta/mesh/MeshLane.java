@@ -15,6 +15,15 @@ public final class MeshLane {
     private Section.Packed first,second;
     private boolean packed;
 
+    boolean whole(Section section) {
+        packed=true;
+        if (first==null) {
+            first=new Section.Packed();
+            second=new Section.Packed();
+        }
+        return local(section,true);
+    }
+
     public boolean build(Section section) {
         return build(section,false);
     }
@@ -33,6 +42,7 @@ public final class MeshLane {
         Section.Packed records = second;
         int cut=ADAPT ? section.split() : 8;
         if (cut==16) return local(section,compact);
+        section.prepareFilled();
         try {
             job = CompletableFuture.supplyAsync(() -> compact ? section.pack(cut,16,records)
                     : section.mesh(cut,16,destination), WORKER);

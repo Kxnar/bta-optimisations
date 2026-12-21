@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.mesh.SectionJob;
+import dev.kxnar.bta.mesh.MeshBatch;
+import dev.kxnar.bta.mesh.MixedEmitter;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import net.minecraft.core.world.WorldSource;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -24,17 +26,33 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
-abstract class AirMixin extends ChunkRenderer {
+abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, MixedEmitter.Host {
+    @Unique private static final boolean opt$resident=dev.kxnar.bta.mesh.Backend.FAST_SCENE;
+    public boolean btaopt$outside(dev.kxnar.bta.ViewState view) {
+        return size.equals(16,16,16) && view.outside(pos.x,pos.y,pos.z);
+    }
+
+    public SectionJob btaopt$snapshot() {
+        if (!opt$resident || terrainRenderer.getClass()!=TerrainRendererMultiDraw.class
+                || getWorld().getClass()!=WorldClient.class || !renderableBlockEntities.isEmpty()
+                || ((pos.x|pos.y|pos.z)&15)!=0 || !size.equals(16,16,16)) return null;
+        return SectionJob.speculate(getWorld(),pos,opt$reuse);
+    }
+
     @Unique private static final short[] opt$zeros = new short[4096];
     @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
     @Unique private ChunkSection opt$center;
     @Unique private SectionJob opt$job;
+    @Unique private MixedEmitter opt$mixed;
     @Unique private long opt$reuse;
     @Shadow @Final private static TessellatorTerrainImpl TESSELLATOR;
     @Shadow protected abstract boolean renderBlock(WorldSource source, BlockModel<?> model, TilePos pos);
+    public boolean btaopt$renderBlock(WorldSource source, BlockModel<?> model, TilePos pos) {
+        return renderBlock(source, model, pos);
+    }
 
     @Inject(method="reset", at=@At("HEAD"), allow=1)
-    private void opt$invalidate(CallbackInfo ci) { opt$reuse++; }
+    private void opt$invalidate(CallbackInfo ci) { opt$reuse++; if (opt$resident) MeshBatch.owner().cancel(this); }
     @Shadow @Final private TilePos min;
     @Shadow @Final private TilePos max;
     @Shadow @Final private TerrainRendererMultiDraw terrainRenderer;
@@ -60,10 +78,21 @@ abstract class AirMixin extends ChunkRenderer {
         if (!renderableBlockEntities.isEmpty()) return true;
         if (section.blocks != null && !Arrays.equals(section.blocks, opt$zeros)) {
             if (SectionJob.ENABLED && cache.getClass() == ChunkCache.class) {
-                SectionJob ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, TESSELLATOR.data.getBuffer().capacity());
+                int capacity=TESSELLATOR.data.getBuffer().capacity();
+                SectionJob ready=opt$resident ? MeshBatch.owner().take(this,cache,capacity) : null;
+                if (ready==null && !(opt$resident && MeshBatch.owner().rejected(this)))
+                    ready = SectionJob.prepare(getWorld(), cache, min, opt$reuse, capacity);
                 if (ready != null && ready.valid(getWorld(), pos, opt$reuse)) {
                     opt$job = ready;
                     max.set(min).add(1, 1, 1);
+                    return true;
+                }
+            }
+            if (opt$resident && dev.kxnar.bta.mesh.Backend.activeScene() && cache.getClass() == ChunkCache.class) {
+                MixedEmitter emitter = MixedEmitter.owner();
+                if (emitter.begin(cache, min, section)) {
+                    opt$mixed = emitter;
+                    if (emitter.isWholePass0()) max.set(min).add(1, 1, 1);
                 }
             }
             return true;
@@ -104,15 +133,42 @@ abstract class AirMixin extends ChunkRenderer {
     @Redirect(method="rebuild", at=@At(value="INVOKE", target=
         "Lnet/minecraft/client/render/terrain/ChunkRendererMultiDraw;renderBlock(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/client/render/block/model/BlockModel;Lnet/minecraft/core/world/pos/TilePos;)Z"), allow=1)
     private boolean opt$submit(ChunkRendererMultiDraw renderer, WorldSource source, BlockModel<?> model, TilePos cell) {
-        if (opt$job == null) return renderBlock(source, model, cell);
-        SectionJob ready = opt$job;
-        opt$job = null;
-        return ready.publish(TESSELLATOR);
+        if (opt$job != null) {
+            SectionJob ready = opt$job;
+            opt$job = null;
+            return ready.publish(TESSELLATOR);
+        }
+        MixedEmitter mixed = opt$mixed;
+        if (mixed != null) {
+            if (mixed.isWholePass0()) return mixed.renderWholePass0(this, source, TESSELLATOR);
+            int r = mixed.tryRender(model, cell, TESSELLATOR);
+            if (r >= 0) return r != 0;
+        } else if (opt$resident && model.getClass() == BlockModelEmpty.class) {
+            return false;
+        }
+        return renderBlock(source, model, cell);
+    }
+
+    @Redirect(method="rebuild", at=@At(value="INVOKE", target=
+        "Lnet/minecraft/client/render/terrain/TerrainRendererMultiDraw;chunkRendered(Lnet/minecraft/client/render/terrain/ChunkRendererMultiDraw;Lnet/minecraft/client/render/tessellator/TessellatorTerrainImpl;I)V"), allow=1)
+    private void opt$chunkRendered(TerrainRendererMultiDraw target, ChunkRendererMultiDraw chunk,
+                                   TessellatorTerrainImpl tessellator, int pass) {
+        if (!dev.kxnar.bta.mesh.Backend.ENABLED) {
+            target.chunkRendered(chunk, tessellator, pass);
+            return;
+        }
+        dev.kxnar.bta.mesh.ResidentTerrain.setUploadPass(pass);
+        try { target.chunkRendered(chunk, tessellator, pass); }
+        finally { dev.kxnar.bta.mesh.ResidentTerrain.setUploadPass(-1); }
     }
 
     @Inject(method="rebuild", at=@At("RETURN"), require=3, allow=3)
     private void opt$restore(boolean priority, CallbackInfoReturnable<Boolean> cir) {
         opt$center = null;
+        if (opt$mixed != null) {
+            opt$mixed.end();
+            opt$mixed = null;
+        }
         if (cir.getReturnValueZ()) max.set(min).add(size);
     }
 

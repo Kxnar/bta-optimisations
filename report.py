@@ -34,9 +34,101 @@ def terrain_dispatch(meta,log):
         raise ValueError('Incomplete GPU transfers')
 
 
+def vulkan_trace(folder):
+    initialized=(folder/'init.log').read_text()
+    classes=set(re.findall(r"Initializing 'org/lwjgl/opengl/([^']+)'",initialized))
+    allowed={'Display','DisplayMode','EventQueue','GlobalLock'}
+    if 'Display' not in classes or classes-allowed:
+        raise ValueError(f'Incomplete trace or unexpected OpenGL initialization: {sorted(classes)}')
+
+
+def resident(meta,log):
+    backend=meta.get('renderer')
+    if not backend:
+        return
+    if backend in ('vulkan','direct'):
+        exits=re.findall(r'VULKAN_EXIT presents=(\d+) draws=(\d+) terrain=(\d+) indexed=(\d+) first=(\d+) '
+                         r'upload=(\d+) peak=(\d+) remaining=(\d+) waits_ns=\d+ readbacks=(\d+) pipelines=(\d+)',log)
+        first=re.findall(r'VULKAN_TERRAIN first=(\d+) commands=[1-9]\d*',log)
+        if (log.count('VULKAN_ONLY api=none')!=1 or 'RESIDENT backend=' in log or 'VK_LIVE ' in log
+                or not re.search(r'VK_SWAPCHAIN \d+x\d+ images=[1-9]\d*',log)
+                or not re.search(r'VULKAN_FIRST draws=[1-9]\d*',log)
+                or len(exits)!=1 or first!=[exits[0][4]] or 'Validation Error' in log or 'VUID-' in log):
+            raise ValueError('Missing direct Vulkan client coverage')
+        presents,draws,terrain,indexed,start,upload,peak,remaining,reads,pipelines=map(int,exits[0])
+        if (presents<=start or draws<terrain or indexed>terrain or remaining
+                or not min(terrain,upload,peak,pipelines) or meta.get('terrain_views') and not reads):
+            raise ValueError('Incomplete Vulkan work or leaked allocation')
+        jobs=re.findall(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
+        for row in jobs:
+            submitted,used,cancelled,high,pending=map(int,row)
+            if pending or high>6 or submitted!=used+cancelled:
+                raise ValueError('Incomplete Vulkan mesh batch')
+        if meta.get('vk_swap'):
+            evidence=re.findall(r' direct=(\d+) stale=(\d+)',log)
+            if len(evidence)!=1 or int(evidence[0][0])!=presents or (not meta.get('verify') and int(evidence[0][1])):
+                raise ValueError('Incomplete direct swapchain rendering')
+        if meta.get('vk_packets'):
+            packed=re.findall(r'packets=(\d+)/(\d+)/(\d+) compressed=(\d+)/(\d+) raw=(\d+) merged=(\d+) restored=(\d+)',log)
+            if len(packed)!=1:
+                raise ValueError('Missing Vulkan packet accounting')
+            cubes,mixed,literal,kept,total,raw,merged,restored=map(int,packed[0])
+            if (cubes+mixed+literal==0 or kept==0 or kept+raw>=total
+                    or meta.get('terrain_views') and not restored or meta.get('greedy') and not merged):
+                raise ValueError('Inactive Vulkan packet path')
+        if meta.get('vk_cull'):
+            counters=re.findall(r'dispatches=(\d+) pyramids=(\d+) checked=(\d+) rejected=(\d+)',log)
+            if len(counters)!=1:
+                raise ValueError('Missing Vulkan draw generation counters')
+            dispatches,pyramids,checked,rejected=map(int,counters[0])
+            if (not dispatches or meta.get('hiz') and not pyramids or rejected>checked
+                    or meta.get('verify') and checked<dispatches):
+                raise ValueError('Incomplete Vulkan draw generation')
+        return
+    if meta.get('native_replay'):
+        if not re.search(r'VULKAN_NATIVE device=.* draws=[1-9]\d* changed=[1-9]\d* ',log) or 'VULKAN_COMPARE pixels=' not in log:
+            raise ValueError('Missing native Vulkan replay')
+    drivers=re.findall(r'RESIDENT backend=(\w+) driver=(.*)',log)
+    rows=re.findall(r'RESIDENT draws=(\d+) dispatches=(\d+) cubes=(\d+) other=(\d+) merged=(\d+) bytes=(\d+)/(\d+) commands=(\d+) restored=(\d+) jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
+    if meta.get('gl41') or meta.get('legacy'):
+        if drivers or rows:
+            raise ValueError('Unexpected resident renderer on unsupported configuration')
+        return
+    if backend=='interop':
+        batches=re.findall(r'VK_LIVE device=.+ draws=(\d+) commands=(\d+) presents=(\d+) dispatches=(\d+) checked=(\d+) batches=(\d+) opaque=(\d+) translucent=(\d+) skipped=(\d+)',log)
+        if (not batches or 'VK_SWAPCHAIN ' not in log or 'uuid=matched' not in log
+                or not any(int(r[0]) and int(r[2]) for r in batches)):
+            raise ValueError('Missing Vulkan terrain or swapchain presentation')
+        for row in batches:
+            draws,commands,presents,dispatches,checked,passes,opaque,alpha,skipped=map(int,row)
+            if (draws!=dispatches or draws!=opaque+alpha or skipped or commands<draws or passes>draws
+                    or draws and not passes or meta.get('verify') and checked<16*commands):
+                raise ValueError('Incomplete Vulkan coverage')
+        if any('zink' in driver.lower() for _,driver in drivers) or 'VK_FAILURE' in log:
+            raise ValueError('Unexpected driver or Vulkan fallback')
+    if not drivers or len(drivers)!=len(rows) or any(name!=backend or
+            backend=='zink' and 'zink Vulkan' not in driver for name,driver in drivers):
+        raise ValueError('Unverified terrain backend or missing release')
+    if not any(int(row[0])>0 and int(row[1])>0 and int(row[5])>0 for row in rows):
+        raise ValueError('No resident indirect draws')
+    if any(int(r[-1]) or int(r[-2])>6 for r in rows):
+        raise ValueError('Unbounded or unfinished mesh batch')
+    if meta.get('greedy') and not any(int(r[4]) for r in rows):
+        raise ValueError('No retained rectangles')
+    if meta.get('hiz') and not any(int(n)>0 for n in re.findall(r'HIZ passes=(\d+)',log)):
+        raise ValueError('Inactive depth hierarchy')
+    if meta.get('terrain_views') and not any(int(r[8]) for r in rows):
+        raise ValueError('Missing live VBO reconstruction')
+
+
 def read_run(folder):
     meta = json.loads((folder/'run.json').read_text())
     log = (folder/'game.log').read_text(errors='replace')
+    resident(meta,log)
+    if meta.get('verify') and meta.get('renderer') in ('direct','vulkan'):
+        vulkan_trace(folder)
+    if meta.get('render_profile') and 'TERRAIN_TIMERS opaque=' not in log:
+        raise ValueError('Missing terrain timer samples')
     if meta.get('protocol',1)>=2 and 'FIXTURE idle generation=parked writes=0 pending=0' not in log:
         raise ValueError(f'Missing idle confirmation: {folder}')
     if meta['enabled'] and meta.get('gpu_terrain'):
@@ -67,8 +159,9 @@ def read_run(folder):
            'Error in chunk gen thread!', 'Exception while attempting to save chunk',
            'Failed to fully write data', 'Uncaught exception in thread')):
         raise ValueError(f'Caught failure during fixture: {folder}')
-    if meta.get('gl41') and ('FIXTURE OpenGL43=false' not in log or meta['enabled']
-            and 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false' not in log):
+    fallback=('RESIDENT unsupported, stock terrain' if meta.get('renderer')
+              else 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false')
+    if meta.get('gl41') and ('FIXTURE OpenGL43=false' not in log or meta['enabled'] and fallback not in log):
         raise ValueError('Missing OpenGL 4.1 fallback')
     if meta.get('gpu_upload') and meta['enabled']:
         uploads=re.findall(r'GPUUPLOAD draws=(\d+) bytes=(\d+)/(\d+) checked=(\d+) released=true',log)
@@ -149,6 +242,22 @@ def read_run(folder):
             for q in (0,3):
                 begin=q*quarter
                 values[f"q{q}_ms"]=(window[begin+quarter]-window[begin])/(quarter*1e6)
+    if meta.get('render_route'):
+        rows=re.findall(r'RENDER_ROUTE (stationary|moving) n=(\d+) start=(\d+) ticks=(\d+) ns=(\d+) p50=(\d+) p95=(\d+) p99=(\d+) worst=(\d+)',log)
+        if [row[0] for row in rows]!=['stationary','moving'] or int(rows[1][2])-int(rows[0][2])!=1024:
+            raise ValueError('Missing matched route windows')
+        values=dict(title_ms=values['title_ms'],process_s=values['process_s'],
+                    first_ms=frames[0]/1e6,drain_ms=frames[int(rows[0][2])-180]/1e6)
+        for name,*row in rows:
+            n,start,ticks,total,*tails=map(int,row)
+            window=frames[start-1:start+n]
+            dt=sorted(b-a for a,b in zip(window,window[1:]))
+            if (n!=1024 or start<180 or ticks<1 or len(dt)!=n or sum(dt)!=total
+                    or [dt[n//2],dt[math.ceil(.95*n)-1],dt[math.ceil(.99*n)-1],dt[-1]]!=tails):
+                raise ValueError('Unverified frame intervals')
+            values[name+'_fps']=n*1e9/total
+            for suffix,ns in zip(('p50','p95','p99','max'),tails):
+                values[name+'_'+suffix+'_ms']=ns/1e6
     return meta, values
 
 
@@ -580,6 +689,10 @@ def paired(rows):
         raise ValueError('Need complete pairs')
     mods = set()
     controls = set()
+    experiments={(m.get('renderer'),bool(m.get('greedy')),bool(m.get('directional')),bool(m.get('hiz')))
+                 for m,v in rows if m['enabled']}
+    if len(experiments)>1:
+        raise ValueError('Mixed renderer settings')
     omissions = {m.get('ablate') for m, v in rows if m['enabled']}
     if len(omissions) != 1 or any(m.get('ablate') for m, v in rows if not m['enabled']):
         raise ValueError('Mixed disabled groups')
@@ -592,10 +705,12 @@ def paired(rows):
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
+        if m.get('jit_profile') or m.get('render_profile') or m.get('native_replay'):
+            raise ValueError('Diagnostic launches excluded from timing')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
         controls.add((tuple(sorted(deps.items())), bool(m.get('lifecycle')), bool(m.get('native_spawn')), bool(m.get('after_create')),
-                      tuple(sorted(m.get('prepared',{}).items())), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
+                      tuple(sorted(m.get('prepared',{}).items())), bool(m.get('render_route')), bool(m.get('long_replay')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
@@ -695,7 +810,7 @@ def exact(control, mod):
         settings.add((meta['rd'], meta.get('overworld'), tuple(sorted(hashes.items())), bool(meta.get('ordered')), bool(meta.get('packs')), meta.get('atlas_input'),
                       bool(meta.get('population')), bool(meta.get('short_world')), meta.get('seed',12345), meta.get('protocol',1),
                       bool(meta.get('angles')), bool(meta.get('gl41')), bool(meta.get('terrain_cache')),
-                      bool(meta.get('light_bounds'))))
+                      bool(meta.get('light_bounds')),bool(meta.get('all_effects')),bool(meta.get('terrain_views'))))
         if not meta.get('verify') or meta.get('source'):
             raise ValueError('Expected fresh verification runs')
         variants.append(meta['enabled'])
@@ -782,6 +897,17 @@ def exact(control, mod):
             if (len(packs) != 7 or len(set(packs[:3] + [atlases[0]])) != 4
                     or packs[3:] != [packs[1], packs[2], atlases[0], atlases[0]]):
                 raise ValueError('Missing pack transition or unexpected atlas reuse')
+        if next(iter(settings))[-1]:
+            if [k for k,v in records if k.startswith('pad-')]!=[f'pad-{i}-{j}' for i in range(6) for j in (0,16)]:
+                raise ValueError('Incomplete pad frame checks')
+            photos=[v for k,v in records if k.startswith('photo-')]
+            if next(iter(settings))[-2]:
+                if len(photos)!=11 or len(set(photos))!=11 or len([k for k,_ in records if k.startswith('weather-view-')])!=4:
+                    raise ValueError('Incomplete effects comparison')
+                if 'FIXTURE screenshot matched=409920' not in log:
+                    raise ValueError('Missing screenshot comparison')
+            elif len(photos)!=2 or photos[0]==photos[1]:
+                raise ValueError('Missing or identical Photo Mode effects')
         records.append(('scene', hashlib.sha256((folder/'scene.png').read_bytes()).hexdigest()))
         return records
     a, b = digests(control), digests(mod)

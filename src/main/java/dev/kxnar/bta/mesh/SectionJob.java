@@ -29,17 +29,22 @@ public final class SectionJob {
     private static final AtomicLong GENERATION = new AtomicLong();
 
     public static void invalidate() { GENERATION.incrementAndGet(); }
+    public static long epoch() { return GENERATION.get(); }
 
-    private static final class Scratch {
+    static final class Scratch {
         final MeshLane lane = new MeshLane();
         final byte[] palette = new byte[16384];
         final byte[] cells = new byte[Section.SIZE], lights = new byte[Section.SIZE];
         final short[] raw = new short[Section.SIZE];
+        final short[] centerRaw = new short[4096];
+        final byte[] centerLights = new byte[4096];
+        final int[] filled = new int[Section.Z * Section.Z];
         final Section.Shape[] shapes = new Section.Shape[256];
         final int[] ids = new int[256];
+        final Chunk[] chunks = new Chunk[9];
         final TilePos cursor = new TilePos();
-        final ByteBuffer check = AUDIT ? ByteBuffer.allocate(2097152) : null;
-        final TessellatorTerrainImpl oracle = AUDIT ? new TessellatorTerrainImpl(65536) : null;
+        ByteBuffer check;
+        TessellatorTerrainImpl oracle;
         int count;
         boolean busy;
         long accepted, rejected, quads;
@@ -50,7 +55,60 @@ public final class SectionJob {
     private final long epoch, reuse;
     private final boolean ao;
     private final World world;
-    private final ChunkCache cache;
+    private ChunkCache cache;
+    private java.util.concurrent.FutureTask<Boolean> future;
+
+    private Chunk chunk(int dx,int dz) {
+        if (cache!=null) return cache.getChunk(scratch.cursor.set(x+16*dx,y,z+16*dz));
+        return MeshBatch.owner().peek((MeshBatch.Residents)world.getChunkProvider(),(x>>4)+dx,(z>>4)+dz);
+    }
+
+    public static SectionJob speculate(World world,TilePos pos,long reuse) {
+        if (!ENABLED || !PACKED || pos.y<=0 || pos.y>=240
+                || !(world.getChunkProvider() instanceof MeshBatch.Residents)) return null;
+        var batch=MeshBatch.owner();
+        var scratch=batch.borrow();
+        var job=new SectionJob(world,null,pos,reuse,scratch);
+        try {
+            Chunk c=job.chunk(0,0);
+            if (c==null || c.getClass()!=Chunk.class) return null;
+            ChunkSection part=c.getSection(pos.y>>4);
+            if (part==null || part.getClass()!=ChunkSection.class || part.blocks==null
+                    || part.blocks.length!=4096) return null;
+            Section input=job.capture(part.blocks);
+            if (input==null) return null;
+            job.future=batch.submit(input,scratch.lane);
+            return job.future==null ? null : job;
+        } finally {
+            if (job.future==null) batch.release(scratch);
+        }
+    }
+
+    void discard() {
+        // A running task that lost its revision keeps exclusive ownership of its scratch.
+        if (future.isDone() && !future.isCancelled()) MeshBatch.owner().release(scratch);
+        else future.cancel(false);
+    }
+
+    boolean resolve(ChunkCache actual,int capacity) {
+        cache=actual;
+        if (epoch!=GENERATION.get() || !read(true)) { discard(); return false; }
+        // If the pool is saturated the owner can claim a queued task, exactly once.
+        future.run();
+        try {
+            if (future.get() && scratch.lane.size()<=capacity) return true;
+        } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        catch (java.util.concurrent.ExecutionException e) {
+            if (AUDIT) throw new AssertionError(e.getCause());
+        }
+        discard();
+        return false;
+    }
+
+    private void release() {
+        if (future!=null) MeshBatch.owner().release(scratch);
+        else scratch.busy=false;
+    }
 
     private SectionJob(World world, ChunkCache cache, TilePos pos, long reuse, Scratch scratch) {
         this.world = world;
@@ -63,29 +121,57 @@ public final class SectionJob {
     }
 
     private boolean read(boolean validate) {
+        try { return readSlices(validate); }
+        finally { Arrays.fill(scratch.chunks, null); }
+    }
+
+    private boolean readSlices(boolean validate) {
         var s = scratch;
+        int cx = x >> 4, cy = y >> 4, cz = z >> 4;
+        Chunk[] chunks = s.chunks;
+        int idx = 0;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-            Chunk c = cache.getChunk(s.cursor.set(x + 16*dx, y, z + 16*dz));
-            if (c.getClass() != Chunk.class || c.world != world
-                    || c.pos.x != (x >> 4) + dx || c.pos.z != (z >> 4) + dz) return false;
+            Chunk c = chunk(dx, dz);
+            if (c == null || c.getClass() != Chunk.class || c.world != world
+                    || c.pos.x != cx + dx || c.pos.z != cz + dz) return false;
+            chunks[idx++] = c;
+        }
+        idx = 0;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            Chunk c = chunks[idx++];
             int length = dx == 0 ? 16 : 1;
+            int u = dx < 0 ? 0 : dx == 0 ? 1 : 17;
             for (int dy = -1; dy <= 1; dy++) {
-                ChunkSection part = c.getSection((y >> 4) + dy);
-                if (part.getClass() != ChunkSection.class) return false;
+                ChunkSection part = c.getSection(cy + dy);
+                if (part == null || part.getClass() != ChunkSection.class) return false;
                 var ids = part.blocks == null ? EMPTY : part.blocks;
                 var light = part.lightData == null ? DARK : part.lightData;
                 if (ids.length != 4096 || light.length != 4096) return false;
+                if ((dx | dy | dz) == 0) {
+                    if (validate) {
+                        if (!Arrays.equals(ids, s.centerRaw) || !Arrays.equals(light, s.centerLights)) return false;
+                    } else {
+                        System.arraycopy(light, 0, s.centerLights, 0, 4096);
+                    }
+                    continue;
+                }
                 for (int v = 1 + Math.min(0, dy) + 16*Math.max(0, dy), ny = dy == 0 ? 17 : v+1; v < ny; v++) {
                     for (int w = 1 + Math.min(0, dz) + 16*Math.max(0, dz), nz = dz == 0 ? 17 : w+1; w < nz; w++) {
-                        int u = dx < 0 ? 0 : dx == 0 ? 1 : 17;
                         int src = ((v-1 & 15) << 8) | ((w-1 & 15) << 4) | (u-1 & 15);
                         int dest = v * Section.Y + w * Section.Z + u;
-                        if (validate) {
-                            if (!Arrays.equals(ids, src, src+length, s.raw, dest, dest+length)
-                                    || !Arrays.equals(light, src, src+length, s.lights, dest, dest+length)) return false;
+                        if (length == 1) {
+                            if (validate) {
+                                if (ids[src] != s.raw[dest] || light[src] != s.lights[dest]) return false;
+                            } else {
+                                s.raw[dest] = ids[src];
+                                s.lights[dest] = light[src];
+                            }
+                        } else if (validate) {
+                            if (!Arrays.equals(ids, src, src+16, s.raw, dest, dest+16)
+                                    || !Arrays.equals(light, src, src+16, s.lights, dest, dest+16)) return false;
                         } else {
-                            System.arraycopy(ids, src, s.raw, dest, length);
-                            System.arraycopy(light, src, s.lights, dest, length);
+                            System.arraycopy(ids, src, s.raw, dest, 16);
+                            System.arraycopy(light, src, s.lights, dest, 16);
                         }
                     }
                 }
@@ -94,14 +180,9 @@ public final class SectionJob {
         return true;
     }
 
-    private boolean add(int id) {
+    private boolean addCached(int id, Section.Shape shape) {
         var s = scratch;
         if (s.count >= 255) return false;
-        var block = Blocks.getBlock(id);
-        if (block.id() != id) return false;
-        var model = BlockModelDispatcher.getInstance().getDispatch(block);
-        Section.Shape shape = Cubes.bake(block, model, epoch);
-        if (shape == null) return false;
         s.ids[++s.count] = id;
         s.shapes[s.count] = shape;
         s.palette[id] = (byte)s.count;
@@ -110,34 +191,56 @@ public final class SectionJob {
 
     private Section capture(short[] center) {
         var s = scratch;
-        if (!Cubes.air()) return null;
+        Cubes.Cache c = Cubes.cache();
+        if (!c.ready(epoch)) return null;
         for (int i = 1; i <= s.count; ++i) s.palette[s.ids[i]] = 0;
         s.count = 0;
-        // Reject common unsupported surfaces before copying the halo. This is only
-        // a fast negative test. Every nonzero cell is checked again in the full pass.
-        for (int i = 4095; i >= 0; i -= 17) {
-            int id = center[i] & 0x3fff;
-            if (id != 0 && s.palette[id] == 0 && !add(id)) return null;
+        // Snapshot and validate every centre block before copying the 3x3x3 halo.
+        System.arraycopy(center, 0, s.centerRaw, 0, 4096);
+        short[] raw = s.centerRaw;
+        for (int i = 0; i < 4096; i++) {
+            int id = raw[i] & 0x3fff;
+            if (id != 0 && s.palette[id] == 0) {
+                if (c.classify(id) != Cubes.Cache.CUBE || !addCached(id, c.shapes[id])) return null;
+            }
         }
+        if (s.count == 0) return null;
         if (!read(false)) return null;
-        int solidHalo=-1;
-        for (int p = 0; p < Section.SIZE; p++) {
-            int id = s.raw[p] & 0x3fff;
-            if (id!=0 && s.palette[id]==0 && (id==solidHalo || !add(id))) {
-                // A halo cell never emits a face. Only its culling, AO and
-                // opacity answers matter. Reject this same ID in the centre.
-                int px=p%Section.Z, pz=p/Section.Z%Section.Z, py=p/Section.Y;
-                if (px>0 && px<17 && pz>0 && pz<17 && py>0 && py<17) return null;
-                if (id!=solidHalo) {
-                    var block=Blocks.getBlock(id);
-                    if (block==null || block.getClass()!=Block.class || block.id()!=id || !Cubes.opaque(block)) return null;
-                    solidHalo=id;
+        // Translate only the 1-cell halo on the render thread; worker scatters centerRaw -> cells.
+        for (int py = 0; py < 18; py++) {
+            int yBase = py * Section.Y;
+            boolean yBorder = py == 0 || py == 17;
+            for (int pz = 0; pz < 18; pz++) {
+                int zBase = yBase + pz * Section.Z;
+                if (yBorder || pz == 0 || pz == 17) {
+                    for (int px = 0; px < 18; px++) {
+                        if (!mapHaloCell(s, c, zBase + px)) return null;
+                    }
+                } else {
+                    if (!mapHaloCell(s, c, zBase) || !mapHaloCell(s, c, zBase + 17)) return null;
                 }
-                s.cells[p]=1;
-                if (AUDIT && ++haloHits==1) System.out.println("AUDIT opaque halo active");
-            } else s.cells[p]=s.palette[id];
+            }
         }
-        return new Section(x, y, z, ao, s.cells, s.lights, Arrays.copyOf(s.shapes, s.count+1));
+        return new Section(x, y, z, ao, s.cells, s.lights, s.centerRaw, s.centerLights, s.palette,
+                Arrays.copyOf(s.shapes, s.count + 1), s.filled);
+    }
+
+    private boolean mapHaloCell(Scratch s, Cubes.Cache c, int p) {
+        int id = s.raw[p] & 0x3fff;
+        if (id == 0) { s.cells[p] = 0; return true; }
+        byte slot = s.palette[id];
+        if (slot != 0) { s.cells[p] = slot; return true; }
+        byte kind = c.classify(id);
+        if (kind == Cubes.Cache.CUBE && addCached(id, c.shapes[id])) {
+            s.cells[p] = s.palette[id];
+            return true;
+        }
+        if (kind == Cubes.Cache.OPAQUE_BASE) {
+            s.cells[p] = 1;
+            if (AUDIT && ++haloHits == 1) System.out.println("AUDIT opaque halo active");
+            return true;
+        }
+        return false;
     }
 
     public static SectionJob prepare(World w, ChunkCache cache, TilePos pos, long reuse, int capacity) {
@@ -164,9 +267,10 @@ public final class SectionJob {
         boolean ok = world == current && reuse == currentReuse && epoch == GENERATION.get()
                 && pos.x == x && pos.y == y && pos.z == z && ao == GameSettings.AMBIENT_OCCLUSION.value
                 && read(true);
+        if (AUDIT && ok && future!=null) checkBytes();
         if (!ok) {
             scratch.rejected++;
-            scratch.busy = false;
+            release();
         }
         return ok;
     }
@@ -175,7 +279,9 @@ public final class SectionJob {
         try {
             int bytes = scratch.lane.size();
             ByteBuffer target=output.data.getBuffer();
-            if (!PackedUpload.ENABLED || !PackedUpload.stage(scratch.lane,target)) scratch.lane.write(target);
+            if (!(Backend.ENABLED && ResidentTerrain.stage(scratch.lane,target))
+                    && !(TerrainPackets.ENABLED && TerrainPackets.stage(scratch.lane,target))
+                    && (!PackedUpload.ENABLED || !PackedUpload.stage(scratch.lane,target))) scratch.lane.write(target);
             output.data.vertexCount = bytes / 28;
             if (AUDIT) {
                 ++scratch.accepted;
@@ -185,11 +291,16 @@ public final class SectionJob {
                             + " stale=" + scratch.rejected + " transfer=" + scratch.lane.storage() + "/" + bytes);
             }
             return bytes != 0;
-        } finally { scratch.busy = false; }
+        } finally { release(); }
     }
 
     private void checkBytes() {
-        var t = scratch.oracle;
+        var owner=OWNER.get();
+        if (owner.oracle==null) {
+            owner.oracle=new TessellatorTerrainImpl(65536);
+            owner.check=ByteBuffer.allocate(2097152);
+        }
+        var t = owner.oracle;
         t.startDrawingQuads();
         t.setTranslation(-((x >> 9) << 9), 0, -((z >> 9) << 9));
         boolean rendered = false;
@@ -205,7 +316,7 @@ public final class SectionJob {
         }
         t.drawing = false;
         var expected = t.data.getBuffer().duplicate().flip();
-        var actual = scratch.check.clear();
+        var actual = owner.check.clear();
         scratch.lane.write(actual);
         int difference = expected.mismatch(actual.flip());
         if (difference != -1 || rendered != actual.hasRemaining() || t.data.vertexCount*28 != actual.remaining())

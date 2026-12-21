@@ -23,7 +23,8 @@ public final class Scenario {
     private static boolean reopen;
     private static final int distance=Integer.getInteger("fixture.distance",8);
     private static final int scale=Math.max(1,(distance*distance+63)/64);
-    private static final long[] times = new long[Travel.ENABLED ? 96000 : 55000*scale];
+    private static final boolean longReplay=steady && Boolean.getBoolean("fixture.longReplay");
+    private static final long[] times = new long[Travel.ENABLED ? 96000 : longReplay ? 240000 : 55000*scale];
 
     static Object field(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
@@ -68,6 +69,7 @@ public final class Scenario {
     }
 
     public static boolean active() { return state==1; }
+    private static int menuFrames;
 
     public static void step() {
         Minecraft mc = Minecraft.getMinecraft();
@@ -75,6 +77,39 @@ public final class Scenario {
         try {
             if (state == 0) {
                 if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
+                if (Boolean.getBoolean("fixture.resizeCheck") && ++menuFrames<=200) {
+                    if (menuFrames==20) mc.gameWindow.setWindowSize(960,540);
+                    if (menuFrames==100) mc.gameWindow.setWindowSize(854,480);
+                    if (menuFrames==70 || menuFrames==170) {
+                        int w=mc.gameWindow.getWidthPixels(),h=mc.gameWindow.getHeightPixels();
+                        if (w!=(menuFrames==70 ? 960 : 854) || h!=(menuFrames==70 ? 540 : 480))
+                            throw new AssertionError("window resize "+w+"x"+h);
+                        var data=org.lwjgl.BufferUtils.createByteBuffer(w*h*4);
+                        org.lwjgl.opengl.GL41.glReadPixels(0,0,w,h,6408,5121,data);
+                        try (var stream=new java.io.FileOutputStream("menu-"+w+".rgba")) {
+                            while (data.hasRemaining()) stream.getChannel().write(data);
+                        }
+                        System.out.println("FIXTURE menu resize="+w+"x"+h);
+                        if (w==854) {
+                            var file=new java.io.File("screenshots");
+                            net.minecraft.client.util.helper.ScreenShot.saveScreenshot(mc,mc.getMinecraftDir(),w,h);
+                            for (int attempt=0;attempt<12;attempt++) {
+                                org.lwjgl.opengl.GL41.glFinish();
+                                if (net.minecraft.client.util.helper.ScreenShot.tickScreenShot()!=null) break;
+                            }
+                            var names=file.listFiles((dir,name)->name.endsWith(".png"));
+                            if (names==null || names.length!=1) throw new AssertionError("screenshot missing");
+                            var shot=javax.imageio.ImageIO.read(names[0]);
+                            for (int row=0;row<h;row++) for (int col=0;col<w;col++) {
+                                int index=((h-1-row)*w+col)*4;
+                                int expected=((data.get(index)&255)<<16)|((data.get(index+1)&255)<<8)|(data.get(index+2)&255);
+                                if ((shot.getRGB(col,row)&0xffffff)!=expected) throw new AssertionError("screenshot pixel "+col+","+row);
+                            }
+                            System.out.println("FIXTURE screenshot matched="+w*h);
+                        }
+                    }
+                    return;
+                }
                 state = -1;
                 Path root = mc.getMinecraftDir().toPath().toRealPath();
                 if (!root.equals(Path.of("").toRealPath()) ||
@@ -124,6 +159,10 @@ public final class Scenario {
                 } else {
                     WorldConfiguration config = new WorldConfiguration();
                     config.setWorldName("Trial");
+                    if (RenderRoute.ENABLED) {
+                        config.setGamemode(net.minecraft.core.player.gamemode.Gamemodes.CREATIVE);
+                        System.out.println("FIXTURE route mode=creative");
+                    }
                     config.setNumericSeed(Long.getLong("fixture.seed",12345L));
                     if (!Boolean.getBoolean("fixture.overworld"))
                         config.setWorldTypeGroup(new WorldTypeGroups.Group(WorldTypes.FLAT));
@@ -147,12 +186,15 @@ public final class Scenario {
                     mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
                     mc.renderGlobal.resortChunks(8, y, 8);
                 }
+                if (RenderRoute.ENABLED) RenderRoute.anchor(y);
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
                 if (Lifecycle.ENABLED) Lifecycle.entered(mc);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 begin = System.nanoTime();
+                if (Boolean.getBoolean("fixture.jitProfile")) System.out.println("JIT begin="+java.time.Instant.now());
+                if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.start();
                 return;
             }
             if (verify) mc.currentWorld.setWorldTime(0);
@@ -186,7 +228,10 @@ public final class Scenario {
             boolean extended = steady && steadyFrames > 4096;
             int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
             long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
-            if (Travel.ENABLED) {
+            if (longReplay) {
+                frameLimit=times.length;
+                limit=300_000_000_000L;
+            } else if (Travel.ENABLED) {
                 frameLimit=times.length;
                 limit=180_000_000_000L;
                 if (quiet==180 && Travel.advance(mc,provider,frame,now-begin)) {
@@ -197,9 +242,15 @@ public final class Scenario {
                 frameLimit*=scale;
                 limit*=scale;
             }
+            if (RenderRoute.ENABLED && RenderRoute.advance(mc,frame,quiet,times)) {
+                if (frame>=frameLimit || now-begin>=limit) throw new AssertionError("route timeout");
+                quiet=0;
+                return;
+            }
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
+                    if (TerrainTimers.ENABLED) TerrainTimers.start();
                     stableTicks = mc.ticksRan;
                     System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
                 }
@@ -211,6 +262,7 @@ public final class Scenario {
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
                     if (elapsed == length) {
+                        if (TerrainTimers.ENABLED) TerrainTimers.finish();
                         System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.
                         quiet = 0;
@@ -222,6 +274,7 @@ public final class Scenario {
                 if (Lifecycle.ENABLED) Lifecycle.finish();
                 if (DrainTrace.enabled) DrainTrace.finish();
                 if (PipelineTrace.ENABLED) PipelineTrace.finish();
+                if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.finish();
                 state = -1;
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
                 System.out.println("FIXTURE idle generation=parked writes=0 pending=0");
@@ -279,6 +332,7 @@ public final class Scenario {
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
                     new Checks().generation(mc);
                 if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
+                if (Boolean.getBoolean("fixture.terrainViews")) TerrainViews.run(mc);
                 if (terrain && Boolean.getBoolean("fixture.verify"))
                     System.out.println("FIXTURE OpenGL43="+org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
                 if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(mc);

@@ -1,0 +1,437 @@
+package dev.kxnar.bta.vk;
+
+import java.nio.*;
+import java.util.*;
+import org.lwjgl.system.*;
+import org.lwjgl.vulkan.*;
+import dev.kxnar.bta.mesh.TerrainPackets;
+import static org.lwjgl.vulkan.VK13.*;
+import static org.lwjgl.vulkan.KHRPushDescriptor.*;
+import static dev.kxnar.bta.vk.Device.*;
+import static dev.kxnar.bta.vk.Commands.*;
+
+/** Pipelines keyed by the linked stages, target formats, vertex layout and
+ * fixed-function state. Geometry, descriptors and constants live in frame order. */
+final class Pipeline {
+    final DrawCommands commands=new DrawCommands();
+    long set,layout,created,indexed;
+    static final int INDEX_LIMIT=65532;
+    Device.Buffer indices;
+    static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
+    record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
+               int mask,int src,int dst,boolean offset,long formats,long strides) {}
+    final Map<Key,Long> pipelines=new HashMap<>();
+    // All programs share a compatible push descriptor layout. Keep bindings
+    // only inside one command buffer. Retired handles cannot be reused in it.
+    private long serial=-1,packetBuffer;
+    private final long[] samplerIds=new long[8],views=new long[8],vertices=new long[8];
+    private final int[] uniformOffsets=new int[4],vertexOffsets=new int[8],lastViewport=new int[4];
+    private int left,bottom,width,height,flip;
+    private float biasSlope,biasUnits;
+    private boolean indexedBound;
+
+    private void resetBindings() {
+        serial=gpu.sent;
+        Arrays.fill(views,0);
+        Arrays.fill(vertices,0);
+        Arrays.fill(uniformOffsets,-1);
+        lastViewport[2]=width=-1;
+        flip=-1;
+        biasSlope=Float.NaN;
+        indexedBound=false;
+        packetBuffer=0;
+    }
+    private static int stride(Attribute a) {
+        if (a.buffer.staticStride>0) return a.buffer.staticStride;
+        return a.buffer.shadow!=null ? (a.stride+3)&-4 : a.stride;
+    }
+
+    void init() {
+        commands.init();
+        indices=gpu.buffer(INDEX_LIMIT*2,true);
+        var idx=indices.mapped.asShortBuffer();
+        for (int i=0;i<INDEX_LIMIT;i+=6) {
+            idx.put((short)i).put((short)(i+1)).put((short)(i+2))
+                    .put((short)i).put((short)(i+2)).put((short)(i+5));
+        }
+        gpu.cleanup.push(indices::free);
+        try (var s=MemoryStack.stackPush()) {
+            var desc=VkDescriptorSetLayoutBinding.calloc(TerrainPackets.ENABLED?13:12,s);
+            if (TerrainPackets.ENABLED) desc.get(12).binding(12).descriptorCount(1)
+                    .stageFlags(VK_SHADER_STAGE_VERTEX_BIT).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+            for (int i=0;i<12;i++) desc.get(i).binding(i).descriptorCount(1).stageFlags(VK_SHADER_STAGE_ALL_GRAPHICS)
+                    .descriptorType(i<4 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+            var out=s.mallocLong(1);
+            check(vkCreateDescriptorSetLayout(gpu.dev,VkDescriptorSetLayoutCreateInfo.calloc(s).sType$Default()
+                    .flags(VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR).pBindings(desc),null,out));
+            set=out.get(0);
+            var create=VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(set));
+            if (Swapchain.DIRECT) {
+                var range=VkPushConstantRange.calloc(1,s);
+                range.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(4);
+                create.pPushConstantRanges(range);
+            }
+            check(vkCreatePipelineLayout(gpu.dev,create,null,out));
+            layout=out.get(0);
+            gpu.cleanup.push(()->{
+                vkDestroyPipelineLayout(gpu.dev,layout,null);
+                vkDestroyDescriptorSetLayout(gpu.dev,set,null);
+            });
+        }
+    }
+
+    void drop(Program p) {
+        pipelines.entrySet().removeIf(e->{
+            if (p!=null && e.getKey().shader()!=p) return false;
+            long handle=e.getValue();
+            gpu.slot.retired.add(()->vkDestroyPipeline(gpu.dev,handle,null));
+            return true;
+        });
+    }
+    void close() { drop(null); }
+
+    private boolean active(Target f) {
+        return gpu.rendering && f.rgba==gpu.color && f.z==gpu.depth;
+    }
+
+    void begin(MemoryStack s,Target f,int clear) {
+        if (active(f)) return;
+        gpu.endPass();
+        gpu.color=f.rgba;gpu.depth=f.z;
+        Texture main=f.rgba!=null ? f.rgba : f.z;
+        var info=VkRenderingInfo.calloc(s).sType$Default().layerCount(1);
+        info.renderArea().extent().set(main.w,main.h);
+        if (f.rgba!=null) {
+            var color=VkRenderingAttachmentInfo.calloc(1,s);
+            attach(f.rgba,color.get(0),VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            if ((clear&16384)!=0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().color()
+                    .float32(0,red).float32(1,green).float32(2,blue).float32(3,alpha);
+            info.pColorAttachments(color);
+        }
+        if (f.z!=null) {
+            var depth=VkRenderingAttachmentInfo.calloc(s);
+            attach(f.z,depth,VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            if ((clear&256)!=0) depth.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().depthStencil().depth(clearZ);
+            info.pDepthAttachment(depth);
+        }
+        vkCmdBeginRendering(gpu.cmd,info);
+        gpu.rendering=true;
+    }
+
+    void attach(Texture t,VkRenderingAttachmentInfo a,int layout) {
+        if (t.layout==layout) gpu.barrier(t.id,t.aspect,0,1,layout,layout);
+        else t.layout(layout);
+        a.sType$Default().imageView(t.target).imageLayout(layout)
+                .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD).storeOp(VK_ATTACHMENT_STORE_OP_STORE);
+    }
+
+    boolean bounds(VkRect2D rect,Target f) {
+        var image=f.rgba!=null?f.rgba:f.z;
+        int x=0,y=0,w=image.w,h=image.h;
+        if (scissors) {
+            x=Math.max(0,clip[0]);y=Math.max(0,clip[1]);
+            w=Math.min(w,clip[0]+clip[2])-x;
+            h=Math.min(h,clip[1]+clip[3])-y;
+        }
+        if (w<=0 || h<=0) return false;
+        rect.offset().set(x,image.surface?image.h-h-y:y);rect.extent().set(w,h);
+        return true;
+    }
+
+    void clear(int bits) {
+        var f=target(write);
+        if (!writeDepth || f.z==null) bits&=~256;
+        if (mask==0 || f.rgba==null) bits&=~16384;
+        if ((bits&(16384|256))==0) return;
+        try (var s=MemoryStack.stackPush()) {
+            if (!scissors && !active(f)) {
+                begin(s,f,bits);
+                return;
+            }
+            var rect=VkClearRect.calloc(1,s);
+            if (!bounds(rect.get(0).layerCount(1).rect(),f)) return;
+            var clear=VkClearAttachment.calloc(2,s);
+            int n=0;
+            if ((bits&16384)!=0 && f.rgba!=null && mask!=0)
+                clear.get(n++).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).clearValue().color()
+                        .float32(0,red).float32(1,green).float32(2,blue).float32(3,alpha);
+            if ((bits&256)!=0 && f.z!=null && writeDepth)
+                clear.get(n++).aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).clearValue().depthStencil().depth(clearZ);
+            if (n==0) return;
+            begin(s,f,0);
+            vkCmdClearAttachments(gpu.cmd,clear.limit(n),rect);
+        }
+    }
+
+    static int format(Attribute a) {
+        if (!a.enabled) return VK_FORMAT_R32G32B32A32_SFLOAT;
+        int n=a.width;
+        if (a.type==5126) return VK_FORMAT_R32_SFLOAT+(n-1)*3;
+        if (n==3) n=4;
+        int base=switch(a.type) {
+            case 5120 -> a.normalized?VK_FORMAT_R8_SNORM:VK_FORMAT_R8_SSCALED;
+            case 5121 -> a.normalized?VK_FORMAT_R8_UNORM:VK_FORMAT_R8_USCALED;
+            case 5122 -> a.normalized?VK_FORMAT_R16_SNORM:VK_FORMAT_R16_SSCALED;
+            case 5123 -> a.normalized?VK_FORMAT_R16_UNORM:VK_FORMAT_R16_USCALED;
+            default -> throw new IllegalStateException("vertex component type "+a.type);
+        };
+        return base+(n==1 ? 0 : n==2 ? 7 : a.type<=5121 ? 28 : 21);
+    }
+
+    private static int factor(int a) {
+        return switch(a) {
+            case 0,1 -> a;
+            case 768,769,770,771,772,773,774,775,776 -> switch(a) {
+                case 768 -> 2; case 769 -> 3; case 770 -> 6; case 771 -> 7;
+                case 772 -> 8; case 773 -> 9; case 774 -> 4; case 775 -> 5; default -> 14;
+            };
+            default -> throw new IllegalStateException("blend factor "+a);
+        };
+    }
+
+    private long build(MemoryStack s,Key key,Program p) {
+        var stages=VkPipelineShaderStageCreateInfo.calloc(p.modules[2]==0?2:3,s);
+        for (int i=0;i<stages.capacity();i++)
+            stages.get(i).sType$Default().module(p.modules[i]).pName(s.UTF8("main"))
+                    .stage(i==0?VK_SHADER_STAGE_VERTEX_BIT:i==1?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_GEOMETRY_BIT);
+        int n=Integer.bitCount(p.attributes);
+        var attribs=VkVertexInputAttributeDescription.calloc(n,s);
+        var bindings=VkVertexInputBindingDescription.calloc(n,s);
+        for (int i=0,j=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
+            var a=input(i);
+            bindings.get(j).binding(i).stride(a.enabled?stride(a):0)
+                    .inputRate(a.enabled && a.divisor!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
+            attribs.get(j++).location(i).binding(i).format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : format(a));
+        }
+        var vi=VkPipelineVertexInputStateCreateInfo.calloc(s).sType$Default()
+                .pVertexBindingDescriptions(bindings).pVertexAttributeDescriptions(attribs);
+        var clip=VkPipelineViewportDepthClipControlCreateInfoEXT.calloc(s).sType$Default().negativeOneToOne(true);
+        var vp=VkPipelineViewportStateCreateInfo.calloc(s).sType$Default().pNext(clip).viewportCount(1).scissorCount(1);
+        var raster=VkPipelineRasterizationStateCreateInfo.calloc(s).sType$Default().lineWidth(1)
+                .frontFace(key.front==2305?VK_FRONT_FACE_CLOCKWISE:VK_FRONT_FACE_COUNTER_CLOCKWISE)
+                .cullMode(key.face==0?VK_CULL_MODE_NONE:key.face==1029?VK_CULL_MODE_BACK_BIT:VK_CULL_MODE_FRONT_BIT)
+                .depthBiasEnable(key.offset);
+        var depth=VkPipelineDepthStencilStateCreateInfo.calloc(s).sType$Default()
+                .depthTestEnable(key.compare>=0).depthWriteEnable(key.writeZ).depthCompareOp(Math.max(0,key.compare));
+        var formats=VkPipelineRenderingCreateInfo.calloc(s).sType$Default().depthAttachmentFormat(key.depth);
+        var blending=VkPipelineColorBlendStateCreateInfo.calloc(s).sType$Default();
+        if (key.color!=0) {
+            formats.pColorAttachmentFormats(s.ints(key.color));
+            var colors=VkPipelineColorBlendAttachmentState.calloc(1,s);
+            var c=colors.get(0).colorWriteMask(key.mask).blendEnable(key.src>=0);
+            if (key.src>=0) c.srcColorBlendFactor(factor(key.src)).dstColorBlendFactor(factor(key.dst))
+                    .srcAlphaBlendFactor(factor(key.src)).dstAlphaBlendFactor(factor(key.dst));
+            blending.pAttachments(colors);
+        }
+        var info=VkGraphicsPipelineCreateInfo.calloc(1,s);
+        info.get(0).sType$Default().pNext(formats).layout(layout).pStages(stages).pVertexInputState(vi)
+                .pInputAssemblyState(VkPipelineInputAssemblyStateCreateInfo.calloc(s).sType$Default().topology(key.mode))
+                .pViewportState(vp).pRasterizationState(raster)
+                .pMultisampleState(VkPipelineMultisampleStateCreateInfo.calloc(s).sType$Default().rasterizationSamples(VK_SAMPLE_COUNT_1_BIT))
+                .pDepthStencilState(depth).pColorBlendState(blending)
+                .pDynamicState(VkPipelineDynamicStateCreateInfo.calloc(s).sType$Default()
+                        .pDynamicStates(s.ints(VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS)));
+        var handle=s.mallocLong(1);
+        check(vkCreateGraphicsPipelines(gpu.dev,0,info,null,handle));
+        pipelines.put(key,handle.get(0));
+        created++;
+        return handle.get(0);
+    }
+
+    private void descriptors(MemoryStack s,Program p,Target f) {
+        boolean packets=TerrainPackets.ENABLED && p.terrain;
+        int count=1+p.samplers+(packets?1:0);
+        for (boolean b:p.blocks) if (b) count++;
+        var writes=VkWriteDescriptorSet.malloc(count,s);
+        int index=0;
+        for (int i=0;i<4;i++) {
+            if (i!=0 && !p.blocks[i-1]) continue;
+            int size=p.bytes,off;
+            if (i==0) {
+                if (p.uploaded!=gpu.sent) {
+                    p.parameterOffset=gpu.reserve(size,gpu.alignment);
+                    gpu.slot.arena.mapped.put(p.parameterOffset,p.data,0,size);
+                    p.uploaded=gpu.sent;
+                }
+                off=p.parameterOffset;
+            } else {
+                int slot=p.bindings[i-1];
+                Data b=blocks[slot];
+                if (b==null || b.shadow==null) throw new IllegalStateException("unbound "+Program.BLOCKS[i-1]);
+                size=blockSizes[slot];
+                off=b.expose(blockAt[slot],size,0);
+            }
+            // Allocations are immutable and uniquely identified by offset
+            // until the slot is submitted. A changed size gets a new offset.
+            if (uniformOffsets[i]==off) continue;
+            uniformOffsets[i]=off;
+            var descriptor=VkDescriptorBufferInfo.malloc(1,s);
+            descriptor.get(0).set(gpu.slot.arena.id,off,size);
+            var next=writes.get(index++);
+            next.clear();
+            next.sType$Default().dstBinding(i).descriptorCount(1)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo(descriptor);
+        }
+        for (int i=0;i<p.samplers;i++) {
+            Texture image=images.get(textures[p.units[i]]);
+            if (image==null || image.id==0 || image==f.rgba || image==f.z) image=white;
+            image.layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            long sampler=image.sampler();
+            if (samplerIds[i]==sampler && views[i]==image.view) continue;
+            views[i]=image.view;
+            samplerIds[i]=sampler;
+            var sample=VkDescriptorImageInfo.malloc(1,s);
+            sample.get(0).set(sampler,image.view,image.layout);
+            var next=writes.get(index++);
+            next.clear();
+            next.sType$Default().dstBinding(4+i).descriptorCount(1)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(sample);
+        }
+        if (packets) {
+            var b=input(0).buffer;
+            long id=b.storage==null ? gpu.slot.arena.id : b.storage.id;
+            if (packetBuffer!=id) {
+                packetBuffer=id;
+                need(b.storage==null || b.size<=Integer.toUnsignedLong(gpu.storageLimit),"terrain storage range too large");
+                var storage=VkDescriptorBufferInfo.malloc(1,s);
+                storage.get(0).set(id,0,VK_WHOLE_SIZE);
+                var next=writes.get(index++);
+                next.clear();
+                next.sType$Default().dstBinding(12).descriptorCount(1)
+                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(storage);
+            }
+        }
+        if (index>0) vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes.limit(index));
+    }
+
+    private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor,int surfaceHeight) {
+        if (flip!=surfaceHeight || !Arrays.equals(lastViewport,viewport)) {
+            var vp=VkViewport.malloc(1,s);
+            vp.get(0).set(viewport[0],surfaceHeight>0?surfaceHeight-viewport[1]:viewport[1],
+                    viewport[2],surfaceHeight>0?-viewport[3]:viewport[3],0,1);
+            vkCmdSetViewport(gpu.cmd,0,vp);
+            System.arraycopy(viewport,0,lastViewport,0,4);
+            if (Swapchain.DIRECT && flip!=surfaceHeight)
+                vkCmdPushConstants(gpu.cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,s.floats(surfaceHeight));
+            flip=surfaceHeight;
+        }
+        var rect=scissor.get(0);
+        int x=rect.offset().x(),y=rect.offset().y(),w=rect.extent().width(),h=rect.extent().height();
+        if (width!=w || height!=h || left!=x || bottom!=y) {
+            vkCmdSetScissor(gpu.cmd,0,scissor);
+            left=x;bottom=y;width=w;height=h;
+        }
+        if (biasUnits!=constant || biasSlope!=slope) {
+            vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
+            biasUnits=constant;biasSlope=slope;
+        }
+    }
+
+    void draw(int mode,int start,int count,int instances,IntBuffer starts,IntBuffer counts) {
+        var p=programs.get(program);
+        need(p!=null,"draw without shader");
+        Target f=target(write);
+        int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
+        if (viewport[2]<=0 || viewport[3]<=0) return;
+        try (var s=MemoryStack.stackPush()) {
+            var scissor=VkRect2D.calloc(1,s);
+            if (!bounds(scissor.get(0),f)) return;
+            long formats=0,strides=0;
+            int required=p.bytes+4*gpu.alignment+256;
+            for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
+            for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
+                var a=input(i);
+                formats|=(long)format(a)<<(i*8);
+                if (a.enabled) {
+                    if (a.buffer.staticStride<0) freeze(a.buffer,a.stride);
+                    need(a.stride<128 && a.divisor<=1,"vertex layout");
+                    strides|=(long)(stride(a)|a.divisor<<7)<<(i*8);
+                    if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*stride(a)+16;
+                }
+            }
+            int n=starts==null?0:starts.remaining();
+            required+=n==0?0:DrawCommands.budget(f,n);
+            need(required<=gpu.slot.arena.mapped.capacity()-DrawCommands.PREFIX,"draw exceeds upload ring");
+            if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.sync();
+            if (gpu.sent!=serial) resetBindings();
+            boolean share=n>0 && SHARE && p.terrain && mode==4 && input(0).buffer.pairs
+                    && input(0).buffer.size>=1<<20;
+            if (share) for (int i=0;i<n;i++) {
+                int size=counts.get(counts.position()+i);
+                if (size>INDEX_LIMIT || size%6!=0 || starts.get(starts.position()+i)%6!=0) {
+                    share=false; break;
+                }
+            }
+            var packets=TerrainPackets.ENABLED && p.terrain ? input(0).buffer.packets : null;
+            int indirect=share && packets!=null ? commands.prepare(s,p,f,starts,counts,packets) : -1;
+            boolean depth=test && f.z!=null;
+            var key=new Key(p,f.rgba==null?0:f.rgba.format,f.z==null?0:f.z.format,
+                    mode>=3 ? mode-1 : mode,
+                    cull?face:0,surfaceHeight==0?front:front^1,depth?compare-512:-1,depth && writeDepth,mask,blend?src:-1,blend?dst:-1,offset,formats,strides);
+            var cached=pipelines.get(key);
+            long pipeline=cached!=null?cached:build(s,key,p);
+            descriptors(s,p,f);
+            begin(s,f,0);
+            if (pipeline!=gpu.lastPipeline) {
+                vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
+                gpu.lastPipeline=pipeline;
+            }
+            dynamicState(s,scissor,surfaceHeight);
+            var buf=s.mallocLong(1); var off=s.mallocLong(1);
+            Data last=null;
+            int mapped=0;
+            for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
+                var a=input(i);
+                long id=gpu.slot.arena.id;
+                int at=0;
+                if (a.enabled) {
+                    Data b=a.buffer;
+                    if (b.shadow!=null) {
+                        if (b!=last) {
+                            mapped=b.expose(0,b.size,a.stride);
+                            last=b;
+                        }
+                        at=mapped;
+                    } else id=b.storage.id;
+                    at+=a.offset;
+                } else {
+                    at=gpu.reserve(16,16);
+                    for (int c=0;c<4;c++) gpu.slot.arena.mapped.putFloat(at+c*4,constants[i][c]);
+                }
+                if (vertices[i]!=id || vertexOffsets[i]!=at) {
+                    vkCmdBindVertexBuffers(gpu.cmd,i,buf.put(0,id),off.put(0,at));
+                    vertices[i]=id;
+                    vertexOffsets[i]=at;
+                }
+            }
+            if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
+            else {
+                int step=share?20:16;
+                int pos=indirect>=0 ? indirect : gpu.reserve(n*step,16);
+                ByteBuffer arena=gpu.slot.arena.mapped;
+                if (indirect<0) for (int i=0;i<n;i++) {
+                    int base=pos+i*step,firstVertex=starts.get(starts.position()+i);
+                    long command=packets==null?0:packets.command(firstVertex);
+                    int vertices=command==0?counts.get(counts.position()+i):(int)(command>>>32);
+                    if (command!=0) firstVertex=0;
+                    arena.putInt(base,vertices).putInt(base+4,1);
+                    if (share) arena.putInt(base+8,0).putInt(base+12,firstVertex).putInt(base+16,(int)command);
+                    else arena.putInt(base+8,firstVertex).putInt(base+12,(int)command);
+                }
+                if (share) {
+                    if (!indexedBound) {
+                        vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
+                        indexedBound=true;
+                    }
+                    vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+                    indexed++;
+                } else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
+            }
+            draws++;
+            if (p.terrain && terrain++==0) {
+                first=swap.presents;
+                System.out.println("VULKAN_TERRAIN first="+first+" commands="+n);
+            }
+        }
+    }
+}

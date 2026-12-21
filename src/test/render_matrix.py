@@ -1,0 +1,124 @@
+"""Validate per-process Vulkan / stock / resident GL timing logs and emit CSV.
+
+Only pass the run.py output files, in launch order. Add a line of the form
+'peak_rss_kb= <integer>' to each from RUSAGE_CHILDREN of its own fresh launcher.
+"""
+import argparse
+import csv
+import math
+import re
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+from report import read_run
+
+
+def process(path):
+    raw=path.read_text()
+    folder,=[Path(p) for p in raw.splitlines() if p.startswith('/')]
+    m,_=read_run(folder)
+    if any(m.get(k) for k in ('verify','render_profile','jit_profile','native_replay',
+                              'pipeline_trace','trace','gl41','ablate','ordered','legacy','visibility',
+                              'gpu_terrain','lookahead','travel','bands','batch','pipeline','probes',
+                              'density','population','directional','indirect','mesh','gpu_upload')):
+        raise ValueError('Diagnostic process in performance matrix')
+    log=(folder/'game.log').read_text()
+    deps=m['hashes'].copy()
+    jars=[deps.pop(k) for k in list(deps) if k.startswith('bta-optimisations-')]
+    vk=re.findall(r'VULKAN_EXIT (.*)',log)
+    gl=re.findall(r'RESIDENT draws=([1-9]\d*)',log)
+    backend='stock'
+    if m['enabled']:
+        if not (len(vk)==1 and not gl and m['renderer'] in ('vulkan','direct')
+                and len(jars)==1 and 'VULKAN_ONLY api=none' in log):
+            raise ValueError('Missing Vulkan client')
+        backend='vulkan'
+        if 'remaining=0 ' not in vk[0] or 'readbacks=0 ' not in vk[0]:
+            raise ValueError('Leaked allocation or unexpected Vulkan readback')
+    elif m['baseline']:
+        if (not gl or vk or jars!=[m['baseline']] or 'RESIDENT backend=gl' not in log):
+            raise ValueError('Missing resident baseline')
+        backend='resident'
+    elif gl or vk or jars:
+        raise ValueError('Wrong stock control')
+    if re.search(r'recentres=[1-9]',log):
+        raise ValueError('Unexpected correction')
+    rss,=map(int,re.findall(r'^peak_rss_kb=\s*(\d+)',raw,re.M))
+    times=list(map(int,(folder/'frames.txt').read_text().splitlines()))
+    if m['render_route']:
+        workload='flat'
+        windows=re.findall(r'RENDER_ROUTE (stationary|moving) n=(\d+) start=(\d+) ticks=(\d+)',log)
+        if len(windows)!=2 or 'FIXTURE route mode=creative' not in log:
+            raise ValueError('Missing route')
+    else:
+        workload='survival'
+        i,n=re.search(r'STABLE start=(\d+) length=(\d+)',log).groups()
+        ticks=re.search(r'STABLE ticks=(\d+)',log)[1]
+        windows=[('moving' if m['moving_replay'] else 'stationary',n,i,ticks)]
+    common=dict(backend=backend,rd=m['rd'],scene=workload,jar=jars[0] if jars else 'stock',
+                probe=deps['probe.jar'],snapshot=m.get('snapshot') or '',peak_rss_kib=rss,
+                title_ms=int(re.search(r'FIXTURE title ms=(\d+)',log)[1]),
+                first_ms=round(times[0]/1e6,4),drain_ms=round(times[int(windows[0][2])-180]/1e6,4),
+                process_s=round(m['elapsed'],4))
+    for key in ('presents','draws','terrain','indexed','upload','peak','waits_ns','direct','stale',
+                'reused','cmd_bytes','dispatches','pyramids'):
+        match=re.search(r'\b'+key+r'=(\d+)',vk[0]) if vk else None
+        common['vk_'+key]=match[1] if match else ''
+    for key in ('vk_packets','greedy','vk_swap','vk_cull','hiz'):
+        common[key]=int(bool(m.get(key)))
+    packed=re.search(r'(?:compressed|bytes)=(\d+)/(\d+)',vk[0] if vk else
+                     (re.search(r'RESIDENT draws=.*',log)[0] if gl else ''))
+    common['packed_bytes']=packed[1] if packed else ''
+    common['logical_bytes']=packed[2] if packed else ''
+    jobs=re.search(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
+    for i,key in enumerate(('jobs','used','cancelled','max_pending','pending')):
+        common[key]=jobs[i+1] if jobs else ''
+    key=(tuple(sorted(deps.items())),m['rd'],m.get('snapshot'),m.get('seed'),m.get('overworld'),m.get('long_replay'),
+         tuple((win[0],win[1]) for win in windows))
+    rows=[]
+    for label,n,start,ticks in windows:
+        n=int(n)
+        start=int(start)-1
+        dt=sorted(b-a for a,b in zip(times[start:start+n],times[start+1:start+1+n]))
+        if len(dt)!=n or start<179 or start+n+180>=len(times):
+            raise ValueError('Truncated window')
+        rows.append(dict(**common,window=label,n=n,ticks=int(ticks),fps=round(n*1e9/sum(dt),4),
+                         p50_ms=dt[n//2]/1e6,p95_ms=dt[math.ceil(.95*n)-1]/1e6,
+                         p99_ms=dt[math.ceil(.99*n)-1]/1e6,worst_ms=dt[-1]/1e6,
+                         over_33ms=sum(x>1e9/30 for x in dt),over_50ms=sum(x>50000000 for x in dt)))
+    return key,rows
+
+
+def main(args):
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--diagnostic-series',action='store_true',
+                        help='emit individual clean launches without claiming matched controls')
+    parser.add_argument('logs',nargs='+',type=Path)
+    options=parser.parse_args(args)
+    if not options.diagnostic_series and len(options.logs)!=6:
+        raise SystemExit('Expected two opposite-order triples')
+    rows=[]
+    order=[]
+    controls=set()
+    builds=set()
+    seen=set()
+    for i,path in enumerate(options.logs):
+        folder,=[Path(line).resolve() for line in path.read_text().splitlines() if line.startswith('/')]
+        if folder in seen:
+            raise ValueError('Same process reused')
+        seen.add(folder)
+        key,launch=process(path)
+        controls.add(key)
+        order.append(launch[0]['backend'])
+        builds.add(tuple(launch[0][k] for k in ('jar','backend','vk_packets','greedy','vk_swap','vk_cull','hiz')))
+        rows.extend(dict(order=i+1,**row) for row in launch)
+    if not options.diagnostic_series and (len(controls)!=1 or len(builds)!=3
+                                         or len(set(order[:3]))!=3 or order[:3]!=order[3:][::-1]):
+        raise ValueError('Unmatched controls, builds or order')
+    out=csv.DictWriter(sys.stdout,rows[0].keys(),lineterminator='\n')
+    out.writeheader()
+    out.writerows(rows)
+
+
+if __name__=='__main__':
+    main(sys.argv[1:])

@@ -80,6 +80,8 @@ def exit_times(output, start, end):
 
 
 def run(args, enabled, source=None):
+    from build import vulkan_deps
+    classpath = DEPS + (vulkan_deps() if args.renderer in ('vulkan','direct','interop') else [])
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
@@ -134,6 +136,38 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.writeFault=true')
     if args.exit_at_menu:
         flags.append('-Dfixture.exitAtMenu=true')
+    if enabled and args.renderer in ('vulkan','direct'):
+        flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
+        if args.vk_packets: flags.append('-Dbtaopt.vulkanPackets=true')
+        if args.vk_swap: flags.append('-Dbtaopt.swapTarget=true')
+        if args.vk_cull: flags.append('-Dbtaopt.vulkanCull=true')
+        if args.verify:
+            flags.append('-Xlog:class+init=info:file=init.log')
+    if enabled and args.renderer:
+        flags.append('-Dbtaopt.renderer='+args.renderer)
+        if args.directional: flags.append('-Dbtaopt.directional=true')
+        if args.greedy: flags.append('-Dbtaopt.greedy=true')
+        if args.hiz: flags.append('-Dbtaopt.hiz=true')
+    if enabled and args.native_replay:
+        flags.append('-Dbtaopt.vulkanReplay='+str(args.native_replay))
+    if args.all_effects:
+        flags.extend(['-Dfixture.allEffects=true','-Dfixture.capturePan=true','-Dfixture.resizeCheck=true','-Dfixture.showWindow=true'])
+    if args.terrain_views: flags.append('-Dfixture.terrainViews=true')
+    if args.render_route: flags.append('-Dfixture.renderRoute=true')
+    if args.render_profile:
+        flags.append('-Dfixture.renderProfile=true')
+    if args.jit_profile:
+        flags.extend(['-Dfixture.jitProfile=true',
+                      '-XX:StartFlightRecording=filename=render.jfr,settings=profile,dumponexit=true',
+                      '-XX:+UnlockDiagnosticVMOptions','-XX:+LogCompilation','-XX:LogFile=render.xml',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::draw',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::descriptors',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.DrawCommands::prepare',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Commands$Data::expose',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Device::reserve',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.mesh.ResidentTerrain$Batch::draw',
+                      '-XX:CompileCommand=PrintInlining,net.minecraft.client.render.RenderGlobal::cull',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.ViewState::outside'])
     if args.travel:
         flags.append('-Dfixture.travel=true')
     if args.angles:
@@ -146,7 +180,7 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.regionTrial=true')
     if args.cursor and enabled:
         flags.append('-Dbtaopt.cursor=true')
-    if (args.gpu_upload or args.gl41) and enabled:
+    if (args.gpu_upload or args.gl41 and not args.renderer) and enabled:
         flags+=['-Dbtaopt.gpuUpload=true','-Dbtaopt.traceUpload=true']
     if args.transfer_trial:
         flags.append('-Dfixture.transferTrial=true')
@@ -222,6 +256,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.trace=true')
     disabled = GROUPS.get(args.ablate, '').split() if enabled else []
     flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
+    if args.long_replay:
+        flags.append('-Dfixture.longReplay=true')
     if args.moving_replay:
         flags.append("-Dfixture.movingReplay=true")
     if args.steady or args.after_create:
@@ -236,7 +272,7 @@ def run(args, enabled, source=None):
         flags.extend(['-Dmixin.debug.export=true', '-Dbtaopt.audit=true'])
     if args.recorder:
         flags += ['-Dbta.timing.enabled=true', '-Dbta.timing.output=capture']
-    command = ['unshare', '-Urn', 'java', *flags, '-cp', os.pathsep.join(map(str, DEPS)),
+    command = ['unshare', '-Urn', 'java', *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game),
                '--username', 'Fixture', '--uuid', '00000000-0000-0000-0000-000000000001',
                '--width', '854', '--height', '480']
@@ -244,8 +280,19 @@ def run(args, enabled, source=None):
     if args.gl41:
         env.update(MESA_GL_VERSION_OVERRIDE='4.1',MESA_GLSL_VERSION_OVERRIDE='410')
     env.pop('WAYLAND_DISPLAY', None)
+    if enabled and args.renderer=='zink' and not args.gl41:
+        # Probe in a different process, before GLFW or any native GL calls.
+        candidate=dict(env,MESA_LOADER_DRIVER_OVERRIDE='zink',GALLIUM_DRIVER='zink')
+        try:
+            driver=subprocess.run(['unshare','-Urn','glxinfo','-B'],env=candidate,
+                                  capture_output=True,text=True,check=True,timeout=10).stdout
+            if ('zink Vulkan' in driver and 'Accelerated: yes' in driver
+                    and re.search(r'core profile version string: 4\.[56]',driver)):
+                env=candidate
+        except (OSError,subprocess.SubprocessError):
+            pass
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
-    hashes.update({dep.name:digest(dep) for dep in DEPS})
+    hashes.update({dep.name:digest(dep) for dep in classpath})
     baseline = digest(args.baseline) if args.baseline else None
     start = time.monotonic_ns()
     try:
@@ -253,14 +300,21 @@ def run(args, enabled, source=None):
             if args.exit_at_menu:
                 result, end = wait_for_exit(command, game, env, log)
             else:
-                result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=280 if args.travel else 160*max(1,(args.rd**2+63)//64))
+                result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=390 if args.long_replay else 280 if args.travel else 160*max(1,(args.rd**2+63)//64))
                 end = time.monotonic_ns()
         elapsed = (end-start)/1e9
     finally:
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=14, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared, legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
+    meta = dict(protocol=14, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
+                native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
+                renderer=args.renderer if enabled else None,vk_packets=args.vk_packets and enabled,vk_swap=args.vk_swap and enabled,
+                vk_cull=args.vk_cull and enabled,
+                greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
+                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
+                render_profile=args.render_profile,jit_profile=args.jit_profile,
+                legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
                 visibility=args.visibility, pace_uploads=args.pace_uploads, pipeline_trace=args.pipeline_trace,
                 travel=args.travel, elapsed=elapsed, hashes=hashes, enabled=enabled, baseline=baseline, rd=args.rd,
@@ -274,7 +328,7 @@ def run(args, enabled, source=None):
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
-                steady_frames=args.steady_frames, after_create=args.after_create, moving_replay=args.moving_replay,
+                steady_frames=args.steady_frames, long_replay=args.long_replay, after_create=args.after_create, moving_replay=args.moving_replay,
                 snapshot=args.snapshot, source=source.name if source else None)
     output = (game/'game.log').read_text(errors='replace')
     if args.exit_at_menu and not result.returncode:
@@ -306,6 +360,12 @@ def run(args, enabled, source=None):
         raise RuntimeError('Unexpected renderer hook state')
     if (args.pending_trial or args.verify and not args.overworld) and 'FIXTURE ordered pending writes=129' not in output:
         raise RuntimeError('Incomplete queued writes')
+    if enabled and args.renderer in ('vulkan','direct') and args.verify:
+        from report import vulkan_trace
+        vulkan_trace(game)
+    if enabled and args.renderer:
+        from report import resident
+        resident(meta,output)
     if args.lifecycle and ('LIFE first_ns=' not in output or 'LIFE title_ms=' not in output):
         raise RuntimeError('Missing lifecycle observation')
     if args.quit_trial and not (args.write_fault or args.exit_at_menu) and ' edits=81' not in output:
@@ -332,8 +392,9 @@ def run(args, enabled, source=None):
             raise RuntimeError('Missing decoder hooks')
     if args.packs and any('FIXTURE shader relink stock='+mode+' passes=64' not in output for mode in ('false','true')):
         raise RuntimeError('Shader reload test did not run')
-    if args.gl41 and ('FIXTURE OpenGL43=false' not in output or enabled
-                      and 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false' not in output):
+    fallback=('RESIDENT unsupported, stock terrain' if args.renderer
+              else 'GPUUPLOAD draws=0 bytes=0/0 checked=0 released=false')
+    if args.gl41 and ('FIXTURE OpenGL43=false' not in output or enabled and fallback not in output):
         raise RuntimeError('Missing OpenGL 4.1 fallback')
     if enabled and args.gpu_upload:
         if args.verify and not args.overworld and 'AUDIT GPU transfer CPU fallback' not in output:
@@ -418,6 +479,19 @@ def run(args, enabled, source=None):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
+    p.add_argument('--native-replay',type=Path,help='diagnostic native Vulkan library built from src/native')
+    p.add_argument('--renderer',choices=('direct','vulkan','interop','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
+    p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
+    p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
+    p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
+    p.add_argument('--vk-packets',action='store_true',help='retain packed quads in the Vulkan terrain buffer on B')
+    p.add_argument('--vk-swap',action='store_true',help='render directly into Vulkan presentation images on B')
+    p.add_argument('--vk-cull',action='store_true',help='generate packed Vulkan terrain commands with compute on B')
+    p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
+    p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
+    p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
+    p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
+    p.add_argument('--jit-profile',action='store_true',help='separate JFR and HotSpot diagnostic launch')
     p.add_argument('--baseline', type=Path, help='use a frozen earlier mod JAR as A for paired timing')
     p.add_argument('--native-spawn',action='store_true',help='keep the actual spawn or saved player coordinates')
     p.add_argument('--dimensions',action='store_true',help='visit the Nether and return in a disposable world')
@@ -495,7 +569,33 @@ if __name__ == '__main__':
     p.add_argument('--ablate', choices=GROUPS, help='disable one patch group in mod runs')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
+    p.add_argument('--long-replay',action='store_true',help='Five-minute watchdog for slow RD8 saved replays. All drain and frame gates stay active.')
     args = p.parse_args()
+    if args.long_replay and (not args.steady or args.rd!=8 or args.upload_trial):
+        p.error('--long-replay requires an ordinary RD8 --steady replay')
+    if (args.vk_packets or args.vk_swap) and args.renderer not in ('vulkan','direct'):
+        p.error('--vk-packets and --vk-swap require the standalone Vulkan client')
+    if args.vk_cull and (not args.vk_packets or args.greedy):
+        p.error('--vk-cull requires --vk-packets without --greedy')
+    if args.renderer in ('vulkan','direct','interop') and (args.greedy and not args.vk_packets or args.hiz and not args.vk_cull or args.directional):
+        p.error('Vulkan uses its own pass layout')
+    if args.native_replay:
+        args.native_replay=args.native_replay.resolve(strict=True)
+        if args.renderer!='gl' or args.greedy or args.hiz or args.directional or args.gl41 or args.legacy:
+            p.error('native replay requires the unmodified --renderer gl oracle')
+    if args.all_effects:
+        if not os.environ.get('XDG_RUNTIME_DIR','').startswith(f'/run/user/{os.getuid()}/agent-gui-'):
+            p.error('Use the isolated desktop for the visible window check')
+        args.terrain_views=True
+    if args.terrain_views: args.angles=True
+    if args.render_route and (args.verify or args.angles or args.steady or args.trace or args.travel):
+        p.error('run terrain route separately from verification, replay or travel')
+    if args.renderer in ('vulkan','direct') and (args.legacy or args.gl41 or args.gpu_terrain or args.visibility or args.uniforms):
+        p.error('Direct Vulkan requires a pinned standalone client without GL-only experiments')
+    if args.renderer and (args.indirect or args.gpu_upload or args.pace_uploads):
+        p.error('resident submission replaces the earlier transfer and indirect experiments')
+    if (args.hiz or args.greedy or args.directional) and not args.renderer:
+        p.error('select --renderer for depth or greedy trials')
     if args.pipeline_trace and (args.verify or args.angles or args.indirect or args.close_trial or args.quit_trial):
         p.error('Use --pipeline-trace with ordinary direct-draw runs')
     if args.angles:

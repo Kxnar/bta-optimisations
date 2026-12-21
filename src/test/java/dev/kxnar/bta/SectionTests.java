@@ -6,6 +6,16 @@ import java.util.*;
 import static dev.kxnar.bta.mesh.Section.*;
 
 final class SectionTests {
+    // Completion of a Future precedes the worker returning to its
+    // SynchronousQueue. Do not assume that two immediate offers span that gap.
+    private static void build(MeshLane lane,Section section,boolean packed) {
+        long start=System.nanoTime();
+        while (!lane.build(section,packed)) {
+            if (System.nanoTime()-start>=1_000_000_000L) throw new AssertionError("mesh worker busy, packed="+packed);
+            java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+        }
+    }
+
     static void run() {
         var random = new Random(313);
         var mask = new boolean[16384];
@@ -50,8 +60,7 @@ final class SectionTests {
             Arrays.fill(light, (byte)0);
             shapes[255] = null;
             if (!section.mesh(0, 16, single) || single.size() != expected*168) throw new AssertionError("face count");
-            // The zero-capacity handoff can reject a job while the prior one returns to idle.
-            if (!lane.build(section) && !lane.build(section)) throw new AssertionError("mesh worker busy");
+            build(lane,section,false);
             joined.clear();
             lane.write(joined);
             if (joined.flip().mismatch(single.view()) != -1) throw new AssertionError("mesh merge order");
@@ -60,7 +69,7 @@ final class SectionTests {
             direct.clear().position(7);
             packed.write(direct);
             if (direct.flip().position(7).mismatch(single.view()) != -1) throw new AssertionError("packed bytes");
-            if (!lane.build(section,true) && !lane.build(section,true)) throw new AssertionError("packed worker busy");
+            build(lane,section,true);
             joined.clear();
             lane.write(joined);
             if (joined.flip().mismatch(single.view()) != -1) throw new AssertionError("packed merge order");

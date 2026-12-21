@@ -856,7 +856,13 @@ final class Checks {
         var cache = new ChunkCache(w, new TilePos(origin).sub(1,1,1), new TilePos(origin).add(17,17,17), true);
         var center = sections.get(13);
         var west = sections.get(4);
+        String renderer=System.getProperty("btaopt.renderer");
+        boolean batch=renderer!=null && (renderer.equals("vulkan") || renderer.equals("direct") ||
+                (boolean)Class.forName("dev.kxnar.bta.mesh.ResidentTerrain").getMethod("running").invoke(null));
         for (int change = 0; change < 7; change++) {
+            Object pending=batch ? type.getMethod("speculate",net.minecraft.core.world.World.class,TilePos.class,long.class)
+                    .invoke(null,w,origin,11L) : null;
+            if (batch && pending==null) throw new AssertionError("no speculative snapshot");
             Object job = prepare.invoke(null, w, cache, origin, 11L, 2097152);
             if (job == null) throw new AssertionError("mesh capture inactive");
             var ao = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION;
@@ -870,12 +876,20 @@ final class Checks {
                 if (change == 4) type.getMethod("invalidate").invoke(null);
                 if ((boolean)valid.invoke(job, change == 5 ? null : w, current, change == 6 ? 12L : 11L))
                     throw new AssertionError("stale result accepted " + change);
+                if (batch) {
+                    var resolve=type.getDeclaredMethod("resolve",ChunkCache.class,int.class);
+                    resolve.setAccessible(true);
+                    if ((boolean)resolve.invoke(pending,cache,2097152)
+                            && (boolean)valid.invoke(pending,change==5 ? null : w,current,change==6 ? 12L : 11L))
+                        throw new AssertionError("stale queued result "+change);
+                }
             } finally {
                 if (change == 0) center.blocks[123] ^= 1;
                 if (change == 1) west.lightData[15] ^= 0x40;
                 ao.value = original;
             }
         }
+        if (batch) System.out.println("AUDIT rejected stale queued snapshots=7");
         System.out.println("AUDIT rejected stale snapshots=7");
     }
 

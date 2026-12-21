@@ -3,13 +3,27 @@ package dev.kxnar.bta.mixin;
 import dev.kxnar.bta.TrackedSlot;
 import dev.kxnar.bta.DirtyList;
 import java.util.BitSet;
+import java.util.List;
+import net.minecraft.client.render.terrain.ChunkRenderer;
 import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.core.block.entity.TileEntity;
+import net.minecraft.core.world.World;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
-abstract class SlotMixin implements TrackedSlot {
+abstract class SlotMixin extends ChunkRenderer implements TrackedSlot {
+    private SlotMixin(World w, List<TileEntity> tiles, int x, int y, int z, int size) {
+        super(w, tiles, x, y, z, size);
+    }
+
+    public float btaopt$distSq(double cx, double cy, double cz) {
+        float dx = (float)(cx - (double)(pos.x + size.y / 2));
+        float dy = (float)(cy - (double)(pos.y + size.y / 2));
+        float dz = (float)(cz - (double)(pos.z + size.z / 2));
+        return dx * dx + dy * dy + dz * dz;
+    }
     @Unique private BitSet opt$slots, opt$pending;
     @Unique private int opt$slot;
 
