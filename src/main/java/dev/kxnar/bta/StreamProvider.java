@@ -112,6 +112,14 @@ public final class StreamProvider extends ChunkProviderThreadedClient {
         return c;
     }
 
+    // Match a successful membership test followed by the immediate chunk
+    // read. The immutable cache key is copied before the probe is reused.
+    Chunk lightColumn(int x,int z) {
+        if (Thread.currentThread()!=owner) throw new IllegalStateException("lighting on foreign thread");
+        if (lastQueriedChunkPos.equals(x,z)) return lastQueriedChunk;
+        return find(probe.set(x,z),true);
+    }
+
     @Override public boolean isChunkLoaded(ChunkPosc key) {
         if (Thread.currentThread()!=owner) {
             synchronized (loadedChunks) {

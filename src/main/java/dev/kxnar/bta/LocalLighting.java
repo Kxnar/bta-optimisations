@@ -12,6 +12,19 @@ import net.minecraft.core.world.lighting.LightingEngineLegacy;
 public final class LocalLighting extends LightingEngineLegacy {
     private final LightStack.Queue lightingToUpdate=new LightStack.Queue();
     private int scheduling,processing;
+    private final Thread owner=Thread.currentThread();
+
+    private Chunk loaded(int x,int z) {
+        if (Thread.currentThread()==owner && world.getChunkProvider() instanceof StreamProvider stream
+                && Integer.compareUnsigned(x+32000000,64000000)<=0 && Integer.compareUnsigned(z+32000000,64000000)<=0) {
+            Chunk hit=stream.lightColumn(x>>4,z>>4);
+            if (AUDIT && ((hit!=null)!=world.isBlockLoaded(x,0,z)
+                    || hit!=null && world.getChunkFromBlockCoords(x,z)!=hit))
+                throw new AssertionError("light column identity");
+            return hit;
+        }
+        return world.isBlockLoaded(x,0,z)?world.getChunkFromBlockCoords(x,z):null;
+    }
     private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
     private static int reads,stencils,neighbors;
     private long boxes,cells,changed;
@@ -30,7 +43,8 @@ public final class LocalLighting extends LightingEngineLegacy {
         try {
             if (scheduling==50) return;
             int cx=(x+x1)/2,cz=(z+z1)/2;
-            if (!world.isBlockLoaded(cx,0,cz) || world.getChunkFromBlockCoords(cx,cz).isChunkEmpty()) return;
+            Chunk centre=loaded(cx,cz);
+            if (centre==null || centre.isChunkEmpty()) return;
             int size=lightingToUpdate.size(),limit=Math.max(0,size-12);
             for (int i=size-1;i>=limit;i--) {
                 var b=lightingToUpdate.get(i);
@@ -69,9 +83,8 @@ public final class LocalLighting extends LightingEngineLegacy {
         } else {
             int first=Math.max(0,b.minY),last=Math.min(height-1,b.maxY);
             for (int x=b.minX;x<=b.maxX;x++) for (int z=b.minZ;z<=b.maxZ;z++) {
-                if (!world.isBlockLoaded(x,0,z)) continue;
-                Chunk c=world.getChunkFromBlockCoords(x,z);
-                if (c.isChunkEmpty()) continue;
+                Chunk c=loaded(x,z);
+                if (c==null || c.isChunkEmpty()) continue;
                 boolean inside=(x&15)>0 && (x&15)<15 && (z&15)>0 && (z&15)<15
                         && c.getClass()==Chunk.class && c.isAtLocation(x>>4,z>>4);
                 for (int y=first;y<=last;y++) {
@@ -89,7 +102,7 @@ public final class LocalLighting extends LightingEngineLegacy {
                     if (z+1>=b.maxZ) propagate(b.layer,x,y,z+1,value);
                     // A listener can change the provider cursor. Re-establish
                     // the positive match before reusing direct section reads.
-                    if (inside && y<last) inside=world.isBlockLoaded(x,0,z) && world.getChunkFromBlockCoords(x,z)==c;
+                    if (inside && y<last) inside=loaded(x,z)==c;
                 }
             }
         }
@@ -106,6 +119,14 @@ public final class LocalLighting extends LightingEngineLegacy {
             if (++reads==10000) System.out.println("AUDIT exact light reads=10000");
         }
         return value;
+    }
+
+    private int edge(LightLayer layer,int x,int y,int z) {
+        if (y<0 || y>=world.getHeightBlocks() || x<-32000000 || x>32000000 || z<-32000000 || z>32000000)
+            return world.getSavedLightValue(layer,x,y,z);
+        Chunk c=loaded(x,z);
+        if (c==null) return 0;
+        return c.getClass()==Chunk.class && y<256?saved(c,layer,x,y,z):world.getSavedLightValue(layer,x,y,z);
     }
 
     private int relax(Chunk c,LightLayer layer,int x,int y,int z,boolean local) {
@@ -129,26 +150,33 @@ public final class LocalLighting extends LightingEngineLegacy {
             value=Math.max(emission,m-opacity);
             if (AUDIT && ++stencils==10000) System.out.println("AUDIT interior lighting=10000");
         } else if (!local && (opacity<15 || emission!=0)) {
-            int m=Math.max(world.getSavedLightValue(layer,x-1,y,z),world.getSavedLightValue(layer,x+1,y,z));
-            m=Math.max(m,Math.max(world.getSavedLightValue(layer,x,y-1,z),world.getSavedLightValue(layer,x,y+1,z)));
-            m=Math.max(m,Math.max(world.getSavedLightValue(layer,x,y,z-1),world.getSavedLightValue(layer,x,y,z+1)));
+            int m=Math.max(edge(layer,x-1,y,z),edge(layer,x+1,y,z));
+            m=Math.max(m,Math.max(edge(layer,x,y-1,z),edge(layer,x,y+1,z)));
+            m=Math.max(m,Math.max(edge(layer,x,y,z-1),edge(layer,x,y,z+1)));
             value=Math.max(emission,m-opacity);
         }
         return present==value?-1:value;
     }
 
     private void propagate(LightLayer layer,int x,int y,int z,int expected) {
-        if (layer==LightLayer.Sky && world.getWorldType().hasCeiling() || !world.isBlockLoaded(x,y,z)) return;
-        if (layer==LightLayer.Sky) {
-            if (world.canExistingBlockSeeTheSky(x,y,z)) expected=15;
-        } else expected=Math.max(expected,Blocks.lightEmission[world.getBlockId(x,y,z)]);
-        int value=world.getSavedLightValue(layer,x,y,z);
-        if (AUDIT && y>=0 && y<256 && world.getChunkProvider() instanceof Neighbourhood area) {
-            Chunk c=area.btaopt$hit(new net.minecraft.core.world.pos.ChunkPos(x>>4,z>>4),true);
-            if (c!=null && c.getClass()==Chunk.class) {
-                if (saved(c,layer,x,y,z)!=value) throw new AssertionError("neighbor mismatch");
-                if (++neighbors==1000) System.out.println("AUDIT exact neighbour requests=1000");
+        if (layer==LightLayer.Sky && world.getWorldType().hasCeiling() || y<0 || y>=world.getHeightBlocks()) return;
+        Chunk c=loaded(x,z);
+        if (c==null) return;
+        int value;
+        if (c.getClass()==Chunk.class && y<256) {
+            if (layer==LightLayer.Sky) {
+                if (y>=c.heightMap[(z&15)<<4 | (x&15)]) expected=15;
+            } else {
+                int id=Blocks.getBlock(Cells.blockLocal(c,x&15,y,z&15)).id();
+                expected=Math.max(expected,Blocks.lightEmission[id]);
             }
+            value=saved(c,layer,x,y,z);
+            if (AUDIT && ++neighbors==1000) System.out.println("AUDIT exact neighbour requests=1000");
+        } else {
+            if (layer==LightLayer.Sky) {
+                if (world.canExistingBlockSeeTheSky(x,y,z)) expected=15;
+            } else expected=Math.max(expected,Blocks.lightEmission[world.getBlockId(x,y,z)]);
+            value=world.getSavedLightValue(layer,x,y,z);
         }
         if (value!=expected) scheduleLightingUpdate(layer,x,y,z,x,y,z);
     }

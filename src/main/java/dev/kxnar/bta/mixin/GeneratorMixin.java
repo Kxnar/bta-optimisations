@@ -44,6 +44,8 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
     @Shadow @Final private ChunkProviderThreaded chunkProvider;
     @Shadow private boolean running;
     @Shadow @Final private AtomicBoolean sleeping;
+    @Unique private ChunkPos opt$loading;
+    @Unique private long opt$joined;
 
     @Inject(method="queueChunk",at=@At("HEAD"),cancellable=true,allow=1)
     private void opt$enqueue(ChunkPosc pos,CallbackInfo ci) {
@@ -52,6 +54,13 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
         if (opt$window.closed() || provider.ready(pos)) return;
         synchronized (chunkQueueSet) {
             if (opt$window.closed() || chunkQueueSet.contains(pos)) return;
+            // The active request no longer resides in the FIFO but still
+            // owns its key through result publication. A mesh probe during
+            // that interval must not start a second load of the same column.
+            if (opt$loading!=null && opt$loading.equals(pos)) {
+                opt$joined++;
+                return;
+            }
             opt$parked=false;
             provider.offer(pos);
             chunkQueueSet.add(new ChunkPos(pos));
@@ -87,17 +96,22 @@ abstract class GeneratorMixin implements NoiseWindow.Demand {
                     if (chunkQueueSet.isEmpty()) continue;
                     opt$prune(chunkQueueSet,chunkProvider::isChunkLoaded);
                     if (chunkQueueSet.isEmpty()) continue;
-                    next=chunkQueueSet.remove(0);
+                    opt$loading=next=chunkQueueSet.remove(0);
                 }
                 while (!opt$window.closed() && ((dev.kxnar.bta.FrameStream)(Object)provider).btaopt$full())
                     java.util.concurrent.locks.LockSupport.parkNanos(500_000L);
-                if (!opt$window.closed()) provider.generate(next,opt$window);
+                if (!opt$window.closed() && !provider.ready(next)) provider.generate(next,opt$window);
+                synchronized (chunkQueueSet) { opt$loading=null; }
             }
         } catch (Throwable failure) {
             provider.failed(failure);
             throw failure;
         } finally {
-            synchronized (chunkQueueSet) { chunkQueueSet.clear(); }
+            synchronized (chunkQueueSet) {
+                opt$loading=null;
+                chunkQueueSet.clear();
+                System.out.println("STREAM_WORKER coalesced="+opt$joined);
+            }
         }
     }
 
