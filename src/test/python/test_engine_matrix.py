@@ -1,3 +1,5 @@
+import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -11,6 +13,25 @@ import render_matrix as matrix
 
 
 class VulkanPair(unittest.TestCase):
+    def test_four_distinct_driver_logs(self):
+        # No game or desktop here. Replace the external launcher and inspector
+        # to verify how the shell assigns log files to the two frozen binaries.
+        with TemporaryDirectory() as scratch:
+            folder=Path(scratch)
+            for filename in ('base','candidate','probe.jar'):
+                (folder/filename).write_text(filename)
+            for name,body in (
+                    ('flock','for arg in "$@"; do case "$arg" in */base|*/candidate) echo "$arg";; esac; done'),
+                    ('python3','shift 2; cat "$@"')):
+                launcher=folder/name
+                launcher.write_text('#!/bin/bash\n'+body+'\n')
+                launcher.chmod(0o700)
+            driver=Path(matrix.__file__).with_name('engine-pair.sh')
+            a,b=folder/'base',folder/'candidate'
+            env=dict(os.environ,PATH=str(folder)+os.pathsep+os.environ['PATH'],BTA_BUILD_DIR=str(folder))
+            result=subprocess.run(['bash',driver,a,b],env=env,check=True,capture_output=True,text=True)
+            self.assertEqual(result.stdout.splitlines(),list(map(str,[a,b,b,a])))
+
     def test_dense_digest(self):
         profile = dict(rd=4, drop_trial=True)
         deps = {'probe.jar':'fixture'}
