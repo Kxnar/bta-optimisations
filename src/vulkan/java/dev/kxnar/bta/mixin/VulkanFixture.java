@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.Pseudo;
     "fixture.ContainerCheck",
     "fixture.FluidTrial",
     "fixture.LegacyClock",
+    "fixture.Lifecycle",
     "fixture.LightTrace",
     "fixture.MeshTrial",
     "fixture.MixedTrial",
