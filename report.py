@@ -178,7 +178,7 @@ def verify_stream_audit(path, log, enabled):
         raise ValueError('Incomplete frame publisher trace')
     with path.open() as source:
         rows=iter(csv.DictReader(source))
-        clock=admitted=0
+        clock=admitted=stages=0
         columns=['residents','populated','light_pending','world_random']
         seen=[0]*len(columns)
         for row in rows:
@@ -188,12 +188,23 @@ def verify_stream_audit(path, log, enabled):
                     raise ValueError('Invalid stream clock')
                 continue
             end=next(rows,None)
+            if row['event']=='stage':
+                if (not end or end['event']!='staged' or int(row['tick'])!=clock
+                        or any(row[k]!=end[k] for k in row if k!='event')):
+                    raise ValueError('Staging changed the live world')
+                stages+=1
+                continue
             if (row['event']!='before' or not end or end['event']!='after' or int(row['tick'])!=clock
                     or any(row[k]!=end[k] for k in ('tick','x','z'))):
                 raise ValueError('Unpaired admission')
             admitted+=1
             for i,k in enumerate(columns):
                 seen[i]+=row[k]!=end[k]
+        checked=re.findall(r'STAGING_AUDIT pairs=(\d+)',log)
+        if checked or stages:
+            counts=re.findall(r'COLUMN_STAGE staged=(\d+)',log)
+            if checked!=[str(stages)] or counts and counts!=checked or enabled and stages:
+                raise ValueError('Incomplete staged column coverage')
         if (clock,admitted,seen)!=(ticks,calls,changes):
             raise ValueError('Stream totals disagree with rows')
 

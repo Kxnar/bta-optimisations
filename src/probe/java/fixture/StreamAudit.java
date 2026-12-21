@@ -17,7 +17,28 @@ public final class StreamAudit {
     private static Thread owner;
     private static int ticks, joins, lights, calls, changes, populations, relights, randoms;
     private static State before;
-    private static int depth;
+    private static int depth,staged;
+    private static Chunk staging;
+
+    // The frame publisher above audits live insertions. Staging is a
+    // separate path and must leave every sampled field bit-identical.
+    public static void stage(Chunk c,boolean start) throws Exception {
+        if (world==null || c.world!=world || Thread.currentThread()!=owner) return;
+        if (start) {
+            if (staging!=null || depth!=0) throw new AssertionError("nested staging");
+            staging=c;
+            sample("stage",c);
+        } else {
+            if (staging!=c) throw new AssertionError("wrong staged column");
+            String previous=rows.get(rows.size()-1);
+            sample("staged",c);
+            String now=rows.get(rows.size()-1);
+            if (!previous.substring(previous.indexOf(',')).equals(now.substring(now.indexOf(','))))
+                throw new AssertionError("staging changed live simulation "+previous+" / "+now);
+            staging=null;
+            staged++;
+        }
+    }
 
     static void start(World session) {
         world=session;
@@ -93,11 +114,12 @@ public final class StreamAudit {
     }
 
     static void finish() throws IOException {
-        if (ticks==0 || lights==0 || depth!=0 || before!=null
+        if (ticks==0 || lights==0 || depth!=0 || before!=null || staging!=null
                 || (calls>0)!=Boolean.getBoolean("btaopt.frameStreaming"))
             throw new AssertionError("incomplete stream audit");
         world=null;
         Files.write(Path.of("stream-audit.csv"),rows);
+        System.out.println("STAGING_AUDIT pairs="+staged);
         System.out.println("STREAM_AUDIT ticks="+ticks+" lights="+lights+" joins="+joins+" calls="+calls
                 +" resident_changes="+changes+" population_changes="+populations
                 +" light_changes="+relights+" random_changes="+randoms);

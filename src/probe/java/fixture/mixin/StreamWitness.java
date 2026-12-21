@@ -30,6 +30,23 @@ abstract class StreamWitness {
         }
     }
 
+    @org.spongepowered.asm.mixin.Pseudo
+    @Mixin(targets="dev.kxnar.bta.StreamProvider",remap=false)
+    static abstract class Stage {
+        @Inject(method="frame",at=@At(value="INVOKE",target=
+                "Ldev/kxnar/bta/SharedLight;accept(Lnet/minecraft/core/world/chunk/Chunk;)V"),allow=1)
+        private void prior(CallbackInfo ci,@com.llamalad7.mixinextras.sugar.Local(ordinal=0) Chunk c) throws Exception {
+            StreamAudit.stage(c,true);
+        }
+
+        @Inject(method="frame",at=@At(value="INVOKE",target=
+                "Ldev/kxnar/bta/ColumnStage$Slot;btaopt$plan(Ldev/kxnar/bta/ColumnStage;)V",
+                shift=At.Shift.AFTER),allow=1)
+        private void next(CallbackInfo ci,@com.llamalad7.mixinextras.sugar.Local(ordinal=0) Chunk c) throws Exception {
+            StreamAudit.stage(c,false);
+        }
+    }
+
     @Mixin(value=ChunkProviderThreaded.class,remap=false)
     static abstract class Admission {
         @Inject(method="addChunk",at=@At("HEAD"),allow=1)

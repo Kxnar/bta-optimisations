@@ -155,6 +155,18 @@ class Report(Isolated):
         path.write_text(header+ticks)
         disabled=summary.replace('=1','=0').replace('ticks=0','ticks=1')
         report.verify_stream_audit(path,disabled,False)
+        marker=disabled+'STAGING_AUDIT pairs=1\nCOLUMN_STAGE staged=1\n'
+        stages=header+ticks+start.replace('before','stage')+start.replace('before','staged')
+        path.write_text(stages)
+        report.verify_stream_audit(path,marker,False)
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,marker.replace('staged=1','staged=0'),False)
+        for changed in ('abc','25','-3'):
+            prefix,suffix=stages.rsplit(changed,1)
+            path.write_text(prefix+'8'+suffix)
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,marker,False)
+        path.write_text(header+ticks)
         with self.assertRaises(ValueError):
             report.verify_stream_audit(path,disabled,True)
 
