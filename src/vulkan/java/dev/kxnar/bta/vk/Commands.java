@@ -147,7 +147,7 @@ public final class Commands {
             gpu.close();
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
                     " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
-                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created);
+                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.MeshBatch.owner().stats());
         }
         glfwDestroyWindow(handle);
     }

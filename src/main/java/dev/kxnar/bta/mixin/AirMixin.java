@@ -27,7 +27,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
 abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, MixedEmitter.Host {
-    @Unique private static final boolean opt$resident=dev.kxnar.bta.mesh.Backend.ENABLED;
+    @Unique private static final boolean opt$resident=dev.kxnar.bta.mesh.Backend.FAST_SCENE;
     public boolean btaopt$outside(dev.kxnar.bta.ViewState view) {
         return size.equals(16,16,16) && view.outside(pos.x,pos.y,pos.z);
     }
@@ -88,7 +88,7 @@ abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, Mi
                     return true;
                 }
             }
-            if (opt$resident && dev.kxnar.bta.mesh.ResidentTerrain.running() && cache.getClass() == ChunkCache.class) {
+            if (opt$resident && dev.kxnar.bta.mesh.Backend.activeScene() && cache.getClass() == ChunkCache.class) {
                 MixedEmitter emitter = MixedEmitter.owner();
                 if (emitter.begin(cache, min, section)) {
                     opt$mixed = emitter;
@@ -153,7 +153,7 @@ abstract class AirMixin extends ChunkRenderer implements MeshBatch.Candidate, Mi
         "Lnet/minecraft/client/render/terrain/TerrainRendererMultiDraw;chunkRendered(Lnet/minecraft/client/render/terrain/ChunkRendererMultiDraw;Lnet/minecraft/client/render/tessellator/TessellatorTerrainImpl;I)V"), allow=1)
     private void opt$chunkRendered(TerrainRendererMultiDraw target, ChunkRendererMultiDraw chunk,
                                    TessellatorTerrainImpl tessellator, int pass) {
-        if (!opt$resident) {
+        if (!dev.kxnar.bta.mesh.Backend.ENABLED) {
             target.chunkRendered(chunk, tessellator, pass);
             return;
         }

@@ -30,13 +30,13 @@ abstract class ResidentBatchMixin {
     @Inject(method="updateDirtyChunks",at=@At(value="INVOKE",ordinal=0,target=
             "Lnet/minecraft/client/render/terrain/ChunkRenderer;rebuild(Z)Z"),allow=1)
     private void opt$near(ICamera camera,CallbackInfoReturnable<Boolean> cir) {
-        if (dev.kxnar.bta.mesh.ResidentTerrain.running()) MeshBatch.owner().near(nearChunks,opt$index++);
+        if (dev.kxnar.bta.mesh.Backend.activeScene()) MeshBatch.owner().near(nearChunks,opt$index++);
     }
 
     @Inject(method="updateDirtyChunks",at=@At(value="INVOKE",ordinal=1,target=
             "Lnet/minecraft/client/render/terrain/ChunkRenderer;rebuild(Z)Z"),allow=1)
     private void opt$far(ICamera camera,CallbackInfoReturnable<Boolean> cir) {
-        if (opt$far || !dev.kxnar.bta.mesh.ResidentTerrain.running()) return;
+        if (opt$far || !dev.kxnar.bta.mesh.Backend.activeScene()) return;
         opt$far=true;
         MeshBatch.owner().far(toAdd,GameSettings.CHUNK_REBUILDS_PER_FRAME.value);
     }

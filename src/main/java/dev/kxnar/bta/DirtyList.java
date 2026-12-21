@@ -21,7 +21,7 @@ public final class DirtyList extends AbstractList<ChunkRenderer> {
     private double x = Double.NaN, y, z;
     private int radius;
     private long generation, passes, skipped;
-    private static final boolean CACHE_DISTANCE=dev.kxnar.bta.mesh.Backend.ENABLED;
+    private static final boolean CACHE_DISTANCE=dev.kxnar.bta.mesh.Backend.FAST_SCENE;
     private float[] distance;
     private final ArrayList<ChunkRenderer> cachedNear = new ArrayList<>();
     private int validPrefix, lastLimit;

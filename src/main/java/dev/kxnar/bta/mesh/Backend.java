@@ -9,6 +9,9 @@ public final class Backend {
     public static final String REQUEST=System.getProperty("btaopt.renderer","stock");
     public static final boolean INTEROP=REQUEST.equals("interop");
     public static final boolean ENABLED=INTEROP || REQUEST.equals("gl") || REQUEST.equals("zink");
+    public static final boolean DIRECT=REQUEST.equals("vulkan") || REQUEST.equals("direct");
+    public static final boolean FAST_SCENE=ENABLED || DIRECT;
+    public static boolean activeScene() { return DIRECT || ResidentTerrain.running(); }
     public static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
     public static final boolean GREEDY=Boolean.getBoolean("btaopt.greedy");
     public static final boolean HIZ=Boolean.getBoolean("btaopt.hiz");

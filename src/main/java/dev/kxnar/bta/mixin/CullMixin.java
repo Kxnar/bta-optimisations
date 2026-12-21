@@ -21,7 +21,7 @@ abstract class CullMixin {
     @Unique private final ViewState opt$view = new ViewState();
     @Unique private static final boolean opt$auditFrustum = Boolean.getBoolean("btaopt.audit");
     @Unique private int opt$skipped;
-    @Unique private static final boolean opt$fast=dev.kxnar.bta.mesh.Backend.ENABLED;
+    @Unique private static final boolean opt$fast=dev.kxnar.bta.mesh.Backend.FAST_SCENE;
 
     @Unique private void opt$init() {
         opt$tracked = chunkRenderers;
