@@ -56,6 +56,16 @@ class Resident(unittest.TestCase):
         on='\nGAME_FRAME frames=12 worlds=10 materials=20 early=9 hud=8 glyph_reuse=3 glyph_rebuild=5'
         resident(dict(meta,stock_frame=True),log+off)
         resident(dict(meta,early_present=True,hud_trial=True),log+on)
+        trace=(log+on+'\nSCENE_PACKETS draws=800 merged=0 worker_draws=188 pages=2'
+               '\nSCENE_VISIBILITY models=40 skin=60 text=20 particles=10 dispatches=2 cpu=5 checked=125 culled=5'
+               '\nFRAME_FLIGHT delivered=9 ready=8')
+        profiled=dict(meta,vk_profile=True)
+        resident(profiled,trace)
+        for old,new in [('draws=800 merged','draws=799 merged'),('pages=2','pages=0'),('skin=60','skin=61'),
+                        ('ready=8','ready=10'),('delivered=9','delivered=10'),('culled=5','culled=126'),
+                        ('cpu=5','cpu=4'),('SCENE_PACKETS','MISSING'),('SCENE_VISIBILITY','MISSING')]:
+            with self.subTest(old), self.assertRaises(ValueError):
+                resident(profiled,trace.replace(old,new))
         for config,witness in [({'stock_frame':True},on),({'stock_frame':True},''),
                                ({},off),({},on+on),({'early_present':True},on.replace('early=9','early=0')),
                                ({'hud_trial':True},on.replace('glyph_rebuild=5','glyph_rebuild=0'))]:

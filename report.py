@@ -77,6 +77,33 @@ def resident(meta,log):
                     raise ValueError('Incomplete live HUD coverage')
         elif meta.get('stock_frame'):
             raise ValueError('Missing traversal witness')
+        # Earlier archived clients predate these counters. Once emitted,
+        # the graphics stream and its GPU/readback totals must reconcile.
+        if 'SCENE_PACKETS ' in log or 'SCENE_VISIBILITY ' in log:
+            packets=re.findall(r'SCENE_PACKETS draws=(\d+) merged=(\d+) worker_draws=(\d+) pages=(\d+)',log)
+            visibility=re.findall(r'SCENE_VISIBILITY models=(\d+) skin=(\d+) text=(\d+) particles=(\d+) '
+                                  r'dispatches=(\d+) cpu=(\d+) checked=(\d+) culled=(\d+)',log)
+            if len(packets)!=1 or len(visibility)!=1:
+                raise ValueError('Missing or duplicate scene records')
+            recorded,merged,worker,pages=map(int,packets[0])
+            if (recorded not in (0,draws) or merged>recorded or worker>recorded or pages>worker
+                    or bool(worker)!=bool(pages)):
+                raise ValueError('Incomplete graphics snapshot')
+            model,skin,text,fx,dispatch,cpu,checked,culled=map(int,visibility[0])
+            total=model+skin+text+fx
+            if (total>recorded or culled>checked or checked+cpu>total or dispatch>total-cpu
+                    or meta.get('vk_profile') and checked+cpu!=total
+                    or meta.get('dense_scene') and meta.get('vk_cull') and recorded
+                    and not min(model,skin,text,fx,dispatch)):
+                raise ValueError('Incomplete GPU scene commands')
+        if 'FRAME_FLIGHT ' in log:
+            delivery=re.findall(r'FRAME_FLIGHT delivered=(\d+) ready=(\d+)',log)
+            if len(delivery)!=1 or not frames:
+                raise ValueError('Missing frame receipt')
+            delivered,ready=map(int,delivery[0])
+            early=dict(re.findall(r'(\w+)=(\d+)',frames[0][3])).get('early')
+            if ready>delivered or early!=str(delivered):
+                raise ValueError('Incomplete frame receipt')
         jobs=re.findall(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
         for row in jobs:
             submitted,used,cancelled,high,pending=map(int,row)

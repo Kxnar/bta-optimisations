@@ -24,7 +24,8 @@ final class Device {
     VkPhysicalDevice physical;
     VkDevice dev;
     VkQueue queue;
-    long surface,commandPool;
+    long surface;
+    FrameFlight flight;
     int family,alignment,maximum,storageAlignment,storageLimit;
     boolean countDraws;
     float nsPerTick;
@@ -156,14 +157,16 @@ final class Device {
             vkGetPhysicalDeviceMemoryProperties(physical,memory);
             types=new int[memory.memoryTypeCount()];
             for (int i=0;i<types.length;i++) types[i]=memory.memoryTypes(i).propertyFlags();
-            check(vkCreateCommandPool(dev,VkCommandPoolCreateInfo.calloc(s).sType$Default().queueFamilyIndex(family)
-                    .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT),null,out));
-            commandPool=out.get(0);
-            cleanup.push(()->vkDestroyCommandPool(dev,commandPool,null));
-            var cmds=s.mallocPointer(frames.length*2);
-            check(vkAllocateCommandBuffers(dev,VkCommandBufferAllocateInfo.calloc(s).sType$Default()
-                    .commandPool(commandPool).commandBufferCount(frames.length*2),cmds));
+            // The queue owner can be submitting the other slot. Pool
+            // synchronization is local to a slot, including visibility work.
+            var cmds=s.mallocPointer(2);
             for (Slot frame:frames) {
+                check(vkCreateCommandPool(dev,VkCommandPoolCreateInfo.calloc(s).sType$Default().queueFamilyIndex(family)
+                        .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT),null,out));
+                long pool=out.get(0);
+                cleanup.push(()->vkDestroyCommandPool(dev,pool,null));
+                check(vkAllocateCommandBuffers(dev,VkCommandBufferAllocateInfo.calloc(s).sType$Default()
+                        .commandPool(pool).commandBufferCount(2),cmds.clear()));
                 frame.cmd=new VkCommandBuffer(cmds.get(),dev);
                 frame.visibility=new VkCommandBuffer(cmds.get(),dev);
                 if (PROFILE && timeMask!=0) {
@@ -182,6 +185,10 @@ final class Device {
                     vkDestroySemaphore(dev,frame.acquire,null);
                 });
             }
+        }
+        if (FrameFlight.ACTIVE) {
+            flight=new FrameFlight(queue);
+            cleanup.push(flight::close);
         }
         begin();
         System.out.println("VULKAN_ONLY api=none device="+name+" queue="+family+" frames="+frames.length);
@@ -324,7 +331,22 @@ final class Device {
         }
     }
 
-    void send(long signal) {
+    static void submit(MemoryStack s,VkQueue queue,VkCommandBuffer cmd,VkCommandBuffer visibility,
+                       long acquire,long signal,long fence) {
+        var info=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(
+                visibility!=null?s.pointers(visibility,cmd):s.pointers(cmd));
+        if (acquire!=0) {
+            int mask=VK_PIPELINE_STAGE_TRANSFER_BIT|(Swapchain.DIRECT?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:0);
+            info.pWaitSemaphores(s.longs(acquire)).waitSemaphoreCount(1).pWaitDstStageMask(s.ints(mask));
+        }
+        if (signal!=0) info.pSignalSemaphores(s.longs(signal));
+        check(vkQueueSubmit(queue,info,fence));
+    }
+
+    void send(long signal) { send(signal,0,-1); }
+
+    void send(long signal,long chain,int index) {
+        if (flight!=null && flight.pending()) Commands.swap.complete();
         endPass();
         if (slot.timestamps!=0)
             vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,slot.timestamps,1);
@@ -341,19 +363,13 @@ final class Device {
                         VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,0,barrier,null,null);
             }
             if (slot.grouped) check(vkEndCommandBuffer(slot.visibility));
-            var info=VkSubmitInfo.calloc(s).sType$Default().pCommandBuffers(
-                    slot.grouped?s.pointers(slot.visibility,cmd):s.pointers(cmd));
-            // A screenshot or an arena flush can submit before presentation.
-            // Wait on the acquire semaphore exactly once, at the first use.
-            if (waitAcquire) {
-                int mask=VK_PIPELINE_STAGE_TRANSFER_BIT|(Swapchain.DIRECT?VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT:0);
-                info.pWaitSemaphores(s.longs(slot.acquire)).waitSemaphoreCount(1).pWaitDstStageMask(s.ints(mask));
-                waitAcquire=false;
+            if (chain!=0) flight.offer(slot,waitAcquire,signal,chain,index);
+            else {
+                long start=PROFILE?System.nanoTime():0;
+                submit(s,queue,cmd,slot.grouped?slot.visibility:null,waitAcquire?slot.acquire:0,signal,slot.fence);
+                if (PROFILE) submitNs+=System.nanoTime()-start;
             }
-            if (signal!=0) info.pSignalSemaphores(s.longs(signal));
-            long start=PROFILE?System.nanoTime():0;
-            check(vkQueueSubmit(queue,info,slot.fence));
-            if (PROFILE) submitNs+=System.nanoTime()-start;
+            waitAcquire=false;
         }
         slot.busy=true;
         sent++;

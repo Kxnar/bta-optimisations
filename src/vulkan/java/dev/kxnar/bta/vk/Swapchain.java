@@ -24,7 +24,17 @@ final class Swapchain {
     boolean invalid() { return chain==0 || outdated; }
     Swapchain(Device v) { this.v=v; }
 
+    void complete() {
+        if (v.flight==null || !v.flight.pending()) return;
+        int r=v.flight.collect();
+        if (r==VK_ERROR_OUT_OF_DATE_KHR) { outdated=true; return; }
+        if (r==VK_SUBOPTIMAL_KHR) outdated=true; else check(r);
+        presents++;
+        direct++;
+    }
+
     void close() {
+        complete();
         if (chain==0) return;
         check(vkDeviceWaitIdle(v.dev));
         if (targets!=null) for (var t:targets) if (t!=null) vkDestroyImageView(v.dev,t.target,null);
@@ -102,6 +112,7 @@ final class Swapchain {
     }
 
     private boolean acquire(MemoryStack s,int w,int h) {
+        complete();
         boolean limit=Commands.sync;
         if ((chain==0 || w!=width || h!=height || limit!=vsync || outdated) && !create(s,w,h,limit)) return false;
         var index=s.ints(0);
@@ -147,7 +158,7 @@ final class Swapchain {
         v.barrier(image,VK_IMAGE_ASPECT_COLOR_BIT,0,1,VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    boolean present(MemoryStack s,Texture target,int w,int h) {
+    boolean present(MemoryStack s,Texture target,int w,int h,boolean parallel) {
         if (DIRECT) {
             if (acquired<0) {
                 if (target!=null) target.release();
@@ -161,6 +172,11 @@ final class Swapchain {
         }
         int i=acquired;
         acquired=-1;
+        if (parallel) {
+            v.send(finished[i],chain,i);
+            v.begin();
+            return true;
+        }
         v.send(finished[i]);
         var info=VkPresentInfoKHR.calloc(s).sType$Default().pWaitSemaphores(s.longs(finished[i]))
                 .swapchainCount(1).pSwapchains(s.longs(chain)).pImageIndices(s.ints(i));
@@ -168,7 +184,7 @@ final class Swapchain {
         int r=vkQueuePresentKHR(v.queue,info);
         if (PROFILE) {
             v.presentNs+=System.nanoTime()-start;
-            if (r==VK_SUCCESS || r==VK_SUBOPTIMAL_KHR) FrameStats.presented();
+            if (r==VK_SUCCESS || r==VK_SUBOPTIMAL_KHR) FrameStats.presented(System.nanoTime());
         }
         v.begin();
         if (r==VK_ERROR_OUT_OF_DATE_KHR) { close(); return false; }

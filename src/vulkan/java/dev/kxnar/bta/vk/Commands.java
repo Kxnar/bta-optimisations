@@ -16,6 +16,7 @@ import static dev.kxnar.bta.vk.Device.*;
 public final class Commands {
     static final Swapchain swap=new Swapchain(gpu);
     static final Pipeline pipe=new Pipeline();
+    private static final UploadPool staging=new UploadPool();
     static boolean sync;
     static long window,draws,terrain,first,reads;
     static int width,height;
@@ -41,6 +42,19 @@ public final class Commands {
         Device.Buffer storage;
         int size;
         ByteBuffer shadow;
+        boolean pooled;
+        void clearShadow() {
+            if (pooled && shadow!=null) staging.release(shadow);
+            shadow=null;
+            pooled=false;
+            bound=null;
+            serial=-1;
+        }
+        void vertexPage(int bytes) {
+            clearShadow();
+            shadow=staging.take(bytes);
+            pooled=true;
+        }
         int arenaAt,arenaStride,origin,length;
         long serial=-1;
         int staticStride;
@@ -80,7 +94,7 @@ public final class Commands {
             pairs=true;staticStride=0;
             packets=null; bound=null;
             storage=null;
-            shadow=null;
+            clearShadow();
         }
     }
     static final class Attribute {
@@ -159,24 +173,26 @@ public final class Commands {
     // must present any new loading screen drawn in a tick.
     public static void submitFrame() {
         if (!Swapchain.DIRECT || sync || presented || swap.invalid() || screen.rgba==null || !screen.rgba.surface) return;
-        publish();
+        if (gpu.flight==null && !Boolean.getBoolean("btaopt.earlyPresent")) return;
+        publish(gpu.flight!=null);
         presented=true;
         advanced++;
     }
 
-    private static void publish() {
+    private static void publish(boolean parallel) {
         try (var s=MemoryStack.stackPush()) {
             gpu.endPass();
             if (PROFILE) FrameStats.mark(-1);
-            if (!swap.present(s,screen.rgba,width,height)) gpu.sync();
-            if (PROFILE) FrameStats.finish();
+            if (!swap.present(s,screen.rgba,width,height,parallel)) gpu.sync();
+            if (PROFILE && !parallel) FrameStats.finish();
             if (Swapchain.DIRECT) screen.rgba=null;
             if (swap.presents==1) System.out.println("VULKAN_FIRST draws="+draws);
         }
     }
 
     public static void present(long handle) {
-        if (!presented || screen.rgba!=null) publish();
+        swap.complete();
+        if (!presented || screen.rgba!=null) publish(false);
         presented=false;
         // GLFW just polled events. The pinned callback already published both
         // pixel dimensions. Don't make a synchronous X11 request each frame.
@@ -191,6 +207,7 @@ public final class Commands {
             gpu.sync();
             swap.close();
             for (var b:buffers.values()) b.free();
+            staging.close();
             for (var tex:images.values()) tex.release();
             white.release();
             if (screen.rgba!=null && !screen.rgba.surface) screen.rgba.release();
@@ -425,6 +442,7 @@ public final class Commands {
     public static void readPixels(int x,int y,int w,int h,int kind,int type,long ptr) {
         if (ptr==0) {
             Data b=data(35051);
+            b.clearShadow();
             b.shadow=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder());
             readPixels(x,y,w,h,kind,type,b.shadow);
         } else readPixels(x,y,w,h,kind,type,MemoryUtil.memByteBuffer(ptr,w*h*4));
@@ -464,12 +482,13 @@ public final class Commands {
             // Static tessellator vertices can have a non-word stride. Store
             // them once, after the VAO establishes the exact byte layout.
             b.free();
-            b.shadow=ByteBuffer.allocateDirect(n).order(ByteOrder.nativeOrder());
+            b.vertexPage(n);
             b.staticStride=-1;
             b.size=n;
             b.shadow.put(0,src,src.position(),n);
         } else if (t==34962) {
-            if (b.shadow==null || b.shadow.capacity()<n) b.shadow=ByteBuffer.allocateDirect(Integer.highestOneBit(n-1)<<1).order(ByteOrder.nativeOrder());
+            if (b.shadow==null || b.shadow.capacity()<n) b.vertexPage(n);
+            b.bound=null;
             b.shadow.put(0,src,src.position(),n);
             b.size=n;
         } else {
@@ -523,7 +542,10 @@ public final class Commands {
         b.storage=gpu.buffer(n,false);
         copy(gpu.slot.arena.id,b.storage.id,from,0,n);
         b.staticStride=aligned;
-        b.shadow=null;
+        // The fenced arena owns the bytes after the transfer is encoded.
+        var bound=b.bound;
+        b.clearShadow();
+        b.bound=bound;
     }
     static void copy(long src,long dst,long a,long b,long n) {
         try (var s=MemoryStack.stackPush()) {
@@ -545,7 +567,11 @@ public final class Commands {
         dst.pairs&=src.pairs;
         copy(src.storage.id,dst.storage.id,a,b,n);
     }
-    public static ByteBuffer mapBuffer(int t,int access) { return data(t).shadow; }
+    public static ByteBuffer mapBuffer(int t,int access) {
+        var b=data(t);
+        b.pooled=false;
+        return b.shadow;
+    }
     public static boolean unmapBuffer(int t) { return true; }
     public static void getBufferSubData(int t,long at,ByteBuffer dst) {
         Data b=data(t);

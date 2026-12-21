@@ -69,7 +69,7 @@ abstract class FrameScene implements GameFrame.Hooks {
         private void opt$submit(CallbackInfo ci) {
             Minecraft mc=(Minecraft)(Object)this;
             if (mc.currentWorld!=null && mc.currentScreen==null && !mc.skipRenderWorld
-                    && !GameSettings.ENABLE_VSYNC.value && GameSettings.CUSTOM_FPS_LIMIT.value==0)
+                    && !GameSettings.ENABLE_VSYNC.value && GameSettings.CUSTOM_FPS_LIMIT.value==0 && FrameFlight.useful(mc))
                 Commands.submitFrame();
         }
     }

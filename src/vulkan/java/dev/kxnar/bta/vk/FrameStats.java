@@ -17,10 +17,10 @@ public final class FrameStats {
     private static long start,meshBase,nextInput,sampled;
     public static void input() { nextInput=System.nanoTime(); }
 
-    static void presented() {
+    static void presented(long time) {
         if (active!=0 && sampled!=0) {
             Window w=windows[active];
-            long ns=System.nanoTime()-sampled;
+            long ns=time-sampled;
             w.input+=ns;
             if (w.n<w.ages.length) w.ages[w.n++]=ns;
             w.samples++;
@@ -55,6 +55,7 @@ public final class FrameStats {
 
     public static void mark(int stage) {
         if (!PROFILE) return;
+        if (gpu.flight!=null && gpu.flight.pending()) return;
         if (stage==SETUP) {
             active=request;
             last=-1;
