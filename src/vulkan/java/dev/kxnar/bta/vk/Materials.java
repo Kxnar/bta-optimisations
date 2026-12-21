@@ -42,12 +42,13 @@ public final class Materials {
     private void fill(int slot,float value) {
         if (slot>=0) data.put(slot,value).put(slot+1,value).put(slot+2,value).put(slot+3,value);
     }
-    public static boolean upload() {
-        Program p=Commands.programs.get(Commands.program);
-        if (p==null || p.material==null) return false;
-        p.material.populate(Minecraft.getMinecraft());
+    public static Materials get(int program) {
+        Program p=Commands.programs.get(program);
+        return p==null ? null : p.material;
+    }
+    public void upload() {
+        populate(Minecraft.getMinecraft());
         writes++;
-        return true;
     }
     private void populate(Minecraft mc) {
         program.dirty=true;

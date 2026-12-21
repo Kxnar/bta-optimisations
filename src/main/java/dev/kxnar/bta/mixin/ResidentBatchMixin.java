@@ -47,17 +47,22 @@ abstract class ResidentBatchMixin {
         long start=burst?System.nanoTime():0;
         // Don't launch another full selection after a costly near pass. During
         // new travel waves favor a single cheap follow-up over a long burst.
-        int limit=opt$largeBacklog || FrameStream.INSERT ? 12:8;
-        long budget=limit==12?FrameStream.REBUILD_NS:535_000L;
+        boolean large=opt$largeBacklog || FrameStream.INSERT;
+        int limit=large?12:6;
+        long budget=large?FrameStream.REBUILD_NS:320_000L;
         long prior=start;
         for (int pass=1;;pass++) {
             opt$index=0;
             opt$far=false;
             boolean done;
             int before=dirtyChunks.size();
+            long jobs=burst && !large?MeshBatch.owner().accepted():0;
             try { done=original.call(camera); }
             finally { MeshBatch.owner().finish(); }
             if (!burst || done || pass>=limit || dirtyChunks.size()>=before || dirtyChunks.size()<=128) return done;
+            // Never chain another worker wave onto a completed one in a
+            // short queue. Leave that frame's remaining time for submission.
+            if (!large && jobs!=MeshBatch.owner().accepted()) return done;
             long now=System.nanoTime();
             if (now-start+(now-prior)>=budget) return done;
             prior=now;

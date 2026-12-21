@@ -44,7 +44,10 @@ def main(a, b):
     writer = csv.writer(sys.stdout, lineterminator='\n')
     writer.writerow(['frame', 'pixels', 'changed_rgb', 'delta_gt1', 'delta_gt8', 'delta_gt40', 'mean_max_channel_delta'])
     hud=any(next(folder.glob('hud-live-*.png'),None) is not None for folder in (a,b))
-    for name in captures(hud):
+    names=list(captures(hud))
+    if any(next(folder.glob('font-pages-*.png'),None) is not None for folder in (a,b)):
+        names.extend(['font-pages-0.png','font-pages-1.png'])
+    for name in names:
         writer.writerow([name, *compare(load(a, name), load(b, name))])
 
 

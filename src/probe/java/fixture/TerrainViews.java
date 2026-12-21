@@ -188,6 +188,37 @@ final class TerrainViews {
                 if (original.equals(value)!=(i<2 || i==6)) throw new AssertionError("HUD transition "+i);
                 System.out.println("CHECK hud-live-"+i+" "+value);
             }
+            // Force a page change at a non-word glyph offset, then return
+            // to the first page. The single deferred batch must draw exactly
+            // the same glyphs as three independent submissions.
+            String separate=null;
+            for (int i=0;i<2;i++) {
+                Checks.settle(mc);
+                mc.worldRenderer.setupScaledResolution();
+                net.minecraft.client.render.renderer.GLRenderer.disableState(net.minecraft.client.render.renderer.State.DEPTH_TEST);
+                mc.hudIngame.drawRect(0,0,220,50,0xff000000);
+                if (i==1) mc.font.startDrawingDeferred();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.DEFAULT;
+                mc.font.render("first",5,14).call();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.UNICODE;
+                mc.font.render("water",50,14).call();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.DEFAULT;
+                mc.font.render("last",110,14).call();
+                if (i==1) {
+                    var font=(net.minecraft.client.render.font.FontRendererDefault)mc.font;
+                    var ranges=(List<?>)Scenario.field(font.getTessellator(),"renderRanges");
+                    if (ranges.size()!=6 || !ranges.get(2).equals(5) || !ranges.get(4).equals(5))
+                        throw new AssertionError("missing mixed texture ranges "+ranges);
+                    mc.font.draw(0);
+                }
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"font-pages-"+i);
+                hash.update(pixels);
+                String value=HexFormat.of().formatHex(hash.digest());
+                if (i==0) separate=value;
+                else if (!value.equals(separate)) throw new AssertionError("glyph page offset");
+                System.out.println("CHECK font-pages-"+i+" "+value);
+            }
         } finally {
             GameSettings.FONT.value=oldFont;
             GameSettings.FPS_IN_OVERLAY.value=oldFps;

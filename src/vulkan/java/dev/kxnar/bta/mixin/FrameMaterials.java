@@ -7,8 +7,8 @@ import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.shader.Shader;
 import net.minecraft.client.render.uniform.UniformBlockManager;
 import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 
 @Mixin(value=GLRenderer.class,remap=false)
 abstract class FrameMaterials {
@@ -16,14 +16,33 @@ abstract class FrameMaterials {
     @Shadow @Final private FogManager.FogState currentFogState;
     @Shadow private boolean fogStateDirty;
 
-    // Leave binding and projection block publication with BTA. The remainder
-    // has no callbacks on the exact internal Shader implementation.
-    @Inject(method="globalSetUniforms",at=@At(value="INVOKE",ordinal=0,
-            target="Lnet/minecraft/client/render/shader/Shader;uniformMat4f(Ljava/lang/String;Lorg/joml/Matrix4fc;)V"),
-            cancellable=true,allow=1)
-    private static void opt$material(Shader shader,CallbackInfo ci) {
-        if (shader.getClass()!=Shader.class || !shader.isEnabled() || !Materials.upload()) return;
+    @Shadow private boolean viewProjMatDirty;
+    @Shadow @Final private static org.joml.Matrix4f matBuf;
+
+    // The ordinary shader path is static. Wrap it without a per-draw
+    // cancellable callback. Keep both projection inverses, block offsets,
+    // dirty flags and fog publication in their original order.
+    @WrapMethod(method="globalSetUniforms")
+    private static void opt$material(Shader shader,Operation<Void> original) {
+        Materials layout=shader.getClass()==Shader.class && shader.isEnabled()?Materials.get(shader.id()):null;
+        if (layout==null) {
+            original.call(shader);
+            return;
+        }
+        shader.bind();
         var self=(FrameMaterials)(Object)instance;
+        if (self.viewProjMatDirty) {
+            var block=UniformBlockManager.BLOCK_MATRICES;
+            Commands.bindBuffer(35345,block.ubo);
+            block.adapter.bufferData(GLRenderer.projectionM4f(),0,block.buffer);
+            block.adapter.bufferData(GLRenderer.projectionM4f().invert(matBuf),64,block.buffer);
+            block.adapter.bufferData(GLRenderer.viewM4f(),128,block.buffer);
+            block.adapter.bufferData(GLRenderer.viewM4f().invert(matBuf),192,block.buffer);
+            Commands.bufferSubData(35345,0,block.buffer);
+            Commands.bindBuffer(35345,0);
+            self.viewProjMatDirty=false;
+        }
+        layout.upload();
         if (self.fogStateDirty) {
             var block=UniformBlockManager.BLOCK_FOG_STATE;
             Commands.bindBuffer(35345,block.ubo);
@@ -31,6 +50,5 @@ abstract class FrameMaterials {
             Commands.bindBuffer(35345,0);
             self.fogStateDirty=false;
         }
-        ci.cancel();
     }
 }

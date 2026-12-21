@@ -194,7 +194,8 @@ public final class Commands {
             gpu.close();
             if (PROFILE) System.out.println("POST_NEUTRAL hits="+PostVariant.matches+" other="+PostVariant.other);
             System.out.println("GAME_FRAME frames="+GameFrame.frames+" worlds="+GameFrame.worlds+" materials="+Materials.writes+" early="+advanced
-                    +" hud="+GameFrame.huds+" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses);
+                    +" hud="+GameFrame.huds+" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses
+                    +" interleaved="+pipe.interleaved+" constants="+pipe.constantHits);
             System.out.println("FRAME_REGIONS retained="+RegionPlan.hits+" rebuilds="+RegionPlan.misses
                     +" lists="+RegionPlan.submissions+" culled="+RegionPlan.empty+" counted="+pipe.countDraws);
             if (PROFILE) FrameStats.report();
@@ -562,6 +563,10 @@ public final class Commands {
         a.type=type;
         a.normalized=normalized;
         a.stride=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
+        // BTA switches texture pages by moving all five glyph pointers by
+        // start * 17. The uploaded instance rows are padded to twenty bytes.
+        // Map the complete row index as well as the offset inside the row.
+        if (stride==17 && offset>=17) offset+=(offset/17)*3;
         a.offset=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
         if ((a.stride&3)!=0 && a.buffer.storage!=null && a.buffer.shadow==null && a.buffer.size>0) {
             // Static interleaved meshes can be allocated before their format is specified.

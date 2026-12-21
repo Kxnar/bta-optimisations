@@ -20,7 +20,29 @@ final class Pipeline {
     Device.Buffer indices;
     static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
-               int mask,int src,int dst,boolean offset,long formats,long strides,boolean table,boolean neutral) {}
+               int mask,int src,int dst,boolean offset,long formats,long strides,boolean table,boolean neutral,long fields) {}
+    long interleaved,constantHits;
+    private static final boolean FIELDS=!Boolean.getBoolean("btaopt.disable.interleaved");
+    private final int[] constantAt=new int[8];
+    private final int[] constantBits=new int[32];
+
+    // Identical disabled attributes (typically the live lightmap index) can
+    // point at the same immutable range until this submission's fence.
+    private int constant(int i) {
+        float[] values=constants[i];
+        int at=i*4;
+        if (constantAt[i]>=0 && constantBits[at]==Float.floatToRawIntBits(values[0])
+                && constantBits[at+1]==Float.floatToRawIntBits(values[1])
+                && constantBits[at+2]==Float.floatToRawIntBits(values[2])
+                && constantBits[at+3]==Float.floatToRawIntBits(values[3])) {
+            constantHits++;
+            return constantAt[i];
+        }
+        int dest=constantAt[i]=gpu.reserve(16,16);
+        for (int c=0;c<4;c++)
+            gpu.slot.arena.mapped.putInt(dest+c*4,constantBits[at+c]=Float.floatToRawIntBits(values[c]));
+        return dest;
+    }
     final Map<Key,Long> pipelines=new HashMap<>();
     // All programs share a compatible push descriptor layout. Keep bindings
     // only inside one command buffer. Retired handles cannot be reused in it.
@@ -100,6 +122,7 @@ final class Pipeline {
         Arrays.fill(views,0);
         Arrays.fill(vertices,0);
         Arrays.fill(uniformOffsets,-1);
+        Arrays.fill(constantAt,-1);
         lastViewport[2]=width=-1;
         flip=-1;
         biasSlope=Float.NaN;
@@ -272,12 +295,19 @@ final class Pipeline {
         int n=key.table?0:Integer.bitCount(p.attributes);
         var attribs=VkVertexInputAttributeDescription.calloc(n,s);
         var bindings=VkVertexInputBindingDescription.calloc(n,s);
+        int streams=0,binding=0;
         for (int i=0,j=0;j<n && i<8;i++) if ((p.attributes&(1<<i))!=0) {
             var a=input(i);
-            bindings.get(j).binding(i).stride(a.enabled?stride(a):0)
-                    .inputRate(a.enabled && a.divisor!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
-            attribs.get(j++).location(i).binding(i).format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : format(a));
+            int delta=(int)(key.fields>>>(i*8))&255;
+            if (delta==0) {
+                binding=i;
+                bindings.get(streams++).binding(i).stride(a.enabled?stride(a):0)
+                        .inputRate(a.enabled && a.divisor!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
+            }
+            attribs.get(j++).location(i).binding(binding).offset(delta)
+                    .format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : format(a));
         }
+        bindings.limit(streams);
         var vi=VkPipelineVertexInputStateCreateInfo.calloc(s).sType$Default()
                 .pVertexBindingDescriptions(bindings).pVertexAttributeDescriptions(attribs);
         var clip=VkPipelineViewportDepthClipControlCreateInfoEXT.calloc(s).sType$Default().negativeOneToOne(true);
@@ -410,7 +440,8 @@ final class Pipeline {
         try (var s=MemoryStack.stackPush()) {
             var scissor=clipRect;
             if (!bounds(scissor.get(0),f)) return;
-            long formats=0,strides=0;
+            long formats=0,strides=0,fields=0;
+            Attribute baseField=null;
             int required=p.bytes+4*gpu.alignment+256;
             for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
             for (int i=0;i<8;i++) if ((p.attributes&(1<<i))!=0) {
@@ -420,8 +451,17 @@ final class Pipeline {
                     if (a.buffer.staticStride<0) freeze(a.buffer,a.stride);
                     need(a.stride<128 && a.divisor<=1,"vertex layout");
                     strides|=(long)(stride(a)|a.divisor<<7)<<(i*8);
-                    if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*stride(a)+16;
-                }
+                    // Pack a run of fields into one binding. A change in
+                    // buffer, rate, stride or relative offset changes the key.
+                    int delta=baseField==null?0:a.offset-baseField.offset;
+                    if (FIELDS && !p.terrain && !BATCH && delta>0 && delta<stride(a)
+                            && a.buffer==baseField.buffer && a.stride==baseField.stride && a.divisor==baseField.divisor)
+                        fields|=(long)delta<<(i*8);
+                    else {
+                        baseField=a;
+                        if (a.buffer.shadow!=null) required+=((a.buffer.size+a.stride-1)/a.stride)*stride(a)+16;
+                    }
+                } else baseField=null;
             }
             int n=starts==null?0:starts.remaining();
             required+=n==0?0:DrawCommands.budget(f,n);
@@ -451,8 +491,8 @@ final class Pipeline {
             if (key==null || key.color!=color || key.depth!=depthFormat || key.mode!=topology ||
                     key.face!=culling || key.front!=winding || key.compare!=depthTest || key.writeZ!=writeZ ||
                     key.mask!=mask || key.src!=from || key.dst!=to || key.offset!=offset ||
-                    key.formats!=formats || key.strides!=strides || key.table!=table || key.neutral!=neutral) {
-                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table,neutral);
+                    key.formats!=formats || key.strides!=strides || key.table!=table || key.neutral!=neutral || key.fields!=fields) {
+                key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,formats,strides,table,neutral,fields);
                 var cached=pipelines.get(key);
                 pipeline=cached!=null?cached:build(s,key,p);
                 p.lastKey=key;
@@ -477,7 +517,8 @@ final class Pipeline {
             int changed=0;
             Data last=null;
             int mapped=0;
-            for (int i=0;!table && i<8;i++) if ((p.attributes&(1<<i))!=0) {
+            if (fields!=0) interleaved++;
+            for (int i=0;!table && i<8;i++) if ((p.attributes&(1<<i))!=0 && (fields&(255L<<(8*i)))==0) {
                 var a=input(i);
                 long id=gpu.slot.arena.id;
                 int at=0;
@@ -492,8 +533,7 @@ final class Pipeline {
                     } else id=b.storage.id;
                     at+=a.offset;
                 } else {
-                    at=gpu.reserve(16,16);
-                    for (int c=0;c<4;c++) gpu.slot.arena.mapped.putFloat(at+c*4,constants[i][c]);
+                    at=constant(i);
                 }
                 if (vertices[i]!=id || vertexOffsets[i]!=at) {
                     changed|=1<<i;
