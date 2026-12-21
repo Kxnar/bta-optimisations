@@ -23,7 +23,8 @@ public final class Scenario {
     private static boolean reopen;
     private static final int distance=Integer.getInteger("fixture.distance",8);
     private static final int scale=Math.max(1,(distance*distance+63)/64);
-    private static final long[] times = new long[Travel.ENABLED ? 96000 : 55000*scale];
+    private static final boolean longReplay=steady && Boolean.getBoolean("fixture.longReplay");
+    private static final long[] times = new long[Travel.ENABLED ? 96000 : longReplay ? 240000 : 55000*scale];
 
     static Object field(Object target, String name) throws Exception {
         Class<?> type = target.getClass();
@@ -185,7 +186,10 @@ public final class Scenario {
             boolean extended = steady && steadyFrames > 4096;
             int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
             long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
-            if (Travel.ENABLED) {
+            if (longReplay) {
+                frameLimit=times.length;
+                limit=300_000_000_000L;
+            } else if (Travel.ENABLED) {
                 frameLimit=times.length;
                 limit=180_000_000_000L;
                 if (quiet==180 && Travel.advance(mc,provider,frame,now-begin)) {

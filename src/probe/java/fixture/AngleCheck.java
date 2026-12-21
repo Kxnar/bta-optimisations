@@ -109,6 +109,12 @@ final class AngleCheck {
                 animation.update(sprite.getImageData(layer));
             Checks.settle(mc);
             GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+            if (Boolean.getBoolean("fixture.capturePan")) {
+                try (var stream=new java.io.FileOutputStream("pan-"+i+".rgba")) {
+                    var data=pixels.duplicate();
+                    while (data.hasRemaining()) stream.getChannel().write(data);
+                }
+            }
             pan.update(pixels.duplicate());
             hash.update(pixels);
             varying.add(HexFormat.of().formatHex(hash.digest()));

@@ -43,11 +43,20 @@ public class RenderJfr {
             }
         }
         var warm=Pattern.compile("STABLE start=(\\d+) length=(\\d+)").matcher(log);
-        int split=warm.find() ? Integer.parseInt(warm.group(1)) : times.length;
+        var route=Pattern.compile("RENDER_ROUTE stationary n=(\\d+) start=(\\d+)").matcher(log);
+        int split=times.length, end=times.length;
+        if (warm.find()) {
+            split=Integer.parseInt(warm.group(1));
+            end=split+Integer.parseInt(warm.group(2));
+        } else if (route.find()) {
+            split=Integer.parseInt(route.group(2));
+            end=split+2*Integer.parseInt(route.group(1));
+        }
+        if (split<0 || end>times.length) throw new IllegalArgumentException("incomplete frame window");
         System.out.println("Top frame samples in the world");
         hot.entrySet().stream().sorted(Map.Entry.<String,Integer>comparingByValue().reversed()).limit(15).forEach(System.out::println);
         for (int phase=0;phase<2;phase++) {
-            int first=phase==0 ? 0 : split,last=phase==0 ? split : times.length;
+            int first=phase==0 ? 0 : split,last=phase==0 ? split : end;
             if (first==last) continue;
             var order=new ArrayList<Integer>();
             for (int i=first;i<last;i++) order.add(i);

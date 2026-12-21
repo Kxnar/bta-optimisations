@@ -38,6 +38,11 @@ def resident(meta,log):
     backend=meta.get('renderer')
     if not backend:
         return
+    if backend=='direct':
+        if ('VULKAN_ONLY api=none' not in log or 'RESIDENT backend=' in log
+                or not re.search(r'VULKAN_EXIT presents=[1-9]\d* draws=[1-9]\d* terrain=[1-9]\d*',log)):
+            raise ValueError('Missing direct Vulkan client coverage')
+        return
     if meta.get('native_replay'):
         if not re.search(r'VULKAN_NATIVE device=.* draws=[1-9]\d* changed=[1-9]\d* ',log) or 'VULKAN_COMPARE pixels=' not in log:
             raise ValueError('Missing native Vulkan replay')
@@ -592,7 +597,7 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             raise ValueError('Diagnostic launches excluded from timing')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
-        controls.add((tuple(sorted(deps.items())), bool(m.get('render_route')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
+        controls.add((tuple(sorted(deps.items())), bool(m.get('render_route')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), bool(m.get('long_replay')), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))

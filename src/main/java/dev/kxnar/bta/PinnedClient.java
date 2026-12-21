@@ -145,7 +145,16 @@ public final class PinnedClient implements IMixinConfigPlugin {
     }
 
     public String getRefMapperConfig() { return null; }
-    public List<String> getMixins() { return null; }
+    private static final boolean DIRECT="direct".equals(System.getProperty("btaopt.renderer"));
+
+    public List<String> getMixins() {
+        if (!DIRECT) return null;
+        if (!knownStack || !verified || getClass().getResource("vk/Commands.class")==null
+                || FabricLoader.getInstance().isModLoaded("halplibe"))
+            throw new IllegalStateException("Vulkan client requires the pinned standalone build. Start stock separately.");
+        return FabricLoader.getInstance().isModLoaded("optfixture")
+                ? List.of("VulkanClient","VulkanFixture") : List.of("VulkanClient");
+    }
     public void acceptTargets(Set<String> own, Set<String> others) {}
     public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {
         // Mixin's NEW injector handles constructors, not primitive NEWARRAY.
@@ -166,5 +175,8 @@ public final class PinnedClient implements IMixinConfigPlugin {
             }
         }
     }
-    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {}
+    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {
+        if (DIRECT && (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")))
+            VulkanCalls.lower(node);
+    }
 }

@@ -48,7 +48,7 @@ def saved_input(folder):
 
 def run(args, enabled, source=None):
     from build import vulkan_deps
-    classpath = DEPS + (vulkan_deps() if args.renderer=='vulkan' else [])
+    classpath = DEPS + (vulkan_deps() if args.renderer in ('vulkan','direct') else [])
     mods = [PROBE]
     if enabled:
         mods.append(MOD)
@@ -86,6 +86,10 @@ def run(args, enabled, source=None):
                                      'pauseOnLostFocus:false\nenableVsync:false\ncustomFpsLimit:0\n')
     flags = ['-Dfixture.verify='+str(args.verify).lower(), '-Xms512m', '-Xmx2g', '-Dfixture.key='+key, '-Dfixture.reopen='+str(bool(source)).lower()]
     flags.append('-Dfixture.distance='+str(args.rd))
+    if enabled and args.renderer=='direct':
+        flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
+        if args.verify:
+            flags.append('-Xlog:class+init=info:file=init.log')
     if enabled and args.renderer:
         flags.append('-Dbtaopt.renderer='+args.renderer)
         if args.directional: flags.append('-Dbtaopt.directional=true')
@@ -192,6 +196,8 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.trace=true')
     disabled = GROUPS.get(args.ablate, '').split() if enabled else []
     flags += ['-Dbtaopt.disable.'+name+'=true' for name in disabled]
+    if args.long_replay:
+        flags.append('-Dfixture.longReplay=true')
     if args.moving_replay:
         flags.append("-Dfixture.movingReplay=true")
     if args.steady:
@@ -231,7 +237,7 @@ def run(args, enabled, source=None):
     start = time.monotonic()
     try:
         with (game/'game.log').open('w') as log:
-            result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=280 if args.travel else 160*max(1,(args.rd**2+63)//64))
+            result = subprocess.run(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=390 if args.long_replay else 280 if args.travel else 160*max(1,(args.rd**2+63)//64))
         elapsed = time.monotonic() - start
     finally:
         # Retain logs and the fixture world on failures too, without duplicating local game files.
@@ -256,7 +262,7 @@ def run(args, enabled, source=None):
                 pipeline=args.pipeline, mesh=args.mesh, bands=args.bands, mesh_trial=args.mesh_trial, packed_trial=args.packed_trial,
                 **{name+'_trial':getattr(args,name+'_trial') for name in FLAT_TRIALS},
                 upload_trial=args.upload_trial, trace=args.trace, ablate=args.ablate if enabled else None,
-                steady_frames=args.steady_frames, moving_replay=args.moving_replay, snapshot=args.snapshot, source=source.name if source else None)
+                steady_frames=args.steady_frames,long_replay=args.long_replay, moving_replay=args.moving_replay, snapshot=args.snapshot, source=source.name if source else None)
     (game/'run.json').write_text(json.dumps(meta, indent=2))
     output = (game/'game.log').read_text(errors='replace')
     print('\n'.join(s for s in output.splitlines() if 'FIXTURE' in s)[-1400:], flush=True)
@@ -272,6 +278,10 @@ def run(args, enabled, source=None):
         raise RuntimeError('Unexpected renderer hook state')
     if (args.pending_trial or args.verify and not args.overworld) and 'FIXTURE ordered pending writes=129' not in output:
         raise RuntimeError('Incomplete queued writes')
+    if enabled and args.renderer=='direct' and args.verify:
+        initialized=(game/'init.log').read_text()
+        if re.search(r"Initializing 'org/lwjgl/opengl/(GL[0-9]*C?|GLCapabilities|GLX|ARB\w+)'",initialized):
+            raise RuntimeError('OpenGL binding initialized during Vulkan verification')
     if enabled and args.renderer:
         from report import resident
         resident(meta,output)
@@ -387,7 +397,7 @@ def run(args, enabled, source=None):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--native-replay',type=Path,help='diagnostic native Vulkan library built from src/native')
-    p.add_argument('--renderer',choices=('vulkan','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
+    p.add_argument('--renderer',choices=('direct','vulkan','gl','zink'),help='request LWJGL Vulkan, resident GL or diagnostic Mesa Zink on B')
     p.add_argument('--directional',action='store_true',help='reject projected back-facing cube pairs on B')
     p.add_argument('--greedy',action='store_true',help='merge flat opaque rectangles on B')
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
@@ -466,7 +476,10 @@ if __name__ == '__main__':
     p.add_argument('--ablate', choices=GROUPS, help='disable one patch group in mod runs')
     p.add_argument('--legacy', action='store_true')
     p.add_argument('--recorder', type=Path)
+    p.add_argument('--long-replay',action='store_true',help='Five-minute watchdog for slow RD8 saved replays. All drain and frame gates stay active.')
     args = p.parse_args()
+    if args.long_replay and (not args.steady or args.rd!=8 or args.upload_trial):
+        p.error('--long-replay requires an ordinary RD8 --steady replay')
     if args.renderer=='vulkan' and (args.greedy or args.hiz or args.directional):
         p.error('Vulkan uses its own pass layout')
     if args.native_replay:
