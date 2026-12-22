@@ -4,7 +4,6 @@ import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import java.util.*;
 import net.minecraft.client.world.WorldClient;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.world.*;
 import net.minecraft.core.world.biome.Biome;
@@ -62,7 +61,7 @@ abstract class SpawnMixin {
     private static int opt$window(List<Player> players, World world, SpawnerConfig config) {
         int n = players.size();
         if (n != 1 || players.getClass() != ObjectArrayList.class || world.getClass() != WorldClient.class
-                || world.getChunkProvider().getClass() != ChunkProviderThreadedClient.class
+                || !(world.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider)
                 || ELIGIBLE_CHUNKS_FOR_SPAWNING.getClass() != ObjectOpenHashSet.class
                 || !ELIGIBLE_CHUNKS_FOR_SPAWNING.isEmpty()) return n;
         var center = new ChunkPos(players.get(0));

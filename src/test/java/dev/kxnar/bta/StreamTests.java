@@ -31,21 +31,33 @@ final class StreamTests {
                 assert "simulated".equals(expectedFailure.getMessage());
             }
         }
-        var gaps = new GapIndex();
-        var live = new TreeMap<Long,Long>();
-        for (int test = 0; test < 100000; test++) {
-            long start = 64L * rng.nextInt(256);
-            int length = rng.nextInt(64) + 1;
-            if (rng.nextBoolean()) {
-                live.put(start, (long)length);
-                gaps.change(start, 16, start + 16 + length);
-            } else {
-                live.remove(start);
-                gaps.forget(start);
+        // Never hands out the same range twice, and merges every gap it gets back.
+        for (int unit:new int[]{16,28}) {
+            var space=new dev.kxnar.bta.mesh.Space(unit);
+            var live=new TreeMap<Long,Long>();
+            long used=0;
+            for (int test=0;test<200000;test++) {
+                if (live.isEmpty() || rng.nextInt(100)<(test/20000%2==0?55:45)) {
+                    long size=(long)unit*(1+rng.nextInt(rng.nextBoolean()?8:400)),at=space.take(size);
+                    var before=live.floorEntry(at);
+                    var after=live.ceilingEntry(at);
+                    assert at%unit==0 && (before==null || before.getKey()+before.getValue()<=at);
+                    assert after==null || at+size<=after.getKey();
+                    live.put(at,size);
+                    used+=size;
+                } else {
+                    Long at=live.floorKey((long)(rng.nextDouble()*space.top()));
+                    if (at==null) at=live.firstKey();
+                    long size=live.remove(at);
+                    space.free(at,size);
+                    used-=size;
+                }
+                var last=live.lastEntry();
+                assert space.used()==used && space.top()==(last==null?0:last.getKey()+last.getValue());
             }
-            long wanted = -1;
-            for (var e : live.entrySet()) if (e.getValue() > length) { wanted = e.getKey(); break; }
-            assert wanted == gaps.firstFit(length);
+            while (!live.isEmpty()) { var e=live.pollFirstEntry(); space.free(e.getKey(),e.getValue()); }
+            assert space.top()==0 && space.used()==0 && space.take(unit)==0;
         }
+        System.out.println("Region streams and vertex space passed");
     }
 }

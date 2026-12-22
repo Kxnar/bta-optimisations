@@ -24,6 +24,7 @@ abstract class Lights extends LightingEngineLegacy {
         @Unique private static int opt$stencils;
         @Unique private ChunkSection opt$interior;
         @Unique private boolean opt$sky;
+        @Unique private int opt$sectionY;
 
         // The first read precedes the block and sky tests. The following six precede
         // the first mutation, listener or recursive schedule. Never cross a section
@@ -41,7 +42,7 @@ abstract class Lights extends LightingEngineLegacy {
             require=6,allow=6)
         private int opt$adjacent(World world, LightLayer layer, int x, int y, int z) {
             ChunkSection section=opt$interior;
-            if (section==null) return opt$read(world,layer,x,y,z,false);
+            if (section==null || opt$sectionY!=(y>>4)) return opt$read(world,layer,x,y,z,false);
             if (opt$audit && ++opt$stencils==10000) System.out.println("AUDIT interior lighting=10000");
             return opt$packed(section,world,layer,x,y,z);
         }
@@ -75,11 +76,17 @@ abstract class Lights extends LightingEngineLegacy {
                     && x>=-32000000 && x<=32000000 && z>=-32000000 && z<=32000000
                     && y<world.getHeightBlocks() && world.getChunkProvider() instanceof Neighbourhood provider) {
                 Chunk chunk=provider.btaopt$current(x>>4,z>>4);
+                // Crossing a column changes Java's last-query cursor. Use its
+                // ordinary positive probe first. A miss is zero for an in-bounds cell.
+                if (chunk==null && !centre) {
+                    if (!provider.btaopt$probe(x>>4,z>>4)) return 0;
+                    chunk=provider.btaopt$current(x>>4,z>>4);
+                }
                 if (chunk!=null && chunk.getClass()==Chunk.class) {
                     ChunkSection section=chunk.getSection(y>>4);
                     if (section.getClass()==ChunkSection.class) {
-                        if (centre && (x&15)>0 && (x&15)<15 && (y&15)>0 && (y&15)<15 && (z&15)>0 && (z&15)<15
-                                && y+1<world.getHeightBlocks()) {
+                        if (centre && (x&15)>0 && (x&15)<15 && (z&15)>0 && (z&15)<15) {
+                            opt$sectionY=y>>4;
                             opt$interior=section;
                             opt$sky=layer==LightLayer.Sky && y>=chunk.heightMap[(z&15)<<4 | (x&15)];
                         }
@@ -150,33 +157,6 @@ abstract class Lights extends LightingEngineLegacy {
                 }
             }
             neighborLightPropagationChanged(engine,world,layer,x,y,z,value);
-        }
-    }
-
-    // Keep the original newest-first window of twelve boxes. A later
-    // candidate can only absorb the request if every bound lies within
-    // one cell of the corresponding side. Widen before subtracting.
-    @Mixin(value=LightingEngineLegacy.class,remap=false)
-    static abstract class Bounds {
-        @Unique private static final boolean opt$verify=Boolean.getBoolean("btaopt.audit");
-        @Unique private int opt$rejected;
-
-        @Redirect(method="scheduleLightingUpdate",at=@At(value="INVOKE",target=
-                "Lnet/minecraft/core/world/lighting/LightingEngineLegacy$LightUpdate;expandToContain(IIIIII)Z"),allow=1)
-        private boolean opt$candidate(LightUpdate box,int x,int y,int z,int x1,int y1,int z1) {
-            if (box.getClass()==LightUpdate.class) {
-                long margin=((long)x-box.minX+1) | ((long)box.maxX-x1+1)
-                          | ((long)y-box.minY+1) | ((long)box.maxY-y1+1)
-                          | ((long)z-box.minZ+1) | ((long)box.maxZ-z1+1);
-                if (margin<0) {
-                    if (opt$verify) {
-                        if (box.expandToContain(x,y,z,x1,y1,z1)) throw new AssertionError("missed light merge");
-                        if (++opt$rejected==10000) System.out.println("AUDIT disjoint light updates=10000");
-                    }
-                    return false;
-                }
-            }
-            return box.expandToContain(x,y,z,x1,y1,z1);
         }
     }
 

@@ -134,6 +134,53 @@ class Report(Isolated):
         with redirect_stdout(StringIO()),self.assertRaises(SystemExit):
             report.exact(*paths)
 
+    def test_stream_observations_match_publisher(self):
+        path=self.root/'stream-audit.csv'
+        header='event,tick,x,z,residents,populated,light_steps,light_pending,joins,world_random\n'
+        ticks='tick,1,,,25,9,5,0,0,abc\n'
+        start='before,1,0,-3,25,9,5,0,0,abc\n'
+        end='after,1,0,-3,26,10,5,7,0,abc\n'
+        summary=('STREAM_AUDIT ticks=1 lights=5 joins=0 calls=1 resident_changes=1 '
+                 'population_changes=1 light_changes=1 random_changes=0\n')
+        receipt='BTA stream frame_columns=1\n'
+        path.write_text(header+ticks+start+end)
+        report.verify_stream_audit(path,summary+receipt,True)
+        for bad in [summary,summary+receipt+receipt,summary+receipt.replace('=1','=2')]:
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,bad,True)
+        for bad in ['',end.replace('-3','3'),end.replace('abc','def'),end+start+end]:
+            path.write_text(header+ticks+start+bad)
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,summary+receipt,True)
+        path.write_text(header+ticks)
+        disabled=summary.replace('=1','=0').replace('ticks=0','ticks=1')
+        report.verify_stream_audit(path,disabled,False)
+        marker=disabled+'STAGING_AUDIT pairs=1\nCOLUMN_STAGE staged=1\n'
+        stages=header+ticks+start.replace('before','stage')+start.replace('before','staged')
+        path.write_text(stages)
+        report.verify_stream_audit(path,marker,False)
+        empty=header+ticks+start.replace('before','clear')+start.replace('before','cleared')
+        path.write_text(empty)
+        receipt_clear=disabled+'CLEAR_AUDIT pairs=1\nSTREAM_PROVIDER clear_meshes=1\n'
+        report.verify_stream_audit(path,receipt_clear,False)
+        for invalid in (disabled, receipt_clear.replace('meshes=1','meshes=0'),receipt_clear.replace('pairs=1','pairs=0')):
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,invalid,False)
+        path.write_text(empty.replace('cleared,1','cleared,2'))
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,receipt_clear,False)
+        path.write_text(stages)
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,marker.replace('staged=1','staged=0'),False)
+        for changed in ('abc','25','-3'):
+            prefix,suffix=stages.rsplit(changed,1)
+            path.write_text(prefix+'8'+suffix)
+            with self.assertRaises(ValueError):
+                report.verify_stream_audit(path,marker,False)
+        path.write_text(header+ticks)
+        with self.assertRaises(ValueError):
+            report.verify_stream_audit(path,disabled,True)
+
     def test_route_boundary(self):
         path=self.run_folder('travel',False)
         meta=path/'run.json'
@@ -150,6 +197,31 @@ class Report(Isolated):
             log.write_text(text.replace(bad,bad+'1',1))
             with self.assertRaises(ValueError):
                 report.read_run(path)
+
+    def test_travel_windows_include_boundary_intervals_once(self):
+        from itertools import accumulate
+        # The last entry interval and first travel interval are both slow.
+        # Include intervals either side of the 60 Hz and 30 Hz boundaries.
+        entry=[1_000_000]*197+[20_000_000,60_000_000]
+        moves=[50_000_000,16_666_666,16_666_667,33_333_333,33_333_334]+[2_000_000]*795
+        frames=list(accumulate(entry+moves, initial=5_000_000))
+        lines=[]
+        for i,(x,z) in enumerate(((0,0),(-3,0),(-3,3),(0,3),(0,0))):
+            n=(i+1)*200
+            lines.append(f'TRAVEL stop={i} x={x} z={z} frame={n} ns={frames[n-1]} ticks={i*40}')
+        values=report.travel_windows(frames,'\n'.join(lines))
+        self.assertEqual(values['entry_frames'],199)
+        self.assertEqual(values['entry_p99_ms'],20)
+        self.assertEqual(values['entry_worst_ms'],60)
+        self.assertEqual(values['travel_frames'],800)
+        self.assertEqual(values['travel_p99_ms'],2)
+        self.assertEqual(values['travel_worst_ms'],50)
+        self.assertEqual(values['travel_over_60hz'],4)
+        self.assertEqual(values['travel_over_30hz'],2)
+        self.assertAlmostEqual(values['travel_fps'],800e9/sum(moves))
+        self.assertAlmostEqual(sum(values[f'leg{i}_ms'] for i in range(1,5)),values['travel_ms'])
+        with self.assertRaises(ValueError):
+            report.travel_windows(frames,'\n'.join(lines).replace('frame=400','frame=1001'))
 
     def test_save_digest_and_workload(self):
         paths = [self.run_folder('stock',False), self.run_folder('mod',True)]

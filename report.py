@@ -59,6 +59,78 @@ def resident(meta,log):
         if (presents<=start or draws<terrain or indexed>terrain or remaining
                 or not min(terrain,upload,peak,pipelines) or meta.get('terrain_views') and not reads):
             raise ValueError('Incomplete Vulkan work or leaked allocation')
+        frames=re.findall(r'GAME_FRAME frames=(\d+) worlds=(\d+) materials=(\d+)([^\n]*)',log)
+        if frames:
+            if len(frames)!=1:
+                raise ValueError('Duplicate frame renderer records')
+            n,worlds,materials,rest=frames[0]
+            if meta.get('stock_frame'):
+                if any(map(int,(n,worlds,materials))):
+                    raise ValueError('Stock traversal requested but frame renderer ran')
+            elif not int(n) or not int(worlds):
+                raise ValueError('Inactive frame renderer')
+            counters=dict(re.findall(r'(\w+)=(\d+)',rest))
+            if meta.get('early_present') and 'early' in counters and not int(counters['early']):
+                raise ValueError('Inactive early presentation')
+            if meta.get('hud_trial') and not meta.get('stock_frame') and 'hud' in counters:
+                if not all(int(counters.get(k,0)) for k in ('hud','glyph_reuse','glyph_rebuild')):
+                    raise ValueError('Incomplete live HUD coverage')
+        elif meta.get('stock_frame'):
+            raise ValueError('Missing traversal witness')
+        if 'FRAME_EFFECTS ' in log:
+            passes=re.findall(r'FRAME_EFFECTS hand=(\d+) overlay=(\d+) world=(\d+) final=(\d+) '
+                              r'weather=(\d+) sky=(\d+) clouds=(\d+) aurora=(\d+)',log)
+            if len(passes)!=1 or len(frames)!=1:
+                raise ValueError('Missing or duplicate pass controller')
+            hand,overlay,post,final,weather,sky,clouds,aurora=map(int,passes[0])
+            if meta.get('stock_frame'):
+                if any(map(int,passes[0])):
+                    raise ValueError('Stock traversal executed a replacement pass')
+            elif (hand!=int(frames[0][1]) or post<hand or not final
+                    or max(overlay,weather,sky,clouds,aurora)>hand):
+                raise ValueError('Incomplete world or composite traversal')
+            extra=re.findall(r'FRAME_EFFECTS [^\n]* models=(\d+) tiles=(\d+)([^\n]*)',log)
+            if extra:
+                models,tiles,rest=extra[0]
+                features=dict(re.findall(r'(\w+)=(\d+)',rest))
+                if meta.get('stock_frame'):
+                    if int(models) or int(tiles) or any(map(int,features.values())):
+                        raise ValueError('Stock traversal used the replacement actor or HUD path')
+                else:
+                    if meta.get('dense_scene') and (not int(models) or not int(tiles)):
+                        raise ValueError('Missing sign or boat callbacks')
+                    if 'HUD_ATLAS ' in log and (not all(int(features.get(k,0)) for k in ('atlas','debug','reference_hud'))
+                            or not re.search(r'HUD_ATLAS rgba=[1-9]\d* matched=true',log)):
+                        raise ValueError('Missing HUD inspection pass')
+                    if meta.get('all_effects') and (not weather or not clouds or meta.get('rd',0)>4 and not sky):
+                        raise ValueError('Missing environment pass')
+        # Earlier archived clients predate these counters. Once emitted,
+        # the graphics stream and its GPU/readback totals must reconcile.
+        if 'SCENE_PACKETS ' in log or 'SCENE_VISIBILITY ' in log:
+            packets=re.findall(r'SCENE_PACKETS draws=(\d+) merged=(\d+) worker_draws=(\d+) pages=(\d+)',log)
+            visibility=re.findall(r'SCENE_VISIBILITY models=(\d+) skin=(\d+) text=(\d+) particles=(\d+) '
+                                  r'dispatches=(\d+) cpu=(\d+) checked=(\d+) culled=(\d+)',log)
+            if len(packets)!=1 or len(visibility)!=1:
+                raise ValueError('Missing or duplicate scene records')
+            recorded,merged,worker,pages=map(int,packets[0])
+            if (recorded not in (0,draws) or merged>recorded or worker>recorded or pages>worker
+                    or bool(worker)!=bool(pages)):
+                raise ValueError('Incomplete graphics snapshot')
+            model,skin,text,fx,dispatch,cpu,checked,culled=map(int,visibility[0])
+            total=model+skin+text+fx
+            if (total>recorded or culled>checked or checked+cpu>total or dispatch>total-cpu
+                    or meta.get('vk_profile') and checked+cpu!=total
+                    or meta.get('dense_scene') and meta.get('vk_cull') and recorded
+                    and not min(model,skin,text,dispatch)):
+                raise ValueError('Incomplete GPU scene commands')
+        if 'FRAME_FLIGHT ' in log:
+            delivery=re.findall(r'FRAME_FLIGHT delivered=(\d+) ready=(\d+)',log)
+            if len(delivery)!=1 or not frames:
+                raise ValueError('Missing frame receipt')
+            delivered,ready=map(int,delivery[0])
+            early=dict(re.findall(r'(\w+)=(\d+)',frames[0][3])).get('early')
+            if ready>delivered or early!=str(delivered):
+                raise ValueError('Incomplete frame receipt')
         jobs=re.findall(r'jobs=(\d+) used=(\d+) cancelled=(\d+) peak=(\d+) pending=(\d+)',log)
         for row in jobs:
             submitted,used,cancelled,high,pending=map(int,row)
@@ -119,6 +191,86 @@ def resident(meta,log):
         raise ValueError('Inactive depth hierarchy')
     if meta.get('terrain_views') and not any(int(r[8]) for r in rows):
         raise ValueError('Missing live VBO reconstruction')
+
+
+def verify_stream_audit(path, log, enabled):
+    """Verify the tick trace against the frame publisher's own close count."""
+    receipts=re.findall(r'BTA stream frame_columns=(\d+)',log)
+    totals=re.findall(r'STREAM_AUDIT ticks=(\d+) lights=(\d+) joins=(\d+) calls=(\d+) '
+                      r'resident_changes=(\d+) population_changes=(\d+) light_changes=(\d+) random_changes=(\d+)',log)
+    if len(totals)!=1:
+        raise ValueError('Missing stream audit')
+    ticks,lights,joins,calls,*changes=map(int,totals[0])
+    if not ticks or not lights or enabled!=(calls>0) or receipts!=([str(calls)] if enabled else []):
+        raise ValueError('Incomplete frame publisher trace')
+    with path.open() as source:
+        rows=iter(csv.DictReader(source))
+        clock=admitted=stages=clears=0
+        columns=['residents','populated','light_pending','world_random']
+        seen=[0]*len(columns)
+        for row in rows:
+            if row['event']=='tick':
+                clock+=1
+                if int(row['tick'])!=clock or int(row['light_steps'])>lights or int(row['joins'])>joins:
+                    raise ValueError('Invalid stream clock')
+                continue
+            end=next(rows,None)
+            if row['event'] in ('stage','clear'):
+                stage=row['event']=='stage'
+                if (not end or end['event']!=('staged' if stage else 'cleared') or int(row['tick'])!=clock
+                        or any(row[k]!=end[k] for k in row if k!='event')):
+                    raise ValueError('Frame preparation changed the live world')
+                if stage: stages+=1
+                else: clears+=1
+                continue
+            if (row['event']!='before' or not end or end['event']!='after' or int(row['tick'])!=clock
+                    or any(row[k]!=end[k] for k in ('tick','x','z'))):
+                raise ValueError('Unpaired admission')
+            admitted+=1
+            for i,k in enumerate(columns):
+                seen[i]+=row[k]!=end[k]
+        checked=re.findall(r'STAGING_AUDIT pairs=(\d+)',log)
+        if checked or stages:
+            counts=re.findall(r'COLUMN_STAGE staged=(\d+)',log)
+            if checked!=[str(stages)] or counts and counts!=checked or enabled and stages:
+                raise ValueError('Incomplete staged column coverage')
+        clear_pairs=re.findall(r'CLEAR_AUDIT pairs=(\d+)',log)
+        clear_totals=re.findall(r'STREAM_PROVIDER [^\n]*?clear_meshes=(\d+)',log)
+        if clears or clear_pairs or clear_totals:
+            if clear_pairs!=[str(clears)] or (clears or clear_totals) and clear_pairs!=clear_totals:
+                raise ValueError('Incomplete empty rebuild coverage')
+        if (clock,admitted,seen)!=(ticks,calls,changes):
+            raise ValueError('Stream totals disagree with rows')
+
+
+def travel_windows(frames, log):
+    """Use the last quiet swap at stop zero as the start of movement."""
+    route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
+    points=[tuple(map(int,pt)) for pt in route]
+    expected=[(0,0,0),(1,-3,0),(2,-3,3),(3,0,3),(4,0,0)]
+    if [p[:3] for p in points]!=expected or points[-1][3]!=len(frames):
+        raise ValueError('Incomplete travel route')
+    values={}
+    last=0
+    for step,x,z,n,ns,ticks in points:
+        if n<last+180 or n>len(frames) or frames[n-1]!=ns:
+            raise ValueError('Unverified travel boundary')
+        if step:
+            values[f'leg{step}_ms']=(ns-frames[last-1])/1e6
+        last=n
+    split=points[0][3]-1
+    values['travel_ms']=(frames[-1]-frames[split])/1e6
+    # Each interval belongs to exactly one window. Include all four moves,
+    # their first interval and every quiet interval required by the fixture.
+    for name,start,end in [('entry',0,split),('travel',split,len(frames)-1)]:
+        dt=sorted(frames[i]-frames[i-1] for i in range(start+1,end+1))
+        values[name+'_frames']=len(dt)
+        values[name+'_fps']=len(dt)*1e9/(frames[end]-frames[start])
+        values[name+'_p99_ms']=dt[math.ceil(.99*len(dt))-1]/1e6
+        values[name+'_worst_ms']=dt[-1]/1e6
+        values[name+'_over_60hz']=sum(ns*60>1_000_000_000 for ns in dt)
+        values[name+'_over_30hz']=sum(ns*30>1_000_000_000 for ns in dt)
+    return values
 
 
 def read_run(folder):
@@ -205,19 +357,7 @@ def read_run(folder):
                   settled_fps=179e9/(frames[-1]-elapsed), main_MB=int(re.search(
                       r'FIXTURE threadBytes=(\d+)', log)[1])/1e6, process_s=meta['elapsed'])
     if meta.get('travel'):
-        route=re.findall(r'TRAVEL stop=(\d+) x=(-?\d+) z=(-?\d+) frame=(\d+) ns=(\d+) ticks=(\d+)',log)
-        points=[tuple(map(int,pt)) for pt in route]
-        expected=[(0,0,0),(1,-3,0),(2,-3,3),(3,0,3),(4,0,0)]
-        if [p[:3] for p in points]!=expected or points[-1][3]!=len(frames):
-            raise ValueError('Incomplete travel route')
-        last=0
-        for step,x,z,n,ns,ticks in points:
-            if n<last+180 or frames[n-1]!=ns:
-                raise ValueError('Unverified travel boundary')
-            last=n
-            if step:
-                values[f'leg{step}_ms']=(ns-points[step-1][4])/1e6
-        values['travel_ms']=(points[-1][4]-points[0][4])/1e6
+        values.update(travel_windows(frames,log))
     if meta.get('after_create') and (not meta.get('native_spawn') or not meta.get('lifecycle')
                                       or meta.get('snapshot') or meta.get('source')):
         raise ValueError('Expected a fresh world at native spawn')
@@ -244,7 +384,11 @@ def read_run(folder):
                 values[f"q{q}_ms"]=(window[begin+quarter]-window[begin])/(quarter*1e6)
     if meta.get('render_route'):
         rows=re.findall(r'RENDER_ROUTE (stationary|moving) n=(\d+) start=(\d+) ticks=(\d+) ns=(\d+) p50=(\d+) p95=(\d+) p99=(\d+) worst=(\d+)',log)
-        if [row[0] for row in rows]!=['stationary','moving'] or int(rows[1][2])-int(rows[0][2])!=1024:
+        cycles=meta.get('route_cycles',1)
+        if cycles not in (1,4,8):
+            raise ValueError('Unexpected number of turns')
+        length=1024*cycles
+        if [row[0] for row in rows]!=['stationary','moving'] or int(rows[1][2])-int(rows[0][2])!=length:
             raise ValueError('Missing matched route windows')
         values=dict(title_ms=values['title_ms'],process_s=values['process_s'],
                     first_ms=frames[0]/1e6,drain_ms=frames[int(rows[0][2])-180]/1e6)
@@ -252,7 +396,7 @@ def read_run(folder):
             n,start,ticks,total,*tails=map(int,row)
             window=frames[start-1:start+n]
             dt=sorted(b-a for a,b in zip(window,window[1:]))
-            if (n!=1024 or start<180 or ticks<1 or len(dt)!=n or sum(dt)!=total
+            if (n!=length or start<180 or ticks<1 or len(dt)!=n or sum(dt)!=total
                     or [dt[n//2],dt[math.ceil(.95*n)-1],dt[math.ceil(.99*n)-1],dt[-1]]!=tails):
                 raise ValueError('Unverified frame intervals')
             values[name+'_fps']=n*1e9/total
@@ -523,8 +667,19 @@ def memory(folder, meta, values, samples):
     values['replay_MiB'] = median(middle)/1024
 
 
-def lifecycle_values(meta, values, log):
-    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
+def quit_values(meta, log):
+    idle=r'(?:true|false)' if meta.get('lifecycle') else 'true'
+    result = re.findall(rf'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn={idle} idleTitle={idle} reopen=(\d+) edits=81',log)
+    if len(result)!=1:
+        raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
+    opened,click,returned,reopen = map(int,result[0])
+    if not (opened>=click>=returned>0 and reopen>0):
+        raise ValueError('Invalid transition timestamps')
+    return dict(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
+
+
+def lifecycle_values(meta, values, log, *, include_force=False):
+    if any(meta.get(k) for k in ('dimensions','write_fault','exit_at_menu','cds','stream_audit')) or 'Picked up JAVA_TOOL_OPTIONS' in log:
         raise ValueError('Separate storage checks and diagnostic launches from lifecycle timing')
     titles=re.findall(r'LIFE title_ms=(\d+)',log)
     records=re.findall(r'LIFE first_ns=(\d+) near_ns=(\d+) settle_ns=(\d+) swaps=(\d+) missing_3x3=(\d+) no_draw=(\d+)',log)
@@ -546,6 +701,18 @@ def lifecycle_values(meta, values, log):
         if not 0<write<=total or total/1e6<values['click_title_ms']+values['reopen_ms']:
             raise ValueError('Invalid write or reopen ordering')
         values.update(last_write_ms=write/1e6,click_reopened_ms=total/1e6)
+        phases=re.findall(r'LIFE menu_begin_ns=(\d+) menu_end_ns=(\d+) earlier_swaps=(\d+)',log)
+        if phases:
+            begin,end,swaps=map(int,phases[0])
+            if len(phases)!=1 or not values['handler_ms']<=begin/1e6<=end/1e6<=values['click_title_ms']:
+                raise ValueError('Invalid menu presentation order')
+            values.update(menu_begin_ms=begin/1e6,menu_end_ms=end/1e6,earlier_swaps=swaps)
+        force=re.findall(r'LIFE force_ns=(\d+)',log)
+        if force:
+            if len(force)!=1 or not write<=int(force[0])<=total:
+                raise ValueError('Invalid force receipt')
+            if include_force:
+                values['force_ms']=int(force[0])/1e6
 
 
 def exit_pair(fresh, reopened):
@@ -584,15 +751,8 @@ def compare(paths, portals=False, atlas=False, saves=False, trial=None, quits=Fa
             raise ValueError('Use --quits only for menu transitions')
         if quits:
             log = (folder/'game.log').read_text(errors='replace')
-            idle=r'(?:true|false)' if meta.get('lifecycle') else 'true'
-            result = re.findall(rf'QUIT open=(\d+) click=(\d+) return=(\d+) idleReturn={idle} idleTitle={idle} reopen=(\d+) edits=81',log)
-            if len(result)!=1:
-                raise ValueError('Missing title swap, unfinished writes or incomplete reopen')
-            opened,click,returned,reopen = map(int,result[0])
-            if not (opened>=click>=returned>0 and reopen>0):
-                raise ValueError('Invalid transition timestamps')
             values.clear()
-            values.update(pause_title_ms=opened/1e6,click_title_ms=click/1e6,handler_ms=returned/1e6,reopen_ms=reopen/1e6)
+            values.update(quit_values(meta,log))
         if meta.get('lifecycle'):
             lifecycle_values(meta,values,(folder/'game.log').read_text(errors='replace'))
         if bool(meta.get('save_trial')) != saves:
@@ -697,6 +857,8 @@ def paired(rows):
     if len(omissions) != 1 or any(m.get('ablate') for m, v in rows if not m['enabled']):
         raise ValueError('Mixed disabled groups')
     for m, v in rows:
+        if m.get('stream_audit'):
+            raise ValueError('Stream diagnostic in timing results')
         deps = m['hashes'].copy()
         if m['enabled']:
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
@@ -705,7 +867,7 @@ def paired(rows):
             name, = [name for name in deps if name.startswith('bta-optimisations-')]
             if deps.pop(name) != m['baseline']:
                 raise ValueError('Wrong baseline JAR')
-        if m.get('jit_profile') or m.get('render_profile') or m.get('native_replay'):
+        if any(m.get(k) for k in ('jit_profile','render_profile','native_replay','cds','vk_profile','vk_inline')):
             raise ValueError('Diagnostic launches excluded from timing')
         if m.get('pipeline_trace') or m.get('verify') or m.get('view_trial') or m.get('density') or m.get('trace') or m.get('mesh_trial') or m.get('upload_trial') or m.get('close_trial'):
             raise ValueError('Verification runs include extra work')
@@ -713,6 +875,7 @@ def paired(rows):
                       tuple(sorted(m.get('prepared',{}).items())), bool(m.get('render_route')), bool(m.get('long_replay')), m['rd'], bool(m['source']), m.get('overworld'), m.get('snapshot'), m.get('steady_frames',4096), m.get('atlas_input'),
                       m.get('short_world',False), m.get('seed',12345), m.get('read_ahead',False), m.get('region_data'), m.get('save_trial'), m.get('batch',False), m.get('cursor',False), m.get('gpu_upload',False), m.get('uniforms',False), m.get('indirect',False), m.get('admit',False),
                       bool(m.get('moving_replay')), bool(m.get('adaptive')), bool(m.get('probes')), bool(m.get('gpu_terrain')), bool(m.get('visibility')), bool(m.get('pipeline_trace')), bool(m.get('pace_uploads')), bool(m.get('travel')), bool(m.get('mesh')), bool(m.get('bands')), bool(m.get('pipeline')), bool(m.get('lookahead')),
+                      bool(m.get('hud_trial')),bool(m.get('early_present')),bool(m.get('dense_scene')),bool(m.get('stock_frame')),bool(m.get('cargo')),bool(m.get('frame_streaming')),bool(m.get('packed_lights')),bool(m.get('immediate')),bool(m.get('single_rebuild')),
                       bool(m.get('terrain_cache')), bool(m.get('repeat_terrain')),bool(m.get('light_bounds')), m.get('baseline')))
     if len(mods) != 1 or len(controls) != 1:
         raise ValueError('Mixed builds or workloads')

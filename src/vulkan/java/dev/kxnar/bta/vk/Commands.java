@@ -6,7 +6,6 @@ import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
-import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.vulkan.VK13.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -16,6 +15,8 @@ import static dev.kxnar.bta.vk.Device.*;
 public final class Commands {
     static final Swapchain swap=new Swapchain(gpu);
     static final Pipeline pipe=new Pipeline();
+    static final Terrain ground=new Terrain();
+    private static final UploadPool staging=new UploadPool();
     static boolean sync;
     static long window,draws,terrain,first,reads;
     static int width,height;
@@ -33,29 +34,43 @@ public final class Commands {
     static final Target screen=new Target();
     static float red,green,blue,alpha,clearZ=1;
     static int[] viewport=new int[4],clip=new int[4];
-    static boolean test,scissors,cull,blend,offset,writeDepth=true;
-    static int front=2305,face=1029,compare=513,mask=15,src=1,dst;
+    static boolean test,scissors,cull,blend,offset,logic,writeDepth=true;
+    static int front=2305,face=1029,compare=513,mask=15,src=1,dst,operation=3;
     static float slope,constant;
     static final class Target { Texture rgba,z; }
     static final class Data {
         Device.Buffer storage;
         int size;
         ByteBuffer shadow;
+        boolean pooled;
+        void clearShadow() {
+            if (pooled && shadow!=null) staging.release(shadow);
+            shadow=null;
+            pooled=false;
+            serial=-1;
+        }
+        void vertexPage(int bytes) {
+            clearShadow();
+            shadow=staging.take(bytes);
+            pooled=true;
+        }
         int arenaAt,arenaStride,origin,length;
         long serial=-1;
         int staticStride;
-        boolean pairs=true;
-        TerrainPackets packets;
         // A buffer version may feed many text, item or terrain draws in a frame.
         int expose(int from,int n,int stride) {
             if (serial==gpu.sent && arenaStride==stride && origin==from && length==n) return arenaAt;
             int padded=(stride+3)&-4;
-            if (stride==padded) {
-                arenaAt=gpu.reserve(n,stride==0 ? gpu.alignment : 16);
+            int bytes=stride==padded?n:n/stride*padded;
+            int retained=StreamCache.BYTES==0?-1:gpu.slot.streams.store(shadow,from,n,stride,bytes);
+            if (retained>=0) {
+                arenaAt=retained;
+            } else if (stride==padded) {
+                arenaAt=retained==-1?gpu.reserve(n,stride==0 ? gpu.alignment : 16):~retained;
                 gpu.slot.arena.mapped.put(arenaAt,shadow,from,n);
             } else {
                 need(n%stride==0,"partial vertex "+stride+"/"+n);
-                arenaAt=gpu.reserve(n/stride*padded,16);
+                arenaAt=retained==-1?gpu.reserve(bytes,16):~retained;
                 ByteBuffer dst=gpu.slot.arena.mapped;
                 for (int i=0,j=arenaAt;i<n;i+=stride,j+=padded) {
                     int k=0;
@@ -72,10 +87,9 @@ public final class Commands {
         void free() {
             if (storage!=null) gpu.slot.retired.add(storage::free);
             serial=-1;
-            pairs=true;staticStride=0;
-            packets=null;
+            staticStride=0;
             storage=null;
-            shadow=null;
+            clearShadow();
         }
     }
     static final class Attribute {
@@ -85,15 +99,12 @@ public final class Commands {
     }
     static final class Mesh {
         final Attribute[] input=new Attribute[16];
+        // Only the input layout is retained. No program, native handle,
+        // upload position or mutable buffer contents belong to this cache.
+        boolean valid,terrain;
+        int attributes,sources;
+        long formats,strides,fields;
         Mesh() { Arrays.setAll(input,i->new Attribute()); }
-    }
-    private static boolean pairOrder(ByteBuffer data) {
-        if (data.remaining()%168!=0) return false;
-        for (int i=data.position();i<data.limit();i+=168) {
-            for (int j=0;j<28;j+=4)
-                if (data.getInt(i+j)!=data.getInt(i+84+j) || data.getInt(i+56+j)!=data.getInt(i+112+j)) return false;
-        }
-        return true;
     }
     static final float[][] constants=new float[16][4];
 
@@ -103,10 +114,12 @@ public final class Commands {
     }
     public static void start(long handle) {
         window=handle;
-        need(glfwGetWindowAttrib(handle,GLFW_CLIENT_API)==GLFW_NO_API && glfwGetCurrentContext()==0,"graphics context exists");
+        need(glfwGetWindowAttrib(handle,GLFW_CLIENT_API)==GLFW_NO_API,"The window has a graphics context");
+        Support.starting();
         gpu.open(handle);
         Program.init();
         pipe.init();
+        ground.open();
         meshes.put(0,new Mesh());
         targets.put(0,screen);
         images.put(0,new Texture());
@@ -119,7 +132,10 @@ public final class Commands {
         try (var s=MemoryStack.stackPush()) {
             var x=s.ints(0); var y=s.ints(0);
             glfwGetFramebufferSize(window,x,y);
-            int w=x.get(0),h=y.get(0);
+            resize(x.get(0),y.get(0));
+        }
+    }
+    private static void resize(int w,int h) {
             if (w<1 || h<1 || (width==w && height==h)) return;
             width=w; height=h;
             if (screen.z==null) screen.z=new Texture();
@@ -131,40 +147,119 @@ public final class Commands {
             viewport(0,0,w,h);
             scissor(0,0,w,h);
             System.out.println("VULKAN_SIZE "+w+"x"+h);
-        }
+    }
+    private static int world=-1,game=-1,gameZ=-1,worldTo;
+    private static final Target drawnWorld=new Target(),drawnGame=new Target();
+    /** Draws to BTA's game framebuffer go to the window's image, with the framebuffer's own depth. -1 ends that. */
+    public static void redirectGame(int id) {
+        game=id;
+        gameZ=id;
+    }
+    /** From now on it also uses another framebuffer's depth, so that one render pass can go on. */
+    public static void shareDepth(int id) { gameZ=id; }
+    /** The same for its world framebuffer, which can also end up in the game framebuffer. */
+    public static void redirectWorld(int id,int to) {
+        world=id;
+        worldTo=to;
+    }
+    /** Whether the correction in {@link Grade} applies to draws to this target. */
+    static boolean graded(Target f) { return Grade.active && f==drawnWorld; }
+    /** Whether the window's image can be drawn to directly at this size. */
+    public static boolean window(int w,int h) { return Swapchain.DIRECT && w==width && h==height; }
+    /** Whether this is BTA's own last pass, which does nothing at its default settings. */
+    public static boolean copies(int program) {
+        Program p=programs.get(program);
+        return p!=null && p.neutral!=null && p.neutral.last;
+    }
+    /** Whether this is the pass that {@link Grade} can stand in for. */
+    public static boolean corrects(int program) {
+        Program p=programs.get(program);
+        return p!=null && p.neutral!=null && !p.neutral.last;
     }
     static Target target(int id) {
+        if (id==world) {
+            drawnWorld.rgba=target(worldTo).rgba;
+            drawnWorld.z=targets.get(id).z;
+            return drawnWorld;
+        }
+        if (id==game) {
+            drawnGame.rgba=target(0).rgba;
+            drawnGame.z=targets.get(gameZ).z;
+            return drawnGame;
+        }
         if (id!=0) return targets.get(id);
         if (screen.rgba==null) screen.rgba=swap.target(width,height);
         return screen;
     }
     public static void vsync(int interval) { sync=interval!=0; }
-    public static void present(long handle) {
+    private static long advanced;
+    private static boolean presented;
+
+    // On the uncapped game path the screenshot listener is the final consumer.
+    // The next window update must still poll every input device and resize, and
+    // must present any new loading screen drawn in a tick.
+    public static void submitFrame() {
+        if (!Swapchain.DIRECT || sync || presented || swap.invalid() || screen.rgba==null || !screen.rgba.surface) return;
+        if (gpu.flight==null && !Boolean.getBoolean("btaopt.earlyPresent")) return;
+        publish(gpu.flight!=null);
+        presented=true;
+        advanced++;
+    }
+
+    private static void publish(boolean parallel) {
         try (var s=MemoryStack.stackPush()) {
             gpu.endPass();
-            if (!swap.present(s,screen.rgba,width,height)) gpu.sync();
+            if (PROFILE) FrameStats.mark(-1);
+            if (!swap.present(s,screen.rgba,width,height,parallel)) gpu.sync();
+            if (PROFILE && !parallel) FrameStats.finish();
             if (Swapchain.DIRECT) screen.rgba=null;
-            if (swap.presents==1) System.out.println("VULKAN_FIRST draws="+draws);
-            resize();
+            if (swap.presents>=1) Support.shown();
         }
+    }
+
+    public static void present(long handle) {
+        swap.complete();
+        if (!presented || screen.rgba!=null) publish(false);
+        presented=false;
+        // GLFW just polled events. The pinned callback already published both
+        // pixel dimensions. Don't make a synchronous X11 request each frame.
+        var game=net.minecraft.client.Minecraft.getMinecraft().gameWindow;
+        if (game instanceof net.minecraft.client.render.window.GameWindowGLFW win && win.window==window
+                && game.getWidthPixels()>1 && game.getHeightPixels()>1 && !swap.invalid())
+            resize(game.getWidthPixels(),game.getHeightPixels());
+        else resize();
     }
     public static void close(long handle) {
         if (gpu.dev!=null) {
             gpu.sync();
             swap.close();
+            ground.close();
             for (var b:buffers.values()) b.free();
+            staging.close();
             for (var tex:images.values()) tex.release();
             white.release();
             if (screen.rgba!=null && !screen.rgba.surface) screen.rgba.release();
             screen.z.release();
+            Clouds.release();
             for (var p:programs.values()) p.release();
             pipe.close();
             gpu.close();
+            if (PROFILE) System.out.println("POST_NEUTRAL hits="+PostVariant.matches+" other="+PostVariant.other);
+            if (dev.kxnar.bta.mesh.Backend.AUDIT || PROFILE) System.out.println("GAME_FRAME worlds="+GameFrame.worlds+" materials="+Materials.writes+" early="+advanced
+                    +" glyph_reuse="+HudText.hits+" glyph_rebuild="+HudText.misses
+                    +" interleaved="+pipe.interleaved+" constants="+pipe.constantHits
+                    +" layouts="+pipe.layoutHits+" layout_changes="+pipe.layoutMisses+" variant_hits="+pipe.variantHits);
+            if (dev.kxnar.bta.mesh.Backend.AUDIT || PROFILE) System.out.println("FRAME_EFFECTS hand="+GameFrame.hands+" overlay="+GameFrame.overlays+
+                    " world="+GameFrame.composites+" final="+GameFrame.finals+" weather="+GameFrame.rain+
+                    " sky="+GameFrame.skies+" clouds="+GameFrame.clouds+" aurora="+GameFrame.auroras
+                    +" models="+FrameActors.models+" tiles="+FrameActors.tiles);
+            if (PROFILE) System.out.println(pipe.stream.stats());
+            if (PROFILE) FrameStats.report();
+            if (PROFILE) System.out.println("VULKAN_PROGRAMS "+pipe.categories);
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
-                    " indexed="+pipe.indexed+" first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
-                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.MeshBatch.owner().stats()
-                    +(TerrainPackets.ENABLED?TerrainPackets.stats():"")+" direct="+swap.direct+" stale="+swap.stale
-                    +pipe.commands.stats());
+                    " first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
+                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.Meshes.stats()
+                    +" direct="+swap.direct+" stale="+swap.stale+gpu.stats());
         }
         glfwDestroyWindow(handle);
     }
@@ -178,14 +273,21 @@ public final class Commands {
             case 3042 -> blend=flag;
             case 3089 -> scissors=flag;
             case 32823 -> offset=flag;
+            case 3058 -> logic=flag;
         }
     }
     public static boolean isEnabled(int cap) {
         return switch(cap) {
-            case 2929 -> test; case 2884 -> cull; case 3042 -> blend; case 3089 -> scissors; case 32823 -> offset; default -> false;
+            case 2929 -> test; case 2884 -> cull; case 3042 -> blend; case 3089 -> scissors; case 32823 -> offset; case 3058 -> logic; default -> false;
         };
     }
     public static void blendFunc(int a,int b) { src=a;dst=b; }
+    /** A different factor for alpha goes above the one for colour. */
+    public static void blendFuncSeparate(int a,int b,int alphaA,int alphaB) {
+        src=a==alphaA?a:a|alphaA+1<<10;
+        dst=b==alphaB?b:b|alphaB+1<<10;
+    }
+    public static void logicOp(int op) { operation=op-5376; }
     public static void depthFunc(int t) { compare=t; }
     public static void depthMask(boolean write) { writeDepth=write; }
     public static void colorMask(boolean r,boolean g,boolean b,boolean a) { mask=(r?1:0)|(g?2:0)|(b?4:0)|(a?8:0); }
@@ -197,6 +299,15 @@ public final class Commands {
     public static void clearColor(float r,float g,float b,float a) { red=r;green=g;blue=b;alpha=a; }
     public static void clearDepth(double z) { clearZ=(float)z; }
     public static void clear(int bits) { pipe.clear(bits); }
+    /**
+     * Clears the world's image like {@link #clear}, except that its colour waits
+     * for {@link #behind}. The background is mostly covered by then.
+     */
+    public static void open() { pipe.open(); }
+    /** Whether draws belong to the background. They keep their order among themselves. */
+    public static void aside(boolean on) { pipe.aside(on); }
+    /** Fills in the background wherever nothing has been drawn. */
+    public static void behind() { pipe.behind(); }
     private static long queryPool;
     private static long[] queryFrames;
     public static void genQueries(int[] ids) {
@@ -241,10 +352,22 @@ public final class Commands {
             case 36006 -> write; case 36010 -> read; case 32873 -> textures[unit];
             case 34016 -> 33984+unit; case 35380 -> gpu.alignment;
             case 33307 -> 4; case 33308 -> 1; case 36183 -> 1;
+            case 2978 -> viewport[0]; case 3088 -> clip[0];
+            case 3041,32969 -> src&1023; case 3040,32968 -> dst&1023;
+            case 32971 -> src>>10==0?src:(src>>10)-1; case 32970 -> dst>>10==0?dst:(dst>>10)-1;
+            case 2932 -> compare; case 2885 -> face; case 2886 -> front;
             default -> 0;
         };
     }
-    public static void getIntegerv(int key,IntBuffer out) { out.put(out.position(),getInteger(key)); }
+    public static void getIntegerv(int key,IntBuffer out) {
+        int[] values=new int[4];
+        getIntegerv(key,values);
+        out.put(out.position(),values,0,key==2978 || key==3088?4:1);
+    }
+    public static void getIntegerv(int key,int[] out) {
+        if (key==2978 || key==3088) System.arraycopy(key==2978?viewport:clip,0,out,0,4);
+        else out[0]=getInteger(key);
+    }
 
     public static int genTextures() { int id=next++;images.put(id,new Texture());return id; }
     public static void deleteTextures(int id) {
@@ -341,8 +464,9 @@ public final class Commands {
             Texture from=i==0?a.rgba:a.z,to=i==0?b.rgba:b.z;
             if (from==null || to==null) continue;
             need(from!=to,"overlapping blit");
+            to.cover=null;
             from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            to.transfer(0,Math.min(u,u1),Math.min(v,v1),Math.abs(u1-u),Math.abs(v1-v));
+            to.transfer();
             try (var s=MemoryStack.stackPush()) {
                 var region=VkImageBlit.calloc(1,s);
                 var rect=region.get(0);
@@ -351,6 +475,7 @@ public final class Commands {
                 rect.srcOffsets(0).set(x,y,0); rect.srcOffsets(1).set(x1,y1,1);
                 rect.dstOffsets(0).set(u,v,0); rect.dstOffsets(1).set(u1,v1,1);
                 vkCmdBlitImage(gpu.cmd,from.id,from.layout,to.id,to.layout,region,filter==9729 && i==0 ? VK_FILTER_LINEAR:VK_FILTER_NEAREST);
+                to.loose=true;
             }
         }
     }
@@ -376,6 +501,7 @@ public final class Commands {
     public static void readPixels(int x,int y,int w,int h,int kind,int type,long ptr) {
         if (ptr==0) {
             Data b=data(35051);
+            b.clearShadow();
             b.shadow=ByteBuffer.allocateDirect(w*h*4).order(ByteOrder.nativeOrder());
             readPixels(x,y,w,h,kind,type,b.shadow);
         } else readPixels(x,y,w,h,kind,type,MemoryUtil.memByteBuffer(ptr,w*h*4));
@@ -415,12 +541,12 @@ public final class Commands {
             // Static tessellator vertices can have a non-word stride. Store
             // them once, after the VAO establishes the exact byte layout.
             b.free();
-            b.shadow=ByteBuffer.allocateDirect(n).order(ByteOrder.nativeOrder());
+            b.vertexPage(n);
             b.staticStride=-1;
             b.size=n;
             b.shadow.put(0,src,src.position(),n);
         } else if (t==34962) {
-            if (b.shadow==null || b.shadow.capacity()<n) b.shadow=ByteBuffer.allocateDirect(Integer.highestOneBit(n-1)<<1).order(ByteOrder.nativeOrder());
+            if (b.shadow==null || b.shadow.capacity()<n) b.vertexPage(n);
             b.shadow.put(0,src,src.position(),n);
             b.size=n;
         } else {
@@ -433,33 +559,11 @@ public final class Commands {
         buf.asFloatBuffer().put(src);
         bufferData(t,buf,usage);
     }
-    public static void removed(boolean removed,int id,net.minecraft.client.render.terrain.VertexBuffer.Entry<?> entry) {
-        if (!TerrainPackets.ENABLED || !removed || entry==null) return;
-        Data b=buffers.get(id);
-        if (b!=null && b.packets!=null) b.packets.remove(Math.toIntExact(entry.position));
-    }
-    public static void entry(int t,long at,ByteBuffer src,boolean terrain) {
-        if (TerrainPackets.ENABLED && terrain && src.hasRemaining()) {
-            var b=data(t);
-            if (b.packets==null) b.packets=new TerrainPackets();
-            ByteBuffer words=b.packets.encode(Math.toIntExact(at),src);
-            if (words!=null) {
-                store(b,TerrainPackets.aligned((int)at),words);
-                return;
-            }
-        }
-        bufferSubData(t,at,src);
-    }
     public static void bufferSubData(int t,long at,ByteBuffer src) {
         var b=data(t);
         int n=src.remaining();
         if (n==0) return;
         if (b.shadow!=null) { b.serial=-1; b.shadow.put((int)at,src,src.position(),n); return; }
-        if (b.pairs && t==34962 && b.size>=1<<20) b.pairs=pairOrder(src);
-        store(b,at,src);
-    }
-    static void store(Data b,long at,ByteBuffer src) {
-        int n=src.remaining();
         int start=gpu.reserve(n,16);
         gpu.slot.arena.mapped.put(start,src,src.position(),n);
         copy(gpu.slot.arena.id,b.storage.id,start,at,n);
@@ -472,40 +576,51 @@ public final class Commands {
         b.storage=gpu.buffer(n,false);
         copy(gpu.slot.arena.id,b.storage.id,from,0,n);
         b.staticStride=aligned;
-        b.shadow=null;
+        // The fenced arena owns the bytes after the transfer is encoded.
+        b.clearShadow();
     }
+    // One vkCmdCopyBuffer with every region written since the last pass, between
+    // one pair of barriers. A barrier pair per section would serialize the GPU.
+    private static final int REGIONS=512;
+    private static final VkBufferCopy.Buffer moves=VkBufferCopy.calloc(REGIONS);
+    private static long moveFrom,moveTo;
     static void copy(long src,long dst,long a,long b,long n) {
-        try (var s=MemoryStack.stackPush()) {
-            gpu.bufferBarrier();
-            var region=VkBufferCopy.calloc(1,s);
-            region.get(0).set(a,b,n);
-            vkCmdCopyBuffer(gpu.cmd,src,dst,region);
-            gpu.bufferBarrier();
-        }
+        if (moves.position()!=0 && (src!=moveFrom || dst!=moveTo || moves.position()==REGIONS)) settle();
+        moveFrom=src;
+        moveTo=dst;
+        moves.get().set(a,b,n);
+        if (gpu.rendering) settle();
+    }
+    /** Record the outstanding copies. Every pass, submission and buffer-to-buffer move calls this first. */
+    static void settle() {
+        if (moves.position()==0) return;
+        moves.flip();
+        gpu.bufferBarrier();
+        vkCmdCopyBuffer(gpu.cmd,moveFrom,moveTo,moves);
+        gpu.bufferBarrier();
+        moves.clear();
     }
     public static void copyBufferSubData(int from,int to,long a,long b,long n) {
         if (n<=0) return;
         Data src=data(from),dst=data(to);
-        if (src.packets!=null) {
-            need(a==0 && b==0 && n==src.size && dst.packets==null,"unexpected packet relocation");
-            dst.packets=src.packets;
-        }
-        dst.pairs&=src.pairs;
+        settle();
         copy(src.storage.id,dst.storage.id,a,b,n);
+        settle();
     }
-    public static ByteBuffer mapBuffer(int t,int access) { return data(t).shadow; }
+    public static ByteBuffer mapBuffer(int t,int access) {
+        var b=data(t);
+        b.pooled=false;
+        return b.shadow;
+    }
     public static boolean unmapBuffer(int t) { return true; }
     public static void getBufferSubData(int t,long at,ByteBuffer dst) {
         Data b=data(t);
         if (b.shadow!=null) { dst.put(dst.position(),b.shadow,(int)at,dst.remaining()); return; }
-        var read=b.packets==null ? null : b.packets.probe(Math.toIntExact(at),dst.remaining());
-        int n=read==null?dst.remaining():read.expected().length;
+        int n=dst.remaining();
         var host=gpu.buffer(n,true);
         try {
-            copy(b.storage.id,host.id,read==null?at:read.offset(),0,n); gpu.sync();
-            if (read!=null && host.mapped.mismatch(ByteBuffer.wrap(read.expected()))!=-1)
-                throw new AssertionError("device terrain packet mismatch");
-            dst.put(dst.position(),read==null?host.mapped:read.result(),0,dst.remaining());
+            copy(b.storage.id,host.id,at,0,n); gpu.sync();
+            dst.put(dst.position(),host.mapped,0,n);
         } finally { host.free(); }
     }
     public static int genVertexArrays() { int id=next++; meshes.put(id,new Mesh());return id; }
@@ -513,17 +628,34 @@ public final class Commands {
     public static void deleteVertexArrays(int id) { if(id!=0)meshes.remove(id); }
     public static void bindVertexArray(int id) { array=id; }
     static Attribute input(int index) { return meshes.get(array).input[index]; }
-    public static void enableVertexAttribArray(int i) { input(i).enabled=true; }
-    public static void disableVertexAttribArray(int i) { input(i).enabled=false; }
-    public static void vertexAttribDivisor(int i,int divisor) { input(i).divisor=divisor; }
+    private static void enabled(int i,boolean value) {
+        Mesh m=meshes.get(array);
+        if (m.input[i].enabled!=value) { m.input[i].enabled=value; m.valid=false; }
+    }
+    public static void enableVertexAttribArray(int i) { enabled(i,true); }
+    public static void disableVertexAttribArray(int i) { enabled(i,false); }
+    public static void vertexAttribDivisor(int i,int divisor) {
+        Mesh m=meshes.get(array);
+        if (m.input[i].divisor!=divisor) { m.input[i].divisor=divisor; m.valid=false; }
+    }
     public static void vertexAttribPointer(int i,int width,int type,boolean normalized,int stride,long offset) {
-        Attribute a=input(i);
-        a.buffer=data(34962);
+        Mesh m=meshes.get(array);
+        Attribute a=m.input[i];
+        Data source=data(34962);
+        int bytes=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
+        // BTA switches texture pages by moving all five glyph pointers by
+        // start * 17. The uploaded instance rows are padded to twenty bytes.
+        // Map the complete row index as well as the offset inside the row.
+        if (stride==17 && offset>=17) offset+=(offset/17)*3;
+        int at=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
+        if (a.buffer!=source || a.width!=width || a.type!=type || a.normalized!=normalized
+                || a.stride!=bytes || a.offset!=at) m.valid=false;
+        a.buffer=source;
         a.width=width;
         a.type=type;
         a.normalized=normalized;
-        a.stride=stride!=0 ? stride : width*(type==5126?4:type==5123 || type==5122?2:1);
-        a.offset=stride==27 && offset==23 && type==5126 ? 24 : Math.toIntExact(offset);
+        a.stride=bytes;
+        a.offset=at;
         if ((a.stride&3)!=0 && a.buffer.storage!=null && a.buffer.shadow==null && a.buffer.size>0) {
             // Static interleaved meshes can be allocated before their format is specified.
             need(a.type!=5126 || (a.offset&3)==0,"unaligned static vertex");
@@ -582,11 +714,13 @@ public final class Commands {
         var src=programs.get(id).data;
         for(int i=0;i<out.length;i++) out[i]=src.getFloat(location+4*i);
     }
-    public static void drawArrays(int mode,int first,int count) { if(count>0)pipe.draw(mode,first,count,1,null,null); }
+    public static void drawArrays(int mode,int first,int count) { if(count>0)pipe.draw(mode,first,count,1); }
     public static void drawArraysInstanced(int mode,int first,int count,int instances) {
-        if(count>0 && instances>0)pipe.draw(mode,first,count,instances,null,null);
+        if(count>0 && instances>0)pipe.draw(mode,first,count,instances);
     }
+    // Only BTA's terrain lists do this, and they stay empty while Terrain draws the world.
     public static void multiDrawArrays(int mode,IntBuffer starts,IntBuffer counts) {
-        if (starts.hasRemaining()) pipe.draw(mode,0,0,1,starts,counts);
+        for (int i=0;i<starts.remaining();i++)
+            drawArrays(mode,starts.get(starts.position()+i),counts.get(counts.position()+i));
     }
 }

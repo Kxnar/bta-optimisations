@@ -1,8 +1,6 @@
 package dev.kxnar.bta;
 
 import java.util.Random;
-import org.joml.FrustumIntersection;
-import org.joml.Matrix4f;
 
 final class VisibilityTests {
     static void run() {
@@ -18,25 +16,17 @@ final class VisibilityTests {
         java.util.Arrays.fill(air,(byte)1);
         for (int faces:SectionGraphCheck.links(air,0,fifo)) assert faces==63;
         var rng=new Random(508);
-        var graph=new VisibilityGraph();
-        int rejects=0;
-        for (int view=0;view<128;view++) {
-            var matrix=new Matrix4f().perspective(.1f+rng.nextFloat()*2,1.6f,.05f,512)
-                    .rotateXYZ(rng.nextFloat()*6,rng.nextFloat()*6,rng.nextFloat()*6);
-            var planes=new FrustumIntersection(matrix);
-            graph.reset();
-            for (int i=0;i<4096;i++) {
-                float x=rng.nextInt(1024)-512,y=rng.nextInt(256)-128,z=rng.nextInt(1024)-512;
-                float r=i%4==0 ? 28 : i%4==1 ? 300 : rng.nextFloat()*4;
-                if (graph.reject(planes,x,y,z,x+r,y+r,z+r)) {
-                    assert !planes.testAab(x,y,z,x+r,y+r,z+r);
-                    rejects++;
-                }
-            }
-            assert !graph.reject(planes,Float.NaN,0,0,1,1,1);
-            assert !graph.reject(planes,0,0,0,-1,1,1);
+        for (int test=0;test<4000;test++) {
+            int open=1+rng.nextInt(100);
+            for (int i=0;i<4096;i++) air[i]=(byte)(rng.nextInt(100)<open?1:0);
+            var expected=SectionGraphCheck.links(air,0,fifo);
+            var actual=dev.kxnar.bta.mesh.OpeningsProbe.links(air);
+            int solid=0;
+            for (byte cell:air) if (cell==0) solid++;
+            // It does not search a section with too few blocks for a wall.
+            if (actual==null) assert solid<256 || java.util.Arrays.stream(expected).allMatch(faces->faces==63);
+            else assert java.util.Arrays.equals(expected,actual);
         }
-        assert rejects>10000;
-        System.out.println("Visibility parents and 524288 live leaf comparisons passed");
+        System.out.println("Section openings passed");
     }
 }

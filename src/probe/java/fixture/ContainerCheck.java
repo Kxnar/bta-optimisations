@@ -30,6 +30,7 @@ final class ContainerCheck {
         var screen=new ScreenContainer(mc.thePlayer.inventory,inventory);
         mc.displayScreen(screen);
         var views=new byte[3][];
+        byte[] opening=new byte[width*height*4];
         try {
             for (int i=0;i<3;i++) {
                 inventory.setItem(10,new ItemStack(Items.DIAMOND,i==1 ? 41 : 2));
@@ -38,6 +39,24 @@ final class ContainerCheck {
                 for (int n=0;n<3;n++) Checks.settle(mc);
                 if (mc.currentScreen!=screen) throw new AssertionError("container closed");
                 GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                if (i==0) {
+                    // Retain the original opening capture. Measure the live
+                    // background separately from the exact restored frame.
+                    pixels.get(0,opening);
+                    for (int n=0;n<3;n++) Checks.settle(mc);
+                    GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                    int changed=0;
+                    for (int j=0;j<opening.length;j++) {
+                        int delta=Math.abs((opening[j]&255)-(pixels.get(j)&255));
+                        if (delta==0) continue;
+                        int x=j/4%width,y=j/4/width;
+                        if (delta>1 || (j&3)==3 || Math.abs(x-width/2)<166 && Math.abs(y-height/2)<140)
+                            throw new AssertionError("unstable inventory at "+x+","+y+" delta="+delta);
+                        changed++;
+                    }
+                    System.out.println("FIXTURE opening hash="+HexFormat.of().formatHex(hash.digest(opening))
+                            +" background channels changed by one="+changed);
+                }
                 hash.update(pixels);
                 views[i]=hash.digest();
                 System.out.println("CHECK container-"+i+" "+HexFormat.of().formatHex(views[i]));

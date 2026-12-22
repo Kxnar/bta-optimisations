@@ -155,7 +155,7 @@ final class Checks {
     }
 
     void lighting(Minecraft mc) throws Exception {
-        var engine = new net.minecraft.core.world.lighting.LightingEngineLegacy(mc.currentWorld);
+        var engine = LightTrace.engine(mc.currentWorld);
         var boxes = (List<?>)Scenario.field(engine, "lightingToUpdate");
         Set<Object> identities = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Object> live = Collections.newSetFromMap(new IdentityHashMap<>());

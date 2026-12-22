@@ -15,6 +15,13 @@ public final class Section {
         public Shape { faces = List.copyOf(faces); }
     }
 
+    interface Run { void faces(int x,int y,int z,int palette,int face,int length,int shades,int lights); }
+
+    int originX() { return originX; }
+    int originY() { return originY; }
+    int originZ() { return originZ; }
+    Shape[] shapes() { return shapes; }
+
     private final int originX, originY, originZ;
     private final boolean ambient;
     private final byte[] cells, levels;
@@ -71,27 +78,6 @@ public final class Section {
             filled[row] = mask;
         }
         filledReady = true;
-    }
-
-    // Estimate actual surface work after halo rejection. Use a single owner for tiny
-    // sections and split other work at a complete Y plane to preserve emission order.
-    int split() {
-        prepareFilled();
-        int count=0;
-        for (int y=0;y<16;y++) for (int z=0;z<16;z++)
-            count+=Integer.bitCount(surface((y+1)*Z+z+1));
-        if (count<256) return 16;
-        int before=0;
-        for (int y=0;y<16;y++) {
-            int after=before;
-            for (int z=0;z<16;z++) after+=Integer.bitCount(surface((y+1)*Z+z+1));
-            if (after*2>=count) {
-                int cut=after+before<=count ? y+1 : y;
-                return cut==0 ? 16 : cut;
-            }
-            before=after;
-        }
-        return 16;
     }
 
     private int surface(int row) {
@@ -195,41 +181,18 @@ public final class Section {
         public int size() { return quads*168; }
         public int storage() { return count*Long.BYTES; }
 
-        // Shared unit-face templates followed by three words per flat run or
-        // independently lit face. Each record owns a disjoint output range.
-        boolean transfer(Packed upper,ByteBuffer dst) {
-            if (section!=upper.section || section.shapes.length<2 || section.shapes.length>256) return false;
-            int records=count+upper.count;
-            int start=6+(section.shapes.length-1)*60;
-            int bytes=start*4+records*12;
-            if (bytes>=size()+upper.size() || bytes>dst.remaining()) return false;
-            dst.putInt(section.originX).putInt(section.originY).putInt(section.originZ);
-            dst.putInt(records).putInt(start).putInt(0);
-            for (int n=1;n<section.shapes.length;n++) {
-                Shape shape=section.shapes[n];
-                if (shape==null || shape.faces.size()!=6) return false;
-                for (Face f:shape.faces) {
-                    int bits=0;
-                    for (int i=0;i<4;i++) {
-                        Vertex v=f.corners.get(i);
-                        if ((v.x!=0 && v.x!=1) || (v.y!=0 && v.y!=1) || (v.z!=0 && v.z!=1)) return false;
-                        bits|=((int)v.x | (int)v.y<<1 | (int)v.z<<2)<<(3*i);
-                        dst.putFloat(v.u).putFloat(v.v);
-                    }
-                    dst.putInt(bits).putInt((f.nx&255) | (f.ny&255)<<8 | (f.nz&255)<<16);
-                }
-            }
-            int end=upper.records(dst,records(dst,0));
-            return end==quads+upper.quads && dst.position()==bytes;
-        }
-
-        private int records(ByteBuffer dst,int offset) {
+        /** Faces along X with equal lighting count as one run. */
+        void each(Run visitor) {
             for (int i=0;i<count;i++) {
                 long word=faces[i];
-                dst.putLong(word).putInt(offset);
-                offset+=1+(int)((word&RUN)!=0 ? (word&LENGTH)>>>40 : 0);
+                int length=1,lights=(int)(word>>>32);
+                if ((word&RUN)!=0) {
+                    length+=(int)((word&LENGTH)>>>40);
+                    lights=(lights&255)*0x01010101;
+                }
+                visitor.faces((int)word&15,(int)(word>>8&15),(int)(word>>4&15),(int)(word>>12&255),
+                        (int)(word>>20&7),length,(int)(word>>23&255),lights);
             }
-            return offset;
         }
 
         // The six terrain vertices are [0,1,2,0,2,3]. Use the same four

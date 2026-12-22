@@ -11,11 +11,13 @@ import static dev.kxnar.bta.vk.Device.*;
 final class Texture {
     long id,mem,view,target,sampler,bytes;
     int w,h,format,aspect,levels,layout;
+    /** Changes with the content. */
+    int version;
     int min=9986,mag=9729,u=10497,v=10497,max=1000,base;
     float bias;
     boolean depth,surface;
-    private int written;
-    private int[] bounds;
+    /** The alpha of the first level, or null once something draws to it. */
+    Cover cover;
 
     void allocate(int width,int height,int fmt,boolean mip) {
         if (id!=0) release();
@@ -26,7 +28,9 @@ final class Texture {
         aspect=depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         levels=mip ? 32-Integer.numberOfLeadingZeros(Math.max(w,h)) : 1;
         layout=VK_IMAGE_LAYOUT_UNDEFINED;
-        written=0;
+        loose=false;
+        version++;
+        cover=depth?null:new Cover(w,h);
         try (var s=MemoryStack.stackPush()) {
             var info=VkImageCreateInfo.calloc(s).sType$Default().imageType(VK_IMAGE_TYPE_2D).format(format)
                     .mipLevels(levels).arrayLayers(1).samples(VK_SAMPLE_COUNT_1_BIT)
@@ -39,7 +43,7 @@ final class Texture {
             var req=VkMemoryRequirements.malloc(s);
             vkGetImageMemoryRequirements(gpu.dev,id,req);
             bytes=req.size();
-            mem=gpu.allocate(s,req,false);
+            mem=gpu.allocate(s,req);
             check(vkBindImageMemory(gpu.dev,id,mem,0));
             var vi=VkImageViewCreateInfo.calloc(s).sType$Default().image(id).format(format).viewType(VK_IMAGE_VIEW_TYPE_2D);
             vi.subresourceRange().set(aspect,0,levels,0,1);
@@ -54,6 +58,7 @@ final class Texture {
     }
 
     void release() {
+        waiting=0;
         if (id==0) return;
         gpu.endPass();
         long handle=id,allocation=mem,a=view,b=target,n=bytes;
@@ -93,6 +98,9 @@ final class Texture {
         resetSampler();
     }
 
+    /** Every sample is one texel of the first level. */
+    boolean exact() { return mag==9728 && (min==9728 || (min==9984 || min==9986) && base==0 && Math.min(max,levels-1)==0); }
+
     static int wrap(int value) {
         return switch(value) {
             case 10497 -> VK_SAMPLER_ADDRESS_MODE_REPEAT;
@@ -122,30 +130,68 @@ final class Texture {
         if (layout!=next) {
             gpu.barrier(id,aspect,0,levels,layout,next);
             layout=next;
-            written=0;
+            loose=false;
         }
     }
 
-    // A layout change already orders preceding copies. In a single layout
-    // the initial atlas and animated tiles can overwrite one another. Track
-    // a conservative bounding rectangle per mip since its last dependency.
-    void transfer(int level,int x,int y,int width,int height) {
+    // Animated tiles come one at a time, and drivers spend far more on starting a
+    // copy than on copying that little. So copies from the arena wait for the next
+    // thing that has to come after them, which is a barrier in any case.
+    private int[] areas;
+    private int waiting;
+    /** Something has been copied into it that the next copy does not wait for yet. */
+    boolean loose;
+
+    /** Get ready for a copy that may overlap earlier ones. */
+    void transfer() {
         layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        if (bounds==null || bounds.length<levels*4) bounds=new int[levels*4];
-        int at=level*4,bit=1<<level,right=x+width,top=y+height;
-        if ((written&bit)!=0) {
-            if (x<bounds[at+2] && right>bounds[at] && y<bounds[at+3] && top>bounds[at+1]) {
-                gpu.barrier(id,aspect,level,1,layout,layout);
-            } else {
-                x=Math.min(x,bounds[at]);y=Math.min(y,bounds[at+1]);
-                right=Math.max(right,bounds[at+2]);top=Math.max(top,bounds[at+3]);
-            }
-        }
-        bounds[at]=x;bounds[at+1]=y;bounds[at+2]=right;bounds[at+3]=top;
-        written|=bit;
+        gpu.copies();
+        if (loose) gpu.barrier(id,aspect,0,levels,layout,layout);
+        loose=false;
     }
 
-    VkBufferImageCopy.Buffer region(MemoryStack s,int offset,int level,int x,int y,int width,int height) {
+    private void copy(int from,int level,int x,int y,int width,int height) {
+        layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (waiting==MOST || overlaps(level,x,y,width,height)) gpu.copies();
+        if (waiting==0) {
+            if (loose) transfer();
+            gpu.filling.add(this);
+            if (areas==null) areas=new int[6*MOST];
+        }
+        int at=waiting++*6;
+        areas[at]=from;
+        areas[at+1]=level;
+        areas[at+2]=x;
+        areas[at+3]=y;
+        areas[at+4]=width;
+        areas[at+5]=height;
+    }
+    private static final int MOST=128;
+
+    private boolean overlaps(int level,int x,int y,int width,int height) {
+        for (int i=0;i<waiting*6;i+=6) if (areas[i+1]==level && x<areas[i+2]+areas[i+4] && areas[i+2]<x+width
+                && y<areas[i+3]+areas[i+5] && areas[i+3]<y+height) return true;
+        return false;
+    }
+
+    /** Record the copies that wait. */
+    void fill() {
+        if (waiting==0) return;
+        try (var s=MemoryStack.stackPush()) {
+            var list=VkBufferImageCopy.calloc(waiting,s);
+            for (int i=0,at=0;i<waiting;i++,at+=6) {
+                var c=list.get(i).bufferOffset(areas[at]);
+                c.imageSubresource().set(aspect,areas[at+1],0,1);
+                c.imageOffset().set(areas[at+2],areas[at+3],0);
+                c.imageExtent().set(areas[at+4],areas[at+5],1);
+            }
+            vkCmdCopyBufferToImage(gpu.cmd,gpu.slot.arena.id,id,layout,list);
+        }
+        waiting=0;
+        loose=true;
+    }
+
+    private VkBufferImageCopy.Buffer region(MemoryStack s,int offset,int level,int x,int y,int width,int height) {
         var copies=VkBufferImageCopy.calloc(1,s);
         var c=copies.get(0).bufferOffset(offset);
         c.imageSubresource().set(aspect,level,0,1);
@@ -157,6 +203,7 @@ final class Texture {
     void upload(int level,int x,int y,int width,int height,int pixelFormat,ByteBuffer data) {
         if (data==null || width<=0 || height<=0) return;
         need(level<levels && x>=0 && y>=0 && x+width<=Math.max(1,w>>level) && y+height<=Math.max(1,h>>level),"texture update outside mip");
+        version++;
         int n=width*height*4;
         int at=gpu.reserve(n,16);
         ByteBuffer dst=gpu.slot.arena.mapped;
@@ -166,11 +213,12 @@ final class Texture {
                 dst.put(at+i,data.get(j)).put(at+i+1,data.get(j+1)).put(at+i+2,data.get(j+2)).put(at+i+3,(byte)255);
             }
         } else throw new IllegalStateException("unsupported pixel format "+pixelFormat);
-        gpu.endPass();
-        transfer(level,x,y,width,height);
-        try (var s=MemoryStack.stackPush()) {
-            vkCmdCopyBufferToImage(gpu.cmd,gpu.slot.arena.id,id,layout,region(s,at,level,x,y,width,height));
+        if (level==0 && cover!=null) {
+            if (pixelFormat==6408) cover.put(x,y,width,height,data);
+            else if (!cover.solid) cover=null;
         }
+        gpu.endPass();
+        copy(at,level,x,y,width,height);
     }
 
     void read(int level,int x,int y,int width,int height,ByteBuffer out) {

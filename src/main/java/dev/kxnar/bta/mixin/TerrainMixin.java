@@ -10,6 +10,9 @@ abstract class TerrainMixin implements BaseTerrain.Destination {
     @Shadow @Final private short[][] sectionBlocksArray;
     @Shadow @Final private int[] numBlocksInSectionArray;
 
+    public short[][] btaopt$blocks() { return sectionBlocksArray; }
+    public int[] btaopt$counts() { return numBlocksInSectionArray; }
+
     public boolean btaopt$exact(short[][] blocks, int[] counts) {
         return java.util.Arrays.equals(numBlocksInSectionArray,counts)
                 && java.util.Arrays.deepEquals(sectionBlocksArray,blocks);

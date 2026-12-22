@@ -1,52 +1,29 @@
 package dev.kxnar.bta;
 
-import java.util.Arrays;
-import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicInteger;
-import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.World;
-import net.minecraft.core.world.biome.provider.BiomeProviderOverworld;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
-import net.minecraft.core.world.generate.chunk.perlin.*;
-import net.minecraft.core.world.generate.chunk.perlin.overworld.*;
+import net.minecraft.core.world.generate.chunk.perlin.TerrainGenerator;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGeneratorOverworld;
 import net.minecraft.core.world.type.*;
 
-/** A single borrowed lane for unpublished terrain. The caller fills biomes in the meantime. */
+/** TerrainGeneratorOverworld.generateTerrain written straight into section arrays. */
 public final class BaseTerrain {
-    public interface Source {
-        TerrainGenerator btaopt$generator();
-        Pages btaopt$pages();
-    }
-    public interface Overlay { void btaopt$share(); }
-    public interface Isolated {}
-    public interface Slot {
-        BaseTerrain btaopt$pending();
-        void btaopt$pending(BaseTerrain job);
-    }
     public interface Destination {
         void btaopt$install(short[][] blocks, int[] counts);
+        short[][] btaopt$blocks();
+        int[] btaopt$counts();
         boolean btaopt$exact(short[][] blocks, int[] counts);
     }
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
-    private static final AtomicInteger CHECKS = new AtomicInteger();
-    private static final AtomicInteger HITS = new AtomicInteger();
-    private static final ThreadLocal<WorldType> FROZEN = new ThreadLocal<>();
-    private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(0,1,5,TimeUnit.SECONDS,
-            new SynchronousQueue<>(), job -> {
-                Thread t = new Thread(null,job,"BTA base terrain",0L,false);
-                t.setDaemon(true);
-                return t;
-            });
 
-    public static WorldType type(World world) {
-        WorldType type = FROZEN.get();
-        return type == null ? world.getWorldType() : type;
-    }
+    private BaseTerrain() {}
 
     record Layout(WorldType type, int x, int z, int bottom, int height, int ocean, int water, int rock, int floor) {
-        static Layout read(World world, Chunk chunk) {
+        static Layout read(World world, Chunk chunk) { return read(world,chunk.pos.x,chunk.pos.z); }
+
+        static Layout read(World world, int x,int z) {
             WorldType type = world.getWorldType();
             if ((type != WorldTypes.OVERWORLD_DEFAULT && type != WorldTypes.OVERWORLD_EXTENDED)
                     || type.getOceanBlockIds().length == 0) return null;
@@ -54,7 +31,7 @@ public final class BaseTerrain {
             int water = type.getOceanBlockIds()[0], rock = type.getFillerBlockId(), floor = Blocks.BEDROCK.id();
             if (low < 0 || height <= 0 || (height & 7) != 0 || height > 256-low || Blocks.AIR.id() != 0
                     || !solid(water) || !solid(rock) || !solid(floor)) return null;
-            return new Layout(type,chunk.pos.x,chunk.pos.z,low,height,low + type.getOceanY(),water,rock,floor);
+            return new Layout(type,x,z,low,height,low + type.getOceanY(),water,rock,floor);
         }
         private static boolean solid(int id) {
             return id > 0 && id <= 16383 && Blocks.getBlock(id).id() == id && Blocks.getBlock(id) != Blocks.AIR;
@@ -131,122 +108,15 @@ public final class BaseTerrain {
         }
     }
 
-    /**
-     * One small ring per generator. Entries own the inputs to the density
-     * operation and its unpublished result, never a loaded chunk, light array
-     * or decoration. Only the ring operation holds the monitor. The two
-     * callers can wait on the same computation outside the lock.
-     */
-    public static final class Pages {
-        private record Page(Layout layout,DensityGenerator generator,double[] heat,double[] humidity,
-                            CompletableFuture<Layers> layers) {
-            boolean matches(Layout key,DensityGenerator source,Chunk chunk) {
-                return generator==source && layout.equals(key) && !layers.isCompletedExceptionally()
-                        && Arrays.equals(heat,chunk.temperature) && Arrays.equals(humidity,chunk.humidity);
-            }
-        }
-
-        private final Page[] pages=new Page[8];
-        private int next;
-
-        private static boolean valid(double[] values) {
-            if (values==null || values.length!=256) return false;
-            for (double value:values) if (!Double.isFinite(value)) return false;
-            return true;
-        }
-
-        private synchronized CompletableFuture<Layers> request(Layout layout,DensityGenerator generator,Chunk chunk) {
-            for (Page page:pages) {
-                if (page!=null && page.matches(layout,generator,chunk)) {
-                    if (AUDIT && HITS.incrementAndGet()==32) System.out.println("AUDIT shared terrain hits=32");
-                    return page.layers;
-                }
-            }
-            // The executor accepts only a single active job with no queue.
-            // A rejection leaves both the ring and the original job intact.
-            var future=submit(layout,generator,chunk);
-            for (int i=0;i<pages.length;i++) {
-                int slot=(next+i)%pages.length;
-                Page old=pages[slot];
-                if (old!=null && !old.layers.isDone()) continue;
-                pages[slot]=new Page(layout,generator,chunk.temperature.clone(),chunk.humidity.clone(),future);
-                next=(slot+1)%pages.length;
-                break;
-            }
-            return future;
-        }
-    }
-
-    private final Layout layout;
-    private final DensityGenerator generator;
-    private final CompletableFuture<Layers> future;
-    private final boolean shared;
-    private Layers ready;
-
-    private BaseTerrain(Layout layout, DensityGenerator generator, Chunk chunk, Pages pages) {
-        this.layout = layout;
-        this.generator = generator;
-        shared=pages!=null && Pages.valid(chunk.temperature) && Pages.valid(chunk.humidity);
-        future=shared ? pages.request(layout,generator,chunk) : submit(layout,generator,chunk);
-    }
-
-    private static CompletableFuture<Layers> submit(Layout layout,DensityGenerator generator,Chunk chunk) {
-        // The pinned density method reads only position, temperature and humidity.
-        // All three are complete. The caller writes separate section biome arrays.
-        return CompletableFuture.supplyAsync(() -> {
-            FROZEN.set(layout.type);
-            try {
-                var density=generator.generateDensityMap(chunk);
-                return GpuTerrain.ENABLED ? GpuTerrain.compute(layout,density) : new Layers(layout,density);
-            }
-            finally { FROZEN.remove(); }
-        }, WORKER);
-    }
-
-    public static void start(Object source, World world, Chunk chunk) {
-        if (source.getClass() != ChunkGeneratorOverworld.class || !(source instanceof Source binding)
-                || world.getClass() != WorldClient.class || chunk.getClass() != Chunk.class
-                || !(chunk instanceof Slot slot) || slot.btaopt$pending() != null
-                || world.getBiomeProvider().getClass() != BiomeProviderOverworld.class) return;
-        TerrainGenerator terrain = binding.btaopt$generator();
-        if (terrain.getClass() != TerrainGeneratorOverworld.class) return;
-        DensityGenerator density = terrain.getDensityGenerator();
-        if (density.getClass() != DensityGeneratorOverworld.class || !(density instanceof Isolated)) return;
-        Layout layout = Layout.read(world,chunk);
-        if (layout == null) return;
-        try { slot.btaopt$pending(new BaseTerrain(layout,density,chunk,binding.btaopt$pages())); }
-        catch (RejectedExecutionException busy) { /* Nothing queued. Java runs both stages. */ }
-    }
-
-    public double[] density(DensityGenerator actual, Chunk chunk) {
-        try { ready = future.join(); }
-        catch (CompletionException failed) {
-            if (failed.getCause() instanceof Error error) throw error;
-            if (AUDIT) throw failed;
-        }
-        if (actual != generator || ready == null || !layout.equals(Layout.read(chunk.world,chunk))) {
-            ready = null;
-            return actual.generateDensityMap(chunk);
-        }
-        if (AUDIT && !Arrays.equals(ready.density,actual.generateDensityMap(chunk)))
-            throw new AssertionError("concurrent density diverged");
-        return ready.density;
-    }
-
-    public ChunkGeneratorResult finish(TerrainGenerator terrain, Chunk chunk, double[] density) {
-        if (ready == null || density != ready.density) return terrain.generateTerrain(chunk,density);
+    public static ChunkGeneratorResult generate(TerrainGenerator generator, Chunk chunk, double[] density) {
+        if (generator.getClass() != TerrainGeneratorOverworld.class) return generator.generateTerrain(chunk,density);
+        Layout layout = Layout.read(chunk.world,chunk);
         var result = new ChunkGeneratorResult();
-        if (!(result instanceof Destination output)) return terrain.generateTerrain(chunk,density);
-        if (AUDIT) {
-            var original = terrain.generateTerrain(chunk,density);
-            if (!((Destination)original).btaopt$exact(ready.blocks,ready.counts))
-                throw new AssertionError("base terrain diverged at " + chunk.pos.x + "," + chunk.pos.z);
-            int n = CHECKS.incrementAndGet();
-            if (n == 1 || n%32 == 0) System.out.println("AUDIT base terrain matches=" + n);
-        }
-        if (shared && !(result instanceof Overlay)) return terrain.generateTerrain(chunk,density);
-        output.btaopt$install(ready.blocks, ready.counts);
-        if (shared) ((Overlay)result).btaopt$share();
+        if (layout == null || !(result instanceof Destination output)) return generator.generateTerrain(chunk,density);
+        var layers = new Layers(layout,density);
+        if (AUDIT && !((Destination)generator.generateTerrain(chunk,density)).btaopt$exact(layers.blocks,layers.counts))
+            throw new AssertionError("base terrain diverged at " + chunk.pos.x + "," + chunk.pos.z);
+        output.btaopt$install(layers.blocks,layers.counts);
         return result;
     }
 }

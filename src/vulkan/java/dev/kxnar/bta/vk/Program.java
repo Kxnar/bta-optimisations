@@ -6,8 +6,6 @@ import java.util.regex.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
 import dev.kxnar.bta.mesh.Backend;
-import dev.kxnar.bta.mesh.QuadShader;
-import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 import static org.lwjgl.vulkan.VK13.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -21,16 +19,38 @@ final class Program {
     }
     static final Pattern UNIFORM=Pattern.compile("(?m)^\\s*uniform\\s+(\\w+)\\s+(\\w+)\\s*;");
     static final Pattern INPUT=Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+\\w+\\s+\\w+");
+    private static final Pattern COLOUR=Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec4\\s+aColor;");
+    private static final Pattern PLACE=Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec2\\s+aUV;");
     static final String[] BLOCKS={"Matrices","FogState","Bones"};
     static long compiler,options;
     final ArrayList<Stage> stages=new ArrayList<>();
     final long[] modules=new long[3];
+    /** The vertex stage that reads terrain packets, in programs with terrain vertices. */
+    long pulled;
+    PostVariant neutral;
+    /** The fragment stage, and the variant for {@link Curve#READ}. */
+    String pixels;
+    private long reading;
+    long reading(MemoryStack s) {
+        if (reading==0) reading=ShaderCache.module(s,Curve.reading(pixels),shaderc_fragment_shader,"reading");
+        return reading;
+    }
+    /** Where the vertices have their colour, or -1. */
+    int colour=-1;
+    /** Where they have their texture coordinates, or -1. */
+    int place=-1;
+    /** See {@link Curve#alpha}. */
+    int alpha=-1;
+    /** A quicker pair with the same result, for BTA's own terrain shader. */
+    Program ground;
+    Materials material;
+    Pipeline.Variant variants;
     final int[] bindings=new int[3];
     final boolean[] blocks=new boolean[3];
-    final int[] units=new int[8];
+    final int[] units;
     final HashMap<String,Integer> locations=new HashMap<>();
     final ByteBuffer data=ByteBuffer.allocate(2048).order(ByteOrder.nativeOrder());
-    int bytes,samplers,attributes;
+    int bytes,samplers,attributes,modelAt,zAt;
     // The mapped ring can be write-combined. Compare against a CPU copy,
     // never read it back from the GPU allocation. Compare raw bits, including
     // padding, signed zeros and NaNs. Offsets expire at every submission.
@@ -48,8 +68,11 @@ final class Program {
         return parameterOffset;
     }
     int parameterOffset;
-    boolean terrain;
+    boolean terrain,vertexIdentity;
     String name="";
+
+    Program() { this(new int[8]); }
+    Program(int[] units) { this.units=units; }
 
     static void init() {
         compiler=shaderc_compiler_initialize();
@@ -81,9 +104,14 @@ final class Program {
                 }
             }
         }
+        modelAt=locations.getOrDefault("model",-1);
+        zAt=locations.getOrDefault("uZ",-1);
+        material=new Materials(this);
         if (bytes==0) { header.append("vec4 unused;\n"); bytes=16; }
         header.append("};\n");
         for (var stage:stages) {
+            vertexIdentity|=stage.text.contains("gl_Vertex") || stage.text.contains("gl_Primitive")
+                    || stage.text.contains("gl_Draw") || stage.text.contains("gl_Base");
             String src=stage.text.replaceFirst("(?m)^#version[^\\n]*","").replace("gl_VertexID","gl_VertexIndex")
                     .replace("gl_InstanceID","gl_InstanceIndex");
             src=UNIFORM.matcher(src).replaceAll(m->m.group(1).equals("sampler2D")
@@ -99,48 +127,45 @@ final class Program {
             int slot=switch(stage.kind) {
                 case 35633 -> 0; case 35632 -> 1; case 36313 -> 2; default -> throw new IllegalStateException("stage");
             };
-            if (Swapchain.DIRECT && slot==1 && src.contains("gl_FragCoord.xy")) {
-                src="layout(push_constant) uniform ScreenOrigin { float btaHeight; };\n"+
+            if (Swapchain.DIRECT && slot==1) {
+                src="layout(push_constant) uniform Screen { float btaHeight; "+Curve.CONSTANTS+" };\n"+
                         src.replace("gl_FragCoord.xy","vec2(gl_FragCoord.x,btaHeight>0.0?btaHeight-gl_FragCoord.y:gl_FragCoord.y)");
+                if (src.contains("out vec4 FragColor;")) src=src.replaceFirst("void\\s+main\\s*\\(\\s*\\)","void btaMain()")+Curve.CODE+GRADE;
             }
+            String packets=null;
             if (slot==0) {
                 // BTA stores two floats at byte 18. Fetch aligned words and
                 // reconstruct them exactly, without requiring unaligned VK input.
                 if (src.contains("aLightShade")) {
                     src=src.replaceAll("(?m)^layout \\(location = [1-4]\\) in [^;]+;","")
                         .replace("void main() {","layout(location=1) in uvec4 attributes;\nvoid main() {");
-                    src=TerrainPackets.ENABLED ? packed(src) : src.replace("void main() {","void main() {\n"+RAW);
+                    packets=PacketShader.from(src);
+                    src=src.replace("void main() {","void main() {\n"+RAW);
                 }
+                var tint=COLOUR.matcher(src);
+                if (tint.find()) colour=Integer.parseInt(tint.group(1));
+                var uv=PLACE.matcher(src);
+                if (uv.find()) place=Integer.parseInt(uv.group(1));
                 var in=INPUT.matcher(src);
                 while (in.find()) attributes|=1<<Integer.parseInt(in.group(1));
                 name=terrain?"terrain":src.contains("aConfig")?"font":src.contains("abone")?"entity":src.contains("aScale")?"particle":"draw";
             }
-            if (slot==1 && terrain && TerrainPackets.ENABLED && Backend.GREEDY) {
-                src=src.replace("void main() {",QuadShader.FRAGMENT
-                        .replace("in vec2 repeatUV;","layout(location=12) in vec2 repeatUV;")
-                        .replace("flat in vec4 atlas;","layout(location=13) flat in vec4 atlas;")+"void main() {");
-                for (String sampler:new String[]{"colortex","emissivetex","colormasktex"})
-                    src=src.replace("texture("+sampler+", TexCoord)","atlasSample("+sampler+")");
+            if (stages.size()==2) {
+                src=link(src,fields,varying,slot);
+                if (packets!=null) packets=link(packets,fields,varying,slot);
             }
-            if (stages.size()==2) src=fields.matcher(src).replaceAll(m->{
-                boolean vertexOut=slot==0 && m.group(1).equals("out");
-                boolean fragmentIn=slot==1 && m.group(1).equals("in");
-                if (!vertexOut && !fragmentIn) return m.group();
-                int index=varying.computeIfAbsent(m.group(3),key->varying.size());
-                return "layout(location="+index+") "+m.group();
-            });
-            long result=shaderc_compile_into_spv(compiler,header+src,slot==0?shaderc_vertex_shader:
-                    slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta","main",options);
-            need(result!=0,"shaderc");
             try (var s=MemoryStack.stackPush()) {
-                need(shaderc_result_get_compilation_status(result)==shaderc_compilation_status_success,
-                        shaderc_result_get_error_message(result));
-                var out=s.mallocLong(1);
-                check(vkCreateShaderModule(gpu.dev,VkShaderModuleCreateInfo.calloc(s).sType$Default()
-                        .pCode(shaderc_result_get_bytes(result)),null,out));
-                modules[slot]=out.get(0);
-            } finally { shaderc_result_release(result); }
+                modules[slot]=ShaderCache.module(s,header+src,slot==0?shaderc_vertex_shader:
+                        slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta");
+                if (slot==1) {
+                    neutral=PostVariant.link(s,this,stage.text,header+src);
+                    alpha=Curve.alpha(stage.text);
+                    if (src.contains("void btaFinish()")) pixels=header+src;
+                }
+                if (packets!=null) pulled=ShaderCache.module(s,header+packets,shaderc_vertex_shader,"terrain");
+            }
         }
+        if (pulled!=0) try (var s=MemoryStack.stackPush()) { ground=Ground.link(s,this); }
     }
 
     private static final String RAW="""
@@ -151,27 +176,36 @@ final class Program {
         vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
         """;
 
-    private static String packed(String src) {
-        String main="void main() {";
-        int start=src.indexOf(main);
-        String code=src.substring(start+main.length());
-        for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"})
-            code=code.replace("a"+name,"q"+name);
-        String unpack=(Backend.GREEDY?QuadShader.VERTEX_GREEDY:QuadShader.VERTEX)
-                .replace("binding=7","binding=12")
-                .replace("uniform vec4 uEyeCull;","const vec4 uEyeCull=vec4(0);")
-                .replace("gl_BaseInstanceARB","gl_InstanceIndex").replace("gl_VertexID","gl_VertexIndex")
-                .replace("vec3 qPos=aPos, qColor=aColor, qNormal=aNormal;","vec3 qPos,qColor,qNormal;")
-                .replace("vec2 qLightShade=aLightShade, qUV=aUV;","vec2 qLightShade,qUV;")
-                .replace("// FALLBACK","else {\n"+RAW+"qPos=aPos;qColor=aColor;qNormal=aNormal;qLightShade=aLightShade;qUV=aUV; }");
-        if (Backend.GREEDY) unpack=unpack
-                .replace("// VARYINGS","layout(location=12) out vec2 repeatUV; layout(location=13) flat out vec4 atlas;")
-                .replace("// DEFAULT","repeatUV=vec2(0); atlas=vec4(0);")
-                .replace("// TILE",QuadShader.TILE);
-        return src.substring(0,start)+unpack+code;
+    // A pipeline sets the mode when it is built. See Grade.
+    private static final String GRADE="""
+
+        layout(constant_id=0) const int btaMode=0;
+        void main() {
+            btaMain();
+            if (btaMode!=0) {
+                vec4 c=vec4(clamp(FragColor.rgb,0.0,1.0),btaMode==1?1.0:0.0);
+                FragColor.rgb=vec3(dot(btaGrade[0],c),dot(btaGrade[1],c),dot(btaGrade[2],c));
+            }
+            btaFinish();
+        }
+        """;
+
+    // Give a varying the same location in both stages.
+    private static String link(String src,Pattern fields,Map<String,Integer> varying,int slot) {
+        return fields.matcher(src).replaceAll(m->{
+            boolean vertexOut=slot==0 && m.group(1).equals("out");
+            boolean fragmentIn=slot==1 && m.group(1).equals("in");
+            if (!vertexOut && !fragmentIn) return m.group();
+            int index=varying.computeIfAbsent(m.group(3),key->varying.size());
+            return "layout(location="+index+") "+m.group();
+        });
     }
 
     void release() {
+        if (ground!=null) ground.release();
+        if (reading!=0) vkDestroyShaderModule(gpu.dev,reading,null);
+        if (neutral!=null) vkDestroyShaderModule(gpu.dev,neutral.module,null);
+        if (pulled!=0) vkDestroyShaderModule(gpu.dev,pulled,null);
         for (long module:modules) if (module!=0) vkDestroyShaderModule(gpu.dev,module,null);
     }
 }

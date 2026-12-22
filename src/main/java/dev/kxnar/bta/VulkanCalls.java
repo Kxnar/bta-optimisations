@@ -7,6 +7,73 @@ import static org.objectweb.asm.Opcodes.*;
  * client is never transformed. GLFW input, callbacks and polling stay intact. */
 final class VulkanCalls {
     private static final String DEVICE="dev/kxnar/bta/vk/Commands";
+    private static java.util.Set<String> known;
+
+    /** Name and descriptor of everything that Commands implements. */
+    static synchronized java.util.Set<String> known() {
+        if (known!=null) return known;
+        var set=new java.util.HashSet<String>();
+        try (var in=VulkanCalls.class.getResourceAsStream("vk/Commands.class")) {
+            if (in!=null) new org.objectweb.asm.ClassReader(in).accept(new org.objectweb.asm.ClassVisitor(ASM9) {
+                @Override public org.objectweb.asm.MethodVisitor visitMethod(int access,String name,String desc,String sign,String[] thrown) {
+                    if ((access&ACC_PUBLIC)!=0 && (access&ACC_STATIC)!=0) set.add(name+desc);
+                    return null;
+                }
+            },org.objectweb.asm.ClassReader.SKIP_CODE);
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        return known=set;
+    }
+
+    private static String name(String gl) { return Character.toLowerCase(gl.charAt(2))+gl.substring(3); }
+
+    /** Whether a mod may call this OpenGL function while Vulkan is running. */
+    static boolean supports(String gl,String desc) { return gl.length()>2 && known().contains(name(gl)+desc); }
+
+    /**
+     * Turns one of LWJGL's OpenGL classes into calls to Commands. The game's own
+     * call sites are rewritten below. This is for other mods and for reflection.
+     */
+    static void bridge(ClassNode node) {
+        int served=0;
+        for (MethodNode method:node.methods) {
+            if (method.name.equals("<clinit>")) {
+                // It would load the OpenGL library.
+                empty(method);
+                method.instructions.add(new InsnNode(RETURN));
+                continue;
+            }
+            if ((method.access&ACC_STATIC)==0 || !method.name.startsWith("gl")) continue;
+            method.access&=~ACC_NATIVE;
+            empty(method);
+            var code=method.instructions;
+            if (!supports(method.name,method.desc)) {
+                code.add(new TypeInsnNode(NEW,"java/lang/UnsupportedOperationException"));
+                code.add(new InsnNode(DUP));
+                code.add(new LdcInsnNode(method.name+method.desc+" is not available with the Vulkan renderer. Set renderer=opengl in config/btaoptimisations.properties."));
+                code.add(new MethodInsnNode(INVOKESPECIAL,"java/lang/UnsupportedOperationException","<init>","(Ljava/lang/String;)V",false));
+                code.add(new InsnNode(ATHROW));
+                continue;
+            }
+            int slot=0;
+            for (var type:org.objectweb.asm.Type.getArgumentTypes(method.desc)) {
+                code.add(new VarInsnNode(type.getOpcode(ILOAD),slot));
+                slot+=type.getSize();
+            }
+            code.add(new MethodInsnNode(INVOKESTATIC,DEVICE,name(method.name),method.desc,false));
+            code.add(new InsnNode(org.objectweb.asm.Type.getReturnType(method.desc).getOpcode(IRETURN)));
+            served++;
+        }
+        if (Boolean.getBoolean("btaopt.audit")) System.out.println("VULKAN_BRIDGE "+node.name+" calls="+served);
+    }
+
+    private static void empty(MethodNode method) {
+        method.instructions=new InsnList();
+        method.tryCatchBlocks.clear();
+        method.localVariables=null;
+        method.visibleLocalVariableAnnotations=method.invisibleLocalVariableAnnotations=null;
+        method.maxLocals=method.maxStack=0;
+    }
+
     static void lower(ClassNode node) {
         int count=0;
         for (MethodNode method:node.methods) {
@@ -18,17 +85,6 @@ final class VulkanCalls {
                     continue;
                 }
                 if (!(op instanceof MethodInsnNode call)) continue;
-                if (method.name.equals("removeEntry") && node.name.equals("net/minecraft/client/render/terrain/VertexBuffer")
-                        && call.owner.equals("java/util/List") && call.name.equals("remove")) {
-                    var after=new InsnList();
-                    after.add(new InsnNode(DUP));
-                    after.add(new VarInsnNode(ALOAD,0));
-                    after.add(new FieldInsnNode(GETFIELD,node.name,"vbo","I"));
-                    after.add(new VarInsnNode(ALOAD,1));
-                    after.add(new MethodInsnNode(INVOKESTATIC,DEVICE,"removed",
-                            "(ZILnet/minecraft/client/render/terrain/VertexBuffer$Entry;)V",false));
-                    code.insert(op,after);
-                }
                 if (call.owner.equals("org/lwjgl/glfw/GLFW")) {
                     String target=switch(call.name) {
                         case "glfwCreateWindow" -> "createWindow";
@@ -53,15 +109,7 @@ final class VulkanCalls {
                 } else if (call.owner.startsWith("org/lwjgl/opengl/") && call.name.startsWith("gl")) {
                     if (op.getOpcode()!=INVOKESTATIC) throw new IllegalStateException("Unexpected graphics call "+call.name);
                     call.owner=DEVICE;
-                    call.name=Character.toLowerCase(call.name.charAt(2))+call.name.substring(3);
-                    if (call.name.equals("bufferSubData") && method.name.equals("insertAtIndex")
-                            && node.name.equals("net/minecraft/client/render/terrain/VertexBuffer")) {
-                        code.insertBefore(op,new VarInsnNode(ALOAD,1));
-                        code.insertBefore(op,new TypeInsnNode(INSTANCEOF,
-                                "net/minecraft/client/render/tessellator/TessellatorTerrainImpl$TerrainVertexData"));
-                        call.name="entry";
-                        call.desc="(IJLjava/nio/ByteBuffer;Z)V";
-                    }
+                    call.name=name(call.name);
                     count++;
                 }
             }

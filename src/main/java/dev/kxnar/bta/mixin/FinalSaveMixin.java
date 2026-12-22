@@ -52,6 +52,14 @@ abstract class FinalSaveMixin {
 
     @Mixin(value=LevelStorageBase.class,remap=false)
     static abstract class Lock {
+        @Redirect(method={"saveLevelDataAndPlayerData","saveDimensionDataRaw"},at=@At(value="INVOKE",
+                target="Ljava/io/File;renameTo(Ljava/io/File;)Z",ordinal=1),require=2,allow=2)
+        private boolean opt$metadata(File from,File to) { return FinalWrites.rename(from,to); }
+
+        @Redirect(method="save",at=@At(value="INVOKE",
+                target="Ljava/io/File;renameTo(Ljava/io/File;)Z"),allow=1)
+        private boolean opt$player(File from,File to) { return FinalWrites.rename(from,to); }
+
         @Inject(method="lockSession",at=@At("HEAD"),allow=1)
         private void opt$lock(CallbackInfo ci) { FinalWrites.await(); }
     }
@@ -60,6 +68,9 @@ abstract class FinalSaveMixin {
     static abstract class Delete {
         @Inject(method={"deleteSave","renameWorld"},at=@At("HEAD"),require=2,allow=2)
         private void opt$modify(CallbackInfo ci) { FinalWrites.await(); }
+
+        @Inject(method={"getLevelDataRaw","getDimensionDataRaw","getSaveFileList"},at=@At("HEAD"),require=3,allow=3)
+        private void opt$metadataRead(CallbackInfoReturnable<?> cir) { FinalWrites.await(); }
     }
 
     @Mixin(value=SaveFormat19135.class,remap=false)

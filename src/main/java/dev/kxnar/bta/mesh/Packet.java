@@ -1,0 +1,49 @@
+package dev.kxnar.bta.mesh;
+
+/** One finished render pass of a section, made on a worker and only copied by the game thread. */
+public final class Packet {
+    /** Set in {@link #flags} when quads name a template of their own instead of a shared cube face. */
+    public static final int TABLE=0x80000000;
+
+    /** Device words, or BTA's own vertices when {@link #raw}. */
+    public final byte[] data;
+    public final int size,quads,flags;
+    /**
+     * First quad of each run of equal facing, then the number of quads. Runs are
+     * in {@link Facing#ORDER}. Null if the quads keep BTA's order throughout.
+     */
+    public final int[] starts;
+    /** Extent in blocks from the section's corner, rounded outwards. x0 y0 z0 x1 y1 z1. */
+    public final byte[] box;
+    public final boolean raw;
+    /** All quads are level, at the same height and next to each other, like the surface of a lake. */
+    public final boolean flat;
+
+    Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat) {
+        this.data=data;
+        this.size=size;
+        this.quads=quads;
+        this.flags=flags;
+        this.starts=starts;
+        this.box=box;
+        this.raw=raw;
+        this.flat=flat;
+    }
+
+    /** The same description without the data, once that is stored. */
+    Packet trim() { return data==null?this:new Packet(null,size,quads,flags,starts,box,raw,flat); }
+
+    /** Whether some of this section's geometry lies in a neighbouring section. */
+    public boolean loose() {
+        if (box==null) return true;
+        for (int i=0;i<3;i++) if (box[i]<0 || box[i+3]>16) return true;
+        return false;
+    }
+
+    /** Whoever keeps geometry once it leaves the game thread's hands. */
+    public interface Store {
+        /** Returns where the packet starts, in 16-byte words. */
+        int put(Packet packet);
+        void free(int at,int words);
+    }
+}

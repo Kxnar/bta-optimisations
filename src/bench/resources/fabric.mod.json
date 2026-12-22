@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1, "id": "btabench", "version": "1.0.0",
+  "name": "Wall clock benchmark", "environment": "client",
+  "mixins": ["bench.mixins.json"]
+}

@@ -1,225 +1,231 @@
 package dev.kxnar.bta;
 
-import java.io.InputStream;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
-import net.fabricmc.loader.api.FabricLoader;
+import java.util.concurrent.FutureTask;
+import java.util.regex.Pattern;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.extensibility.*;
 
-/** Prism merges the client with Beta, so check original class bytes, not the merged jar. */
+/**
+ * Decides at startup which patches apply. All of them need the exact client that
+ * they were written for. Prism merges that client with Beta, so this checks the
+ * original class bytes and not the merged jar.
+ */
 public final class PinnedClient implements IMixinConfigPlugin {
-    private boolean verified;
-    private boolean knownStack;
-    private static final Map<String, String> TESTED = Map.ofEntries(
-            Map.entry("minecraft", "8.0.1"), Map.entry("fabricloader", "0.18.4-bta.11"),
-            Map.entry("mixinextras", "0.5.0"), Map.entry("btaoptimisations", "0.1.0"),
-            Map.entry("halplibe", "6.2.0+8.0.1"), Map.entry("modmenu", "5.0.2"),
-            Map.entry("catalyst-core", "3.0.5"), Map.entry("betterwithbags", "1.0.5+8.0.1"),
-            Map.entry("org_apache_commons_commons-lang3", "3.20.0"), Map.entry("legacyui", "2.1.0-8.0.1"),
-            Map.entry("com_google_guava_guava", "33.0.0-jre"),
-            Map.entry("optfixture", "1.0.0"), Map.entry("bta_timing", "0.2.0"));
+    private static final String MIXINS="dev/kxnar/bta/mixin/";
+    /** Classes that our chunk pipeline replaces, calls from several threads, or reads directly. */
+    private static final List<String> WORLD=List.of(
+            "net/minecraft/core/world/generate/","net/minecraft/core/world/chunk/","net/minecraft/core/world/lighting/",
+            "net/minecraft/core/world/save/","net/minecraft/client/world/chunk/");
+    /** The same for the mesh builder. A longer prefix wins. */
+    private static final List<String> MESHES=List.of(
+            "net/minecraft/client/render/terrain/","net/minecraft/core/world/chunk/ChunkCache","net/minecraft/client/render/LightingCache",
+            "net/minecraft/client/render/block/model/","org/useless/dragonfly/models/block/");
+    private static final Set<String> PIPELINE=Set.of("ProviderMixin","LocalLightMixin","SessionMixin","WorldKeysMixin",
+            "SiteWorldMixin","StaticsMixin$World","SaveAdmissionMixin","CloseMixin","FinalSaveMixin$Client","FinalSaveMixin$Pause","EntryMixin$Session");
+    private static final Set<String> BUILDER=Set.of("GridMixin","CullMixin","StaticsMixin$Meshes");
+    /** Patches that only work together. */
+    private static final List<Set<String>> TOGETHER=List.of(
+            Set.of("EntryMixin$Session","EntryMixin$Metadata"),
+            Set.of("ItemMoveMixin","ItemCellMixin","ItemGridMixin"),
+            Set.of("TextWidthsMixin","FontInitMixin"),
+            Set.of("FluidModelMixin","FluidBoundsMixin","FluidCacheMixin"),
+            Set.of("CompiledMixin","UvMixin"),
+            Set.of("BandsMixin","BandWritesMixin"),
+            Set.of("AtlasMixin","AtlasBoxMixin","AtlasReloadMixin"),
+            Set.of("Lights$Cursor","Lights$Neighbours"));
+    private static final List<String> VULKAN=List.of("VulkanClient","GlBridge","FrameComposite","FrameSky","FrameHud","FrameHud$Info",
+            "FrameMaterials","FrameScene","FrameScene$Present","FrameScene$Actors","FrameScene$Particles","FrameTerrain");
+    private static final List<String> PROFILE=List.of("FrameScene$Update","FrameScene$Input","FrameScene$Marks");
+
+    private boolean verified,vulkan;
+    private final Set<String> off=new HashSet<>();
+
+    static void log(String line) { System.out.println("[BTA Optimisations] "+line); }
+
+    // ---- Startup.
 
     public void onLoad(String pkg) {
-        try (InputStream file = getClass().getResourceAsStream("targets.properties")) {
-            Properties pins = new Properties();
-            pins.load(Objects.requireNonNull(file));
-            List<String> paths = new ArrayList<>(pins.stringPropertyNames());
-            int threads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
-            var failed = new java.util.concurrent.atomic.AtomicReference<String>();
-            var error = new java.util.concurrent.atomic.AtomicReference<Exception>();
-            if (threads == 1 || paths.size() < 16) {
-                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                for (String path : paths) {
-                    if (!verifyPin(path, pins.getProperty(path), digest)) {
-                        failed.set(path);
-                        break;
-                    }
-                }
-            } else {
-                var pool = java.util.concurrent.Executors.newFixedThreadPool(threads, r -> {
-                    var t = new Thread(null, r, "BTA pin verify", 0L, false);
-                    t.setDaemon(true);
-                    return t;
-                });
-                try {
-                    int chunk = (paths.size() + threads - 1) / threads;
-                    List<java.util.concurrent.Future<?>> futures = new ArrayList<>(threads);
-                    for (int s = 0; s < paths.size(); s += chunk) {
-                        int from = s, to = Math.min(paths.size(), s + chunk);
-                        futures.add(pool.submit(() -> {
-                            try {
-                                MessageDigest digest = MessageDigest.getInstance("SHA-256");
-                                for (int i = from; i < to && failed.get() == null && error.get() == null; i++) {
-                                    String path = paths.get(i);
-                                    if (!verifyPin(path, pins.getProperty(path), digest)) {
-                                        failed.compareAndSet(null, path);
-                                        return;
-                                    }
-                                }
-                            } catch (Exception ex) {
-                                error.compareAndSet(null, ex);
-                            }
-                        }));
-                    }
-                    for (var f : futures) f.get();
-                } finally {
-                    pool.shutdownNow();
-                }
+        Settings.load();
+        String renderer=Settings.get("renderer");
+        boolean wanted=!Set.of("opengl","gl").contains(renderer) && getClass().getResource("vk/Commands.class")!=null;
+        try {
+            // Mixin holds its lock here, so only this thread can load our classes.
+            var checks=digests();
+            String driver=wanted?dev.kxnar.bta.vk.Support.problem(renderer.equals("auto")):"renderer="+renderer;
+            var mods=Compat.scan();
+            String different=null;
+            int classes=0;
+            for (var check:checks) for (var entry:check.get().entrySet()) {
+                classes++;
+                if (!entry.getValue()) different=entry.getKey();
             }
-            if (error.get() != null) throw error.get();
-            if (failed.get() != null) {
-                System.err.println("[BTA Optimisations] Unsupported " + failed.get() + ", disabling all patches");
-                return;
-            }
-            knownStack = FabricLoader.getInstance().getAllMods().stream().allMatch(mod -> {
-                var meta = mod.getMetadata();
-                String id = meta.getId();
-                String version = meta.getVersion().getFriendlyString();
-                if (id.equals("org_apache_commons_commons-lang3") && version.equals("3.12.0")
-                        && FabricLoader.getInstance().isModLoaded("legacyui")) return true;
-                return id.equals("java") || version.equals(TESTED.get(id));
-            });
-            if (!knownStack) System.out.println("[BTA Optimisations] Unrecognised mod set, disabling all patches");
-            verified = !pins.isEmpty();
-            System.out.println("[BTA Optimisations] Verified " + pins.size() + " client classes");
+            if (different==null) {
+                log("Verified "+classes+" client classes");
+                decide(mods,driver);
+                verified=true;
+            } else log("This is not Better than Adventure! 8.0.1 ("+different+" is different), so nothing is patched");
         } catch (Exception e) {
-            System.err.println("[BTA Optimisations] Cannot verify client, disabling all patches: " + e);
+            log("Startup check failed, so nothing is patched: "+e);
+        } finally {
+            System.setProperty("btaopt.renderer",verified && vulkan?"vulkan":"opengl");
         }
     }
 
-    private boolean verifyPin(String path, String expected, MessageDigest digest) throws Exception {
-        try (InputStream in = getClass().getResourceAsStream("/" + path)) {
-            if (in == null) return false;
-            digest.reset();
-            return expected.equals(HexFormat.of().formatHex(digest.digest(in.readAllBytes())));
+    /** Whether each class is the one we know, a few threads at a time. */
+    private List<FutureTask<Map<String,Boolean>>> digests() throws IOException {
+        var pins=new Properties();
+        try (InputStream file=getClass().getResourceAsStream("targets.properties")) {
+            pins.load(Objects.requireNonNull(file));
         }
+        var paths=new ArrayList<>(pins.stringPropertyNames());
+        var checks=new ArrayList<FutureTask<Map<String,Boolean>>>();
+        int step=paths.size()/4+1;
+        for (int from=0;from<paths.size();from+=step) {
+            var part=paths.subList(from,Math.min(paths.size(),from+step));
+            var check=new FutureTask<Map<String,Boolean>>(()->{
+                var digest=MessageDigest.getInstance("SHA-256");
+                var result=new HashMap<String,Boolean>();
+                for (String path:part) try (InputStream in=PinnedClient.class.getResourceAsStream("/"+path)) {
+                    result.put(path,in!=null && pins.getProperty(path).equals(
+                            HexFormat.of().formatHex(digest.digest(in.readAllBytes()))));
+                }
+                return result;
+            });
+            checks.add(check);
+            var thread=new Thread(null,check,"BTA startup check",0L,false);
+            thread.setDaemon(true);
+            thread.start();
+        }
+        return checks;
     }
 
-    public boolean shouldApplyMixin(String target, String mixin) {
-        String name = mixin.substring(mixin.lastIndexOf('.') + 1);
-        if (!knownStack) return false;
-        if ((name.equals("SessionMixin") || name.equals("ViewerMixin") || name.equals("WorldKeysMixin") || name.equals("WorldAccessMixin")
-                || name.equals("BackgroundMixin") || name.equals("MenuBgMixin")
-                || name.equals("StartupMixin") || name.equals("CustomAnimMixin") || name.equals("TextureFileMixin")
-                || name.equals("PreloadMixin") || name.equals("PackDefaultMixin") || name.equals("MipmapMixin")
-                || name.equals("PerlinMixin")
-                || name.startsWith("ColorizerMixin$") || name.startsWith("ChunkSectionIndexMixin$"))
-                && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-        if ((name.equals("VisibilityMixin") || name.equals("ParticleClipMixin") || name.equals("ParticleProgramMixin"))
-                && (!Boolean.getBoolean("btaopt.visibility") || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
-        if (name.startsWith("ProbeMixin$") && (!Boolean.getBoolean("btaopt.probes")
-                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
-        if (name.equals("ItemMoveMixin") || name.equals("ItemCellMixin") || name.equals("ItemGridMixin")) {
-            if (FabricLoader.getInstance().isModLoaded("halplibe")
-                    || !Boolean.parseBoolean(System.getProperty("btaopt.items","true"))) return false;
-            for (String dependency : List.of("ItemMoveMixin","ItemCellMixin","ItemGridMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+    // ---- Other mods.
+
+    private static final String WORLD_ON="net/minecraft/core/world/chunk/ChunkCache";
+
+    private static boolean in(List<String> area,String owner) {
+        for (String prefix:area) if (owner.startsWith(prefix)) return true;
+        return false;
+    }
+
+    private static boolean world(String owner) { return in(WORLD,owner) && !owner.startsWith(WORLD_ON); }
+
+    private void decide(Compat mods,String driver) throws IOException {
+        String world=null,meshes=null;
+        for (var change:mods.changes) {
+            if (change.owner().equals("*")) world=meshes=change.mod();
+            if (world(change.owner())) world=change.mod();
+            // Adding models is what the dispatcher is for.
+            if (in(MESHES,change.owner()) && !change.method().equals("reload")) meshes=change.mod();
         }
-        if ((name.equals("TextWidthsMixin") || name.equals("FontInitMixin"))
-                && (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.FontInitMixin")
-                || Boolean.getBoolean("btaopt.disable.TextWidthsMixin"))) return false;
-        if ((name.equals("CacheKeysMixin") || name.equals("EmptyTilesMixin"))
-                && (!Boolean.getBoolean("btaopt.cursor") || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
-        if ((name.equals("PathMixin") || name.equals("FrameMixin")) && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-        if (name.equals("ScheduleMixin") && (FabricLoader.getInstance().isModLoaded("halplibe")
-                || !Boolean.parseBoolean(System.getProperty("btaopt.schedule","true")))) return false;
-        if (name.equals("SectionWireMixin") && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-        if (name.startsWith("Fluid")) {
-            if (FabricLoader.getInstance().isModLoaded("halplibe")
-                    || !Boolean.parseBoolean(System.getProperty("btaopt.fluids","true"))) return false;
-            for (String dependency : List.of("FluidModelMixin","FluidBoundsMixin","FluidCacheMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        if (world==null && !mods.storage.isEmpty()) world=mods.storage.iterator().next();
+        if (meshes==null) meshes=mods.touches("net/minecraft/client/render/RenderGlobal","<init>","allChanged","resortChunks",
+                "render","setDirty","updateDirtyChunks","cull");
+
+        var ours=ours();
+        for (var entry:ours.entrySet()) {
+            String name=entry.getKey(),who=mods.clash(entry.getValue());
+            if (who!=null) disable(name,"the mod "+who+" changes the same code");
+            if (Boolean.getBoolean("btaopt.disable."+name)) disable(name,"it is disabled");
         }
-        if (name.equals("ProgramMixin") || name.equals("UniformMixin")) {
-            if (!Boolean.getBoolean("btaopt.uniforms") || FabricLoader.getInstance().isModLoaded("halplibe")
-                    || Boolean.getBoolean("btaopt.disable.ProgramMixin") || Boolean.getBoolean("btaopt.disable.UniformMixin")) return false;
+        for (var group:TOGETHER) if (!Collections.disjoint(group,off)) off.addAll(group);
+        boolean pipeline=allowed("world",world) && Collections.disjoint(off,PIPELINE);
+        boolean builder=allowed("meshes",meshes) && Collections.disjoint(off,BUILDER);
+        for (var entry:ours.entrySet()) {
+            String name=entry.getKey();
+            for (String owner:Compat.targets(entry.getValue())) {
+                if (!pipeline && (PIPELINE.contains(name) || world(owner))) off.add(name);
+                if (!builder && (BUILDER.contains(name) || in(MESHES,owner))) off.add(name);
+            }
         }
-        if (name.equals("BuriedMixin") || name.equals("ModelLightMixin") || name.equals("ModelDataMixin")) {
-            if (FabricLoader.getInstance().isModLoaded("halplibe")
-                    || !Boolean.parseBoolean(System.getProperty("btaopt.mixed","true"))) return false;
+        for (var group:TOGETHER) if (!Collections.disjoint(group,off)) off.addAll(group);
+        // BTA's own traversal of the scene also runs with the Vulkan renderer.
+        String scene=mods.touches("net/minecraft/client/render/WorldRenderer","renderWorld","setupCamera","renderHand",
+                "renderPrecipitation");
+        for (String owner:List.of("net/minecraft/client/render/RenderGlobal","net/minecraft/client/render/ParticleEngine"))
+            for (var change:mods.changes)
+                if (scene==null && change.owner().equals(owner) && change.method().matches("\\*|render.*")) scene=change.mod();
+        if (scene!=null) disable("FrameScene","the mod "+scene+" adds to the scene");
+
+        String reason=driver;
+        boolean forced=Settings.get("renderer").equals("vulkan");
+        if (reason==null && !builder) reason="it needs our terrain meshes";
+        if (reason==null && !forced && !mods.missing.isEmpty()) {
+            var first=mods.missing.entrySet().iterator().next();
+            reason="the mod "+first.getValue()+" uses "+first.getKey();
         }
-        if (DIRECT && (name.equals("ResidentBatchMixin") || name.equals("ResidentChunksMixin")))
-            return verified && !Boolean.getBoolean("btaopt.disable.AirMixin");
-        if (name.equals("ResidentPassMixin") && !"interop".equals(System.getProperty("btaopt.renderer"))) return false;
-        if (name.startsWith("Resident")) {
-            if (!Set.of("gl","interop","zink").contains(System.getProperty("btaopt.renderer","stock"))
-                    || FabricLoader.getInstance().isModLoaded("halplibe")
-                    || Boolean.getBoolean("btaopt.indirect") || Boolean.getBoolean("btaopt.gpuUpload")) return false;
-            for (String dependency : List.of("ResidentBatchMixin","ResidentChunksMixin","ResidentProgramMixin",
-                    "ResidentListMixin","ResidentBufferMixin","ResidentWindowMixin","AirMixin","CompiledMixin","UvMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        for (String name:List.of("VulkanClient","GlBridge","FrameComposite","FrameTerrain"))
+            if (reason==null && off.contains(name)) reason=name+" is off";
+        vulkan=reason==null;
+        if (Boolean.getBoolean("btaopt.trace")) log("Not applied: "+new TreeSet<>(off));
+        log("Renderer: "+(vulkan?"Vulkan":"OpenGL, because "+reason)+". Chunks on all cores: "+(pipeline?"on":"off")
+                +". Meshes on all cores: "+(builder?"on":"off")+". Examined "+mods.examined+" other mods");
+    }
+
+    private boolean allowed(String setting,String mod) {
+        String value=Settings.get(setting);
+        if (value.equals("off") || value.equals("false")) return false;
+        if (mod==null || value.equals("on") || value.equals("true")) return true;
+        log("The mod "+mod+" changes code that the setting "+setting+" replaces, so that is off. Set "+setting+"=on in "
+                +"config/btaoptimisations.properties to use it anyway");
+        return false;
+    }
+
+    private void disable(String name,String reason) {
+        if (off.add(name)) log("Without "+name+", because "+reason);
+    }
+
+    /** Our own mixins by name, read from this jar. */
+    private Map<String,ClassNode> ours() throws IOException {
+        var result=new TreeMap<String,ClassNode>();
+        String config;
+        try (var in=getClass().getResourceAsStream("/btaopt.mixins.json")) {
+            config=new String(Objects.requireNonNull(in).readAllBytes(),StandardCharsets.UTF_8);
         }
-        if (name.startsWith("Packed")) {
-            if (!Boolean.getBoolean("btaopt.gpuUpload") || FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-            for (String dependency : List.of("PackedBufferMixin","PackedScopeMixin","PackedWindowMixin","AirMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
+        var names=new ArrayList<String>();
+        for (var m=Pattern.compile("\"(\\w+Mixin(?:\\$\\w+)?|Lights\\$\\w+)\"").matcher(config);m.find();) names.add(m.group(1));
+        names.addAll(VULKAN);
+        for (String name:names) try (var in=getClass().getResourceAsStream("/"+MIXINS+name+".class")) {
+            if (in!=null) result.put(name,Compat.read(in.readAllBytes()));
         }
-        if (name.startsWith("Indirect")) {
-            if (!Boolean.getBoolean("btaopt.indirect") || FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-            for (String dependency : List.of("IndirectListMixin","IndirectWindowMixin","IndirectWorldMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
-        }
-        if (name.startsWith("FinalSaveMixin$") || name.equals("CloseMixin") || name.equals("SaveWorkerMixin") || name.equals("SaveAdmissionMixin")) {
-            if (Runtime.getRuntime().availableProcessors() < 4 || FabricLoader.getInstance().isModLoaded("halplibe")
-                    || Boolean.getBoolean("btaopt.disable.finalWrites") && (name.startsWith("FinalSaveMixin$")
-                    || !Boolean.getBoolean("btaopt.batch") && !Boolean.getBoolean("btaopt.audit"))) return false;
-            for (String part : List.of("Pause","Frame","Receipt","Read","Lock","Delete","Flush","Client"))
-                if (Boolean.getBoolean("btaopt.disable.FinalSaveMixin$"+part)) return false;
-            for (String dependency : List.of("SaveMixin","SaveWorkerMixin","SaveAdmissionMixin","CloseMixin","RegionMixin","ChunkReadMixin"))
-                if (Boolean.getBoolean("btaopt.disable."+dependency)) return false;
-        }
-        if (name.equals("TerrainWindowMixin") && (!Boolean.getBoolean("btaopt.gpuTerrain")
-                || FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.lookahead")
-                || !Boolean.parseBoolean(System.getProperty("btaopt.baseTerrain","true"))
-                || Runtime.getRuntime().availableProcessors()<4)) return false;
-        if (name.equals("TerrainPagesMixin") && (!Boolean.getBoolean("btaopt.terrainCache")
-                || Boolean.getBoolean("btaopt.disable.BaseTerrainMixin"))) return false;
-        if ((name.equals("BaseTerrainMixin") || name.equals("TerrainPagesMixin")) && (Runtime.getRuntime().availableProcessors() < 4
-                || FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.lookahead")
-                || Boolean.getBoolean("btaopt.disable.TerrainMixin") || Boolean.getBoolean("btaopt.disable.DensityMixin")
-                || !Boolean.parseBoolean(System.getProperty("btaopt.baseTerrain","true")))) return false;
-        if ((name.equals("AtlasBoxMixin") || name.equals("AtlasReloadMixin")) &&
-                (FabricLoader.getInstance().isModLoaded("halplibe") || Boolean.getBoolean("btaopt.disable.AtlasMixin")
-                        || !Boolean.parseBoolean(System.getProperty("btaopt.atlas", "true")))) return false;
-        if (name.equals("Lights$Bounds") && (!Boolean.getBoolean("btaopt.lightBounds")
-                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
-        if (name.equals("Lights$Neighbours") && (Boolean.getBoolean("btaopt.disable.Lights$Cursor")
-                || !Boolean.parseBoolean(System.getProperty("btaopt.neighbours","true")))) return false;
-        if ((name.equals("Lights$Cursor") || name.equals("Lights$Neighbours") || name.equals("ItemModelsMixin") || name.equals("CloneMixin")
-                || name.equals("NbtArrayMixin") || name.equals("LightPagesMixin") || name.equals("SweepMixin"))
-                && FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-        if (name.equals("FrustumMixin") && (Boolean.getBoolean("btaopt.disable.CameraMixin")
-                || FabricLoader.getInstance().isModLoaded("halplibe"))) return false;
-        if (name.equals("CompiledMixin") && Boolean.getBoolean("btaopt.disable.UvMixin")) return false;
-        if (name.equals("BandsMixin") || name.equals("BandWritesMixin")) {
-            if (!Boolean.getBoolean("btaopt.audit") && !Boolean.parseBoolean(System.getProperty("btaopt.bands", "true"))) return false;
-            if (Boolean.getBoolean("btaopt.disable.BandsMixin")
-                    || Boolean.getBoolean("btaopt.disable.BandWritesMixin")) return false;
-            // External writers of raw section storage or live ticking flags require a full scan.
-            if (FabricLoader.getInstance().isModLoaded("halplibe")) return false;
-        }
-        return verified && !Boolean.getBoolean("btaopt.disable." + name);
+        return result;
+    }
+
+    // ---- Mixin.
+
+    public boolean shouldApplyMixin(String target,String mixin) {
+        return verified && !off.contains(mixin.substring(mixin.lastIndexOf('.')+1));
     }
 
     public String getRefMapperConfig() { return null; }
-    private static final boolean DIRECT=Set.of("vulkan","direct").contains(System.getProperty("btaopt.renderer","stock"));
 
     public List<String> getMixins() {
-        if (!DIRECT) return null;
-        if (!knownStack || !verified || getClass().getResource("vk/Commands.class")==null
-                || FabricLoader.getInstance().isModLoaded("halplibe"))
-            throw new IllegalStateException("Vulkan client requires the pinned standalone build. Start stock separately.");
-        return FabricLoader.getInstance().isModLoaded("optfixture")
-                ? List.of("VulkanClient","VulkanFixture") : List.of("VulkanClient");
+        if (!verified || !vulkan) return null;
+        var list=new ArrayList<>(VULKAN);
+        if (Boolean.getBoolean("btaopt.vkProfile")) list.addAll(PROFILE);
+        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("optfixture")) list.add("VulkanFixture");
+        list.removeAll(off);
+        return list;
     }
-    public void acceptTargets(Set<String> own, Set<String> others) {}
-    public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {
-        // Mixin's NEW injector handles constructors, not primitive NEWARRAY.
-        // Substitute only the private packet scratch allocation with the same
-        // stack signature. An unexpected instruction layout keeps the allocator.
-        if (!mixin.endsWith(".CodecMixin") || !name.equals("paulscode.sound.codecs.CodecJOrbis")) return;
+
+    public void acceptTargets(Set<String> own,Set<String> others) {}
+
+    public void preApply(String name,ClassNode node,String mixin,IMixinInfo info) {
+        if (mixin.contains(".StaticsMixin$")) {
+            if (dev.kxnar.bta.site.Statics.rewrite(node)==0) throw new IllegalStateException("No static state in "+name);
+        } else if (mixin.endsWith(".CodecMixin")) packets(name,node);
+    }
+
+    // Mixin's NEW injector handles constructors, not primitive NEWARRAY.
+    // Substitute only the private packet scratch allocation with the same
+    // stack signature. An unexpected instruction layout keeps the allocator.
+    private static void packets(String name,ClassNode node) {
+        if (!name.equals("paulscode.sound.codecs.CodecJOrbis")) return;
         for (var method:node.methods) {
             if (!method.name.equals("decodeCurrentPacket") || !method.desc.equals("()[B")) continue;
             for (var op:method.instructions) {
@@ -234,8 +240,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
             }
         }
     }
-    public void postApply(String name, ClassNode node, String mixin, IMixinInfo info) {
-        if (DIRECT && (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")))
-            VulkanCalls.lower(node);
+
+    public void postApply(String name,ClassNode node,String mixin,IMixinInfo info) {
+        if (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")) VulkanCalls.lower(node);
+        else if (mixin.endsWith(".GlBridge")) VulkanCalls.bridge(node);
     }
 }

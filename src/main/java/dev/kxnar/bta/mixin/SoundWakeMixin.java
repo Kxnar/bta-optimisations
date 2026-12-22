@@ -69,4 +69,20 @@ abstract class SoundWakeMixin {
             if (t != null) t.join(millis);
         }
     }
+
+    // The listener queues two commands per frame. An interrupt still wakes
+    // the queue immediately, but need not allocate an exception and backtrace.
+    @Mixin(value=CommandThread.class,remap=false)
+    static abstract class Commands {
+        @Redirect(method="run",at=@At(value="INVOKE",
+                target="Lpaulscode/sound/CommandThread;snooze(J)V"),require=2,allow=2)
+        private void opt$park(CommandThread thread,long millis) {
+            long left=java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+            long deadline=java.lang.System.nanoTime()+left;
+            while (!Thread.interrupted() && left>0) {
+                java.util.concurrent.locks.LockSupport.parkNanos(thread,left);
+                left=deadline-java.lang.System.nanoTime();
+            }
+        }
+    }
 }

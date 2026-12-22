@@ -47,6 +47,28 @@ def saved_input(folder):
     return digest.hexdigest()
 
 
+def shared_archive(folder, key):
+    # Only accept a complete training run owned by this fixture. The JVM also
+    # validates its base archive, class path and individual class identity.
+    folder=folder.absolute()
+    if folder.resolve()!=folder or folder.parent!=OUT.resolve() or not folder.name.startswith('mod-'):
+        raise ValueError('Expected a local disposable CDS training run')
+    archive=folder/'client.jsa'
+    record=folder/'run.json'
+    for path in (folder,record,archive):
+        if path.is_symlink() or path.stat().st_uid!=os.getuid() or path.stat().st_mode & 0o022:
+            raise ValueError('CDS training output must be private and unlinked')
+    if not record.is_file() or record.stat().st_size>1048576:
+        raise ValueError('Invalid CDS training record')
+    if not archive.is_file() or not 0<archive.stat().st_size<=256<<20:
+        raise ValueError('Unexpected CDS archive length')
+    training=json.loads(record.read_text())
+    if (training.get('cds')!='train' or training.get('cds_key')!=key
+            or digest(archive)!=training.get('cds_hash')):
+        raise ValueError('Stale CDS archive, retrain with matching Java and input files')
+    return archive
+
+
 def wait_for_exit(command, game, env, log):
     # subprocess.run(timeout=...) may sleep for 50 ms after a child exits.
     # Use a Linux process descriptor for the dedicated shutdown measurement.
@@ -136,10 +158,16 @@ def run(args, enabled, source=None):
         flags.append('-Dfixture.writeFault=true')
     if args.exit_at_menu:
         flags.append('-Dfixture.exitAtMenu=true')
+    if enabled and args.packed_lights: flags.append('-Dbtaopt.packedLights=true')
+    if enabled and args.immediate: flags.append('-Dbtaopt.immediate=true')
+    if enabled and args.single_rebuild: flags.append('-Dbtaopt.disable.burst=true')
+    if enabled and args.frame_streaming: flags.append('-Dbtaopt.frameStreaming=true')
     if enabled and args.renderer in ('vulkan','direct'):
         flags.append('-Dorg.lwjgl.opengl.libname=disabled-in-vulkan')
         if args.vk_packets: flags.append('-Dbtaopt.vulkanPackets=true')
         if args.vk_swap: flags.append('-Dbtaopt.swapTarget=true')
+        if args.vk_profile: flags.append('-Dbtaopt.vkProfile=true')
+        if args.vk_inline: flags.extend(['-Dbtaopt.disable.groupCompute=true','-Dbtaopt.computeMinimum=0'])
         if args.vk_cull: flags.append('-Dbtaopt.vulkanCull=true')
         if args.verify:
             flags.append('-Xlog:class+init=info:file=init.log')
@@ -153,7 +181,14 @@ def run(args, enabled, source=None):
     if args.all_effects:
         flags.extend(['-Dfixture.allEffects=true','-Dfixture.capturePan=true','-Dfixture.resizeCheck=true','-Dfixture.showWindow=true'])
     if args.terrain_views: flags.append('-Dfixture.terrainViews=true')
-    if args.render_route: flags.append('-Dfixture.renderRoute=true')
+    if args.dense_scene: flags.append('-Dfixture.denseScene=true')
+    if args.cargo: flags.append('-Dfixture.cargo=true')
+    if args.hud_trial: flags.append('-Dfixture.hudTrial=true')
+    if args.early_present: flags.append('-Dbtaopt.earlyPresent=true')
+    if args.stock_frame: flags.append('-Dbtaopt.frameRenderer=false')
+    if args.render_route:
+        flags.append('-Dfixture.renderRoute=true')
+        if args.route_cycles!=1: flags.append('-Dfixture.routeCycles='+str(args.route_cycles))
     if args.render_profile:
         flags.append('-Dfixture.renderProfile=true')
     if args.jit_profile:
@@ -170,6 +205,8 @@ def run(args, enabled, source=None):
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.ViewState::outside'])
     if args.travel:
         flags.append('-Dfixture.travel=true')
+    if args.stream_audit:
+        flags.append('-Dfixture.streamAudit=true')
     if args.angles:
         flags.append('-Dfixture.angles=true')
     if args.ordered:
@@ -294,6 +331,22 @@ def run(args, enabled, source=None):
     hashes = {m.name:digest(game/'mods'/m.name) for m in mods}
     hashes.update({dep.name:digest(dep) for dep in classpath})
     baseline = digest(args.baseline) if args.baseline else None
+    cds=None
+    if args.cds_train or args.cds_source:
+        cds='train' if args.cds_train else 'reuse'
+        java=Path(shutil.which('java')).resolve()
+        root=java.parent.parent
+        inputs=[str(java),digest(root/'release'),digest(root/'lib/server/libjvm.so'),
+                [str(p.resolve()) for p in classpath],hashes,
+                [flag for flag in flags if not flag.startswith('-Dfixture.key=')]]
+        cds_key=hashlib.sha256(json.dumps(inputs,sort_keys=True).encode()).hexdigest()
+        if args.cds_train:
+            command.insert(3,'-XX:ArchiveClassesAtExit='+str(game/'client.jsa'))
+        else:
+            archive=shared_archive(args.cds_source,cds_key)
+            command[3:3]=['-XX:SharedArchiveFile='+str(archive),'-Xlog:cds=info']
+            if args.cds_trace:
+                command.insert(3,'-Xlog:class+load=info:file=cds-load.log')
     start = time.monotonic_ns()
     try:
         with (game/'game.log').open('w') as log:
@@ -307,12 +360,13 @@ def run(args, enabled, source=None):
         # Retain logs and the fixture world on failures too, without duplicating local game files.
         for path in (game/'resources', game/'mods'):
             shutil.rmtree(path)
-    meta = dict(protocol=14, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
+    meta = dict(protocol=14, dense_scene=args.dense_scene, hud_trial=args.hud_trial, cargo=args.cargo, stock_frame=args.stock_frame, early_present=args.early_present, native_spawn=args.native_spawn, dimensions=args.dimensions, write_fault=args.write_fault, exit_at_menu=args.exit_at_menu, lifecycle=args.lifecycle, prepared=args.prepared,
                 native_replay=digest(args.native_replay) if enabled and args.native_replay else None,
                 renderer=args.renderer if enabled else None,vk_packets=args.vk_packets and enabled,vk_swap=args.vk_swap and enabled,
-                vk_cull=args.vk_cull and enabled,
+                vk_cull=args.vk_cull and enabled,vk_profile=args.vk_profile,vk_inline=args.vk_inline,frame_streaming=args.frame_streaming,
+                packed_lights=args.packed_lights,immediate=args.immediate,single_rebuild=args.single_rebuild,
                 greedy=args.greedy and enabled,directional=args.directional and enabled,hiz=args.hiz and enabled,
-                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,
+                terrain_views=args.terrain_views,all_effects=args.all_effects,render_route=args.render_route,route_cycles=args.route_cycles,
                 render_profile=args.render_profile,jit_profile=args.jit_profile,
                 legacy_clock=args.verify and args.legacy and not args.overworld, adaptive_trial=args.adaptive_trial, adaptive=args.adaptive,
                 probes=args.probes, gpu_terrain=args.gpu_terrain, terrain_fault=args.terrain_fault,
@@ -331,6 +385,19 @@ def run(args, enabled, source=None):
                 steady_frames=args.steady_frames, long_replay=args.long_replay, after_create=args.after_create, moving_replay=args.moving_replay,
                 snapshot=args.snapshot, source=source.name if source else None)
     output = (game/'game.log').read_text(errors='replace')
+    if args.stream_audit:
+        meta['stream_audit']=True
+    if cds:
+        meta.update(cds=cds,cds_key=cds_key)
+        if cds=='reuse' and not result.returncode and 'Mapped dynamic region' not in output:
+            raise RuntimeError('No dynamic class archive mapped')
+        if args.cds_trace and not result.returncode:
+            trace=(game/'cds-load.log').read_text(errors='replace')
+            hits=[line for line in trace.splitlines() if 'source: shared objects file (top)' in line]
+            if not hits:
+                raise RuntimeError('No dynamic class reuse')
+            print('CDS shared classes',len(hits),'Fabric',sum('net.fabricmc.' in s for s in hits),
+                  'Minecraft',sum('net.minecraft.' in s for s in hits))
     if args.exit_at_menu and not result.returncode:
         meta.update(exit_times(output, start, end))
         print('EXIT', 'B' if enabled else 'A', f"click_exit_ms={meta['click_exit_ms']:.4f}",
@@ -344,6 +411,12 @@ def run(args, enabled, source=None):
         output=output.replace('Failed to fully write data','injected fault')
     if args.dimensions and 'FIXTURE dimension round trip marker intact' not in output:
         raise RuntimeError('Missing dimension return')
+    if args.hud_trial and 'CHECK hud-live-6 ' not in output:
+        raise RuntimeError('Missing HUD transition coverage')
+    if args.dense_scene and 'FIXTURE dense retained=96' not in output:
+        raise RuntimeError('Missing dense scene coverage')
+    if args.cargo and not args.exit_at_menu and 'FIXTURE recovered signs=81 boats=81' not in output:
+        raise RuntimeError('Missing saved signs or boats')
     if args.check_exit and 'FIXTURE stock exit edits=81' not in output:
         raise RuntimeError('Stock failed to read 81 exit edits')
     if args.exit_at_menu and 'FIXTURE shutdown from menu' not in output:
@@ -366,6 +439,9 @@ def run(args, enabled, source=None):
     if enabled and args.renderer:
         from report import resident
         resident(meta,output)
+    if args.stream_audit:
+        from report import verify_stream_audit
+        verify_stream_audit(game/"stream-audit.csv",output,args.frame_streaming)
     if args.lifecycle and ('LIFE first_ns=' not in output or 'LIFE title_ms=' not in output):
         raise RuntimeError('Missing lifecycle observation')
     if args.quit_trial and not (args.write_fault or args.exit_at_menu) and ' edits=81' not in output:
@@ -486,12 +562,30 @@ if __name__ == '__main__':
     p.add_argument('--hiz',action='store_true',help='enable same-pass hierarchical depth on B')
     p.add_argument('--vk-packets',action='store_true',help='retain packed quads in the Vulkan terrain buffer on B')
     p.add_argument('--vk-swap',action='store_true',help='render directly into Vulkan presentation images on B')
+    p.add_argument('--single-rebuild',action='store_true',help='disable extra dirty selection passes in renderer trials')
+    p.add_argument('--stream-audit',action='store_true',help='trace tick, light and frame admission on a diagnostic travel run')
+    p.add_argument('--frame-streaming',action='store_true',help='experiment with additional frame-based column adoption')
+    p.add_argument('--vk-profile',action='store_true',help='measure fenced Vulkan timestamps separately from timing runs')
+    p.add_argument('--vk-inline',action='store_true',help='diagnose per-list dispatches and barriers')
     p.add_argument('--vk-cull',action='store_true',help='generate packed Vulkan terrain commands with compute on B')
     p.add_argument('--all-effects',action='store_true',help='visible disposable desktop only, inspect resize, screenshots, all Photo Mode shaders, weather and motion')
     p.add_argument('--terrain-views',action='store_true',help='check visible cube pads, FOV, relink, edits and teleports')
+    p.add_argument('--hud-trial',action='store_true',help='compare repeated HUD, live counter, font, sign and editor frames')
+    p.add_argument('--dense-scene',action='store_true',help='live 96-sign and 12-boat renderer route')
+    p.add_argument('--cargo',action='store_true',help='also save and verify one sign and boat in every edited chunk')
+    p.add_argument('--early-present',action='store_true',help='submit uncapped world frames after the screenshot listener')
+    p.add_argument('--stock-frame',action='store_true',help='keep the Vulkan backend but use the original BTA frame traversal')
+    p.add_argument('--route-cycles',type=int,default=1,choices=(1,4,8),help='repeat the same 1024-frame turn with an equal stationary window')
     p.add_argument('--render-route',action='store_true',help='stationary and continuous moving windows after drain')
     p.add_argument('--render-profile',action='store_true',help='separate terrain CPU and GPU timer queries')
     p.add_argument('--jit-profile',action='store_true',help='separate JFR and HotSpot diagnostic launch')
+    archive=p.add_mutually_exclusive_group()
+    archive.add_argument('--cds-train',action='store_true',help='record a disposable Java 17 class archive at exit')
+    archive.add_argument('--cds-source',type=Path,help='verify and map an identical CDS training run')
+    p.add_argument('--cds-trace',action='store_true',help='count class loads from the mapped archive')
+    p.add_argument('--candidate',type=Path,help='select a frozen build with the same renderer flags as B')
+    p.add_argument('--packed-lights',action='store_true',help='test a packed cold lighting stack')
+    p.add_argument('--immediate',action='store_true',help='test adjacent compatible triangle merging')
     p.add_argument('--baseline', type=Path, help='use a frozen earlier mod JAR as A for paired timing')
     p.add_argument('--native-spawn',action='store_true',help='keep the actual spawn or saved player coordinates')
     p.add_argument('--dimensions',action='store_true',help='visit the Nether and return in a disposable world')
@@ -588,6 +682,18 @@ if __name__ == '__main__':
             p.error('Use the isolated desktop for the visible window check')
         args.terrain_views=True
     if args.terrain_views: args.angles=True
+    if args.hud_trial and not args.all_effects:
+        p.error('Use --hud-trial with --all-effects')
+    if args.route_cycles!=1 and not args.render_route:
+        p.error('Use --route-cycles with --render-route')
+    if args.dense_scene and not args.render_route:
+        p.error('Use --dense-scene with --render-route')
+    if args.cargo and (not args.quit_trial or args.write_fault):
+        p.error('Use --cargo with an ordinary quit trial')
+    if args.early_present and (not args.vk_swap or args.stock_frame):
+        p.error('Use early submission with the Vulkan frame renderer and --vk-swap')
+    if args.stock_frame and args.renderer!='vulkan':
+        p.error('Use --stock-frame with Vulkan')
     if args.render_route and (args.verify or args.angles or args.steady or args.trace or args.travel):
         p.error('run terrain route separately from verification, replay or travel')
     if args.renderer in ('vulkan','direct') and (args.legacy or args.gl41 or args.gpu_terrain or args.visibility or args.uniforms):
@@ -624,6 +730,16 @@ if __name__ == '__main__':
         args.gpu_upload=args.mesh=args.mesh_trial=True
     if args.packed_trial:
         args.mesh = args.mesh_trial = True
+    if args.cds_trace and not args.cds_source:
+        p.error('Use --cds-trace with --cds-source')
+    if (args.cds_train or args.cds_source) and (args.order!='B' or args.cross or args.reopen
+            or args.exit_at_menu or args.write_fault or args.verify or args.jit_profile):
+        p.error('Use one ordinary B launch for class sharing diagnostics')
+    if args.candidate:
+        candidate=args.candidate.resolve()
+        if candidate.name!=MOD.name or not candidate.is_file():
+            p.error('Expected a frozen bta-optimisations build with its original filename')
+        MOD=candidate
     if args.baseline:
         args.baseline = args.baseline.resolve()
         if (args.verify or args.cross or args.reopen or args.mesh_trial or args.upload_trial or args.density
@@ -671,7 +787,7 @@ if __name__ == '__main__':
         args.atlas_input = digest(cache)
         if args.lifecycle:
             for blob in cache.parent.glob('*.bin'):
-                if re.fullmatch(r'(?:pcm-[0-7]|menu-(?:[0-9]|[12][0-9]|3[01]))[.]bin',blob.name):
+                if re.fullmatch(r'(?:stage-(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5])|pcm-[0-7]|menu-(?:[0-9]|[12][0-9]|3[01]))[.]bin',blob.name):
                     if blob.resolve()!=blob or not blob.is_file() or blob.stat().st_size>(12<<20)+44:
                         p.error('Invalid prepared file')
                     args.prepared[blob.name] = digest(blob)
@@ -712,6 +828,8 @@ if __name__ == '__main__':
         p.error('Use --upload-trial with --order B and --steady')
     if args.ablate and not (args.trace or args.steady):
         p.error('Ablations require --trace or --steady')
+    if args.stream_audit and (not args.travel or not args.lifecycle or args.order!='B'):
+        p.error('Use --stream-audit with --travel --lifecycle --order B')
     if args.travel and (not args.overworld or args.rd!=4 or args.trace or args.reopen or args.cross
                         or args.verify or args.steady or args.terrain_trial or args.save_trial or args.density
                         or args.region_trial or args.atlas_trial or args.legacy or tests):
@@ -738,6 +856,11 @@ if __name__ == '__main__':
         p.error('Use an A/B order and render distance between 2 and 32')
     for variant in args.order:
         fresh = run(args, variant == 'B', args.steady)
+        if args.cds_train:
+            receipt=fresh/'run.json'
+            metadata=json.loads(receipt.read_text())
+            metadata['cds_hash']=digest(fresh/'client.jsa')
+            receipt.write_text(json.dumps(metadata,indent=2))
         if args.exit_at_menu:
             check = argparse.Namespace(**vars(args))
             check.quit_trial=check.exit_at_menu=False

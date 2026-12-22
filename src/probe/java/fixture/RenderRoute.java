@@ -7,10 +7,21 @@ import net.minecraft.client.Minecraft;
  * any newly dirty sections. Never pause the clock or service work out of band. */
 final class RenderRoute {
     static final boolean ENABLED=Boolean.getBoolean("fixture.renderRoute");
-    static final int N=1024;
+    private static final int TURN=1024;
+    static final int N=TURN*Integer.getInteger("fixture.routeCycles",1);
     private static int first,ticks;
     private static double height;
     private static int recentres;
+
+    static void window(int phase) {
+        if (!Boolean.getBoolean("btaopt.vkProfile")) return;
+        try { Class.forName("dev.kxnar.bta.vk.FrameStats").getMethod("window",int.class).invoke(null,phase); }
+        catch (ClassNotFoundException old) { /* Earlier build. */ }
+        catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+    }
+
+    private static boolean finished;
+    static boolean measuring() { return first!=0 && !finished; }
 
     static void anchor(int y) { height=y; }
 
@@ -29,13 +40,16 @@ final class RenderRoute {
         }
         if (first==0) {
             if (quiet<180) return false;
+            DenseScene.check(mc);
             first=frame;
+            window(1);
             ticks=mc.ticksRan;
             height=mc.thePlayer.y;
             if (TerrainTimers.ENABLED) TerrainTimers.start();
         }
         int i=frame-first;
         if (i==N || i==2*N) {
+            window(i==N?2:0);
             long[] dt=new long[N];
             int start=frame-N-1;
             for (int j=0;j<N;j++) dt[j]=times[start+j+1]-times[start+j];
@@ -46,10 +60,18 @@ final class RenderRoute {
             ticks=mc.ticksRan;
         }
         if (i>=N && i<2*N) {
-            double angle=(i-N)*2*Math.PI/N;
-            mc.thePlayer.moveTo(8.5+5*Math.sin(angle),height,8.5+5*Math.cos(angle),360f*(i-N)/N,20);
+            // Repeat exactly the same positions and angles, including the
+            // starting pose. Keep the rotation speed unchanged.
+            int j=(i-N)%TURN;
+            double angle=j*2*Math.PI/TURN;
+            mc.thePlayer.moveTo(8.5+5*Math.sin(angle),height,8.5+5*Math.cos(angle),360f*j/TURN,20);
         }
-        if (i==2*N && TerrainTimers.ENABLED) TerrainTimers.finish();
+        if (i==2*N) {
+            if (TerrainTimers.ENABLED) TerrainTimers.finish();
+            // Require the ordinary 180 clean intervals, including a final
+            // coverage record. Never write a drain message on every timed swap.
+            finished=true;
+        }
         return i<=2*N;
     }
 }

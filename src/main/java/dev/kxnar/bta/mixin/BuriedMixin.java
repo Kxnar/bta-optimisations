@@ -65,9 +65,8 @@ abstract class BuriedMixin {
         boolean same=(((ids[i-1]^current) | (ids[i+1]^current) | (ids[i-16]^current)
                 | (ids[i+16]^current) | (ids[i-256]^current) | (ids[i+256]^current)) & 0x3fff)==0;
         if (same) return source.forceCullSelf || Cubes.opaque(block);
-        if (!Backend.activeScene()) return false;
         Cubes.Cache c=Cubes.cache();
-        c.ready(SectionJob.epoch());
+        c.ready(Cubes.epoch());
         return c.isOpaque(ids[i-1]&0x3fff) && c.isOpaque(ids[i+1]&0x3fff)
                 && c.isOpaque(ids[i-16]&0x3fff) && c.isOpaque(ids[i+16]&0x3fff)
                 && c.isOpaque(ids[i-256]&0x3fff) && c.isOpaque(ids[i+256]&0x3fff);

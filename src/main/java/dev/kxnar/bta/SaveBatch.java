@@ -4,7 +4,6 @@ import java.io.*;
 import java.util.Queue;
 import java.util.concurrent.locks.Lock;
 import net.minecraft.client.render.LoadingScreenRenderer;
-import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
 import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import java.util.concurrent.atomic.AtomicReference;
@@ -73,6 +72,22 @@ public final class SaveBatch {
         loaders=l;
     }
 
+    /** Whether BTA's save thread still has to write this column. The lock is held
+     * through each write, so a false answer means the region file is current. */
+    public static boolean pending(World world,int x,int z) {
+        if (lock==null) return false;
+        if (chunks instanceof SaveQueue<?> queue && !queue.mentions(x,z)) return false;
+        lock.lock();
+        try {
+            return chunks instanceof SaveQueue<?> queue ? queue.pending(worlds,world,x,z) : !chunks.isEmpty();
+        } finally { lock.unlock(); }
+    }
+
+    /** Like {@link #pending} for any world, and never waits. */
+    public static boolean mentions(int x,int z) {
+        return chunks instanceof SaveQueue<?> queue && queue.mentions(x,z);
+    }
+
     static void signalCaptureDone() {
         if (captured!=null) captured.signalAll();
     }
@@ -84,8 +99,22 @@ public final class SaveBatch {
             world.saveWorldIndirectly(progress);
             return;
         }
+        if (lock!=null && world.getChunkProvider() instanceof StreamProvider && FinalWrites.requested(world)
+                && !Boolean.getBoolean("btaopt.disable.detach") && !Boolean.getBoolean("btaopt.disable.sessionOwner")) {
+            // The generation worker can read pending saves. Join it before
+            // acquiring the writer lock or making the read barrier visible.
+            world.close();
+            if (lock.tryLock()) {
+                try {
+                    if (chunks.isEmpty() && FinalWrites.transfer(world,lock,chunks)) return;
+                } finally { lock.unlock(); }
+            }
+        }
         FINAL_SAVE.set(world);
-        try { world.saveWorldIndirectly(progress); }
+        boolean menu=FinalWrites.requested(world) && !Boolean.getBoolean("btaopt.disable.detach")
+                && !Boolean.getBoolean("btaopt.disable.ResidencyMixin")
+                && !Boolean.getBoolean("btaopt.disable.GeneratorMixin");
+        try { world.saveWorldIndirectly(menu ? new SaveProgress(progress,System.nanoTime()) : progress); }
         finally { FINAL_SAVE.remove(); }
     }
 
@@ -93,11 +122,15 @@ public final class SaveBatch {
     // complete. Submit the original eligible chunks as a single lock interval.
     // The progress callbacks and Java's three queues remain in original order.
     public static boolean admit(World world,ChunkProvider provider,boolean immediate,ProgressListener progress) {
-        if (!immediate || FINAL_SAVE.get()!=world || provider.getClass()!=ChunkProviderThreadedClient.class
-                || progress==null || progress.getClass()!=LoadingScreenRenderer.class || lock==null || !lock.tryLock())
+        if (!immediate || FINAL_SAVE.get()!=world || !(provider instanceof StreamProvider)
+                || progress==null || progress.getClass()!=LoadingScreenRenderer.class && !(progress instanceof SaveProgress)
+                || lock==null || !lock.tryLock()) {
+            if (progress instanceof SaveProgress pending) pending.show();
             return provider.saveChunks(immediate,progress);
+        }
         if (!chunks.isEmpty()) {
             lock.unlock();
+            if (progress instanceof SaveProgress pending) pending.show();
             return provider.saveChunks(immediate,progress);
         }
         FINAL_SAVE.remove();
@@ -111,6 +144,7 @@ public final class SaveBatch {
 
     public static boolean await(World world, ChunkLoader loader) {
         if (FinalWrites.requested(world) && lock!=null && loader.getClass()==ChunkLoaderRegionAsync.class) {
+            if (FinalWrites.detached(world) || FinalWrites.detach(world)) return false;
             // Wait for capture, including a last chunk already removed from the queue.
             // Publication has its own fence, joined on any conflicting storage operation.
             boolean interrupted=false;

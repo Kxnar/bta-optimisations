@@ -152,6 +152,42 @@ final class DropTrial {
         }
     }
 
+    private void collisions() {
+        var boats=new ArrayList<EntityBoat>();
+        try {
+            for (int i=0;i<16;i++) {
+                var boat=new EntityBoat(mc.currentWorld,-15+(i&3)*3,148,1+(i>>2)*3);
+                section.addEntity(boat);
+                boats.add(boat);
+            }
+            var random=new Random(581);
+            for (int i=0;i<512;i++) {
+                var moving=boats.get(i&15);
+                if ((i&31)==0) {
+                    section.removeEntity(moving);
+                    section.addEntity(moving);
+                }
+                moving.setPos(-16+random.nextDouble()*16,148,random.nextDouble()*16);
+                for (int pass=0;pass<4;pass++) {
+                    double x=pass<2?32:moving.x,z=pass<2?-32:moving.z;
+                    box.setMin(x-.5,147,z-.5);
+                    box.setMax(x+.5,149,z+.5);
+                    mixed.clear();
+                    section.getCollidableEntitiesWithin(box,mixed);
+                    int count=0;
+                    for (Entity e:section.collidableEntities)
+                        if (e.bb.intersectsAABB(box) && (count>=mixed.size() || mixed.get(count++)!=e))
+                            throw new AssertionError("collidable order");
+                    if (count!=mixed.size()) throw new AssertionError("extra collidable");
+                    if (pass==0) moving.setPos(x,148,z);
+                }
+            }
+            System.out.println("FIXTURE verified 2048 ordered boat collision queries");
+        } finally {
+            for (var boat:boats) section.removeEntity(boat);
+        }
+    }
+
     static void run(Minecraft mc,boolean trial) throws Exception {
         var test=new DropTrial(mc,trial?512:321);
         try {
@@ -171,6 +207,7 @@ final class DropTrial {
                     test.section.removeEntity(boat);
                 }
                 test.ticks();
+                test.collisions();
                 System.out.println("CHECK drops-321 "+HexFormat.of().formatHex(test.digest.digest()));
             }
         } finally { test.close(); }

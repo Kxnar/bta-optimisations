@@ -12,6 +12,7 @@ public final class ProbeConfig implements IMixinConfigPlugin {
         if (mixin.endsWith(".LegacyClockWitness")) return Boolean.getBoolean("fixture.legacyClock");
         if (mixin.endsWith(".SplitWitness")) return Boolean.getBoolean("fixture.adaptiveTrial");
         if (mixin.endsWith(".RiverWitness")) return Boolean.getBoolean("fixture.verify") && Boolean.getBoolean("fixture.overworld");
+        if (mixin.contains(".StreamWitness$")) return Boolean.getBoolean("fixture.streamAudit");
         if (mixin.contains(".LifecycleWitness$")) return Boolean.getBoolean("fixture.lifecycle");
         if (mixin.contains(".PipelineWitness$")) return Boolean.getBoolean("fixture.pipelineTrace");
         if (mixin.endsWith(".DropRandomWitness") || mixin.endsWith(".OverlayWitness"))

@@ -20,5 +20,6 @@ abstract class StartupMixin {
     @Inject(method = "startGame", at = @At("RETURN"), allow = 1)
     private void opt$startEnd(CallbackInfo ci) {
         StartupParallel.end();
+        dev.kxnar.bta.mesh.Rehearsal.begin();
     }
 }

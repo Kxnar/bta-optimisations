@@ -16,10 +16,10 @@ public final class Tests {
 
     public static void main(String[] args) throws Exception {
         VulkanAudit.run();
+        EngineTests.run();
         VisibilityTests.run();
         LifecycleTests.run();
         NeonLifecycleTests.run();
-        dev.kxnar.bta.mesh.ResidentTest.run();
         byte[] scratch=PcmPages.packet(8192);
         Arrays.fill(scratch,(byte)41);
         assert PcmPages.packet(8192)==scratch && Arrays.equals(scratch,new byte[8192]);
@@ -34,38 +34,6 @@ public final class Tests {
         pages.add(null);
         pages.add(new byte[]{3});
         assert Arrays.equals(pages.join(),new byte[]{1,2,3});
-        var view = new ViewState();
-        var projection = new org.joml.Matrix4f();
-        assert !view.match(projection, 0, 0, 0);
-        assert view.match(projection, 0, 0, 0);
-        assert !view.match(projection, -0.0, 0, 0);
-        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
-        projection.m12(Float.MIN_VALUE);
-        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
-        assert view.match(projection, Double.MIN_VALUE, 0, 0);
-        assert !view.match(projection, Double.NaN, 0, 0);
-        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
-        view.invalidate();
-        assert !view.match(projection, Double.MIN_VALUE, 0, 0);
-        var uniforms=new UniformValues();
-        assert !uniforms.repeat(0,0,0,0,0);
-        assert uniforms.repeat(0,0,0,0,0);
-        assert !uniforms.repeat(0,-0.0f,0,0,0);
-        assert !uniforms.repeat(8,1,2,3,4);
-        assert uniforms.repeat(8,1,2,3,4);
-        assert !uniforms.repeat(8,1,2,3,Float.NaN);
-        assert !uniforms.repeat(8,1,2,3,4);
-        for (int i=14;i<17;i++) {
-            var mat=new org.joml.Matrix4f();
-            assert !uniforms.repeat(i,mat);
-            for (int j=0;j<16;j++) {
-                assert uniforms.repeat(i,mat);
-                mat.set(j>>2,j&3,Float.MIN_VALUE);
-                assert !uniforms.repeat(i,mat);
-            }
-            mat.m33(Float.POSITIVE_INFINITY);
-            assert !uniforms.repeat(i,mat) && !uniforms.repeat(i,mat);
-        }
         assert !PortalRange.outside(-1,0,0.5,0.5,-1);
         assert !PortalRange.outside(1,0,Double.NaN,0.5,1);
         assert PortalRange.outside(1,0,0.5,0.5,256);
@@ -86,16 +54,12 @@ public final class Tests {
         StreamTests.run();
         RegionReadTests.run();
         NbtScratchTests.run();
-        RegionForecastTests.run();
-        PipelineTests.run();
         CompressionPageTests.run();
-        NoiseTests.run();
-        ForecastTests.run();
         BaseTerrainTests.run();
         BiomePlanesTests.run();
         SectionTests.run();
         WireTests.run();
-        CommandTests.run();
+        CompatTests.run();
         var ranges=new Random(971);
         for (int i=0;i<300000;i++) {
             double x=ranges.nextInt(64000000)-32000000;
@@ -107,11 +71,15 @@ public final class Tests {
             assert (mask & ItemGrid.coverage(x,x))!=0;
             assert (ItemGrid.coverage(a,x)&ItemGrid.coverage(x,b))!=0;
         }
-        assert ItemGrid.coverage(-.001,0)==129;
-        assert ItemGrid.coverage(0,16)==255;
-        assert ItemGrid.coverage(0,Double.NaN)==255;
-        assert ItemGrid.coverage(1,-1)==255;
-        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==255;
+        assert ItemGrid.coverage(-.001,0)==32769;
+        assert ItemGrid.coverage(15.25,17)==32771;
+        assert ItemGrid.coverage(-16,-2)==32767;
+        assert ItemGrid.coverage(0,1)==3;
+        assert ItemGrid.coverage(0.5,0.5)==1;
+        assert ItemGrid.coverage(0,16)==65535;
+        assert ItemGrid.coverage(0,Double.NaN)==65535;
+        assert ItemGrid.coverage(1,-1)==65535;
+        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==65535;
         System.out.println("Conservative moving-item cells and 300,000 signed intervals passed");
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
@@ -149,28 +117,6 @@ public final class Tests {
             assert expected.equals(layer);
         }
         System.out.println("Particle tick order and compaction passed");
-        var counts = new DecorationCounts();
-        boolean[][] loaded = new boolean[32][32];
-        int total = 0;
-        for (int i = 0; i < 25000; i++) {
-            int cx = r.nextInt(32), cz = r.nextInt(32);
-            int delta = loaded[cx][cz] ? -1 : 1;
-            loaded[cx][cz] = !loaded[cx][cz];
-            counts.change(cx-16, cz-16, delta);
-            total += delta;
-            for (int dx = Math.max(1,cx-1); dx <= Math.min(30,cx+1); dx++)
-                for (int dz = Math.max(1,cz-1); dz <= Math.min(30,cz+1); dz++) {
-                    boolean ready = true;
-                    for (int ox = -1; ox <= 1; ox++) for (int oz = -1; oz <= 1; oz++)
-                        if ((ox|oz) != 0) ready &= loaded[dx+ox][dz+oz];
-                    assert counts.incomplete(dx-16, dz-16, total) != ready;
-                }
-        }
-        counts.invalidate();
-        assert !counts.incomplete(0,0,total);
-        counts.clear();
-        assert counts.incomplete(0,0,0);
-        System.out.println("Decoration counts passed");
         for (var order : List.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
             BufferedImage image = new BufferedImage(157, 109, BufferedImage.TYPE_INT_ARGB);
             for (int i = 0; i < 157; i++) for (int j = 0; j < 109; j++) image.setRGB(i, j, r.nextInt());
@@ -194,19 +140,11 @@ public final class Tests {
             assert Arrays.equals(stock.toLongArray(), cached.toLongArray());
         }
         assert hits > 4000;
-        Requests q = new Requests();
-        List<ChunkPos> ref = new ArrayList<>();
         SaveQueue<Object> saves = new SaveQueue<>(Object.class);
         Queue<Object> baseline = new LinkedList<>();
         Object[] pool = new Object[128];
         Arrays.setAll(pool, i -> new Object());
         for (int i = 0; i < 50000; i++) {
-            ChunkPos p = new ChunkPos(r.nextInt(15)-7, r.nextInt(15)-7);
-            assert q.contains(p) == ref.contains(p);
-            if (!q.contains(p) || i % 43 == 0) { q.add(new ChunkPos(p)); ref.add(new ChunkPos(p)); }
-            if (i % 11 == 0) { q.removeIf(c -> c.x == p.x); ref.removeIf(c -> c.x == p.x); }
-            if (i % 3 == 0 && !ref.isEmpty()) assert ref.remove(0).equals(q.remove(0));
-            assert ref.equals(q);
             Object entry = pool[r.nextInt(pool.length)];
             assert saves.contains(entry) == baseline.contains(entry);
             saves.add(entry);
@@ -214,8 +152,6 @@ public final class Tests {
             if (baseline.size() > 48) assert saves.remove() == baseline.remove();
             assert Arrays.equals(saves.toArray(), baseline.toArray());
         }
-        q.clear();
-        for (var item : ref) assert !q.contains(item);
         var drawn = new DrawEntries<Object>();
         var ordered = new ArrayList<Object>();
         for (int i = 0; i < 50000; i++) {

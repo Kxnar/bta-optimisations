@@ -26,14 +26,22 @@ public final class Scenario {
     private static final boolean longReplay=steady && Boolean.getBoolean("fixture.longReplay");
     private static final long[] times = new long[Travel.ENABLED ? 96000 : longReplay ? 240000 : 55000*scale];
 
-    static Object field(Object target, String name) throws Exception {
-        Class<?> type = target.getClass();
-        while (type != null) {
-            try {
-                Field f = type.getDeclaredField(name);
-                f.setAccessible(true);
-                return f.get(target);
-            } catch (NoSuchFieldException next) { type = type.getSuperclass(); }
+    private static final ClassValue<Map<String,Field>> fields=new ClassValue<>() {
+        protected Map<String,Field> computeValue(Class<?> type) {
+            return new java.util.concurrent.ConcurrentHashMap<>();
+        }
+    };
+
+    static Object field(Object target,String name) throws Exception {
+        var cache=fields.get(target.getClass());
+        Field f=cache.get(name);
+        if (f!=null) return f.get(target);
+        for (Class<?> type=target.getClass();type!=null;type=type.getSuperclass()) {
+            try { f=type.getDeclaredField(name); }
+            catch (NoSuchFieldException next) { continue; }
+            f.setAccessible(true);
+            cache.put(name,f);
+            return f.get(target);
         }
         throw new NoSuchFieldException(name);
     }
@@ -190,8 +198,10 @@ public final class Scenario {
                 System.out.println("FIXTURE open " + y + " " + field(mc.renderGlobal, "dirtyChunks").getClass());
                 if (verify) new Checks().columns(mc);
                 if (Lifecycle.ENABLED) Lifecycle.entered(mc);
+                if (StreamAudit.ENABLED) StreamAudit.start(mc.currentWorld);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
+                if (Travel.ENABLED) RenderRoute.window(1);
                 begin = System.nanoTime();
                 if (Boolean.getBoolean("fixture.jitProfile")) System.out.println("JIT begin="+java.time.Instant.now());
                 if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.start();
@@ -220,12 +230,15 @@ public final class Scenario {
             quiet = drained ? quiet + 1 : 0;
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" +
                     saveQueue());
-            if (quiet == 1) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
+            if (quiet == 1 && !RenderRoute.measuring()) System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
             if (frame % 120 == 1) System.out.printf("FIXTURE frame=%d dirty=%d light=%d requests=%d %s%n",
                     frame, dirty.size(), light, queued, provider.getInfoString());
             if (DrainTrace.enabled && DrainTrace.sample(frame, mc.ticksRan, dirty.size(), light, queued, quiet)
                     && frame < 28000) return;
-            boolean extended = steady && steadyFrames > 4096;
+            // An eight-turn route times 16,384 swaps in addition to the
+            // initial load and final drain. Give it the same watchdog as
+            // the long steady window, retaining every frame and both gates.
+            boolean extended = steady && steadyFrames > 4096 || RenderRoute.ENABLED && RenderRoute.N > 4096;
             int frameLimit = UploadTrial.ENABLED || extended ? 52000 : 28000;
             long limit = extended || UploadTrial.ENABLED || DrainTrace.enabled ? 100_000_000_000L : 60_000_000_000L;
             if (longReplay) {
@@ -242,6 +255,7 @@ public final class Scenario {
                 frameLimit*=scale;
                 limit*=scale;
             }
+            if (DenseScene.prepare(mc,quiet)) { quiet=0; return; }
             if (RenderRoute.ENABLED && RenderRoute.advance(mc,frame,quiet,times)) {
                 if (frame>=frameLimit || now-begin>=limit) throw new AssertionError("route timeout");
                 quiet=0;
@@ -250,6 +264,7 @@ public final class Scenario {
             if (steady && frame < frameLimit && now - begin < limit) {
                 if (stableStart == 0 && quiet >= 180) {
                     stableStart = frame;
+                    RenderRoute.window(MovingReplay.ENABLED?2:1);
                     if (TerrainTimers.ENABLED) TerrainTimers.start();
                     stableTicks = mc.ticksRan;
                     System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
@@ -262,6 +277,7 @@ public final class Scenario {
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
                     if (elapsed == length) {
+                        RenderRoute.window(0);
                         if (TerrainTimers.ENABLED) TerrainTimers.finish();
                         System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.
@@ -272,6 +288,7 @@ public final class Scenario {
             }
             if (quiet >= 180 || frame >= frameLimit || now - begin >= limit) {
                 if (Lifecycle.ENABLED) Lifecycle.finish();
+                if (StreamAudit.ENABLED) StreamAudit.finish();
                 if (DrainTrace.enabled) DrainTrace.finish();
                 if (PipelineTrace.ENABLED) PipelineTrace.finish();
                 if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.finish();
@@ -343,6 +360,7 @@ public final class Scenario {
                 if (Boolean.getBoolean("fixture.terrainTrial")) TerrainCheck.trial(mc);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(Path.of("frames.txt"), Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
+                if (Travel.ENABLED) RenderRoute.window(0);
                 System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);
                 if (Boolean.getBoolean("fixture.quitTrial")) QuitTrial.open(mc);
                 else mc.shutdown();

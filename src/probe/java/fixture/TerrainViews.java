@@ -108,6 +108,17 @@ final class TerrainViews {
                 var timer=net.minecraft.client.render.WorldRenderer.class.getDeclaredField("tick");
                 timer.setAccessible(true);
                 int saved=timer.getInt(mc.worldRenderer);
+                // RenderGlobal integrates wind independently of precipitation.
+                // Use identical non-zero displacement at both interpolation endpoints.
+                String[] cloud={"lastCloudOffsetX","cloudOffsetX","lastCloudOffsetZ","cloudOffsetZ"};
+                float[] sample={53.25f,54.5f,-15.5f,-16.75f},prior=new float[4];
+                var fields=new java.lang.reflect.Field[4];
+                for (int i=0;i<4;i++) {
+                    fields[i]=mc.renderGlobal.getClass().getDeclaredField(cloud[i]);
+                    fields[i].setAccessible(true);
+                    prior[i]=fields[i].getFloat(mc.renderGlobal);
+                }
+                System.out.println("FIXTURE wind prior="+Arrays.toString(prior)+" sample="+Arrays.toString(sample));
                 var wm=w.getWeatherManager();
                 var current=wm.getCurrentWeather();
                 var next=wm.getNextWeather();
@@ -123,6 +134,7 @@ final class TerrainViews {
                     mc.thePlayer.yRotO=0;
                     mc.thePlayer.xRotO=-12;
                     timer.setInt(mc.worldRenderer,137);
+                    for (int i=0;i<4;i++) fields[i].setFloat(mc.renderGlobal,sample[i]);
                     for (int i=0;i<variants.size();i++) {
                         wm.overrideWeather(variants.get(i),next,1200L,1,1);
                         Checks.settle(mc);
@@ -131,12 +143,130 @@ final class TerrainViews {
                         hash.update(pixels);
                         System.out.println("CHECK weather-view-"+i+" "+HexFormat.of().formatHex(hash.digest()));
                     }
+                    if (Boolean.getBoolean("fixture.hudTrial")) {
+                        wm.overrideWeather(variants.get(0),next,1200L,1,1);
+                        hud(mc,width,height,pixels);
+                    }
                 } finally {
+                    for (int i=0;i<4;i++) fields[i].setFloat(mc.renderGlobal,prior[i]);
                     timer.setInt(mc.worldRenderer,saved);
                     wm.overrideWeather(previous,next,duration,strength,power);
                     wm.overrideWeather(current,next,duration,strength,power);
                 }
             }
         } finally { GameSettings.FOV.value=original; }
+    }
+
+    private static void hud(Minecraft mc,int width,int height,java.nio.ByteBuffer pixels) throws Exception {
+        var oldFont=GameSettings.FONT.value;
+        var oldFps=GameSettings.FPS_IN_OVERLAY.value;
+        var oldVignette=GameSettings.VIGNETTE.value;
+        var oldDebug=mc.lingDebugFPS;
+        var world=mc.currentWorld;
+        var hash=MessageDigest.getInstance("SHA-256");
+        try {
+            GameSettings.FPS_IN_OVERLAY.value=true;
+            GameSettings.VIGNETTE.value=false;
+            mc.thePlayer.moveTo(4.5,114,4.5,0,0);
+            mc.thePlayer.yRotO=mc.thePlayer.xRotO=0;
+            for (int i=1;i<=7;i++) DenseScene.sign(world,i,114,9,false);
+            var sign=(net.minecraft.core.block.entity.TileEntitySign)world.getTileEntity(new TilePos(4,114,9));
+            while (world.updatingLighting()) { }
+            for (int i=0;i<24;i++) Checks.settle(mc);
+            String original=null;
+            for (int i=0;i<7;i++) {
+                mc.lingDebugFPS=i==2?"83 fps":"431 fps";
+                GameSettings.FONT.value=i==3?net.minecraft.client.render.font.Fonts.MONOSPACE:oldFont;
+                sign.signText[0]=i==4?"edited":"Row 4/9";
+                sign.lineBeingEdited=i==5?0:-1;
+                Checks.settle(mc);
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-live-"+i);
+                hash.update(pixels);
+                String value=HexFormat.of().formatHex(hash.digest());
+                if (i==0) original=value;
+                if (original.equals(value)!=(i<2 || i==6)) throw new AssertionError("HUD transition "+i);
+                System.out.println("CHECK hud-live-"+i+" "+value);
+            }
+            // Force a page change at a non-word glyph offset, then return
+            // to the first page. The single deferred batch must draw exactly
+            // the same glyphs as three independent submissions.
+            String separate=null;
+            for (int i=0;i<2;i++) {
+                Checks.settle(mc);
+                mc.worldRenderer.setupScaledResolution();
+                net.minecraft.client.render.renderer.GLRenderer.disableState(net.minecraft.client.render.renderer.State.DEPTH_TEST);
+                mc.hudIngame.drawRect(0,0,220,50,0xff000000);
+                if (i==1) mc.font.startDrawingDeferred();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.DEFAULT;
+                mc.font.render("first",5,14).call();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.UNICODE;
+                mc.font.render("water",50,14).call();
+                GameSettings.FONT.value=net.minecraft.client.render.font.Fonts.DEFAULT;
+                mc.font.render("last",110,14).call();
+                if (i==1) {
+                    var font=(net.minecraft.client.render.font.FontRendererDefault)mc.font;
+                    var ranges=(List<?>)Scenario.field(font.getTessellator(),"renderRanges");
+                    if (ranges.size()!=6 || !ranges.get(2).equals(5) || !ranges.get(4).equals(5))
+                        throw new AssertionError("missing mixed texture ranges "+ranges);
+                    mc.font.draw(0);
+                }
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"font-pages-"+i);
+                hash.update(pixels);
+                String value=HexFormat.of().formatHex(hash.digest());
+                if (i==0) separate=value;
+                else if (!value.equals(separate)) throw new AssertionError("glyph page offset");
+                System.out.println("CHECK font-pages-"+i+" "+value);
+            }
+            // Only the isolated fixture owns these bindings. Do not rely
+            // on a real keyboard or on host-dependent debug text pixels.
+            var key=GameSettings.KEY_TOGGLE_TEXTURE_ATLAS;
+            var source=key.getInputDevice();
+            int code=key.getKeyCode();
+            boolean debug=GameSettings.SHOW_DEBUG_SCREEN.value;
+            try {
+                GameSettings.SHOW_DEBUG_SCREEN.value=true;
+                Checks.settle(mc);
+                GameSettings.SHOW_DEBUG_SCREEN.value=false;
+                key.bind(new net.minecraft.client.input.InputDevice() {
+                    public boolean isPressed(int k) { return true; }
+                    public boolean isPressEvent(int k) { return false; }
+                    public boolean isReleaseEvent(int k) { return false; }
+                    public boolean isKeyCodeValid(int k) { return true; }
+                    public String getKeyName(int k) { return "fixture"; }
+                },1);
+                if (!key.isPressed()) throw new AssertionError("atlas test binding");
+                Checks.settle(mc);
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-atlas");
+                // Fluid, clock, animated pack and instrument cells can have
+                // different phases in another process. Draw the original HUD
+                // against this same atlas without running another tick.
+                var exact=new byte[pixels.remaining()];
+                pixels.get(0,exact);
+                String previous=System.getProperty("btaopt.audit.stockHud");
+                try {
+                    System.setProperty("btaopt.audit.stockHud","true");
+                    Checks.settle(mc);
+                } finally {
+                    if (previous==null) System.clearProperty("btaopt.audit.stockHud");
+                    else System.setProperty("btaopt.audit.stockHud",previous);
+                }
+                GL41.glReadPixels(0,0,width,height,GL41.GL_RGBA,GL41.GL_UNSIGNED_BYTE,pixels.clear());
+                save(pixels,width,height,"hud-atlas-reference");
+                if (java.nio.ByteBuffer.wrap(exact).mismatch(pixels)!=-1) throw new AssertionError("atlas mismatch");
+                System.out.println("HUD_ATLAS rgba="+exact.length+" matched=true");
+            } finally {
+                if (source==null) key.unbind();
+                else key.bind(source,code);
+                GameSettings.SHOW_DEBUG_SCREEN.value=debug;
+            }
+        } finally {
+            GameSettings.FONT.value=oldFont;
+            GameSettings.FPS_IN_OVERLAY.value=oldFps;
+            GameSettings.VIGNETTE.value=oldVignette;
+            mc.lingDebugFPS=oldDebug;
+        }
     }
 }

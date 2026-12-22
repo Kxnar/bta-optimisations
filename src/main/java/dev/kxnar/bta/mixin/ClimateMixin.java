@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import java.util.Arrays;
-import dev.kxnar.bta.BaseTerrain;
+import dev.kxnar.bta.site.SiteWorld;
 import net.minecraft.core.world.chunk.Chunk;
 import org.spongepowered.asm.mixin.injection.callback.*;
 import net.minecraft.client.world.WorldClient;
@@ -15,15 +15,15 @@ import org.spongepowered.asm.mixin.injection.*;
 @Mixin(value=ChunkGenerator.class, remap=false)
 abstract class ClimateMixin {
     @Shadow @Final protected World world;
-    @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
-    @Inject(method="generate", at=@At(value="INVOKE", ordinal=3, target=
-            "Lnet/minecraft/core/world/World;getBiomeProvider()Lnet/minecraft/core/world/biome/provider/BiomeProvider;"),
-            locals=LocalCapture.CAPTURE_FAILHARD, allow=1)
-    private void opt$prepare(int x, int z, CallbackInfoReturnable<Chunk> cir, Chunk chunk,
-                             Biome[] biomes, int sectionY) {
-        if (sectionY == 0) BaseTerrain.start(this,world,chunk);
+    // A worker lights the finished column in one pass once its neighbours are decorated.
+    @Redirect(method="generate",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/world/chunk/Chunk;recalcHeightmapAndLightmap()V"),allow=1)
+    private void opt$sky(Chunk chunk) {
+        if (world instanceof SiteWorld) chunk.recalcHeightmapOnly();
+        else chunk.recalcHeightmapAndLightmap();
     }
+    @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     // generate() populates the three private arrays immediately before its section loop.
     // The stock overworld provider would evaluate the very same 2D noise a further 16 times.
@@ -31,7 +31,7 @@ abstract class ClimateMixin {
         "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getBiomes([Lnet/minecraft/core/world/biome/Biome;[D[D[DIIIIII)[Lnet/minecraft/core/world/biome/Biome;"), allow=1)
     private Biome[] opt$columns(BiomeProvider provider, Biome[] out, double[] heat, double[] humidity, double[] variety,
                                 int x, int y, int z, int width, int height, int depth) {
-        if (provider.getClass() != BiomeProviderOverworld.class || world.getClass() != WorldClient.class
+        if (provider.getClass() != BiomeProviderOverworld.class || world.getClass() != WorldClient.class && !(world instanceof SiteWorld)
                 || width != 16 || height != 2 || depth != 16)
             return provider.getBiomes(out, heat, humidity, variety, x, y, z, width, height, depth);
         for (int dx = 0; dx < 16; dx++) for (int dz = 0; dz < 16; dz++) {
