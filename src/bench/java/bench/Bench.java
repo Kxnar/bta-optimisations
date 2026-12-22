@@ -288,6 +288,9 @@ public final class Bench {
             mc.currentWorld.setBlockTypeNotify(at.set((x+dx)*16+dx+7,200+reopens,(z+dz)*16+dz+7),net.minecraft.core.block.Blocks.BRICK_GOLD);
             columns.add(mc.currentWorld.getChunkFromChunkCoords(x+dx,z+dz));
         }
+        mc.currentWorld.setBlockTypeNotify(at.set(x*16+7,210+reopens,z*16+7),net.minecraft.core.block.Blocks.CHEST_PLANKS_OAK);
+        ((net.minecraft.core.block.entity.TileEntityChest)mc.currentWorld.getTileEntity(at)).setItem(3,
+                new net.minecraft.core.item.ItemStack(net.minecraft.core.item.Items.FOOD_APPLE,2+reopens));
         Reopen.leave(mc.currentWorld,columns);
         mc.displayScreen(new net.minecraft.client.gui.ScreenPause());
         var click=net.minecraft.client.gui.ScreenPause.class.getDeclaredMethod("buttonClicked",net.minecraft.client.gui.ButtonElement.class);

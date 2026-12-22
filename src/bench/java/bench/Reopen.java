@@ -1,5 +1,6 @@
 package bench;
 
+import com.mojang.nbt.tags.*;
 import java.util.*;
 import java.util.concurrent.*;
 import net.minecraft.core.block.Blocks;
@@ -30,14 +31,38 @@ public final class Reopen {
         }
         return all;
     }
-    /** Everything else that a column saves: items, animals, falling blocks, chests. */
+    /** Everything else that a column saves, in full: items, animals, falling blocks, chests with what is in them. */
     private static List<String> contents(Chunk c) {
         var all=new ArrayList<String>();
-        for (int i=0;i<16;i++) for (var e:List.copyOf(c.getSection(i).entities))
-            if (!(e instanceof net.minecraft.core.entity.player.Player) && !e.removed) all.add(e.getClass().getSimpleName()+"@"+e.x+","+e.y+","+e.z);
-        for (var t:List.copyOf(c.tileEntityMap.values())) all.add(t.getClass().getSimpleName()+"@"+t.tilePos.x+","+t.tilePos.y+","+t.tilePos.z);
+        for (int i=0;i<16;i++) for (var e:List.copyOf(c.getSection(i).entities)) {
+            var tag=new CompoundTag();
+            if (!(e instanceof net.minecraft.core.entity.player.Player) && e.save(tag)) all.add(text(tag));
+        }
+        for (var t:List.copyOf(c.tileEntityMap.values())) {
+            var tag=new CompoundTag();
+            t.writeToNBT(tag);
+            all.add(text(tag));
+        }
         Collections.sort(all);
         return all;
+    }
+    /** BTA's own text leaves out long arrays and has no fixed order. */
+    private static String text(Tag<?> tag) {
+        Object value=tag.getValue();
+        if (value instanceof Map<?,?> map) {
+            var sorted=new TreeMap<String,String>();
+            for (var e:map.entrySet()) sorted.put(e.getKey().toString(),text((Tag<?>)e.getValue()));
+            // BTA drops full turns when it loads an entity.
+            if (map.get("Rotation") instanceof ListTag turn) sorted.put("Rotation",turn.getValue().stream()
+                    .map(t->t.getValue() instanceof Float f?String.valueOf(f%360):text(t)).toList().toString());
+            return sorted.toString();
+        }
+        if (value instanceof List<?> list) return list.stream().map(t->text((Tag<?>)t)).toList().toString();
+        if (value instanceof byte[] a) return Arrays.toString(a);
+        if (value instanceof short[] a) return Arrays.toString(a);
+        if (value instanceof long[] a) return Arrays.toString(a);
+        if (value instanceof double[] a) return Arrays.toString(a);
+        return String.valueOf(value);
     }
     private static int cell(int[][] all,int at) { return all[at>>12]==null?0:all[at>>12][at&4095]; }
     private static long key(int x,int z) { return (long)x<<32|z&0xffffffffL; }
