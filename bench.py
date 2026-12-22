@@ -62,7 +62,7 @@ def launch(client, args):
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
     flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, speed=args.speed, still=args.still, fly=args.fly,
-              jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), resize=str(args.resize).lower()).items()]
+              jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), resize=str(args.resize).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
@@ -113,7 +113,8 @@ def main():
     p.add_argument('--file', action='append', default=[], help='PATH=TEXT or PATH=@FILE to put into the game directory')
     p.add_argument('--swing', action='store_true', help='fly back and forth, then check the entity lists')
     p.add_argument('--reload', action='store_true', help='reload all resources on the title screen')
-    p.add_argument('--reopen', type=int, default=0, help='quit to the title and open the world again')
+    p.add_argument('--reopen', type=int, default=0, help='quit to the title and open the world again this many times, and check that saving and loading changed nothing')
+    p.add_argument('--hurry', action='store_true', help='before each --reopen go to new terrain, and quit before it is finished')
     p.add_argument('--mod', action='append', default=[], help='another mod to load')
     p.add_argument('--jfr', action='store_true')
     p.add_argument('--shots', action='store_true')
@@ -169,6 +170,9 @@ def validate(client, game, text, status, args):
         raise SystemExit(f'Vulkan unavailable: {game}/game.log')
     if (mode == 'gl' or client == 'stock') and 'VULKAN_ONLY ' in text:
         raise SystemExit(f'Unexpected Vulkan renderer: {game}/game.log')
+    reopened = re.findall(r'BENCH reopened .*', text)
+    if len(reopened) != args.reopen or any(not re.search(r' saving=0 loading=0 contents=0 unexplained=0$', line.rstrip()) for line in reopened):
+        raise SystemExit(f'Reopening changed the world: {game}/game.log')
     if not args.resize:
         sizes = re.findall(r'VK_SWAPCHAIN (\d+x\d+) ', text)
         if (sizes and sizes[-1] != args.size) or f'BENCH display {args.size} ' not in text:

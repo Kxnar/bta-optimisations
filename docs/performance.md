@@ -63,4 +63,5 @@ The slowest hundredth of the frames while standing goes from 68 to 114 frames pe
 - Add `:gl` or `:vk` to a jar to choose the renderer.
 - `--rd`, `--size`, `--still`, `--fly`, `--jumps` and `--speed` change the course. `--option name=value` changes a game option, and `--legacy` adds the three mods from above.
 - `fill` and `jump` are the seconds until all sections in range are drawn. `still` and `fly` are frame rates. `low1` is the frame rate of the slowest hundredth, and `holes` the missing part of the view.
+- `--reopen 3` also quits to the title and opens the world again three times. It follows 121 columns through the save, and fails if a block, entity or block entity is not the same in the reopened world. `--hurry` quits from terrain that is still being prepared. The line `since then` counts what the reopened world has changed by itself, for example gravel that was falling when it closed. The original game does that too.
 - Runs wait for each other. `--shared` allows several at once, which is only good for checks and not for figures.

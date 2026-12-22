@@ -62,7 +62,7 @@ public final class Bench {
     private static double holes; private static int samples;
     private static long sampleAt;
     private static int updates;
-    private static boolean settledDown;
+    private static boolean settledDown,moved;
 
     private static Field find(Class<?> c,String name) throws Exception {
         for (;c!=null;c=c.getSuperclass()) try {
@@ -274,22 +274,21 @@ public final class Bench {
         });
     }
 
+    /** Go to new terrain before each quit, and leave while it is still being prepared. */
+    private static final boolean HURRY=Boolean.getBoolean("bench.hurry");
     /** Quit to the title and open the same world again this many times, comparing the blocks. */
     private static int reopens=Integer.getInteger("bench.reopen",0);
-    private static final Map<Long,short[][]> before=new HashMap<>();
 
     private static void leave(Minecraft mc) throws Exception {
-        before.clear();
         int x=(int)Math.floor(px)>>4,z=(int)Math.floor(pz)>>4;
         var at=new net.minecraft.core.world.pos.TilePos();
+        var columns=new ArrayList<net.minecraft.core.world.chunk.Chunk>();
         for (int dz=-5;dz<=5;dz++) for (int dx=-5;dx<=5;dx++) {
             // Something to find again in every column.
             mc.currentWorld.setBlockTypeNotify(at.set((x+dx)*16+dx+7,200+reopens,(z+dz)*16+dz+7),net.minecraft.core.block.Blocks.BRICK_GOLD);
-            var c=mc.currentWorld.getChunkFromChunkCoords(x+dx,z+dz);
-            var all=new short[16][];
-            for (int i=0;i<16;i++) if (c.getSection(i).blocks!=null) all[i]=c.getSection(i).blocks.clone();
-            before.put((long)(x+dx)<<32|z+dz&0xffffffffL,all);
+            columns.add(mc.currentWorld.getChunkFromChunkCoords(x+dx,z+dz));
         }
+        Reopen.leave(mc.currentWorld,columns);
         mc.displayScreen(new net.minecraft.client.gui.ScreenPause());
         var click=net.minecraft.client.gui.ScreenPause.class.getDeclaredMethod("buttonClicked",net.minecraft.client.gui.ButtonElement.class);
         click.setAccessible(true);
@@ -310,21 +309,6 @@ public final class Bench {
         mc.displayScreen(null);
         System.out.printf(Locale.ROOT,"BENCH reopen s=%.3f%n",(System.nanoTime()-start)/1e9);
         begin(9);
-    }
-
-    private static void compare(Minecraft mc) {
-        int cells=0,columns=0;
-        for (var e:before.entrySet()) {
-            var c=mc.currentWorld.getChunkFromChunkCoords((int)(e.getKey()>>32),(int)(long)e.getKey());
-            int bad=0;
-            for (int i=0;i<16;i++) {
-                short[] a=e.getValue()[i],b=c.getSection(i).blocks;
-                for (int k=0;k<4096;k++) if ((a==null?0:a[k])!=(b==null?0:b[k])) bad++;
-            }
-            cells+=bad;
-            if (bad>0) columns++;
-        }
-        System.out.println("BENCH reopened columns="+before.size()+" different_columns="+columns+" different_cells="+cells);
     }
 
     public static void frame() {
@@ -418,7 +402,7 @@ public final class Bench {
             case 8 -> { if (now-phase>300_000_000L) enter(mc); }
             case 9 -> {
                 put(mc,px,py+12,pz,45,20);
-                if (settled(mc,now,"refill")) { compare(mc); begin(5); }
+                if (settled(mc,now,"refill")) { Reopen.compare(mc.currentWorld); begin(5); }
             }
             case 7 -> {
                 // One stop per 1.2 s. The picture is taken at the end of it.
@@ -437,6 +421,12 @@ public final class Bench {
             case 5 -> {
                 put(mc,px,py+12,pz,45,20);
                 if (n<30) return;
+                if (reopens>0 && HURRY && !moved) { moved=true; px+=3000; n=0; return; }
+                if (reopens>0 && HURRY) {
+                    int cx=(int)Math.floor(px)>>4,cz=(int)Math.floor(pz)>>4;
+                    for (int dz=-5;dz<=5;dz++) for (int dx=-5;dx<=5;dx++) if (!mc.currentWorld.isChunkLoaded(cx+dx,cz+dz)) return;
+                    moved=false;
+                }
                 if (reopens>0) { reopens--; leave(mc); return; }
                 state=-1;
                 var rt=Runtime.getRuntime();

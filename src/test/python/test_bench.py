@@ -5,7 +5,7 @@ from bench import split_client, validate
 
 
 class Benchmark(unittest.TestCase):
-    args = SimpleNamespace(size='1920x1080', resize=False)
+    args = SimpleNamespace(size='1920x1080', resize=False, reopen=0)
     base = 'BENCH display 1920x1080 renderer=GPU\nBENCH complete\n'
     vk = base + 'VULKAN_ONLY api=none device=GPU\nVK_SWAPCHAIN 1920x1080 images=4 mode=0\nVULKAN_EXIT presents=55 draws=500'
 
@@ -27,3 +27,15 @@ class Benchmark(unittest.TestCase):
             validate('mod.jar:gl', '.', self.vk, 0, self.args)
         with self.assertRaises(SystemExit):
             validate('stock', '.', self.base, 1, self.args)
+
+    def test_reopen(self):
+        args = SimpleNamespace(**{**vars(self.args), 'reopen': 2})
+        good = ('[STDOUT]: BENCH reopened columns=121 objects=45 saving=0 loading=0 contents=0 unexplained=0\n'
+                'BENCH since then ticks=24 changed=13 {entity EntityFallingBlock.tick=13}\n')
+        validate('stock', '.', self.base + good*2, 0, args)
+        for bad in ('saving=1', 'loading=2', 'contents=3', 'unexplained=40'):
+            name = bad.split('=')[0]
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                validate('stock', '.', self.base + good + good.replace(name + '=0', bad), 0, args)
+        with self.subTest('missing'), self.assertRaises(SystemExit):
+            validate('stock', '.', self.base + good, 0, args)
