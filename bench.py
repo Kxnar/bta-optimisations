@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Wall-clock benchmark. Launch clients in order on a private desktop and compare.
 
-  bench.py stock before.jar:vk now.jar -- --rd 12 --size 1920x1080
+  bench.py stock before.jar:vk now.jar --rd 12 --size 1920x1080
 """
 import argparse, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
-from build import ROOT, OUT, INSTANCE, DEPS, HALP, MENU, LEGACY, compile_set
+from build import WINDOWS, PRISM, ROOT, OUT, INSTANCE, DEPS, HALP, MENU, LEGACY, compile_set
 
 BENCH = OUT/'bench.jar'
 MODES = {
@@ -15,8 +15,17 @@ MODES = {
 }
 
 
+def split_client(client):
+    jar, sep, mode = client.rpartition(':')
+    if sep and mode in MODES:
+        return jar, mode
+    if ':' in client[2:]:
+        raise ValueError(f'Unknown renderer in {client}')
+    return client, 'auto'
+
+
 def launch(client, args):
-    jar, _, mode = client.partition(':')
+    jar, mode = split_client(client)
     classpath = list(DEPS)
     mods = [BENCH]
     flags = ['-Xms'+args.heap, '-Xmx'+args.heap]
@@ -33,7 +42,10 @@ def launch(client, args):
     (game/'mods').mkdir()
     for m in mods:
         shutil.copyfile(m, game/'mods'/m.name)
-    os.symlink(INSTANCE/'minecraft/resources', game/'resources')
+    if WINDOWS:
+        shutil.copytree(INSTANCE/'minecraft/resources', game/'resources')
+    else:
+        os.symlink(INSTANCE/'minecraft/resources', game/'resources')
     (game/'options.txt').write_text(f'renderDistance:{args.rd}\ndownloadSoundfiles:false\npauseOnLostFocus:false\n'
                                     'enableVsync:false\ncustomFpsLimit:0\n'+''.join(o.replace('=', ':', 1)+'\n' for o in args.option))
     flags += ['-Dbench.dump='+str(game/'world.gz')] if args.dump else []
@@ -51,25 +63,33 @@ def launch(client, args):
     w, h = args.size.split('x')
     flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, speed=args.speed, still=args.still, fly=args.fly,
               jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), resize=str(args.resize).lower()).items()]
-    command = ['unshare', '-Urn', args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
+    command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
     env = dict(os.environ, XDG_SESSION_TYPE='wayland' if args.wayland else 'x11', ALSOFT_DRIVERS='null', vblank_mode='0')
     env.pop('DISPLAY' if args.wayland else 'WAYLAND_DISPLAY', None)
     with (game/'game.log').open('w') as log:
-        child = subprocess.Popen(command, cwd=game, env=env, stdout=log, stderr=subprocess.STDOUT)
-        try:
-            child.wait(timeout=args.limit*4+200)
-        except subprocess.TimeoutExpired:
-            child.kill()
-            child.wait()
-    peak = 0
+        timeout = args.limit*4+200
+        if WINDOWS:
+            import winbench
+            status = winbench.run(command, game, env, log, timeout)
+        else:
+            with subprocess.Popen(['unshare', '-Urn', *command], cwd=game, env=env,
+                                  stdout=log, stderr=subprocess.STDOUT) as child:
+                try:
+                    status = child.wait(timeout=timeout)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    status = child.wait()
     text = (game/'game.log').read_text(errors='replace')
     shutil.rmtree(game/'mods')
-    (game/'resources').unlink()
+    if WINDOWS:
+        shutil.rmtree(game/'resources')
+    else:
+        (game/'resources').unlink()
     if not args.keep:
         shutil.rmtree(game/'saves', ignore_errors=True)
-    return game, text
+    return game, text, status
 
 
 def main():
@@ -114,23 +134,45 @@ def main():
         # Several checks may start together, so only build what changed.
         if not BENCH.exists() or any(f.stat().st_mtime > BENCH.stat().st_mtime for f in (ROOT/'src/bench').rglob('*') if f.is_file()):
             compile_set('bench', BENCH)
-        prism = os.environ.get('PRISM', str(Path.home()/'.local/share/PrismLauncher'))
+    if not args.inside and not WINDOWS:
+        prism = str(PRISM)
         lock = open('/tmp/bta-opt-bench-20261220.lock', 'a')
         import fcntl
         # Runs that only check correctness may share the machine with each other.
         fcntl.flock(lock, fcntl.LOCK_SH if args.shared else fcntl.LOCK_EX)
-        raise SystemExit(subprocess.run(['/home/kenar/.local/bin/agent-gui', 'env', 'PRISM='+prism, 'BTA_BUILD_DIR='+str(OUT),
+        raise SystemExit(subprocess.run(['/home/kenar/.local/bin/agent-gui', 'env', 'PRISM='+prism, 'BTA_SOURCE='+INSTANCE.name, 'BTA_BUILD_DIR='+str(OUT),
             *(f'{k}={v}' for k, v in os.environ.items() if k.startswith(('RADV_', 'MESA_', 'VK_'))),
             'PYTHONDONTWRITEBYTECODE=1', 'bash', 'src/test/isolated-renderer.sh', 'python3', '-u', 'bench.py', '--inside', *sys.argv[1:]],
             cwd=Path(__file__).resolve().parent).returncode)
+    if WINDOWS:
+        import msvcrt
+        lock = open(Path(tempfile.gettempdir())/'bta-opt-bench.lock', 'a+b')
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
     for client in args.clients:
-        game, text = launch(client, args)
+        game, text, status = launch(client, args)
         print('=====', client, game, flush=True)
         for line in text.splitlines():
             if 'BENCH' in line and 'progress' not in line:
                 print(line[line.index('BENCH'):], flush=True)
-        if 'BENCH complete' not in text:
-            print('INCOMPLETE', game/'game.log')
+            elif 'VULKAN_ONLY ' in line or 'VK_SWAPCHAIN ' in line:
+                print(line, flush=True)
+        validate(client, game, text, status, args)
+
+
+def validate(client, game, text, status, args):
+    if status or 'BENCH complete' not in text or 'BENCH fill TIMEOUT' in text:
+        raise SystemExit(f'INCOMPLETE (exit {status}) {game}/game.log')
+    mode = split_client(client)[1]
+    if mode == 'vk' and ('VULKAN_ONLY ' not in text or 'VK_SWAPCHAIN ' not in text
+                         or not re.search(r'VULKAN_EXIT presents=[1-9]\d* ', text)):
+        raise SystemExit(f'Vulkan unavailable: {game}/game.log')
+    if (mode == 'gl' or client == 'stock') and 'VULKAN_ONLY ' in text:
+        raise SystemExit(f'Unexpected Vulkan renderer: {game}/game.log')
+    if not args.resize:
+        sizes = re.findall(r'VK_SWAPCHAIN (\d+x\d+) ', text)
+        if (sizes and sizes[-1] != args.size) or f'BENCH display {args.size} ' not in text:
+            raise SystemExit(f'Unexpected resolution: {game}/game.log')
 
 
 if __name__ == '__main__':

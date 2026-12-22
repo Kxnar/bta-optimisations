@@ -92,7 +92,7 @@ final class Pipeline {
     void init() {
         gpu.cleanup.push(clipRect::free);
         stream.init();
-        indices=gpu.buffer(QUADS*12,true);
+        indices=gpu.drawBuffer(QUADS*12,"btaopt.localIndices");
         var idx=indices.mapped.asShortBuffer();
         for (int i=0;i<QUADS*4;i+=4)
             idx.put((short)i).put((short)(i+1)).put((short)(i+2)).put((short)i).put((short)(i+2)).put((short)(i+3));
