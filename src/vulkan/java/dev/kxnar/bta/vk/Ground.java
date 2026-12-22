@@ -133,6 +133,15 @@ final class Ground {
     private static final String VERTICES="""
         layout(std430,binding=12) readonly buffer TerrainPackets { uvec4 words[]; };
         layout(location=0) out vec4 where;
+        layout(location=3) flat out vec4 bounds;
+        // Keep interpolation unchanged inside the face. Raster coverage rounds
+        // positions to a subpixel grid, so an edge sample can land just outside
+        // the unpadded atlas rectangle. Include all corners for rotated fluids.
+        vec4 limits(vec2 a,vec2 b,vec2 c,vec2 d) {
+            vec2 lo=min(min(a,b),min(c,d)),hi=max(max(a,b),max(c,d));
+            vec2 inset=(hi-lo)/1024.0;
+            return vec4(lo+inset,hi-inset);
+        }
         layout(location=1) out vec4 colour;
         layout(location=2) flat out vec4 side;
         invariant gl_Position;
@@ -149,6 +158,9 @@ final class Ground {
                 pos=p;
                 colour.rgb=vec3(a.w&255u,(a.w>>8u)&255u,(a.w>>16u)&255u)*(1.0/255.0);
                 where.xy=uintBitsToFloat(b.yz);
+                uint first=base+quad.y+1u;
+                bounds=limits(uintBitsToFloat(words[first].yz),uintBitsToFloat(words[first+2u].yz),
+                              uintBitsToFloat(words[first+4u].yz),uintBitsToFloat(words[first+6u].yz));
                 n=(a.w>>24u)|(b.x<<8u);
                 shade=(quad.z>>(8u*k))&255u;
                 light=(quad.w>>(8u*k))&255u;
@@ -156,7 +168,10 @@ final class Ground {
                 uvec4 head=words[base];
                 uvec4 pair=words[base+head.w+(i>>1u)];
                 uvec2 quad=(i&1u)==0u?pair.xy:pair.zw;
-                uvec4 corner=words[base+1u+24u*(((quad.x>>12u)&255u)-1u)+4u*((quad.x>>20u)&7u)+k];
+                uint first=base+1u+24u*(((quad.x>>12u)&255u)-1u)+4u*((quad.x>>20u)&7u);
+                uvec4 corner=words[first+k];
+                bounds=limits(uintBitsToFloat(words[first].xy),uintBitsToFloat(words[first+1u].xy),
+                              uintBitsToFloat(words[first+2u].xy),uintBitsToFloat(words[first+3u].xy));
                 uint bits=corner.z>>(3u*k);
                 pos=vec3(ivec3(head.xyz)+ivec3(uvec3(quad.x,quad.x>>8u,quad.x>>4u)&15u)+ivec3(uvec3(bits,bits>>1u,bits>>2u)&1u));
                 colour.rgb=vec3(1.0);
@@ -177,19 +192,21 @@ final class Ground {
         layout(push_constant) uniform Screen { CONSTANTS };
         layout(constant_id=0) const int btaMode=0;
         layout(location=0) in vec4 where;
+        layout(location=3) flat in vec4 bounds;
         layout(location=1) in vec4 colour;
         layout(location=2) flat in vec4 side;
         layout(location=0) out vec4 FragColor;
         void main() {
-            vec4 texel=texture(colortex,where.xy);
-            vec2 glow=texture(emissivetex,where.xy).xy;
+            vec2 uv=clamp(where.xy,bounds.xy,bounds.zw);
+            vec4 texel=texture(colortex,uv);
+            vec2 glow=texture(emissivetex,uv).xy;
             vec4 light=mix(vec4(1.0),texture(lighttex,max(where.zw,glow)),strength);
             float alpha=texel.a*tint.a*light.a;
             if (alpha<alphaTest) discard;
             float shade=mix(1.0,colour.a,1.0-max(glow.x,glow.y));
             vec3 c=texel.rgb*tint.rgb*shade*light.rgb*side.rgb;
             // Whole cubes are never tinted.
-            if (side.w!=0.0) c*=mix(vec3(1.0),colour.rgb,texture(colormasktex,where.xy).r);
+            if (side.w!=0.0) c*=mix(vec3(1.0),colour.rgb,texture(colormasktex,uv).r);
             float d=length(vec3(gl_FragCoord.xy*ray.xy+ray.zw,1.0))/gl_FragCoord.w,f;
             if (mode==0) f=1.0-clamp((end-d)*scale,0.0,1.0);
             else if (mode==1) f=1.0-clamp(exp(-density*d),0.0,1.0);
