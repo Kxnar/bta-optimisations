@@ -183,6 +183,13 @@ public final class Bench {
 
     /** Takes the picture once the next frame is complete. */
     private static void shoot(Minecraft mc) { wanted=SHOTS; }
+    static void shoot() { wanted=true; }
+    static String lastShot() {
+        try {
+            var file=(java.io.File)find(net.minecraft.client.util.helper.ScreenShot.class,"destFile").get(null);
+            return file==null?null:file.getName();
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
 
     private static void resize(Minecraft mc) {
         int i=resized++;
@@ -315,6 +322,7 @@ public final class Bench {
     }
 
     public static void frame() {
+        if (Play.ON) { Play.frame(); return; }
         Minecraft mc=Minecraft.getMinecraft();
         if (state<0 || mc==null) return;
         try { step(mc); }

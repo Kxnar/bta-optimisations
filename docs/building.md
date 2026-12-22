@@ -55,4 +55,11 @@ The mod uses Vulkan 1.3 on supported Linux and Windows x64 systems and falls bac
 
 If the mod detects a conflict, it disables the affected feature and names the other mod in the log. See [Settings](options.md) for troubleshooting.
 
-Tested with HalpLibe 6.2.0+8.0.1, Legacy UI 2.1.0 and Mod Menu 5.0.2.
+Tested with HalpLibe 6.2.0+8.0.1, Legacy UI 2.1.0, Mod Menu 5.0.2 and [Better With Backpacks](https://modrinth.com/mod/better-with-backpacks) 1.2.0-8.0.
+
+Better With Backpacks needs no fallback: Vulkan and parallel chunk work stay on. Version 1.2.0-8.0 has two bugs of its own, with or without this mod:
+
+- Upgrading a backpack in the workbench deletes what is in it. Empty it first.
+- On a server, moving an item in an open backpack disconnects the player.
+
+See [how it was checked](verification.md#better-with-backpacks).
