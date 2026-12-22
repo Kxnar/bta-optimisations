@@ -52,6 +52,12 @@ final class Swapchain {
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical,v.surface,caps));
         // On Wayland the images decide how large the window is.
         boolean free=caps.currentExtent().width()==-1;
+        if (!free && (caps.currentExtent().width()==0 || caps.currentExtent().height()==0)) {
+            // A minimized Win32 surface cannot present. Bound stale-frame
+            // allocations while still returning to the game loop for ticks and input.
+            java.util.concurrent.locks.LockSupport.parkNanos(16_000_000L);
+            return false;
+        }
         if (free ? w<caps.minImageExtent().width() || h<caps.minImageExtent().height()
                     || w>caps.maxImageExtent().width() || h>caps.maxImageExtent().height()
                  : caps.currentExtent().width()!=w || caps.currentExtent().height()!=h) return false;

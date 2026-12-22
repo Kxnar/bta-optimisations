@@ -257,7 +257,7 @@ public final class Terrain implements Packet.Store {
         if (list==null || list.length<size) {
             var old=list;
             if (old!=null) gpu.slot.retired.add(old::free);
-            list=lists[which]=gpu.buffer(size,true);
+            list=lists[which]=gpu.drawBuffer(size,"btaopt.localLists");
             written[0][which]=written[1][which]=-1;
             asked[which]=null;
         }

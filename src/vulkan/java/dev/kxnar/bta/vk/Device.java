@@ -60,7 +60,7 @@ final class Device {
     VkCommandBuffer cmd;
     boolean rendering,waitAcquire,bounds,probes;
     /** Whether draws can read the image they draw to. */
-    boolean local,amd;
+    boolean local,amd,discrete;
     Texture color,depth;
     long lastPipeline;
 
@@ -101,6 +101,7 @@ final class Device {
             var f=VkPhysicalDeviceFeatures.calloc(s);
             vkGetPhysicalDeviceFeatures(physical,f);
             name=props.deviceNameString();
+            discrete=props.deviceType()==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             amd=props.vendorID()==0x1002;
             // For the debug screen and crash reports.
             var driver=VkPhysicalDeviceDriverProperties.calloc(s).sType$Default();
@@ -233,7 +234,15 @@ final class Device {
         return buffer(length,mapped?HOST|LOCAL:LOCAL);
     }
 
-    private Buffer buffer(int length,int flags) {
+    // Small buffers shared with the CPU. Keep readback lists separate from
+    // the write-once index buffer so each can be timed independently.
+    Buffer drawBuffer(int length,String option) {
+        return buffer(length,HOST,discrete && Boolean.getBoolean(option));
+    }
+
+    private Buffer buffer(int length,int flags) { return buffer(length,flags,false); }
+
+    private Buffer buffer(int length,int flags,boolean preferLocal) {
         var b=new Buffer();
         b.length=length;
         try (var s=MemoryStack.stackPush()) {
@@ -246,7 +255,13 @@ final class Device {
             var r=VkMemoryRequirements.malloc(s);
             vkGetBufferMemoryRequirements(dev,b.id,r);
             b.size=r.size();
-            b.memory=allocate(s,b.size,type(r.memoryTypeBits(),flags));
+            int selected=type(r.memoryTypeBits(),flags);
+            if (preferLocal) {
+                int mapped=type(r.memoryTypeBits(),HOST|LOCAL);
+                if (mapped>=0 && heaps[mapped]>=(1L<<30)) selected=mapped;
+                System.out.println("VK_DRAW_BUFFER bytes="+length+" local="+(selected>=0 && (types[selected]&LOCAL)!=0));
+            }
+            b.memory=allocate(s,b.size,selected);
             check(vkBindBufferMemory(dev,b.id,b.memory,0));
             if ((flags&HOST)!=0) {
                 var p=s.mallocPointer(1);

@@ -196,8 +196,19 @@ public final class Pipeline implements Crew.Source {
         if (urgent!=null && Math.max(Math.abs(c.x-urgent.x),Math.abs(c.z-urgent.z))<=ring) return -1;
         int d=distance(c);
         if (d==Integer.MAX_VALUE || d-ring>Math.max(reach,2)) return Long.MAX_VALUE;
-        long dx=c.x-cx,dz=c.z-cz;
-        return (long)Math.max(0,d-ring)<<32|Math.min(0xffffffffL,dx*dx+dz*dz);
+        int dx=c.x-cx,dz=c.z-cz;
+        if (focused && Math.max(Math.abs(dx),Math.abs(dz))-ring<=Math.max(reach,2)) return order(dx,dz,ring);
+        // Only wanted around another centre, which has no direction from the player.
+        return order(Math.max(0,d),0,ring);
+    }
+
+    /**
+     * Nearest first, so the finished area grows as a circle. A column that others
+     * depend on counts as the nearest of those within {@code ring} columns of it.
+     */
+    static long order(int dx,int dz,int ring) {
+        long x=Math.max(0,Math.abs(dx)-ring),z=Math.max(0,Math.abs(dz)-ring);
+        return x*x+z*z<<32|Math.min(0xffffffffL,(long)dx*dx+(long)dz*dz);
     }
 
     private static boolean unheld(Cell c) {

@@ -341,6 +341,8 @@ public final class Bench {
             // Nobody opens a world in the first frame of the title screen.
             if (phase==0) {
                 phase=now;
+                System.out.println("BENCH display "+mc.gameWindow.getWidthPixels()+"x"+mc.gameWindow.getHeightPixels()
+                        +" renderer="+net.minecraft.client.render.OpenGLHelper.renderer);
                 System.out.println("BENCH title ms="+java.lang.management.ManagementFactory.getRuntimeMXBean().getUptime());
             }
             if (TOUR && now-phase>=TITLE/2 && n==0) { n=1; shoot(mc); }
