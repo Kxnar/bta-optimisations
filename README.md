@@ -2,8 +2,12 @@
 
 Faster chunk loading and an optional Vulkan renderer for Better than Adventure! 8.0.1.
 
-[Build the mod](docs/building.md), then copy `build/libs/bta-optimisations-0.1.0.jar` into your Prism instance’s `minecraft/mods` folder.
+**[Download the mod (.jar)](https://github.com/Kxnar/bta-optimisations/releases/download/v0.1.0/bta-optimisations-0.1.0.jar)**
+
+1. In Prism Launcher, right-click **Better than Adventure! 8.0.1** and choose **Edit**.
+2. Open **Mods** and drag the downloaded file into the list. Remove any older copy first.
+3. Close the editor and click **Launch**.
 
 Requires Java 17 or newer and BTA Fabric Loader 0.18.4-bta.11 or newer.
 
-[Settings](docs/options.md) · [Benchmarks](docs/performance.md) · [Mod compatibility](docs/building.md#mod-compatibility)
+[Settings](docs/options.md) · [Benchmarks](docs/performance.md) · [Mod compatibility](docs/building.md#mod-compatibility) · [Build from source](docs/building.md)
