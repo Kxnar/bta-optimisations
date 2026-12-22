@@ -52,6 +52,7 @@ public final class Tests {
         ArchiveTest.run();
         AtlasTests.run();
         StreamTests.run();
+        dev.kxnar.bta.site.OrderTests.run();
         RegionReadTests.run();
         NbtScratchTests.run();
         CompressionPageTests.run();
