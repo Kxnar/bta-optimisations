@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin;
 
-import dev.kxnar.bta.vk.GameFrame;
+import dev.kxnar.bta.vk.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScreenPhotoMode;
 import net.minecraft.client.option.GameSettings;
@@ -46,6 +46,20 @@ abstract class FrameSky implements GameFrame.Environment {
         out.addVertexWithUV(-radius,y,-z,u,1-u);
     }
 
+    @Unique private static final org.joml.Matrix4f opt$clip=new org.joml.Matrix4f();
+    @Unique private static final org.joml.Vector4f opt$corner=new org.joml.Vector4f();
+
+    /** Whether any of what {@link #opt$disk} draws can be in the picture. */
+    @Unique private static boolean opt$seen(int radius,boolean above) {
+        opt$clip.set(GLRenderer.projectionM4f()).mul(GLRenderer.viewM4f()).mul(GLRenderer.modelM4f());
+        int outside=31;
+        for (int i=0;i<4;i++) {
+            var c=opt$clip.transform(opt$corner.set((i&1)==0?-radius:radius,above?100:-100,(i&2)==0?-radius:radius,1));
+            outside&=(c.x<-c.w?1:0)|(c.x>c.w?2:0)|(c.y<-c.w?4:0)|(c.y>c.w?8:0)|(c.z<-c.w?16:0);
+        }
+        return outside==0;
+    }
+
     @Unique private void opt$rainbow(TessellatorShader out,float t,float degrees) {
         if (world.rainbowTicks<=0 && !(rainbowBrightness>0)) {
             rainbowBrightness=0;
@@ -54,6 +68,7 @@ abstract class FrameSky implements GameFrame.Environment {
         float half=world.startingRainbowTicks*.5f;
         double d=MathHelper.deltaAngle(degrees,degrees>=0 && degrees<180?80.0:280.0);
         float sun=Math.max(0f,1f-(float)(Math.sqrt(d*d)/90)-.5555556f)*2.25f;
+        Curve.overlap("rainbow");
         var blocked=world.getBlockBiome(new TilePos(mc.thePlayer)).blockedWeathers;
         double goal=blocked.contains(world.getWeatherManager().getLastWeather())?0:
                 sun*(1-Math.abs(world.rainbowTicks+t-half)/half);
@@ -109,6 +124,7 @@ abstract class FrameSky implements GameFrame.Environment {
         Lighting.disable();
         var out=GLRenderer.getTessellator();
         var sunrise=fx.getSunriseColor(angle,t);
+        Curve.apart(true);
         if (sunrise!=null) opt$dawn(out,angle,sunrise);
         GLRenderer.popFrame();
 
@@ -128,9 +144,11 @@ abstract class FrameSky implements GameFrame.Environment {
             mc.textureManager.loadTexture(sun?"/assets/minecraft/textures/terrain/sun.png":
                     "/assets/minecraft/textures/terrain/moon.png").bind();
             GLRenderer.setColor4f(1,1,1,alpha);
-            out.startDrawingQuads();
-            opt$disk(out,sun?30:20,sun);
-            out.draw();
+            if (opt$seen(sun?30:20,sun)) {
+                out.startDrawingQuads();
+                opt$disk(out,sun?30:20,sun);
+                out.draw();
+            }
             if (sun) opt$rainbow(out,t,degrees);
         }
         float stars=world.getStarBrightness(t)*alpha*alpha*alpha;
@@ -139,6 +157,7 @@ abstract class FrameSky implements GameFrame.Environment {
             GLRenderer.setColor4f(stars,stars,stars,stars);
             GLRenderer.render(starBuffer);
         }
+        Curve.apart(false);
         GLRenderer.popFrame();
     }
 
@@ -164,6 +183,7 @@ abstract class FrameSky implements GameFrame.Environment {
         auroraBrightness+=(target-auroraBrightness)/100*t;
         if (auroraBrightness<=0) return;
         GameFrame.auroras++;
+        Curve.overlap("aurora");
         GLRenderer.globalSetLightEnabled(false);
         GLRenderer.pushFrame();
         GLRenderer.setColor4f(1,1,1,(float)auroraBrightness);
@@ -258,9 +278,14 @@ abstract class FrameSky implements GameFrame.Environment {
         GLRenderer.getShader().uniformFloat("xOffset",u);
         GLRenderer.getShader().uniformFloat("zOffset",v);
         GLRenderer.setColor3f(r,g,b);
-        GLRenderer.setColorMask(false,false,false,true);
-        GLRenderer.render(cloudBuffer);
-        GLRenderer.setColorMask(true,true,true,true);
-        GLRenderer.render(cloudBuffer);
+        // Only the faces in front, as depth comes first.
+        Curve.apart(true);
+        if (!(y<=-5 || y>5) || !Clouds.draw(u,v,radius,y<0)) {
+            GLRenderer.setColorMask(false,false,false,true);
+            GLRenderer.render(cloudBuffer);
+            GLRenderer.setColorMask(true,true,true,true);
+            GLRenderer.render(cloudBuffer);
+        }
+        Curve.apart(false);
     }
 }

@@ -19,7 +19,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=WorldRenderer.class,remap=false)
 abstract class FrameScene implements GameFrame.Hooks {
-    @Shadow private long systemTime;
     @Shadow public boolean zooming;
     @Shadow private float getFOVModifier(float t,boolean view) { throw new AssertionError(); }
     @Shadow private float getZoomedFOV(float fov,float t) { throw new AssertionError(); }
@@ -48,17 +47,6 @@ abstract class FrameScene implements GameFrame.Hooks {
     @Unique private GameFrame opt$scene() {
         if (opt$frame==null) opt$frame=new GameFrame((WorldRenderer)(Object)this);
         return opt$frame;
-    }
-
-    // The prefix performs all interpolation and input exactly once and preserves
-    // skipRenderWorld. The injection is on the first read after that branch.
-    @Inject(method="updateCameraAndRender",at=@At(value="FIELD",ordinal=0,
-            target="Lnet/minecraft/client/Minecraft;resolution:Lnet/minecraft/client/ScaledResolution;"),
-            cancellable=true,allow=1)
-    private void opt$frame(float t,CallbackInfo ci) {
-        if (opt$scene().busy()) return;
-        systemTime=opt$scene().draw(t,systemTime);
-        ci.cancel();
     }
 
     @Inject(method="renderWorld",at=@At("HEAD"),cancellable=true,allow=1)
@@ -90,6 +78,24 @@ abstract class FrameScene implements GameFrame.Hooks {
         private void opt$mouse(CallbackInfo ci) { FrameStats.mark(FrameStats.MOUSE); }
         @Inject(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/input/Mouse;poll()V",shift=At.Shift.AFTER),allow=1)
         private void opt$driver(CallbackInfo ci) { FrameStats.mark(FrameStats.DRIVER); }
+    }
+
+    @Mixin(value=WorldRenderer.class,remap=false)
+    static abstract class Marks {
+        @Inject(method="updateCameraAndRender",at=@At(value="FIELD",ordinal=0,
+                target="Lnet/minecraft/client/Minecraft;resolution:Lnet/minecraft/client/ScaledResolution;"),require=0)
+        private void opt$setup(CallbackInfo ci) { FrameStats.mark(FrameStats.SETUP); }
+        @Inject(method="updateCameraAndRender",at=@At(value="INVOKE",shift=At.Shift.AFTER,
+                target="Lnet/minecraft/client/render/WorldRenderer;renderWorld(FJ)V"),require=0)
+        private void opt$pace(CallbackInfo ci) { FrameStats.mark(FrameStats.PACE); }
+        @Inject(method="updateCameraAndRender",at=@At(value="INVOKE",
+                target="Lnet/minecraft/client/gui/hud/HudIngame;renderGameOverlay(FZII)V"),require=0)
+        private void opt$hud(CallbackInfo ci) { FrameStats.mark(FrameStats.HUD); }
+        @Inject(method="updateCameraAndRender",at=@At(value="INVOKE",
+                target="Lnet/minecraft/client/gui/Screen;render(IIF)V"),require=0)
+        private void opt$screen(CallbackInfo ci) { FrameStats.mark(FrameStats.SCREEN); }
+        @Inject(method="updateCameraAndRender",at=@At("RETURN"),require=0)
+        private void opt$post(CallbackInfo ci) { FrameStats.mark(FrameStats.POST); }
     }
 
     @Mixin(value=Minecraft.class,remap=false)

@@ -23,9 +23,9 @@ public final class SurfaceFast {
     public static boolean generate(World world, Noise3D beachNoise, Noise3D soilNoise, Noise3D mainNoise,
                                    boolean generateStoneVariants, Chunk chunk, ChunkGeneratorResult result) {
         if (chunk.getClass() != Chunk.class || result.getClass() != ChunkGeneratorResult.class
-                || world.getClass()!=net.minecraft.client.world.WorldClient.class || chunk.world!=world
+                || world.getClass()!=net.minecraft.client.world.WorldClient.class && !(world instanceof dev.kxnar.bta.site.SiteWorld) || chunk.world!=world
                 || world.getBiomeProvider().getClass()!=net.minecraft.core.world.biome.provider.BiomeProviderOverworld.class
-                || result instanceof BaseTerrain.Overlay || Blocks.AIR.id() != 0) return false;
+                || Blocks.AIR.id() != 0) return false;
         WorldType type = world.getWorldType();
         if (type!=net.minecraft.core.world.type.WorldTypes.OVERWORLD_DEFAULT
                 && type!=net.minecraft.core.world.type.WorldTypes.OVERWORLD_EXTENDED) return false;
@@ -81,7 +81,6 @@ public final class SurfaceFast {
         int sandId = Blocks.SAND.id();
         int sandstoneId = Blocks.SANDSTONE.id();
         int snowId = Blocks.BLOCK_SNOW.id();
-        byte[] mudCache = new byte[256];
 
         for (int z = 0; z < 16; ++z) {
             for (int x = 0; x < 16; ++x) {
@@ -101,7 +100,7 @@ public final class SurfaceFast {
                 }
                 if (topSec < minSec) continue;
 
-                column(world, chunkSections, sectionBlocks, result, mudCache,
+                column(world, chunkSections, sectionBlocks, result,
                         chunkX, chunkZ, x, z, minY, maxY, minSec, topSec, oceanY, oceanBlock, worldFillBlock,
                         generateSandBeach, generateGravelBeach, soilThickness, generateStoneVariants,
                         genBasalt, genGranite, genLimestone, basaltLvl, graniteLvl, limestoneLvl,
@@ -120,19 +119,20 @@ public final class SurfaceFast {
         return world.getBiomeProvider().getBiome(chunkX * 16 + x, y >> 3, chunkZ * 16 + z);
     }
 
-    private static boolean hasMud(Biome biome, int biomeId, byte[] mudCache) {
-        if (biomeId >= 0) {
-            byte cached = mudCache[biomeId];
-            if (cached != 0) return cached == 2;
-            boolean mud = biome.hasTag(BiomeTags.HAS_SURFACE_MUD);
-            mudCache[biomeId] = (byte) (mud ? 2 : 1);
-            return mud;
-        }
-        return biome.hasTag(BiomeTags.HAS_SURFACE_MUD);
+    /** Which biomes have mud. Tags are complete before any world opens, and the lookup is slow. */
+    private record Mud(Biome biome, boolean here) {}
+    private static final Mud[] MUD = new Mud[256];
+
+    private static boolean hasMud(Biome biome, int biomeId) {
+        if (biomeId < 0) return biome.hasTag(BiomeTags.HAS_SURFACE_MUD);
+        Mud known = MUD[biomeId];
+        if (known == null || known.biome != biome)
+            MUD[biomeId] = known = new Mud(biome, biome.hasTag(BiomeTags.HAS_SURFACE_MUD));
+        return known.here;
     }
 
     private static void column(World world, ChunkSection[] chunkSections, short[][] sectionBlocks, ChunkGeneratorResult result,
-                               byte[] mudCache, int chunkX, int chunkZ, int x, int z,
+                               int chunkX, int chunkZ, int x, int z,
                                int minY, int maxY, int minSec, int topSec, int oceanY, int oceanBlock, int worldFillBlock,
                                boolean generateSandBeach, boolean generateGravelBeach, int soilThickness,
                                boolean generateStoneVariants, boolean genBasalt, boolean genGranite, boolean genLimestone,
@@ -192,7 +192,7 @@ public final class SurfaceFast {
                         topBlock = 0;
                         fillerBlock = (short) worldFillBlock;
                     } else {
-                        boolean mud = hasMud(biome, biomeId, mudCache);
+                        boolean mud = hasMud(biome, biomeId);
                         if (y >= minY + oceanY - 4 && y <= minY + oceanY + 1) {
                             topBlock = (short) biome.getSurfaceProperties().getTopBlock().id();
                             fillerBlock = (short) biome.getSurfaceProperties().getFillerBlock().id();

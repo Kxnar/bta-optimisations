@@ -1,43 +1,28 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.BaseTerrain;
+import dev.kxnar.bta.site.SiteWorld;
+import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.generate.LargeFeature;
 import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
 import net.minecraft.core.world.generate.chunk.perlin.*;
-import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=ChunkGeneratorPerlin.class, remap=false)
-abstract class BaseTerrainMixin implements BaseTerrain.Source {
-    @Shadow @Final private TerrainGenerator terrainGenerator;
-    @Unique private final BaseTerrain.Pages opt$pages=Boolean.getBoolean("btaopt.terrainCache")
-            ? new BaseTerrain.Pages() : null;
-    public BaseTerrain.Pages btaopt$pages() { return opt$pages; }
-    public TerrainGenerator btaopt$generator() { return terrainGenerator; }
-
+abstract class BaseTerrainMixin {
     @Redirect(method="doBlockGeneration", at=@At(value="INVOKE", target=
-            "Lnet/minecraft/core/world/generate/chunk/perlin/DensityGenerator;generateDensityMap(Lnet/minecraft/core/world/chunk/Chunk;)[D"), allow=1)
-    private double[] opt$density(DensityGenerator generator, Chunk chunk) {
-        if (chunk instanceof BaseTerrain.Slot slot && slot.btaopt$pending() != null)
-            return slot.btaopt$pending().density(generator,chunk);
-        return generator.generateDensityMap(chunk);
+            "Lnet/minecraft/core/world/generate/chunk/perlin/TerrainGenerator;generateTerrain(Lnet/minecraft/core/world/chunk/Chunk;[D)Lnet/minecraft/core/world/generate/chunk/ChunkGeneratorResult;"), allow=1)
+    private ChunkGeneratorResult opt$terrain(TerrainGenerator generator, Chunk chunk, double[] density) {
+        if (chunk.world instanceof SiteWorld site) site.shape(chunk);
+        return BaseTerrain.generate(generator,chunk,density);
     }
 
     @Redirect(method="doBlockGeneration", at=@At(value="INVOKE", target=
-            "Lnet/minecraft/core/world/generate/chunk/perlin/TerrainGenerator;generateTerrain(Lnet/minecraft/core/world/chunk/Chunk;[D)Lnet/minecraft/core/world/generate/chunk/ChunkGeneratorResult;"), allow=1)
-    private ChunkGeneratorResult opt$materialize(TerrainGenerator generator, Chunk chunk, double[] density) {
-        // The priority caller and ChunkGenThread share this object. generateTerrain()
-        // reseeds one mutable Random before drawing for every cell. Protect both the
-        // fallback and the Java audit. The prepared path uses its own seeded state.
-        if (generator.getClass() != net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGeneratorOverworld.class)
-            return generator.generateTerrain(chunk,density);
-        synchronized (generator) {
-            if (chunk instanceof BaseTerrain.Slot slot && slot.btaopt$pending() != null) {
-                var pending = slot.btaopt$pending();
-                slot.btaopt$pending(null);
-                return pending.finish(generator,chunk,density);
-            }
-            return generator.generateTerrain(chunk,density);
-        }
+            "Lnet/minecraft/core/world/generate/LargeFeature;generate(Lnet/minecraft/core/world/World;IILnet/minecraft/core/world/generate/chunk/ChunkGeneratorResult;)V"), allow=1)
+    private void opt$feature(LargeFeature feature, World world, int x, int z, ChunkGeneratorResult result) {
+        if (world instanceof SiteWorld site) site.carve(feature,x,z,result);
+        else feature.generate(world,x,z,result);
     }
 }

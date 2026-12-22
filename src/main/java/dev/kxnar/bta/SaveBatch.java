@@ -72,6 +72,22 @@ public final class SaveBatch {
         loaders=l;
     }
 
+    /** Whether BTA's save thread still has to write this column. The lock is held
+     * through each write, so a false answer means the region file is current. */
+    public static boolean pending(World world,int x,int z) {
+        if (lock==null) return false;
+        if (chunks instanceof SaveQueue<?> queue && !queue.mentions(x,z)) return false;
+        lock.lock();
+        try {
+            return chunks instanceof SaveQueue<?> queue ? queue.pending(worlds,world,x,z) : !chunks.isEmpty();
+        } finally { lock.unlock(); }
+    }
+
+    /** Like {@link #pending} for any world, and never waits. */
+    public static boolean mentions(int x,int z) {
+        return chunks instanceof SaveQueue<?> queue && queue.mentions(x,z);
+    }
+
     static void signalCaptureDone() {
         if (captured!=null) captured.signalAll();
     }
@@ -106,7 +122,7 @@ public final class SaveBatch {
     // complete. Submit the original eligible chunks as a single lock interval.
     // The progress callbacks and Java's three queues remain in original order.
     public static boolean admit(World world,ChunkProvider provider,boolean immediate,ProgressListener progress) {
-        if (!immediate || FINAL_SAVE.get()!=world || !dev.kxnar.bta.StreamProvider.supported(provider.getClass())
+        if (!immediate || FINAL_SAVE.get()!=world || !(provider instanceof StreamProvider)
                 || progress==null || progress.getClass()!=LoadingScreenRenderer.class && !(progress instanceof SaveProgress)
                 || lock==null || !lock.tryLock()) {
             if (progress instanceof SaveProgress pending) pending.show();

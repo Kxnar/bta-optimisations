@@ -13,7 +13,7 @@ import static dev.kxnar.bta.vk.Device.*;
  * The next window update must collect the receipt. No extra frame in flight.
  */
 public final class FrameFlight {
-    static final boolean ACTIVE=Swapchain.DIRECT && ScenePackets.ENABLED
+    static final boolean ACTIVE=Swapchain.DIRECT
             && !Boolean.getBoolean("btaopt.disable.frameFlight")
             && !Boolean.getBoolean("btaopt.earlyPresent");
     private static final boolean ALWAYS=Boolean.getBoolean("btaopt.alwaysFrameFlight");

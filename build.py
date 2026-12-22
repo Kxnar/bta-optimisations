@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Build against the named Prism distribution. No remapping, game repack or downloads."""
 import hashlib
+import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -10,7 +12,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 OUT = Path(os.environ.get('BTA_BUILD_DIR', ROOT / 'build')).resolve()
-PRISM = Path(os.environ.get('PRISM', Path.home()/'.local/share/PrismLauncher'))
+WINDOWS = os.name == 'nt'
+DEFAULT_PRISM = (Path(os.environ.get('APPDATA', Path.home()))/'PrismLauncher' if WINDOWS
+                 else Path.home()/'.local/share/PrismLauncher')
+PRISM = Path(os.environ.get('PRISM', DEFAULT_PRISM)).resolve()
 LIB = PRISM / 'libraries'
 INSTANCE = PRISM / 'instances' / os.environ.get('BTA_SOURCE', 'BTA-Legacy-Reborn')
 LOADER = INSTANCE / 'libraries/fabric-loader-0.18.4-bta.11.jar'
@@ -34,8 +39,11 @@ DEPS = [LOADER, CLIENT, BASE, MIXIN]
 for name in ('asm', 'asm-analysis', 'asm-commons', 'asm-tree', 'asm-util'):
     DEPS.append(LIB / f'org/ow2/asm/{name}/9.9/{name}-9.9.jar')
 for name in ('lwjgl', 'lwjgl-glfw', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-stb'):
-    for suffix in ('', '-natives-linux'):
-        DEPS.append(LIB / f'org/lwjgl/{name+suffix}/3.3.3/{name+suffix}-3.3.3.jar')
+    for suffix in ('', '-natives-windows' if WINDOWS else '-natives-linux'):
+        path = LIB / f'org/lwjgl/{name+suffix}/3.3.3/{name+suffix}-3.3.3.jar'
+        if suffix and not path.exists():
+            path = LIB / f'org/lwjgl/{name}/3.3.3/{name}-3.3.3{suffix}.jar'
+        DEPS.append(path)
 
 
 def digest(path):
@@ -51,6 +59,7 @@ def verify(paths):
 VULKAN = {
     'lwjgl-vulkan-3.3.3.jar': 'd7715b77abb79c02c2b1928c0b3686762deccfbfd36a4c676c170c1eb138de78',
     'lwjgl-shaderc-3.3.3.jar': 'e0dd074be9137e3359e66d911f7b2ee2be6050bf6f0809244bd8206141dd6a49',
+    'lwjgl-shaderc-3.3.3-natives-windows.jar': 'fa0667c4c6982378a4f2f479064637adfe0c0d2353ae930fed73073e903ad10d',
     'lwjgl-shaderc-3.3.3-natives-linux.jar': 'ef038e4e541b30a4158d2ea7c89a640a197a173afe78064537e918845c7c9ec7',
 }
 
@@ -65,8 +74,24 @@ def vulkan_deps():
     return deps
 
 
-def compile_set(name, target, extra=(), vulkan=False):
+def nested(path):
+    """An LWJGL jar as Fabric wants it inside a mod. This is what Loom generates."""
+    name = path.name.removesuffix('.jar').replace('-3.3.3', '')
+    info = {'schemaVersion': 1, 'id': 'org_lwjgl_'+name, 'version': '3.3.3', 'name': name,
+            'custom': {'fabric-loom:generated': True}}
+    out = io.BytesIO()
+    with zipfile.ZipFile(path) as old, zipfile.ZipFile(out, 'w') as jar:
+        for entry in sorted(old.namelist()):
+            if entry.endswith('/') or entry.startswith('META-INF/versions/') or entry.endswith(('.git', '.sha1', 'module-info.class')):
+                continue
+            jar.writestr(zipfile.ZipInfo(entry), old.read(entry), zipfile.ZIP_DEFLATED)
+        jar.writestr(zipfile.ZipInfo('fabric.mod.json'), json.dumps(info), zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+def compile_set(name, target, extra=()):
     src = ROOT / 'src' / name
+    vulkan = name == 'main'
     verify([*DEPS, *extra])
     target.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=OUT) as tmp:
@@ -75,16 +100,20 @@ def compile_set(name, target, extra=(), vulkan=False):
         if vulkan:
             compile_deps += vulkan_deps()
             sources += sorted((ROOT/'src/vulkan/java').rglob('*.java'))
-        if name in ('main','probe'):
+        if name in ('main','probe','bench'):
             # Use exactly the MixinExtras version already bundled in the pinned loader.
             with zipfile.ZipFile(LOADER) as loader:
                 annotations = Path(tmp)/'mixinextras.jar'
                 annotations.write_bytes(loader.read('META-INF/jars/mixinextras-fabric-0.5.0.jar'))
                 compile_deps.append(annotations)
-        subprocess.run(['javac', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
+        # Keep the command below Windows' CreateProcess limit, including long checkout paths.
+        argfile = Path(tmp)/'sources.txt'
+        argfile.write_text(''.join(f'"{p.as_posix()}"\n' for p in sources), encoding='utf-8')
+        subprocess.run(['javac', '-J-Dfile.encoding=UTF-8', '--release', '17', '-proc:none', '-encoding', 'UTF-8',
                         '-cp', os.pathsep.join(map(str, compile_deps)), '-d', tmp,
-                        *sources], check=True)
-        if name in ('main','probe'):
+                        '@'+str(argfile)], check=True)
+        argfile.unlink()
+        if name in ('main','probe','bench'):
             annotations.unlink()
         with zipfile.ZipFile(target, 'w') as jar:
             for base in (Path(tmp), src/'resources'):
@@ -94,20 +123,35 @@ def compile_set(name, target, extra=(), vulkan=False):
                         if name == 'main' and not (entry.startswith('dev/kxnar/bta/') or
                                                     entry in ('fabric.mod.json', 'btaopt.mixins.json')):
                             raise ValueError(entry)
-                        jar.writestr(zipfile.ZipInfo(entry), path.read_bytes(), zipfile.ZIP_DEFLATED)
+                        data = path.read_bytes()
+                        if name == 'main' and entry == 'fabric.mod.json':
+                            info = json.loads(data)
+                            info['jars'] = [{'file': 'META-INF/jars/'+p.name} for p in vulkan_deps()]
+                            data = json.dumps(info, indent=2).encode()
+                        jar.writestr(zipfile.ZipInfo(entry), data, zipfile.ZIP_DEFLATED)
+            if name == 'main':
+                for path in vulkan_deps():
+                    jar.writestr(zipfile.ZipInfo('META-INF/jars/'+path.name), nested(path))
     print(digest(target), target)
 
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['probe']:
         compile_set('probe', PROBE)
+    elif sys.argv[1:] == ['mod']:
+        compile_set('main', MOD)
     else:
-        subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', 'src/test/python'],
-                       cwd=ROOT, check=True)
-        compile_set('main', MOD, vulkan=sys.argv[1:]==['vulkan'])
-        tests = OUT / 'test.jar'
-        compile_set('test', tests, [MOD])
-        # Initializing the pinned lighting engine can create a Log4J file.
-        with tempfile.TemporaryDirectory(dir=OUT) as work:
-            subprocess.run(['java', '-ea', '-cp', os.pathsep.join(str(p.resolve()) for p in [tests, MOD, *DEPS]),
-                            'dev.kxnar.bta.Tests'], cwd=work, check=True)
+        # The Python checks do not read the build output, so run them beside the compiler.
+        checks = subprocess.Popen([sys.executable, '-m', 'unittest', 'discover', '-s', 'src/test/python'], cwd=ROOT)
+        try:
+            compile_set('main', MOD)
+            tests = OUT / 'test.jar'
+            compile_set('test', tests, [MOD])
+            # Initializing the pinned lighting engine can create a Log4J file.
+            with tempfile.TemporaryDirectory(dir=OUT) as work:
+                subprocess.run(['java', '-ea', '-cp', os.pathsep.join(str(p.resolve()) for p in [tests, MOD, *DEPS]),
+                                'dev.kxnar.bta.Tests'], cwd=work, check=True)
+        finally:
+            failed = checks.wait()
+        if failed:
+            raise SystemExit(failed)

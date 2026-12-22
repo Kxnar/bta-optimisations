@@ -16,9 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * unstable_if deoptimizations when the chunk generation thread queries World.
  */
 @Mixin(value=World.class, remap=false)
-abstract class WorldKeysMixin implements dev.kxnar.bta.SpawnSession.Guard {
-    @Shadow @Final private java.util.List<?> listeners;
-    public boolean btaopt$detached() { return listeners.isEmpty(); }
+abstract class WorldKeysMixin {
     @Shadow @Final private ChunkProvider chunkProvider;
     @Unique private final Thread opt$reader=Thread.currentThread();
     @Unique private ChunkPos[] opt$keys;
@@ -28,7 +26,7 @@ abstract class WorldKeysMixin implements dev.kxnar.bta.SpawnSession.Guard {
             at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;provideChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),allow=1)
     private Chunk opt$get(ChunkProvider provider,ChunkPosc key,boolean priority) {
         if (opt$area!=null && key instanceof ChunkPos p) {
-            Chunk hit=opt$area.btaopt$hit(p,false);
+            Chunk hit=opt$area.btaopt$hit(p);
             if (hit!=null) return hit;
         }
         return provider.provideChunk(key,priority);
@@ -37,7 +35,7 @@ abstract class WorldKeysMixin implements dev.kxnar.bta.SpawnSession.Guard {
     @Redirect(method="isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z",
             at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"),allow=1)
     private boolean opt$test(ChunkProvider provider,ChunkPosc key) {
-        return opt$area!=null && key instanceof ChunkPos p && opt$area.btaopt$hit(p,true)!=null
+        return opt$area!=null && key instanceof ChunkPos p && opt$area.btaopt$hit(p)!=null
                 || provider.isChunkLoaded(key);
     }
 
@@ -48,9 +46,9 @@ abstract class WorldKeysMixin implements dev.kxnar.bta.SpawnSession.Guard {
     private void opt$initKeys(CallbackInfo ci) {
         if (((Object)this).getClass() == WorldClient.class
                 && chunkProvider != null
-                && dev.kxnar.bta.StreamProvider.supported(chunkProvider.getClass())) {
+                && chunkProvider instanceof dev.kxnar.bta.StreamProvider) {
             opt$keys = new ChunkPos[1024];
-            if (chunkProvider instanceof Neighbourhood area && area.btaopt$residents()!=null
+            if (chunkProvider instanceof Neighbourhood area
                     && !Boolean.getBoolean("btaopt.disable.directKeys")) opt$area=area;
         }
     }

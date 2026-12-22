@@ -61,7 +61,7 @@ abstract class SpawnMixin {
     private static int opt$window(List<Player> players, World world, SpawnerConfig config) {
         int n = players.size();
         if (n != 1 || players.getClass() != ObjectArrayList.class || world.getClass() != WorldClient.class
-                || !dev.kxnar.bta.StreamProvider.supported(world.getChunkProvider().getClass())
+                || !(world.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider)
                 || ELIGIBLE_CHUNKS_FOR_SPAWNING.getClass() != ObjectOpenHashSet.class
                 || !ELIGIBLE_CHUNKS_FOR_SPAWNING.isEmpty()) return n;
         var center = new ChunkPos(players.get(0));

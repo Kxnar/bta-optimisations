@@ -31,37 +31,33 @@ final class StreamTests {
                 assert "simulated".equals(expectedFailure.getMessage());
             }
         }
-        // Staging cannot omit one differing height, or trust stale input.
-        for (int n=0;n<4096;n++) {
-            short[] surface=new short[256];
-            Arrays.fill(surface,(short)(n%256));
-            for (int k=0;k<n%257;k++) surface[rng.nextInt(256)]=(short)rng.nextInt(256);
-            var plan=new ColumnStage(surface);
-            assert plan.matches(surface);
-            for (int x=1;x<15;x++) for (int z=1;z<15;z++) {
-                int i=x+16*z;
-                boolean edge=surface[i]!=surface[i+1] || surface[i]!=surface[i-1] ||
-                        surface[i]!=surface[i+16] || surface[i]!=surface[i-16];
-                assert edge==((plan.rows(x)&(1<<z))!=0);
+        // Never hands out the same range twice, and merges every gap it gets back.
+        for (int unit:new int[]{16,28}) {
+            var space=new dev.kxnar.bta.mesh.Space(unit);
+            var live=new TreeMap<Long,Long>();
+            long used=0;
+            for (int test=0;test<200000;test++) {
+                if (live.isEmpty() || rng.nextInt(100)<(test/20000%2==0?55:45)) {
+                    long size=(long)unit*(1+rng.nextInt(rng.nextBoolean()?8:400)),at=space.take(size);
+                    var before=live.floorEntry(at);
+                    var after=live.ceilingEntry(at);
+                    assert at%unit==0 && (before==null || before.getKey()+before.getValue()<=at);
+                    assert after==null || at+size<=after.getKey();
+                    live.put(at,size);
+                    used+=size;
+                } else {
+                    Long at=live.floorKey((long)(rng.nextDouble()*space.top()));
+                    if (at==null) at=live.firstKey();
+                    long size=live.remove(at);
+                    space.free(at,size);
+                    used-=size;
+                }
+                var last=live.lastEntry();
+                assert space.used()==used && space.top()==(last==null?0:last.getKey()+last.getValue());
             }
-            surface[rng.nextInt(256)]++;
-            assert !plan.matches(surface);
+            while (!live.isEmpty()) { var e=live.pollFirstEntry(); space.free(e.getKey(),e.getValue()); }
+            assert space.top()==0 && space.used()==0 && space.take(unit)==0;
         }
-        var gaps = new GapIndex();
-        var live = new TreeMap<Long,Long>();
-        for (int test = 0; test < 100000; test++) {
-            long start = 64L * rng.nextInt(256);
-            int length = rng.nextInt(64) + 1;
-            if (rng.nextBoolean()) {
-                live.put(start, (long)length);
-                gaps.change(start, 16, start + 16 + length);
-            } else {
-                live.remove(start);
-                gaps.forget(start);
-            }
-            long wanted = -1;
-            for (var e : live.entrySet()) if (e.getValue() > length) { wanted = e.getKey(); break; }
-            assert wanted == gaps.firstFit(length);
-        }
+        System.out.println("Region streams and vertex space passed");
     }
 }

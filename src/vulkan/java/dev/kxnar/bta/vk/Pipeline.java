@@ -4,7 +4,6 @@ import java.nio.*;
 import java.util.*;
 import org.lwjgl.system.*;
 import org.lwjgl.vulkan.*;
-import dev.kxnar.bta.mesh.TerrainPackets;
 import static org.lwjgl.vulkan.VK13.*;
 import static org.lwjgl.vulkan.KHRPushDescriptor.*;
 import static dev.kxnar.bta.vk.Device.*;
@@ -14,16 +13,14 @@ import static dev.kxnar.bta.vk.Commands.*;
  * fixed-function state. Geometry, descriptors and constants live in frame order. */
 final class Pipeline {
     final ScenePackets stream=new ScenePackets();
-    private static final boolean SCENE=ScenePackets.ENABLED;
     private final int[] ranges=new int[4];
-    final DrawCommands commands=new DrawCommands();
     final Map<String,Long> categories=new TreeMap<>();
-    long set,layout,created,indexed;
-    static final int INDEX_LIMIT=65532;
-    Device.Buffer indices;
-    static final boolean SHARE=!Boolean.getBoolean("btaopt.directArrays");
+    long set,layout,created;
+    /** Largest indexed draw. Vertex numbers have sixteen bits. */
+    static final int QUADS=16384;
+    private Device.Buffer indices;
     record Key(Program shader,int color,int depth,int mode,int face,int front,int compare,boolean writeZ,
-               int mask,int src,int dst,boolean offset,long formats,long strides,boolean table,boolean neutral,long fields) {}
+               int mask,int src,int dst,boolean offset,long formats,long strides,boolean pulled,boolean neutral,long fields,int grade,boolean behind) {}
     // A linked program normally alternates among very few pipelines.
     // Keep the exact keys with their handles. Hits no longer construct a
     // query key, hash it, or box a handle. The lifetime map owns deletion.
@@ -69,70 +66,9 @@ final class Pipeline {
     private int left,bottom,width,height,flip;
     private float biasSlope,biasUnits;
     private boolean indexedBound;
-    private static final boolean BATCH=Boolean.getBoolean("btaopt.immediate");
-    long mergedDraws,tableDraws,countDraws;
-    private int pending,base,recordSize,bindings;
-    private final int[] offsets=new int[8];
     // Marshaling scratch is read synchronously by vkCmd*. It never backs
     // submitted data, and there is just one command recording owner.
-    private final LongBuffer bindIds=MemoryUtil.memAllocLong(8),bindAt=MemoryUtil.memAllocLong(8);
     private final VkRect2D.Buffer clipRect=VkRect2D.calloc(1);
-    private final VkWriteDescriptorSet.Buffer pendingWrites=VkWriteDescriptorSet.calloc(13);
-    private final VkDescriptorBufferInfo.Buffer[] bufferInfo=new VkDescriptorBufferInfo.Buffer[5];
-    private final VkDescriptorImageInfo.Buffer[] imageInfo=new VkDescriptorImageInfo.Buffer[8];
-
-    // Only triangle lists with one interleaved stream and no vertex, draw or
-    // primitive ID observations. The first draw already has immutable input.
-    // Any intervening GPU state change, pass end, clear or other draw flushes.
-    private int layout(Program p,int count) {
-        if (count<=0 || count%3!=0 || p.terrain || p.vertexIdentity || p.modules[2]!=0
-                || (p.attributes&~255)!=0 || (p.attributes&1)==0 || (p.attributes&(p.attributes+1))!=0) return 0;
-        var first=input(0);
-        if (!first.enabled || first.buffer.shadow==null || first.stride<=0
-                || (long)count*first.stride!=first.buffer.size) return 0;
-        int size=stride(first);
-        for (int i=0;i<Integer.bitCount(p.attributes);i++) {
-            var a=input(i);
-            if (!a.enabled || a.buffer!=first.buffer || a.stride!=first.stride
-                    || a.divisor!=0 || a.offset<0 || a.offset>=size) return 0;
-        }
-        return size;
-    }
-
-    private boolean append(int size,int count) {
-        if (size!=recordSize || count>4096/size-pending) return false;
-        for (int i=0;i<bindings;i++) if (input(i).offset!=offsets[i]) return false;
-        int bytes=size*(pending+count);
-        if (gpu.slot.used+bytes+16>gpu.slot.arena.size) return false;
-        var a=input(0);
-        int next=a.buffer.expose(0,a.buffer.size,a.stride);
-        if (gpu.slot.used+bytes+16>gpu.slot.arena.size) return false;
-        int dest=gpu.reserve(bytes,16);
-        var mapped=gpu.slot.arena.mapped;
-        // MemoryUtil.memCopy permits two disjoint regions of the same allocation.
-        long address=MemoryUtil.memAddress(mapped,0);
-        MemoryUtil.memCopy(address+base,address+dest,(long)pending*size);
-        MemoryUtil.memCopy(address+next,address+dest+(long)pending*size,(long)count*size);
-        base=dest;
-        pending+=count;
-        mergedDraws++;
-        return true;
-    }
-
-    void flush() {
-        if (pending==0) return;
-        if (base+offsets[0]!=vertexOffsets[0]) try (var s=MemoryStack.stackPush()) {
-            var buffers=s.mallocLong(bindings);
-            var starts=s.mallocLong(bindings);
-            for (int i=0;i<bindings;i++) {
-                buffers.put(i,gpu.slot.arena.id);
-                starts.put(i,vertexOffsets[i]=base+offsets[i]);
-            }
-            vkCmdBindVertexBuffers(gpu.cmd,0,buffers,starts);
-        }
-        vkCmdDraw(gpu.cmd,pending,1,0,0);
-        pending=0;
-    }
 
     private void resetBindings() {
         serial=gpu.sent;
@@ -145,6 +81,8 @@ final class Pipeline {
         biasSlope=Float.NaN;
         indexedBound=false;
         packetBuffer=0;
+        corrected=curved=-1;
+        under=0;
     }
     private static int stride(Attribute a) {
         if (a.buffer.staticStride>0) return a.buffer.staticStride;
@@ -152,26 +90,20 @@ final class Pipeline {
     }
 
     void init() {
-        for (int i=0;i<bufferInfo.length;i++) bufferInfo[i]=VkDescriptorBufferInfo.calloc(1);
-        for (int i=0;i<imageInfo.length;i++) imageInfo[i]=VkDescriptorImageInfo.calloc(1);
-        gpu.cleanup.push(()->{
-            MemoryUtil.memFree(bindIds); MemoryUtil.memFree(bindAt);
-            clipRect.free(); pendingWrites.free();
-            for (var b:bufferInfo) b.free();
-            for (var b:imageInfo) b.free();
-        });
+        gpu.cleanup.push(clipRect::free);
         stream.init();
-        commands.init();
-        indices=gpu.buffer(INDEX_LIMIT*2,true);
+        indices=gpu.buffer(QUADS*12,true);
         var idx=indices.mapped.asShortBuffer();
-        for (int i=0;i<INDEX_LIMIT;i+=6) {
-            idx.put((short)i).put((short)(i+1)).put((short)(i+2))
-                    .put((short)i).put((short)(i+2)).put((short)(i+5));
-        }
+        for (int i=0;i<QUADS*4;i+=4)
+            idx.put((short)i).put((short)(i+1)).put((short)(i+2)).put((short)i).put((short)(i+2)).put((short)(i+3));
         gpu.cleanup.push(indices::free);
         try (var s=MemoryStack.stackPush()) {
-            var desc=VkDescriptorSetLayoutBinding.calloc(TerrainPackets.ENABLED?13:12,s);
-            if (TerrainPackets.ENABLED) desc.get(12).binding(12).descriptorCount(1)
+            var desc=VkDescriptorSetLayoutBinding.calloc(gpu.local?15:14,s);
+            if (gpu.local) desc.get(14).binding(14).descriptorCount(1)
+                    .stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).descriptorType(VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT);
+            desc.get(13).binding(13).descriptorCount(1)
+                    .stageFlags(VK_SHADER_STAGE_VERTEX_BIT|(gpu.probes?VK_SHADER_STAGE_FRAGMENT_BIT:0)).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
+            desc.get(12).binding(12).descriptorCount(1)
                     .stageFlags(VK_SHADER_STAGE_VERTEX_BIT).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER);
             for (int i=0;i<12;i++) desc.get(i).binding(i).descriptorCount(1).stageFlags(VK_SHADER_STAGE_ALL_GRAPHICS)
                     .descriptorType(i<4 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
@@ -182,7 +114,7 @@ final class Pipeline {
             var create=VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(set));
             if (Swapchain.DIRECT) {
                 var range=VkPushConstantRange.calloc(1,s);
-                range.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(4);
+                range.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(80);
                 create.pPushConstantRanges(range);
             }
             check(vkCreatePipelineLayout(gpu.dev,create,null,out));
@@ -196,14 +128,18 @@ final class Pipeline {
 
     void drop(Program p) {
         pipelines.entrySet().removeIf(e->{
-            if (p!=null && e.getKey().shader()!=p) return false;
+            if (p!=null && e.getKey().shader()!=p && e.getKey().shader()!=p.ground) return false;
             e.getKey().shader().variants=null;
             long handle=e.getValue();
             gpu.slot.retired.add(()->vkDestroyPipeline(gpu.dev,handle,null));
             return true;
         });
     }
-    void close() { drop(null); }
+    void close() {
+        drop(null);
+        if (fill!=null) fill.release();
+        if (probe!=null) probe.release();
+    }
 
     private boolean active(Target f) {
         return gpu.rendering && f.rgba==gpu.color && f.z==gpu.depth;
@@ -218,9 +154,10 @@ final class Pipeline {
         info.renderArea().extent().set(main.w,main.h);
         if (f.rgba!=null) {
             var color=VkRenderingAttachmentInfo.calloc(1,s);
-            attach(f.rgba,color.get(0),VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            if ((clear&16384)!=0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().color()
-                    .float32(0,red).float32(1,green).float32(2,blue).float32(3,alpha);
+            attach(f.rgba,color.get(0),curved(f)?Curve.LAYOUT:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            f.rgba.cover=null;
+            if ((clear&UNDEFINED)!=0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+            if ((clear&16384)!=0) paint(f,color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().color());
             info.pColorAttachments(color);
         }
         if (f.z!=null) {
@@ -229,8 +166,87 @@ final class Pipeline {
             if ((clear&256)!=0) depth.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR).clearValue().depthStencil().depth(clearZ);
             info.pDepthAttachment(depth);
         }
+        settle();
         vkCmdBeginRendering(gpu.cmd,info);
         gpu.rendering=true;
+    }
+
+    // ---- The background, drawn after what covers it.
+
+    private static final int UNDEFINED=1;
+    private final Target canvas=new Target();
+    private final float[] ground=new float[4];
+    private boolean waiting,aside;
+    private Program fill,probe;
+
+    void open() {
+        var f=target(write);
+        if (!gpu.bounds || PROFILE && FrameStats.without("background") || waiting || scissors || active(f) || !writeDepth || f.z==null || f.rgba==null || mask!=15 || clearZ!=1) {
+            clear(16640);
+            return;
+        }
+        try (var s=MemoryStack.stackPush()) {
+            begin(s,f,UNDEFINED|256);
+            var c=VkClearColorValue.calloc(s);
+            paint(f,c);
+            for (int i=0;i<4;i++) ground[i]=c.float32(i);
+        }
+        canvas.rgba=f.rgba;
+        canvas.z=f.z;
+        waiting=true;
+    }
+
+    void aside(boolean on) {
+        if (!waiting || on==aside) return;
+        aside=on;
+        stream.aside(on);
+        // Neither part may rely on what the other one left bound.
+        resetBindings();
+        gpu.lastPipeline=0;
+    }
+
+    void behind() {
+        if (!waiting) return;
+        aside(false);
+        waiting=false;
+        try (var s=MemoryStack.stackPush()) {
+            begin(s,canvas,0);
+            if (fill==null) {
+                fill=new Program();
+                fill.name="fill";
+                fill.modules[0]=ShaderCache.module(s,FILL_VERTEX,org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader,"fill");
+                fill.modules[1]=ShaderCache.module(s,FILL_PIXEL,org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader,"fill");
+            }
+            var key=new Key(fill,canvas.rgba.format,canvas.z.format,3,0,0,-1,false,15,-1,-1,false,0,0,false,false,0,0,true);
+            Long known=pipelines.get(key);
+            long handle=known==null?build(s,key,fill):known;
+            stream.viewport(new int[]{0,0,canvas.rgba.w,canvas.rgba.h},0,false);
+            stream.scissor(0,0,canvas.rgba.w,canvas.rgba.h);
+            stream.fill(handle,ground);
+            stream.splice();
+        }
+        resetBindings();
+        gpu.lastPipeline=0;
+    }
+
+    private static final String FILL_VERTEX="""
+        #version 450
+        void main() { gl_Position=vec4(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*4.0-1.0,0.0,1.0); }
+        """;
+    private static final String FILL_PIXEL="""
+        #version 450
+        layout(push_constant) uniform Fill { layout(offset=64) vec4 colour; };
+        layout(location=0) out vec4 result;
+        void main() { result=colour; }
+        """;
+
+    private static boolean curved(Target f) { return Curve.active && f.rgba!=null && f.rgba.surface; }
+
+    private static void paint(Target f,VkClearColorValue out) {
+        boolean map=graded(f);
+        out.float32(0,map?Grade.map(0,red,green,blue):red).float32(1,map?Grade.map(1,red,green,blue):green)
+                .float32(2,map?Grade.map(2,red,green,blue):blue).float32(3,alpha);
+        if (curved(f)) for (int i=0;i<3;i++) out.float32(i,Curve.map(out.float32(i)));
     }
 
     void attach(Texture t,VkRenderingAttachmentInfo a,int layout) {
@@ -263,20 +279,12 @@ final class Pipeline {
                 begin(s,f,bits);
                 return;
             }
-            var rect=VkClearRect.calloc(1,s);
-            if (!bounds(rect.get(0).layerCount(1).rect(),f)) return;
-            var clear=VkClearAttachment.calloc(2,s);
-            int n=0;
-            if ((bits&16384)!=0 && f.rgba!=null && mask!=0)
-                clear.get(n++).aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).clearValue().color()
-                        .float32(0,red).float32(1,green).float32(2,blue).float32(3,alpha);
-            if ((bits&256)!=0 && f.z!=null && writeDepth)
-                clear.get(n++).aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT).clearValue().depthStencil().depth(clearZ);
-            if (n==0) return;
+            var rect=VkRect2D.calloc(s);
+            if (!bounds(rect,f)) return;
+            var colour=VkClearColorValue.calloc(s);
+            paint(f,colour);
             begin(s,f,0);
-            flush();
-            if (SCENE) stream.drain();
-            vkCmdClearAttachments(gpu.cmd,clear.limit(n),rect);
+            stream.clear(((bits&16384)!=0?VK_IMAGE_ASPECT_COLOR_BIT:0)|((bits&256)!=0?VK_IMAGE_ASPECT_DEPTH_BIT:0),colour,clearZ,rect);
         }
     }
 
@@ -295,6 +303,9 @@ final class Pipeline {
         return base+(n==1 ? 0 : n==2 ? 7 : a.type<=5121 ? 28 : 21);
     }
 
+    /** Added to a logic operation that takes the place of the blend factors. */
+    private static final int LOGIC=1<<24;
+    private static int alpha(int factors) { return factors>>10==0?factors:(factors>>10)-1; }
     private static int factor(int a) {
         return switch(a) {
             case 0,1 -> a;
@@ -306,13 +317,25 @@ final class Pipeline {
         };
     }
 
+    /** Bit of Key.grade above the mode of Grade and that of Curve. */
+    private static final int SKIP=16;
+
     private long build(MemoryStack s,Key key,Program p) {
+        int curve=key.grade>>2&3;
+        boolean reads=curve==Curve.READ;
         var stages=VkPipelineShaderStageCreateInfo.calloc(p.modules[2]==0?2:3,s);
         for (int i=0;i<stages.capacity();i++)
-            stages.get(i).sType$Default().module(i==0 && key.table?p.tableModule:
+            stages.get(i).sType$Default().module(i==0 && key.pulled?p.pulled:i==1 && reads?p.reading(s):
                     i==1 && key.neutral?p.neutral.module:p.modules[i]).pName(s.UTF8("main"))
                     .stage(i==0?VK_SHADER_STAGE_VERTEX_BIT:i==1?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_GEOMETRY_BIT);
-        int n=key.table?0:Integer.bitCount(p.attributes);
+        if (key.grade!=0) {
+            // See Program.GRADE and Curve.CODE.
+            var entries=VkSpecializationMapEntry.calloc(5,s);
+            for (int i=0;i<5;i++) entries.get(i).set(i,i*4,4);
+            stages.get(1).pSpecializationInfo(VkSpecializationInfo.calloc(s).pMapEntries(entries).pData(s.malloc(20)
+                    .putInt(0,key.grade&3).putInt(4,curve).putInt(8,key.src).putInt(12,key.dst).putInt(16,key.grade&SKIP)));
+        }
+        int n=key.pulled?0:Integer.bitCount(p.attributes);
         var attribs=VkVertexInputAttributeDescription.calloc(n,s);
         var bindings=VkVertexInputBindingDescription.calloc(n,s);
         int streams=0,binding=0;
@@ -338,14 +361,18 @@ final class Pipeline {
                 .depthBiasEnable(key.offset);
         var depth=VkPipelineDepthStencilStateCreateInfo.calloc(s).sType$Default()
                 .depthTestEnable(key.compare>=0).depthWriteEnable(key.writeZ).depthCompareOp(Math.max(0,key.compare));
+        // Only pixels that still have the cleared depth.
+        if (key.behind) depth.depthBoundsTestEnable(true).minDepthBounds(1).maxDepthBounds(1);
         var formats=VkPipelineRenderingCreateInfo.calloc(s).sType$Default().depthAttachmentFormat(key.depth);
         var blending=VkPipelineColorBlendStateCreateInfo.calloc(s).sType$Default();
         if (key.color!=0) {
             formats.pColorAttachmentFormats(s.ints(key.color));
             var colors=VkPipelineColorBlendAttachmentState.calloc(1,s);
-            var c=colors.get(0).colorWriteMask(key.mask).blendEnable(key.src>=0);
-            if (key.src>=0) c.srcColorBlendFactor(factor(key.src)).dstColorBlendFactor(factor(key.dst))
-                    .srcAlphaBlendFactor(factor(key.src)).dstAlphaBlendFactor(factor(key.dst));
+            boolean logic=key.src>=LOGIC;
+            var c=colors.get(0).colorWriteMask(key.mask).blendEnable(key.src>=0 && !logic && !reads);
+            if (logic) blending.logicOpEnable(true).logicOp(key.src-LOGIC);
+            else if (key.src>=0) c.srcColorBlendFactor(factor(key.src&1023)).dstColorBlendFactor(factor(key.dst&1023))
+                    .srcAlphaBlendFactor(factor(alpha(key.src))).dstAlphaBlendFactor(factor(alpha(key.dst)));
             blending.pAttachments(colors);
         }
         var info=VkGraphicsPipelineCreateInfo.calloc(1,s);
@@ -363,10 +390,9 @@ final class Pipeline {
         return handle.get(0);
     }
 
-    private void descriptors(MemoryStack s,Program p,Target f) {
-        boolean packets=TerrainPackets.ENABLED && p.terrain;
-        var writes=pendingWrites.clear();
-        int index=0,changed=0;
+    /** @param storage terrain buffer that the shader reads, or 0 */
+    private void descriptors(Program p,Target f,long storage) {
+        int changed=0;
         for (int i=0;i<4;i++) {
             if (i!=0 && !p.blocks[i-1]) continue;
             int size=p.bytes,off;
@@ -384,13 +410,7 @@ final class Pipeline {
             if (uniformOffsets[i]==off && ranges[i]==size) continue;
             ranges[i]=size;
             uniformOffsets[i]=off;
-            if (SCENE) { changed|=1<<i; continue; }
-            var descriptor=bufferInfo[i];
-            descriptor.get(0).set(gpu.slot.arena.id,off,size);
-            var next=writes.get(index++);
-            next.clear();
-            next.sType$Default().dstBinding(i).descriptorCount(1)
-                    .descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo(descriptor);
+            changed|=1<<i;
         }
         for (int i=0;i<p.samplers;i++) {
             Texture image=images.get(textures[p.units[i]]);
@@ -400,65 +420,29 @@ final class Pipeline {
             if (samplerIds[i]==sampler && views[i]==image.view) continue;
             views[i]=image.view;
             samplerIds[i]=sampler;
-            if (SCENE) { changed|=16<<i; continue; }
-            var sample=imageInfo[i];
-            sample.get(0).set(sampler,image.view,image.layout);
-            var next=writes.get(index++);
-            next.clear();
-            next.sType$Default().dstBinding(4+i).descriptorCount(1)
-                    .descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).pImageInfo(sample);
+            changed|=16<<i;
         }
-        if (packets) {
-            var b=input(0).buffer;
-            long id=b.storage==null ? gpu.slot.arena.id : b.storage.id;
-            if (packetBuffer!=id) {
-                packetBuffer=id;
-                need(b.storage==null || b.size<=Integer.toUnsignedLong(gpu.storageLimit),"terrain storage range too large");
-                if (SCENE) changed|=1<<12;
-                else {
-                var storage=bufferInfo[4];
-                storage.get(0).set(id,0,VK_WHOLE_SIZE);
-                var next=writes.get(index++);
-                next.clear();
-                next.sType$Default().dstBinding(12).descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).pBufferInfo(storage);
-                }
-            }
+        if (storage!=0 && packetBuffer!=storage) {
+            packetBuffer=storage;
+            changed|=1<<12;
         }
         if (changed!=0) stream.descriptors(changed,uniformOffsets,ranges,views,samplerIds,packetBuffer);
-        if (index>0) {
-            flush();
-            vkCmdPushDescriptorSetKHR(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,writes.limit(index));
-        }
     }
 
-    private void dynamicState(MemoryStack s,VkRect2D.Buffer scissor,int surfaceHeight) {
+    private void dynamicState(VkRect2D.Buffer scissor,int surfaceHeight) {
         if (flip!=surfaceHeight || !Arrays.equals(lastViewport,viewport)) {
-            boolean origin=Swapchain.DIRECT && flip!=surfaceHeight;
-            if (SCENE) stream.viewport(viewport,surfaceHeight,origin);
-            else {
-                var vp=VkViewport.malloc(1,s);
-                vp.get(0).set(viewport[0],surfaceHeight>0?surfaceHeight-viewport[1]:viewport[1],
-                        viewport[2],surfaceHeight>0?-viewport[3]:viewport[3],0,1);
-                flush();
-                vkCmdSetViewport(gpu.cmd,0,vp);
-                if (origin) vkCmdPushConstants(gpu.cmd,layout,VK_SHADER_STAGE_FRAGMENT_BIT,0,s.floats(surfaceHeight));
-            }
+            stream.viewport(viewport,surfaceHeight,Swapchain.DIRECT && flip!=surfaceHeight);
             System.arraycopy(viewport,0,lastViewport,0,4);
             flip=surfaceHeight;
         }
         var rect=scissor.get(0);
         int x=rect.offset().x(),y=rect.offset().y(),w=rect.extent().width(),h=rect.extent().height();
         if (width!=w || height!=h || left!=x || bottom!=y) {
-            flush();
-            if (SCENE) stream.scissor(x,y,w,h);
-            else vkCmdSetScissor(gpu.cmd,0,scissor);
+            stream.scissor(x,y,w,h);
             left=x;bottom=y;width=w;height=h;
         }
         if (biasUnits!=constant || biasSlope!=slope) {
-            flush();
-            if (SCENE) stream.bias(constant,slope);
-            else vkCmdSetDepthBias(gpu.cmd,constant,0,slope);
+            stream.bias(constant,slope);
             biasUnits=constant;biasSlope=slope;
         }
     }
@@ -496,7 +480,7 @@ final class Pipeline {
             int step=stride(a);
             strides|=(long)(step|a.divisor<<7)<<(i*8);
             int delta=base==null?0:a.offset-base.offset;
-            if (FIELDS && !p.terrain && !BATCH && delta>0 && delta<step
+            if (FIELDS && !p.terrain && delta>0 && delta<step
                     && a.buffer==base.buffer && a.stride==base.stride && a.divisor==base.divisor) {
                 fields|=(long)delta<<(i*8);
                 sources&=~(1<<i);
@@ -516,10 +500,9 @@ final class Pipeline {
         return required;
     }
 
-    private int bind(Mesh mesh) {
+    private void bind(Mesh mesh) {
         // Bind adjacent changed attributes in one native call. Preserve
         // gaps: disabled locations may retain bindings from another VAO.
-        var buf=bindIds.clear(); var off=bindAt.clear();
         int changed=0;
         Data last=null;
         int mapped=0;
@@ -544,7 +527,6 @@ final class Pipeline {
             }
             if (vertices[i]!=id || vertexOffsets[i]!=at) {
                 changed|=1<<i;
-                if (!SCENE) { buf.put(i,id); off.put(i,at); }
                 vertices[i]=id;
                 vertexOffsets[i]=at;
             }
@@ -552,137 +534,201 @@ final class Pipeline {
         while (changed!=0) {
             int first=Integer.numberOfTrailingZeros(changed);
             int end=first+Integer.numberOfTrailingZeros(~(changed>>>first));
-            if (SCENE) stream.vertices(first,end,vertices,vertexOffsets);
-            else vkCmdBindVertexBuffers(gpu.cmd,first,buf.limit(end).position(first),off.limit(end).position(first));
+            stream.vertices(first,end,vertices,vertexOffsets);
             changed&=-1<<end;
         }
-        return mapped;
     }
 
-    void draw(int mode,int start,int count,int instances,IntBuffer starts,IntBuffer counts) {
+    /** Pipeline for the current state, with every other binding made. Nothing may flush uploads after this. */
+    private void prepare(MemoryStack s,Program p,Target f,int mode,Mesh mesh,long storage,int start,int count,int instances) {
+        int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
+        boolean depth=test && f.z!=null,pulled=storage!=0;
+        long formats=pulled?0:mesh.formats,strides=pulled?0:mesh.strides,fields=pulled?0:mesh.fields;
+        int color=f.rgba==null?0:f.rgba.format, depthFormat=f.z==null?0:f.z.format;
+        int topology=mode>=3?mode-1:mode, culling=cull?face:0, winding=surfaceHeight==0?front:front^1;
+        int depthTest=depth?compare-512:-1,from=blend?src:-1,to=blend?dst:-1;
+        if (logic && gpu.logic) { from=LOGIC+operation; to=-1; }
+        boolean writeZ=depth && writeDepth;
+        boolean neutral=p.neutral!=null && p.neutral.enabled(p.data);
+        int grade=graded(f)?Grade.mode(blend,src,dst):Grade.NONE,curve=Curve.NONE;
+        if (curved(f) && (mask&7)!=0) {
+            if (p.pixels==null || logic && gpu.logic || (src|dst)>>10!=0) Curve.overlap(p.name+" "+src+" "+dst);
+            else if (!blend || Curve.sharp(p,mesh,start,count,instances)) curve=Curve.PLAIN;
+            else {
+                curve=Curve.READ;
+                Curve.read(p,instances>1 || count>6);
+                // Without any effect on colour or depth.
+                if (!writeZ && src==770 && (dst==771 || dst==1)) grade|=SKIP;
+            }
+            grade|=curve<<2;
+        }
+        Variant hit=p.variants,prior=null;
+        while (hit!=null) {
+            var key=hit.key;
+            if (key.color==color && key.depth==depthFormat && key.mode==topology &&
+                    key.face==culling && key.front==winding && key.compare==depthTest && key.writeZ==writeZ &&
+                    key.mask==mask && key.src==from && key.dst==to && key.offset==offset &&
+                    key.formats==formats && key.strides==strides && key.pulled==pulled &&
+                    key.neutral==neutral && key.fields==fields && key.grade==grade && key.behind==aside) break;
+            prior=hit;
+            hit=hit.next;
+        }
+        if (hit==null) {
+            var key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,
+                    formats,strides,pulled,neutral,fields,grade,aside);
+            p.variants=hit=new Variant(key,build(s,key,p),p.variants);
+        } else if (prior!=null) {
+            variantHits++;
+            prior.next=hit.next;
+            hit.next=p.variants;
+            p.variants=hit;
+        }
+        descriptors(p,f,storage);
+        begin(s,f,0);
+        if (hit.handle!=gpu.lastPipeline) {
+            stream.pipeline(hit.handle);
+            gpu.lastPipeline=hit.handle;
+        }
+        dynamicState(clipRect,surfaceHeight);
+        if ((grade&3)!=Grade.NONE && corrected!=Grade.version) {
+            corrected=Grade.version;
+            stream.grade(Grade.rows);
+        }
+        if (curve==Curve.NONE) return;
+        if (curved!=Curve.version) {
+            curved=Curve.version;
+            stream.curve(Curve.power);
+        }
+        if (curve==Curve.READ) {
+            stream.under(under==f.rgba.target?0:f.rgba.target);
+            under=f.rgba.target;
+        }
+    }
+    private int corrected=-1,curved=-1;
+    private long under;
+
+    private void room(Program p,int required) {
+        required+=p.bytes+4*gpu.alignment+256;
+        for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
+        need(required<=gpu.slot.arena.mapped.capacity()-Device.START,"draw exceeds upload ring");
+        if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.flushUploads();
+        if (gpu.sent!=serial) resetBindings();
+    }
+
+    private void issued(Program p,int n) {
+        if (Device.PROFILE) {
+            categories.merge(p.name,1L,Long::sum);
+            FrameStats.issued(p.name,n);
+        }
+        draws++;
+        if (p.pulled!=0 && terrain++==0) {
+            first=swap.presents;
+            System.out.println("VULKAN_TERRAIN first="+first+" commands="+n+" shader="+p.name);
+        }
+    }
+
+    void draw(int mode,int start,int count,int instances) {
         var p=programs.get(program);
         need(p!=null,"draw without shader");
         Target f=target(write);
-        int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
         if (viewport[2]<=0 || viewport[3]<=0) return;
         try (var s=MemoryStack.stackPush()) {
-            var scissor=clipRect;
-            if (!bounds(scissor.get(0),f)) return;
+            if (!bounds(clipRect.get(0),f)) return;
             Mesh mesh=meshes.get(array);
-            int required=p.bytes+4*gpu.alignment+256+inputs(mesh,p);
-            for (int i=0;i<p.blocks.length;i++) if (p.blocks[i]) required+=blockSizes[p.bindings[i]];
-            long formats=mesh.formats,strides=mesh.strides,fields=mesh.fields;
-            int n=starts==null?0:starts.remaining();
-            required+=n==0?0:DrawCommands.budget(f,n);
-            need(required<=gpu.slot.arena.mapped.capacity()-Device.START,"draw exceeds upload ring");
-            if (required+gpu.slot.used>gpu.slot.arena.mapped.capacity()) gpu.flushUploads();
-            if (gpu.sent!=serial) resetBindings();
-            boolean share=n>0 && SHARE && p.terrain && mode==4 && input(0).buffer.pairs
-                    && input(0).buffer.size>=1<<20;
-            if (share) for (int i=0;i<n;i++) {
-                int size=counts.get(counts.position()+i);
-                if (size>INDEX_LIMIT || size%6!=0 || starts.get(starts.position()+i)%6!=0) {
-                    share=false; break;
+            int step=Curve.active && blend && mode==4 && instances==1 && curved(f)?Curve.step(p,mesh,start,count):count;
+            for (int end=start+count;start<end;start+=step) {
+                room(p,inputs(mesh,p));
+                prepare(s,p,f,mode,mesh,0,start,step,instances);
+                bind(mesh);
+                stream.draw(step,instances,start,!p.vertexIdentity);
+                issued(p,0);
+            }
+        }
+    }
+
+    /**
+     * Terrain packets with the current program, which has to be BTA's terrain shader.
+     * @param list indexed indirect commands, five words each
+     */
+    void terrain(long buffer,int[] list,int n) {
+        var p=programs.get(program);
+        need(p!=null && p.pulled!=0,"terrain without its shader");
+        packets(p,buffer,list,n,-1);
+    }
+
+    /** The program that replaces BTA's terrain shader with all it needs, or null if that has to be used. */
+    private Program quick(org.joml.Vector3d camera) {
+        var p=programs.get(program);
+        if (p==null || p.ground==null || PROFILE && FrameStats.without("ground")) return null;
+        var f=target(write);
+        return Ground.fill(p,p.ground,f.rgba!=null && f.rgba.surface?f.rgba.h:0,camera)?p.ground:null;
+    }
+
+    /** A pass that {@link Terrain#record} fills in later. */
+    boolean ground(int kind,org.joml.Vector3d camera) {
+        var p=quick(camera);
+        if (p==null) return false;
+        Target f=target(write);
+        try (var s=MemoryStack.stackPush()) {
+            if (viewport[2]<=0 || viewport[3]<=0 || !bounds(clipRect.get(0),f)) return false;
+            room(p,16);
+            // The second pass can come after an early submission, when nothing is left to record.
+            if (kind==0 || Commands.ground.which!=gpu.frame()) Commands.ground.claim();
+            prepare(s,p,f,4,null,Commands.ground.buffer(),0,QUADS,1);
+            if (!indexedBound) {
+                stream.index(indices.id);
+                indexedBound=true;
+            }
+            if (kind==0) {
+                if (probe==null && gpu.probes) probe=Probe.link(s);
+                long handle=0;
+                if (gpu.probes && f.rgba!=null && f.z!=null && test && writeDepth && compare==515) {
+                    var key=new Key(probe,f.rgba.format,f.z.format,3,0,0,3,false,0,-1,-1,false,0,0,false,false,0,0,false);
+                    Long known=pipelines.get(key);
+                    handle=known==null?build(s,key,probe):known;
                 }
+                Commands.ground.target(f,gpu.lastPipeline,handle);
             }
-            var packets=TerrainPackets.ENABLED && p.terrain ? input(0).buffer.packets : null;
-            int indirect=share && packets!=null ? commands.prepare(s,p,f,starts,counts,packets) : -1;
-            boolean table=indirect>=0 && commands.table && p.tableModule!=0;
-            if (table) tableDraws++;
-            boolean depth=test && f.z!=null;
-            int color=f.rgba==null?0:f.rgba.format, depthFormat=f.z==null?0:f.z.format;
-            int topology=mode>=3?mode-1:mode, culling=cull?face:0, winding=surfaceHeight==0?front:front^1;
-            int depthTest=depth?compare-512:-1,from=blend?src:-1,to=blend?dst:-1;
-            boolean writeZ=depth && writeDepth;
-            boolean neutral=p.neutral!=null && p.neutral.enabled(p.data);
-            Variant hit=p.variants,prior=null;
-            while (hit!=null) {
-                var key=hit.key;
-                if (key.color==color && key.depth==depthFormat && key.mode==topology &&
-                        key.face==culling && key.front==winding && key.compare==depthTest && key.writeZ==writeZ &&
-                        key.mask==mask && key.src==from && key.dst==to && key.offset==offset &&
-                        key.formats==formats && key.strides==strides && key.table==table &&
-                        key.neutral==neutral && key.fields==fields) break;
-                prior=hit;
-                hit=hit.next;
+            issued(p,0);
+            stream.ground(kind);
+            return true;
+        }
+    }
+
+    /** The given commands at once with the quick program, if it applies. */
+    boolean packets(int[] list,int n,org.joml.Vector3d camera) {
+        var p=quick(camera);
+        if (p==null) return false;
+        packets(p,Commands.ground.buffer(),list,n,-1);
+        return true;
+    }
+
+    /**
+     * Indexed quads with any program that has a stage for them.
+     * @param at where an earlier call in this submission left the same list, or -1
+     * @return where the list is now
+     */
+    int packets(Program p,long buffer,int[] list,int n,int at) {
+        Target f=target(write);
+        if (n==0 || viewport[2]<=0 || viewport[3]<=0) return at;
+        try (var s=MemoryStack.stackPush()) {
+            if (!bounds(clipRect.get(0),f)) return at;
+            long sent=gpu.sent;
+            room(p,n*20+16);
+            if (sent!=gpu.sent) at=-1;
+            prepare(s,p,f,4,null,buffer,0,QUADS,1);
+            if (!indexedBound) {
+                stream.index(indices.id);
+                indexedBound=true;
             }
-            if (hit==null) {
-                var key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,
-                        formats,strides,table,neutral,fields);
-                p.variants=hit=new Variant(key,build(s,key,p),p.variants);
-            } else if (prior!=null) {
-                variantHits++;
-                prior.next=hit.next;
-                hit.next=p.variants;
-                p.variants=hit;
+            if (at<0) {
+                at=gpu.reserve(n*20,16);
+                gpu.slot.arena.mapped.position(at).slice().order(ByteOrder.nativeOrder()).asIntBuffer().put(list,0,n*5);
+                gpu.slot.arena.mapped.clear();
             }
-            long pipeline=hit.handle;
-            descriptors(s,p,f);
-            begin(s,f,0);
-            if (pipeline!=gpu.lastPipeline) {
-                flush();
-                if (SCENE) stream.pipeline(pipeline);
-                else vkCmdBindPipeline(gpu.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,pipeline);
-                gpu.lastPipeline=pipeline;
-            }
-            dynamicState(s,scissor,surfaceHeight);
-            int size=BATCH && starts==null && start==0 && instances==1 && mode==4 ? layout(p,count):0;
-            if (pending!=0) {
-                if (size!=0 && append(size,count)) return;
-                flush();
-            }
-            int mapped=table?0:bind(mesh);
-            if (size!=0) {
-                pending=count;
-                base=mapped;
-                recordSize=size;
-                bindings=Integer.bitCount(p.attributes);
-                for (int i=0;i<bindings;i++) offsets[i]=input(i).offset;
-            } else if (starts==null && SCENE) {
-                int pos=SceneVisibility.ACTIVE ? commands.scene.packet(p,mesh,start,count,instances,uniformOffsets,ranges) : -1;
-                if (pos>=0) stream.indirect(pos,!p.vertexIdentity);
-                else stream.draw(count,instances,start,!p.vertexIdentity);
-            }
-            else if (starts==null) vkCmdDraw(gpu.cmd,count,instances,start,0);
-            else {
-                int step=share?20:16;
-                int pos=indirect>=0 ? indirect : gpu.reserve(n*step,16);
-                ByteBuffer arena=gpu.slot.arena.mapped;
-                if (indirect<0) for (int i=0;i<n;i++) {
-                    int base=pos+i*step,firstVertex=starts.get(starts.position()+i);
-                    long command=packets==null?0:packets.command(firstVertex);
-                    int vertices=command==0?counts.get(counts.position()+i):(int)(command>>>32);
-                    if (command!=0) firstVertex=0;
-                    arena.putInt(base,vertices).putInt(base+4,1);
-                    if (share) arena.putInt(base+8,0).putInt(base+12,firstVertex).putInt(base+16,(int)command);
-                    else arena.putInt(base+8,firstVertex).putInt(base+12,(int)command);
-                }
-                if (share) {
-                    if (!indexedBound) {
-                        if (SCENE) stream.index(indices.id);
-                        else vkCmdBindIndexBuffer(gpu.cmd,indices.id,0,VK_INDEX_TYPE_UINT16);
-                        indexedBound=true;
-                    }
-                    if (indirect>=0 && commands.counted) {
-                        long id=gpu.slot.arena.id;
-                        if (SCENE) stream.terrain(pos,n,true,true);
-                        else vkCmdDrawIndexedIndirectCount(gpu.cmd,id,pos,id,pos+n*20L,n,step);
-                        countDraws++;
-                    } else if (SCENE) stream.terrain(pos,n,true,false);
-                    else vkCmdDrawIndexedIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
-                    indexed++;
-                } else if (SCENE) stream.terrain(pos,n,false,false);
-                else vkCmdDrawIndirect(gpu.cmd,gpu.slot.arena.id,pos,n,step);
-            }
-            if (Device.PROFILE) {
-                categories.merge(p.name,1L,Long::sum);
-                FrameStats.issued(p.name,n);
-            }
-            draws++;
-            if (p.terrain && terrain++==0) {
-                first=swap.presents;
-                System.out.println("VULKAN_TERRAIN first="+first+" commands="+n);
-            }
+            stream.terrain(at,n);
+            issued(p,n);
+            return at;
         }
     }
 }

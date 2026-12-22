@@ -16,6 +16,7 @@ final class PostVariant {
     final long module;
     final int[] offsets;
     final int[] bits;
+    final boolean last;
     static long matches,other;
 
     static PostVariant link(MemoryStack stack,Program p,String input,String src) {
@@ -33,6 +34,7 @@ final class PostVariant {
     }
 
     private PostVariant(MemoryStack stack,Program p,String src,String... keys) {
+        last=keys[0].equals("gamma");
         offsets=new int[keys.length];
         bits=new int[keys.length];
         int first=src.indexOf("};");

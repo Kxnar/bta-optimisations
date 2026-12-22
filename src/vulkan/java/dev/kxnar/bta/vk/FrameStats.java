@@ -41,34 +41,42 @@ public final class FrameStats {
     }
     private static final class Window {
         final Slow slow=new Slow();
-        long frames,device,wait,acquire,submit,present,primitives,fonts,groups,input,samples;
+        long frames,device,wait,acquire,submit,present,primitives,fonts,input,samples;
         int n;
         final long[] ages=new long[PROFILE?16384:0];
         final long[] cpu=new long[NAMES.length],gpuNs=new long[NAMES.length],draws=new long[NAMES.length];
     }
     private static final Window[] windows={new Window(),new Window(),new Window()};
-    private static int request,active,last=-1;
-    private static long begin,drawBase,waitBase,acquireBase,submitBase,presentBase,groupBase;
+    private static int request=Integer.getInteger("btaopt.vkProfileWindow",0),active,last=-1;
+    private static long begin,drawBase,waitBase,acquireBase,submitBase,presentBase;
     final int[] stamps=new int[LIMIT];
     int count,bucket;
     public static void window(int i) { request=i; }
+    private static final String AB=System.getProperty("btaopt.ab","");
+    private static int turn;
+    private static boolean alternate;
+    /** For comparisons within one run. True in every other group of frames, which is counted in the second window. */
+    static boolean without(String name) { return alternate && AB.equals(name); }
 
     public static void mark(int stage) {
         if (!PROFILE) return;
         if (gpu.flight!=null && gpu.flight.pending()) return;
         if (stage==SETUP) {
             active=request;
+            if (!AB.isEmpty()) {
+                alternate=active==1 && (turn++>>4&1)!=0;
+                active=active==1?alternate?2:1:0;
+            }
             last=-1;
             if (active!=0) {
                 sampled=nextInput;
                 start=System.nanoTime();
-                meshBase=dev.kxnar.bta.mesh.MeshBatch.owner().waitTime();
+                meshBase=dev.kxnar.bta.mesh.Meshes.waited();
                 java.util.Arrays.fill(frame,0);
                 waitBase=gpu.waitNs;
                 acquireBase=gpu.acquireNs;
                 submitBase=gpu.submitNs;
                 presentBase=gpu.presentNs;
-                groupBase=gpu.groups;
             }
         }
         if (active==0) return;
@@ -82,9 +90,8 @@ public final class FrameStats {
         var slot=gpu.slot;
         FrameStats log=slot.stats;
         if (slot.timestamps!=0 && log.count<LIMIT) {
-            if (ScenePackets.ENABLED) Commands.pipe.stream.drain();
             log.bucket=active;
-            vkCmdWriteTimestamp(gpu.cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,slot.timestamps,2+log.count);
+            Commands.pipe.stream.stamp(slot.timestamps,2+log.count);
             log.stamps[log.count++]=stage;
         }
         last=stage;
@@ -102,12 +109,11 @@ public final class FrameStats {
         if (active==0) return;
         var w=windows[active];
         w.frames++;
-        w.slow.add(start,dev.kxnar.bta.mesh.MeshBatch.owner().waitTime()-meshBase);
+        w.slow.add(start,dev.kxnar.bta.mesh.Meshes.waited()-meshBase);
         w.wait+=gpu.waitNs-waitBase;
         w.acquire+=gpu.acquireNs-acquireBase;
         w.submit+=gpu.submitNs-submitBase;
         w.present+=gpu.presentNs-presentBase;
-        w.groups+=gpu.groups-groupBase;
         active=0;
     }
 
@@ -130,7 +136,7 @@ public final class FrameStats {
             if (w.frames==0) continue;
             System.out.println("FRAME_WINDOW phase="+i+" frames="+w.frames+" gpu_ns="+w.device+
                     " wait_ns="+w.wait+" acquire_ns="+w.acquire+" submit_ns="+w.submit+
-                    " present_ns="+w.present+" groups="+w.groups+" indirect_entries="+w.primitives+" fonts="+w.fonts);
+                    " present_ns="+w.present+" indirect_entries="+w.primitives+" fonts="+w.fonts);
             if (w.n>0) {
                 java.util.Arrays.sort(w.ages,0,w.n);
                 System.out.println("FRAME_LATENCY phase="+i+" samples="+w.samples+" input_present_ns="+w.input+

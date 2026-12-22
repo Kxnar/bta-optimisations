@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Create one independent Prism instance without importing accounts, settings or worlds."""
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -27,11 +28,14 @@ def create(destination):
         folder = stage / 'minecraft/mods'
         folder.mkdir()
         shutil.copyfile(MOD, folder / MOD.name)
+        java = shutil.which('java') if os.name == 'nt' else '/usr/lib/jvm/java-17-openjdk/bin/java'
+        if not java:
+            raise FileNotFoundError('Java 17 must be on PATH')
         (stage/'instance.cfg').write_text(
             '[General]\nInstanceType=OneSix\nname=BTA Optimisations\n'
             'OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=2048\n'
             'OverrideJavaLocation=true\nAutomaticJava=false\n'
-            'JavaPath=/usr/lib/jvm/java-17-openjdk/bin/java\n'
+            f'JavaPath={Path(java).as_posix()}\n'
             'OverrideJavaArgs=true\nJvmArgs=\n')
         stage.rename(destination)
     print('Created', destination)

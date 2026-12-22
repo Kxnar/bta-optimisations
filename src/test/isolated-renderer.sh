@@ -18,7 +18,8 @@ for i in {1..150}; do
     if [[ -s $r/nested-env ]]; then
         display=$(sed -n 's/^DISPLAY=//p' "$r/nested-env")
         if [[ $display =~ ^:[0-9]+$ && -S /tmp/.X11-unix/X${display#:} ]]; then
-            export DISPLAY=$display XDG_SESSION_TYPE=x11 ALSOFT_DRIVERS=null
+            WAYLAND_DISPLAY=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$r/nested-env")
+            export WAYLAND_DISPLAY DISPLAY=$display XDG_SESSION_TYPE=x11 ALSOFT_DRIVERS=null
             "$@"
             exit
         fi

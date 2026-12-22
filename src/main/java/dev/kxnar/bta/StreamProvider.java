@@ -1,358 +1,360 @@
 package dev.kxnar.bta;
 
+import dev.kxnar.bta.site.Pipeline;
+import dev.kxnar.bta.site.SiteChunk;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.*;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
+import net.minecraft.core.enums.LightLayer;
+import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.World;
-import net.minecraft.core.world.biome.provider.BiomeProviderOverworld;
-import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.generate.chunk.ChunkGenerator;
 import net.minecraft.core.world.pos.*;
 
 /**
- * Local provider. The superclass supplies the pinned save, unload and chunk
- * callback ABI. The hot lookup path, work scheduling and tick commit are ours.
- * Keep the actual fastutil map iteration order, including on removal and resize.
+ * Local provider. Loading, terrain, decoration and light all happen in a
+ * {@link Pipeline}. This class links finished columns into BTA's own map and
+ * unlinks the ones the player has left. The superclass supplies the callback
+ * and lookup ABI that the game and its patches expect.
  */
-public final class StreamProvider extends ChunkProviderThreadedClient {
-    public interface Hooks {
-        Chunk btaopt$read(ChunkPosc key);
-        void btaopt$insert(Chunk c);
-        void btaopt$populate(Chunk c);
-        void btaopt$persist(Chunk c);
-        Set<Map.Entry<ChunkPos,Chunk>> btaopt$sweep(Map<ChunkPos,Chunk> map);
-        void btaopt$evicted(int x,int z);
-        void btaopt$checked();
-    }
-
-    public static boolean supported(Class<?> type) {
-        return type==StreamProvider.class || type==ChunkProviderThreadedClient.class;
-    }
-
-    // Mutated only before Thread.start and after join, never during play.
-    private Thread owner=Thread.currentThread();
-    public boolean owns() { return owner==Thread.currentThread(); }
-    void handoff(Thread from,Thread to) {
-        if (owner!=from || from.isAlive() && Thread.currentThread()!=from)
-            throw new IllegalStateException("Invalid spawn owner");
-        owner=to;
-    }
-    private final Hooks hooks=(Hooks)(Object)this;
-    private final Neighbourhood hints=(Neighbourhood)(Object)this;
-    private long commits,evictions;
-    private volatile long loads;
-    private long stagedThrough,staged,visualReads;
-    private final Chunk[] incoming=new Chunk[FrameStream.MAX_COLUMNS];
-    private static final boolean STAGE=!FrameStream.INSERT && !Boolean.getBoolean("btaopt.disable.columnStage");
-
-    /** Acquire a bounded batch for presentation preparation only. No
-     * world access, callback or membership change is permitted here.
-     * Publication still follows the provider map's actual order at tick. */
-    public void frame() {
-        if (!STAGE || stagedThrough==loads || !owns()) return;
-        int size=0;
-        long start=System.nanoTime();
-        synchronized (preparedUndecoratedChunks) {
-            long end=loads;
-            for (Chunk c:preparedUndecoratedChunks.values()) {
-                if (c.world!=world || c.getClass()!=Chunk.class || !(c instanceof ColumnStage.Slot slot)
-                        || slot.btaopt$plan()!=null) continue;
-                if (size==incoming.length) { end=-1; break; }
-                incoming[size++]=c;
-            }
-            stagedThrough=end;
-        }
-        try {
-            for (int i=0;i<size;i++) {
-                Chunk c=incoming[i];
-                if (i!=0 && System.nanoTime()-start>=FrameStream.INSERT_NS) {
-                    stagedThrough=-1;
-                    break;
-                }
-                SharedLight.accept(c);
-                ((ColumnStage.Slot)c).btaopt$plan(new ColumnStage(c.heightMap));
-                staged++;
-            }
-        } finally { Arrays.fill(incoming,0,size,null); }
-    }
-
-    /** Only the mesh snapshotter may read staged data. The real 3x3x3
-     * section neighbourhood is re-read before publication. */
-    public Chunk visual(ChunkPos key) {
-        if (!STAGE || !owns()) return null;
-        synchronized (preparedUndecoratedChunks) {
-            Chunk c=preparedUndecoratedChunks.get(key);
-            if (!(c instanceof ColumnStage.Slot slot) || slot.btaopt$plan()==null) return null;
-            visualReads++;
-            return c;
-        }
-    }
-    private volatile Throwable failure;
-    // Cave generation probes the biome of a *loaded* column. Pair its
-    // membership test with its own read even if the owner evicts between
-    // the two calls. Never touch the owner's two-field cursor or decorate
-    // from a worker. Clear the borrow on completion, including a failed job.
-    private Chunk generationHit;
-    private int backgroundReads;
-    private static final boolean FORECAST=!Boolean.getBoolean("btaopt.disable.nearForecast");
-    private static final boolean PROFILE=Boolean.getBoolean("btaopt.vkProfile");
-    private long nearOffered,priorityReads,priorityNs,priorityHits;
-
-    /** Predict only immutable density for the already selected forced
-     * 3x3 neighbourhoods. Never insert a request or touch lastQueriedChunk. */
-    public boolean anticipate(int cx,int cz) {
-        TerrainAhead a=ahead;
-        if (!FORECAST || a==null || !owns() || entry!=25 || world.findingSpawnPoint) return false;
-        for (int x=cx-1;x<=cx+1;x++) for (int z=cz-1;z<=cz+1;z++) {
-            if (loadedChunks.containsKey(probe.set(x,z))) continue;
-            if (!isChunkValid(probe)) continue;
-            if (!a.offer(x,z)) return false;
-            nearOffered++;
-        }
-        return true;
-    }
-    private volatile TerrainAhead ahead;
-    private volatile int entry=25;
-    private int sx,sz;
+public final class StreamProvider extends ChunkProviderThreadedClient implements Neighbourhood {
+    private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
+    private static final long FRAME_NS=Long.getLong("btaopt.publishMicros",2000)*1000;
+    private final Thread owner=Thread.currentThread();
+    private final Pipeline pipeline;
     private final ChunkPos probe=new ChunkPos();
-    private long clearMeshes;
+    /** Undecorated terrain that BTA inspects while it looks for a spawn point. */
+    private final Map<ChunkPos,Chunk> sketches=new HashMap<>();
+    /** Edit counts of the sketches when they were made. */
+    private final Map<Chunk,Integer> drawn=new IdentityHashMap<>();
+    private long published,evictions;
+    private int px,pz,gx,gz,radius=-1;
+    private boolean player,crowded;
+    private long lastFrame=System.nanoTime();
 
-    /** Extra empty builds must never request a missing neighbour or advance
-     * decoration. Check the exact footprint of ChunkCache on the owner. */
-    public Chunk loadedForMesh(int x,int z) {
-        if (!owns()) return null;
-        synchronized (loadedChunks) { return loadedChunks.get(probe.set(x,z)); }
-    }
-
-    public boolean rebuildClear(net.minecraft.client.render.terrain.ChunkRenderer renderer,TilePos pos) {
-        if (!owns() || world.findingSpawnPoint || renderer.getWorld()!=world) return false;
-        int cx=pos.x>>4,cz=pos.z>>4;
-        synchronized (loadedChunks) {
-            for (int x=cx-1;x<=cx+1;x++) for (int z=cz-1;z<=cz+1;z++) {
-                Chunk c=loadedChunks.get(probe.set(x,z));
-                if (c==null || !c.isTerrainPopulated || c.getClass()!=Chunk.class || c.world!=world
-                        || !c.pos.equals(x,z) || lastQueriedChunkPos.equals(x,z) && lastQueriedChunk!=c) return false;
-            }
-        }
-        ChunkPos key=lastQueriedChunkPos;
-        Chunk prior=lastQueriedChunk;
-        boolean lit=Chunk.isLit;
-        try {
-            if (!renderer.rebuild(false)) return false;
-            clearMeshes++;
-            return true;
-        } finally {
-            lastQueriedChunkPos=key;
-            lastQueriedChunk=prior;
-            Chunk.isLit=lit;
-        }
-    }
-
-    public void beginEntry() {
-        if (chunkOver==null || !world.isNewWorld || world.findingSpawnPoint || ahead!=null
-                || chunkGenerator.getClass()!=ChunkGeneratorOverworld.class || GpuTerrain.ENABLED
-                || world.getBiomeProvider().getClass()!=BiomeProviderOverworld.class
-                || Runtime.getRuntime().availableProcessors()<4 || Boolean.getBoolean("btaopt.disable.terrainAhead")
-                || BaseTerrain.Layout.read(world,chunkOver.x,chunkOver.z)==null) return;
-        ahead=new TerrainAhead(world);
-        sx=chunkOver.x-2;
-        sz=chunkOver.z-2;
-        entry=0;
-        refill();
-    }
-
-    private void refill() {
-        while (entry<25) {
-            int x=sx+entry/5,z=sz+entry%5;
-            if (!loadedChunks.containsKey(probe.set(x,z)) && !ahead.offer(x,z)) return;
-            entry++;
-        }
-    }
-
-    public void endEntry() {
-        if (ahead!=null) {
-            entry=25;
-            ahead.drain();
-        }
-    }
-
-    public void idle() {
-        TerrainAhead a=ahead;
-        if (a!=null && entry==25) a.drain();
-    }
-
-    public void offer(ChunkPosc key) {
-        TerrainAhead a=ahead;
-        if (a!=null && Thread.currentThread()==owner && entry==25) a.offer(key.x(),key.z());
-    }
-
-    BaseTerrain.Layers take(Object source,BaseTerrain.Layout layout,Chunk chunk) {
-        TerrainAhead a=ahead;
-        if (a==null || chunkGenerator!=source) return null;
-        var result=a.take(layout,chunk);
-        if (owns()) {
-            if (entry<25) refill();
-            else if (result!=null) priorityHits++;
-        }
-        return result;
-    }
-
+    // Direct-mapped, and wider than any square BTA loads. After a teleport an old
+    // column can share a slot with a new one, and then the newer one keeps it.
+    private final Chunk[] nearby=new Chunk[128*128];
+    private ChunkPos[] positions;
+    private final LongOpenHashSet deadlineSquares=new LongOpenHashSet(),surrounded=new LongOpenHashSet();
 
     public StreamProvider(World world,ChunkLoader storage,ChunkGenerator generator) {
         super(world,storage,generator);
+        dev.kxnar.bta.mesh.Rehearsal.end();
+        pipeline=new Pipeline(world,storage,SharedLight.sunlight());
     }
 
-    private Chunk find(ChunkPosc key,boolean test) {
-        if (key instanceof ChunkPos pos) {
-            Chunk c=hints.btaopt$hit(pos,test);
-            if (c!=null) return c;
-        }
-        if (key.equals(lastQueriedChunkPos)) return lastQueriedChunk;
-        Chunk c;
-        synchronized (loadedChunks) { c=loadedChunks.get(key); }
-        if (c!=null) {
-            lastQueriedChunkPos=new ChunkPos(key);
-            lastQueriedChunk=c;
-            if (!test && !c.isTerrainPopulated) hooks.btaopt$populate(c);
-        }
+    public boolean owns() { return owner==Thread.currentThread(); }
+    public Pipeline pipeline() { return pipeline; }
+    /** Grows whenever a column becomes resident. */
+    public long published() { return published; }
+
+    // ---- Lookup.
+
+    private static int slot(int x,int z) { return x&127|(z&127)<<7; }
+
+    private Chunk find(int x,int z) {
+        if (lastQueriedChunkPos.equals(x,z)) return lastQueriedChunk;
+        Chunk c=nearby[slot(x,z)];
+        if (c==null || c.pos.x!=x || c.pos.z!=z) {
+            synchronized (loadedChunks) { c=loadedChunks.get(probe.set(x,z)); }
+            if (c==null) return null;
+        } else if (AUDIT && loadedChunks.get(c.pos)!=c) throw new AssertionError("stale chunk slot");
+        lastQueriedChunkPos=c.pos;
+        lastQueriedChunk=c;
         return c;
     }
 
-    // Match a successful membership test followed by the immediate chunk
-    // read. The immutable cache key is copied before the probe is reused.
+    private Chunk foreign(ChunkPosc key) {
+        synchronized (loadedChunks) { return loadedChunks.get(key); }
+    }
+
+    /** The resident column or null. Never loads anything and never moves BTA's query cursor. */
+    public Chunk resident(int x,int z) {
+        Chunk c=nearby[slot(x,z)];
+        return c!=null && c.pos.x==x && c.pos.z==z?c:null;
+    }
+
+    @Override public Chunk btaopt$hit(ChunkPos key) { return owns()?find(key.x,key.z):null; }
+    @Override public Chunk btaopt$current(int x,int z) {
+        return owns() && lastQueriedChunkPos.equals(x,z)?lastQueriedChunk:null;
+    }
+    @Override public boolean btaopt$probe(int x,int z) { return owns()?find(x,z)!=null:world.isChunkLoaded(x,z); }
+
     Chunk lightColumn(int x,int z) {
-        if (Thread.currentThread()!=owner) throw new IllegalStateException("lighting on foreign thread");
-        if (lastQueriedChunkPos.equals(x,z)) return lastQueriedChunk;
-        return find(probe.set(x,z),true);
+        if (!owns()) throw new IllegalStateException("lighting on foreign thread");
+        return find(x,z);
     }
 
     @Override public boolean isChunkLoaded(ChunkPosc key) {
-        if (Thread.currentThread()!=owner) {
-            synchronized (loadedChunks) {
-                Chunk c=loadedChunks.get(key);
-                if (Thread.currentThread()==genThread) generationHit=c;
-                return c!=null;
-            }
-        }
-        return find(key,true)!=null;
+        if (!owns()) return foreign(key)!=null;
+        return find(key.x(),key.z())!=null || world.findingSpawnPoint && sketches.containsKey(key);
     }
 
     @Override public Chunk provideChunk(ChunkPosc key,boolean priority) {
-        if (Thread.currentThread()!=owner) {
-            if (Thread.currentThread()==genThread) {
-                backgroundReads++;
-                if (generationHit!=null && generationHit.pos.equals(key)) return generationHit;
-            }
-            synchronized (loadedChunks) {
-                Chunk resident=loadedChunks.get(key);
-                return resident!=null?resident:empty;
-            }
+        if (!owns()) {
+            Chunk c=foreign(key);
+            return c!=null?c:empty;
         }
-        Chunk c=find(key,false);
+        int x=key.x(),z=key.z();
+        Chunk c=find(x,z);
         if (c!=null) return c;
-        if (!(world.findingSpawnPoint || isChunkValid(key))) return empty;
-        if (!priority && !world.findingSpawnPoint) {
-            genThread.queueChunk(key);
-            return empty;
-        }
-        long start=PROFILE?System.nanoTime():0;
-        c=hooks.btaopt$read(key);
-        if (ahead!=null && entry==25 && FORECAST) ahead.discard(key.x(),key.z());
-        if (PROFILE) {
-            priorityReads++;
-            priorityNs+=System.nanoTime()-start;
-        }
-        hooks.btaopt$insert(c);
+        if (world.findingSpawnPoint) return sketch(key);
+        // BTA still detaches block entities from their columns after it has saved the world.
+        if (!priority || over || !isChunkValid(key)) return empty;
+        // Something needs this column now. BTA would build it right here.
+        focus();
+        letGo();
+        insert(pipeline.demand(x,z));
+        c=find(x,z);
+        return c==null?empty:c;
+    }
+
+    @Override public boolean chunkExists(ChunkPosc key) {
+        return isChunkLoaded(key) || chunkLoader.chunkExists(world,key.x(),key.z());
+    }
+
+    private Chunk sketch(ChunkPosc key) {
+        Chunk c=sketches.get(key);
+        if (c!=null) return c;
+        c=chunkGenerator.generate(key.x(),key.z());
+        c.fixMissingBlocks();
+        c.isModified=false;
+        drawn.put(c,((dev.kxnar.bta.site.SiteChunk)(Object)c).btaopt$edits());
+        sketches.put(new ChunkPos(key),c);
         return c;
     }
 
-    // Called only by the dedicated generator. Never hold the request monitor
-    // across I/O or while acquiring the prepared-result monitor.
-    public boolean ready(ChunkPosc p) {
-        synchronized (preparedUndecoratedChunks) { return preparedUndecoratedChunks.containsKey(p); }
+    /** Whether a level preparation read of this column can only return air. */
+    public boolean emptyProbe(int x,int z) {
+        return owns() && !world.findingSpawnPoint && find(x,z)==null && !isChunkValid(probe.set(x,z));
     }
 
-    public void generate(ChunkPos key, NoiseWindow cancellation) {
-        Chunk chunk;
-        try { chunk=hooks.btaopt$read(key); }
-        finally { generationHit=null; }
-        TerrainAhead a=ahead;
-        if (a!=null) a.discard(key.x,key.z);
-        synchronized (preparedUndecoratedChunks) {
-            if (cancellation.closed()) return;
-            preparedUndecoratedChunks.put(chunk.pos,chunk);
-            loads++;
+    @Override public ChunkPos[] btaopt$positions(long area) {
+        if (!owns() || area<=4L*loadedChunks.size()) return null;
+        if (positions==null) {
+            ChunkPos[] keys=loadedChunks.keySet().toArray(new ChunkPos[0]);
+            Arrays.sort(keys,Comparator.comparingInt((ChunkPos p)->p.x).thenComparingInt(p->p.z));
+            positions=keys;
+        }
+        return positions;
+    }
+
+    // A positive answer holds until the next eviction. Never remember a miss.
+    @Override public boolean btaopt$loaded(int x,int z,int maxX,int maxZ) {
+        LongOpenHashSet complete=!owns()?null:maxX-x==4 && maxZ-z==4?surrounded
+                :maxX-x==1 && maxZ-z==1?deadlineSquares:null;
+        if (complete==null) return world.areBlocksLoaded(x<<4,0,z<<4,maxX<<4,255,maxZ<<4);
+        long key=(long)x<<32|z&0xffffffffL;
+        if (complete.contains(key)) return true;
+        for (int cx=x;cx<=maxX;cx++) for (int cz=z;cz<=maxZ;cz++) if (find(cx,cz)==null) return false;
+        complete.add(key);
+        return true;
+    }
+
+    // ---- Streaming.
+
+    private void focus() {
+        if (!sketches.isEmpty()) {
+            // Some world types build at the spawn point they found, like the house in Indev worlds.
+            for (Chunk c:sketches.values())
+                if (((dev.kxnar.bta.site.SiteChunk)(Object)c).btaopt$edits()!=drawn.get(c)) pipeline.adopt(c);
+            sketches.clear();
+            drawn.clear();
+        }
+        var p=Minecraft.getMinecraft().thePlayer;
+        int x=p==null?0:(int)p.x>>4,z=p==null?0:(int)p.z>>4,r=world.renderDistance()+1;
+        // The renderer grid trails the player. Its edge needs neighbours too.
+        var grid=dev.kxnar.bta.mesh.Meshes.middle();
+        int mx=x,mz=z;
+        if (grid!=null && Math.abs(grid.x-x)<=2 && Math.abs(grid.z-z)<=2) { mx=grid.x; mz=grid.z; }
+        if (x!=px || z!=pz || r!=radius || mx!=gx || mz!=gz || player!=(p!=null)) {
+            px=x;
+            pz=z;
+            gx=mx;
+            gz=mz;
+            radius=r;
+            player=p!=null;
+            crowded=true;
+        }
+        pipeline.focus(player,x,z,mx,mz,r,chunkOver!=null,chunkOver==null?0:chunkOver.x,chunkOver==null?0:chunkOver.z);
+    }
+
+    /** BTA's own area, and the one around the renderer grid. */
+    @Override public boolean isChunkValid(ChunkPosc key) {
+        return super.isChunkValid(key) || player && Math.max(Math.abs(key.x()-gx),Math.abs(key.z()-gz))<=radius;
+    }
+
+    @Override public void setCurrentChunkOver(ChunkPosc key) {
+        super.setCurrentChunkOver(key);
+        crowded=true;
+        if (owns() && !world.findingSpawnPoint) focus();
+    }
+
+    private void insert(Pipeline.Cell cell) {
+        Chunk chunk=cell.chunk();
+        synchronized (loadedChunks) {
+            if (loadedChunks.putIfAbsent(chunk.pos,chunk)!=null) return;
+        }
+        nearby[slot(chunk.pos.x,chunk.pos.z)]=chunk;
+        positions=null;
+        chunk.lastSaveTime=world.getWorldTime();
+        for (int i=0;i<16;i++) {
+            var entities=chunk.getSection(i).entities;
+            // Several workers may have taken the same number from BTA's counter, and BTA compares entities by it.
+            if (!entities.isEmpty()) for (var entity:entities) entity.id=nextEntity++;
+        }
+        chunk.onLoad();
+        published++;
+        // A block changed on the far side of a seam while this column was being lit.
+        int sides=pipeline.staleSides(cell);
+        if (sides!=0) relight(chunk,sides);
+        pipeline.scheduleTicks(cell);
+    }
+
+    private int nextEntity=1<<30;
+
+    /**
+     * BTA drops the contents of unloaded columns from its lists in the next entity
+     * tick. Make sure of it, because a paused game has none and because these
+     * columns stay in memory and may come back with the same objects.
+     */
+    private void letGo() {
+        if (unlinked.isEmpty()) return;
+        var departing=((dev.kxnar.bta.site.SiteHooks)world).btaopt$departing();
+        for (Chunk c:unlinked) {
+            if (!c.tileEntityMap.isEmpty()) world.tileEntityList.removeAll(c.tileEntityMap.values());
+            for (int i=0;i<16;i++) {
+                var entities=c.getSection(i).entities;
+                if (entities.isEmpty()) continue;
+                // BTA never takes the player off its list. They have only moved elsewhere.
+                entities.removeIf(entity->entity instanceof net.minecraft.core.entity.player.Player);
+                world.entities.removeAll(entities);
+                departing.removeAll(entities);
+            }
+        }
+        unlinked.clear();
+        pipeline.release();
+    }
+    /** Columns that left since the last call. */
+    private final ArrayList<Chunk> unlinked=new ArrayList<>();
+
+    private void relight(Chunk c,int sides) {
+        int x=c.pos.x<<4,z=c.pos.z<<4;
+        for (LightLayer layer:LightLayer.values()) {
+            // Looking at the lowest layer again would let in daylight from below the world.
+            int y=layer==LightLayer.Sky?1:0;
+            if ((sides&0b000_001_000)!=0) world.scheduleLightingUpdate(layer,x-1,y,z,x,255,z+15);
+            if ((sides&0b000_100_000)!=0) world.scheduleLightingUpdate(layer,x+15,y,z,x+16,255,z+15);
+            if ((sides&0b000_000_010)!=0) world.scheduleLightingUpdate(layer,x,y,z-1,x+15,255,z);
+            if ((sides&0b010_000_000)!=0) world.scheduleLightingUpdate(layer,x,y,z+15,x+15,255,z+16);
         }
     }
 
-    public void failed(Throwable e) { failure=e; }
+    private void publish(long budget) {
+        long start=System.nanoTime();
+        do {
+            var cell=pipeline.next();
+            if (cell==null) break;
+            insert(cell);
+        } while (System.nanoTime()-start<budget);
+        pipeline.settleSpills();
+    }
+
+    /** Once per rendered frame, so new terrain does not wait for the next tick. */
+    public void frame() {
+        if (!owns() || world.findingSpawnPoint) return;
+        focus();
+        // While frames are long anyway, a share of each keeps new terrain coming at the same rate.
+        long now=System.nanoTime(),gap=now-lastFrame;
+        lastFrame=now;
+        publish(Math.max(FRAME_NS,Math.min(gap/5,12_000_000)));
+    }
 
     @Override public boolean tick() {
-        if (failure!=null) throw new IllegalStateException("Chunk generation failed",failure);
         ++tickCount;
-        synchronized (preparedUndecoratedChunks) {
-            if (!preparedUndecoratedChunks.isEmpty()) {
-                var it=preparedUndecoratedChunks.values().iterator();
-                for (int n=0;n<FrameStream.MAX_COLUMNS && it.hasNext();n++) {
-                    hooks.btaopt$insert(it.next());
-                    it.remove();
-                    commits++;
-                }
-            }
-        }
-        // A callback may add work for the next tick. Preserve the two sets
-        // and their insertion history even across empty waves.
-        var pending=positionsToCheckIfCanDecorate;
-        var wave=positionsToCheckIfCanDecorateCopy;
-        synchronized (pending) {
-            synchronized (wave) {
-                wave.clear();
-                wave.addAll(pending);
-                pending.clear();
-            }
-        }
-        synchronized (wave) {
-            if (!wave.isEmpty()) {
-                for (Chunk c:wave) hooks.btaopt$populate(c);
-                wave.clear();
-            }
-        }
+        if (world.findingSpawnPoint) return false;
+        letGo();
+        focus();
+        publish(FRAME_NS);
+        if (crowded) evict();
+        return false;
+    }
+
+    private void evict() {
+        long start=System.nanoTime();
         synchronized (loadedChunks) {
-            var it=hooks.btaopt$sweep(loadedChunks).iterator();
-            for (int n=0;n<6 && it.hasNext();) {
+            for (var it=loadedChunks.entrySet().iterator();it.hasNext();) {
                 var entry=it.next();
                 var key=entry.getKey();
                 if (isChunkValid(key)) continue;
+                if (System.nanoTime()-start>FRAME_NS) return;
                 Chunk c=entry.getValue();
-                hooks.btaopt$persist(c);
+                save(c,true);
                 c.onUnload();
                 it.remove();
-                hooks.btaopt$evicted(key.x,key.z);
+                int slot=slot(key.x,key.z);
+                if (nearby[slot]==c) nearby[slot]=null;
+                positions=null;
+                surrounded.clear();
+                deadlineSquares.clear();
                 if (lastQueriedChunkPos.equals(key)) {
                     lastQueriedChunkPos=MIN_POS;
                     lastQueriedChunk=empty;
                 }
-                n++;
+                pipeline.retire(key.x,key.z);
+                unlinked.add(c);
                 evictions++;
             }
         }
-        hooks.btaopt$checked();
-        return false;
+        crowded=false;
     }
 
-    @Override public void close() {
-        if (owns()) dev.kxnar.bta.mesh.MeshBatch.owner().reset();
-        super.close();
-        if (ahead!=null) {
-            ahead.close();
-            ahead=null;
+    private void save(Chunk c,boolean unloading) {
+        if (!c.needsSaving(unloading)) return;
+        c.lastSaveTime=world.getWorldTime();
+        pipeline.store(c);
+    }
+
+    @Override public boolean saveChunks(boolean immediately,ProgressListener progress) {
+        if (immediately) {
+            // BTA only knows the finished columns. Include the ones around them.
+            pipeline.flush(chunkGenerator);
+            return super.saveChunks(true,progress);
         }
+        int saved=0;
+        synchronized (loadedChunks) {
+            for (Chunk c:loadedChunks.values()) {
+                if (!c.needsSaving(false)) continue;
+                save(c,false);
+                if (++saved>6) return false;
+            }
+        }
+        return true;
+    }
+
+    @Override public String getInfoString() { return "Loaded: "+loadedChunks.size()+", "+pipeline.summary(); }
+
+    @Override public void unloadAllChunks() {
+        super.unloadAllChunks();
+        Arrays.fill(nearby,null);
+        positions=null;
+        surrounded.clear();
+        deadlineSquares.clear();
+        lastQueriedChunkPos=MIN_POS;
+        lastQueriedChunk=empty;
+        pipeline.forget();
+    }
+
+    private boolean over;
+    @Override public void close() {
+        over=true;
+        dev.kxnar.bta.mesh.Meshes.halt();
+        super.close();
+        pipeline.close();
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
-        if (Boolean.getBoolean("btaopt.vkProfile")) System.out.println(Veins.stats());
-        System.out.println("PRIORITY_FORECAST probes="+nearOffered+" hits="+priorityHits+
-                " reads="+priorityReads+" nanos="+priorityNs);
-        System.out.println("COLUMN_STAGE staged="+staged+" mesh_reads="+visualReads+" "+ColumnStage.stats());
-        System.out.println("STREAM_PROVIDER ticks="+tickCount+" loads="+loads+
-                " commits="+commits+" evictions="+evictions+" background_reads="+backgroundReads+" clear_meshes="+clearMeshes);
+        System.out.println("STREAM_PROVIDER ticks="+tickCount+" published="+published+" evictions="+evictions);
     }
 }

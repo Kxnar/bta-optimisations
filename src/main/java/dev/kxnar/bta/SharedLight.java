@@ -19,7 +19,7 @@ public final class SharedLight {
                 && c.getClass()==Chunk.class && c.getSection(0) instanceof Writable;
     }
 
-    static byte[] sunlight() { return SUN; }
+    public static byte[] sunlight() { return SUN; }
 
     public static void accept(Chunk c) {
         if (!enabled(c)) return;

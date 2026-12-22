@@ -17,14 +17,14 @@ final class StreamCache {
     private final Entry[] pages=new Entry[COUNT];
     long saved,hits;
     int store(ByteBuffer source,int from,int n,int stride,int bytes) {
-        if (DrawCommands.PREFIX==0 || n<16 || n>PAGE || bytes>PAGE || gpu.alignment>PAGE) return -1;
+        if (n<16 || n>PAGE || bytes>PAGE || gpu.alignment>PAGE) return -1;
         int key=n*31+source.getInt(from);
         key=key*31+source.getInt(from+n/2);
         key=key*31+source.getInt(from+n-4);
         int slot=(key*0x9e3779b9)>>>24;
         Entry page=pages[slot];
         if (page==null) pages[slot]=page=new Entry();
-        int offset=DrawCommands.PREFIX+SceneVisibility.EXTRA+slot*PAGE;
+        int offset=slot*PAGE;
         if (page.stride==stride && page.copy.limit()==n) {
             int limit=source.limit(),position=source.position();
             boolean same;

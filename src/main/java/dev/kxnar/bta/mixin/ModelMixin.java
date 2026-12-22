@@ -17,7 +17,7 @@ abstract class ModelMixin implements ModelLookup {
 
     @Inject(method="reload", at=@At("HEAD"), allow=1)
     private void opt$clear(CallbackInfo ci) {
-        dev.kxnar.bta.mesh.SectionJob.invalidate();
+        dev.kxnar.bta.mesh.Cubes.invalidate();
         if (opt$keys != null) {
             Arrays.fill(opt$keys, null);
             Arrays.fill(opt$models, null);

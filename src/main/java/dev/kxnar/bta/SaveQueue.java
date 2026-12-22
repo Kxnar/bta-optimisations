@@ -13,7 +13,25 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
 
     public SaveQueue(Class<?> exactType) { this.exactType = exactType; }
 
-    public int size() { return entries.size(); }
+    // Coordinates of every queued chunk and of the one being written, whatever its
+    // world. Readable without the lock, which BTA holds for the length of a write.
+    private final java.util.concurrent.ConcurrentHashMap<Long,Integer> places=new java.util.concurrent.ConcurrentHashMap<>();
+    private Long writing;
+
+    /** False only if no chunk at these coordinates is waiting or being written. */
+    public boolean mentions(int x,int z) { return places.containsKey(key(x,z)); }
+
+    /** Every caller holds the lock, so the last write has returned. */
+    private void written() {
+        if (writing==null) return;
+        places.computeIfPresent(writing,(k,n)->n==1?null:n-1);
+        writing=null;
+    }
+
+    public int size() {
+        written();
+        return entries.size();
+    }
     public E peek() { return entries.peek(); }
     public Iterator<E> iterator() { return Collections.unmodifiableCollection(entries).iterator(); }
 
@@ -24,6 +42,7 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
 
     public boolean offer(E value) {
         changed();
+        if (value instanceof Chunk c) places.merge(key(c.pos.x,c.pos.z),1,Integer::sum);
         entries.add(value);
         counts.merge(value, 1, Integer::sum);
         return true;
@@ -31,7 +50,9 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
 
     public E poll() {
         changed();
+        written();
         E entry = entries.poll();
+        if (entry instanceof Chunk c) writing=key(c.pos.x,c.pos.z);
         if (entry != null) counts.compute(entry, (k, count) -> count == 1 ? null : count - 1);
         return entry;
     }

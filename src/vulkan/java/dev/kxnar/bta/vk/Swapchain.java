@@ -8,10 +8,10 @@ import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.*;
 import static dev.kxnar.bta.vk.Device.*;
 
-/** Use the existing GLFW X11 window. Acquire semaphores belong to submission
+/** The images of the GLFW window. Acquire semaphores belong to submission
  * slots, render-finished semaphores to swapchain images. */
 final class Swapchain {
-    static final boolean DIRECT=Boolean.getBoolean("btaopt.swapTarget");
+    static final boolean DIRECT=!Boolean.getBoolean("btaopt.disable.swapTarget");
     private final Device v;
     private long chain;
     private long[] images,finished;
@@ -50,9 +50,25 @@ final class Swapchain {
         close();
         var caps=VkSurfaceCapabilitiesKHR.malloc(s);
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical,v.surface,caps));
-        if (caps.currentExtent().width()!=w || caps.currentExtent().height()!=h) return false;
+        // On Wayland the images decide how large the window is.
+        boolean free=caps.currentExtent().width()==-1;
+        if (free ? w<caps.minImageExtent().width() || h<caps.minImageExtent().height()
+                    || w>caps.maxImageExtent().width() || h>caps.maxImageExtent().height()
+                 : caps.currentExtent().width()!=w || caps.currentExtent().height()!=h) return false;
         int usage=DIRECT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT
                          : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        Curve.able=DIRECT && v.local && (caps.supportedUsageFlags()&VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT)!=0;
+        Curve.readable=Curve.able && Curve.wanted;
+        if (Curve.readable) {
+            usage|=VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+            // Before GFX10, AMD's hardware compresses a colour buffer in a way that it cannot keep up while
+            // the image is read. Going back and forth costs more than the pass that this saves. Images that
+            // could be storage images are never compressed.
+            int plain=usage|VK_IMAGE_USAGE_STORAGE_BIT;
+            if (v.amd && (caps.supportedUsageFlags()&VK_IMAGE_USAGE_STORAGE_BIT)!=0
+                    && vkGetPhysicalDeviceImageFormatProperties(v.physical,VK_FORMAT_B8G8R8A8_UNORM,VK_IMAGE_TYPE_2D,
+                        VK_IMAGE_TILING_OPTIMAL,plain,0,VkImageFormatProperties.malloc(s))==VK_SUCCESS) usage=plain;
+        }
         need((caps.supportedUsageFlags()&usage)==usage
                 && (caps.supportedCompositeAlpha()&VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)!=0
                 && caps.currentTransform()==VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,"unsupported surface");
@@ -73,11 +89,12 @@ final class Swapchain {
                 if (modes.get(i)==VK_PRESENT_MODE_IMMEDIATE_KHR) { mode=VK_PRESENT_MODE_IMMEDIATE_KHR; break; }
             }
         }
-        int n=Math.max(3,caps.minImageCount());
+        // One to show, and one for each frame that Device.queue lets the game be ahead.
+        int n=Math.max(limit?3:v.frames.length+1,caps.minImageCount());
         if (caps.maxImageCount()!=0) n=Math.min(n,caps.maxImageCount());
         var info=VkSwapchainCreateInfoKHR.calloc(s).sType$Default().surface(v.surface).minImageCount(n)
                 .imageFormat(VK_FORMAT_B8G8R8A8_UNORM).imageColorSpace(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-                .imageExtent(caps.currentExtent()).imageArrayLayers(1).imageUsage(usage)
+                .imageExtent(e->e.set(w,h)).imageArrayLayers(1).imageUsage(usage)
                 .preTransform(caps.currentTransform()).compositeAlpha(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
                 .presentMode(mode).clipped(true);
         var out=s.mallocLong(1);
@@ -114,7 +131,7 @@ final class Swapchain {
     private boolean acquire(MemoryStack s,int w,int h) {
         complete();
         boolean limit=Commands.sync;
-        if ((chain==0 || w!=width || h!=height || limit!=vsync || outdated) && !create(s,w,h,limit)) return false;
+        if ((chain==0 || w!=width || h!=height || limit!=vsync || outdated || Curve.able && Curve.wanted!=Curve.readable) && !create(s,w,h,limit)) return false;
         var index=s.ints(0);
         long acquire=v.slot.acquire;
         long start=PROFILE?System.nanoTime():0;

@@ -1,12 +1,18 @@
 package dev.kxnar.bta.mixin;
 
-import dev.kxnar.bta.vk.Commands;
-import dev.kxnar.bta.vk.GameFrame;
+import dev.kxnar.bta.vk.*;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.modelviewer.ScreenModelViewer;
+import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.LightmapHelper;
+import net.minecraft.client.render.renderer.*;
 import net.minecraft.client.render.shader.*;
+import net.minecraft.client.render.shader.Shader;
 import net.minecraft.client.render.shader.framebuffer.FrameBuffer;
 import static net.minecraft.client.render.shader.framebuffer.FrameBuffer.AttachmentType.*;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.enums.HumanArmorShape;
+import net.minecraft.core.world.weather.Weathers;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -26,8 +32,22 @@ abstract class FrameComposite {
         return type==ShadersRenderer.class || type==PhotoModeRenderer.class;
     }
 
+    // For comparison with BTA's own passes.
+    @Unique private static final boolean opt$pairs=Boolean.getBoolean("btaopt.audit");
+    @Unique private static boolean opt$passes() { return opt$pairs && Boolean.getBoolean("btaopt.passes"); }
+
+    // Without gamma or colour blindness correction BTA's last pass copies the
+    // game's image to the window. Draw to the window in the first place then.
+    // Curve does the same with gamma.
+    // Settings can change at any time, so this holds for one whole frame.
+    @Unique private boolean opt$last;
+
     @Unique private void opt$destination() {
-        if (finalShader.isEnabled()) gameFrameBuffer.bind();
+        if (opt$last) {
+            gameFrameBuffer.bind();
+            // The window has no depth buffer of the right kind and size of its own.
+            Commands.redirectGame(gameFrameBuffer.getId());
+        } else if (finalShader.isEnabled()) gameFrameBuffer.bind();
         else gameFrameBuffer.unbind();
     }
 
@@ -36,9 +56,19 @@ abstract class FrameComposite {
         if (!opt$supported()) return;
         ci.cancel();
         setupFramebuffer();
+        opt$last=!opt$passes() && Commands.window(fbWidth,fbHeight) && mc.currentWorld!=null && !mc.skipRenderWorld
+                && ((Object)this).getClass()==ShadersRenderer.class && Commands.copies(finalShader.id())
+                && GameSettings.COLORBLINDNESS_FIX.value.ordinal()==0
+                && (GameSettings.GAMMA.value==.5f || Curve.begin(GameSettings.GAMMA.value,opt$simple()));
         opt$destination();
         Commands.useProgram(0);
         Commands.viewport(0,0,fbWidth,fbHeight);
+    }
+
+    // Menus and rain draw many translucent faces on top of each other.
+    @Unique private boolean opt$simple() {
+        var weather=mc.currentWorld.getCurrentWeather();
+        return mc.currentScreen==null && (weather==null || weather==Weathers.OVERWORLD_CLEAR);
     }
 
     @Inject(method="beginRenderWorld",at=@At("HEAD"),cancellable=true,allow=1)
@@ -47,8 +77,26 @@ abstract class FrameComposite {
         ci.cancel();
         setupFramebuffer();
         worldFrameBuffer.bind();
+        opt$corrected=opt$correct();
+        if (opt$corrected) {
+            Commands.redirectWorld(worldFrameBuffer.getId(),gameFrameBuffer.getId());
+            var helmet=mc.thePlayer.getItemInArmorSlot(HumanArmorShape.HEAD);
+            Grade.begin(mc.ppm.lerped,helmet!=null && helmet.itemID==Blocks.PUMPKIN_REDSTONE.id());
+        }
         Commands.viewport(0,0,renderWidth,renderHeight);
         Commands.useProgram(0);
+    }
+
+    @Unique private boolean opt$corrected;
+
+    // The world's own pass only corrects colours unless one of these effects is on.
+    @Unique private boolean opt$correct() {
+        return !opt$passes() && ((Object)this).getClass()==ShadersRenderer.class && Commands.window(renderWidth,renderHeight)
+                && renderWidth==fbWidth && renderHeight==fbHeight && Commands.corrects(postShader.id())
+                && !GameSettings.FXAA.value && GameSettings.BLOOM.value==0
+                // Less than a hundredth of a pixel.
+                && (GameSettings.HEAT_HAZE.value==0 || mc.ppm.lerped.heatHaze<.01f)
+                && mc.thePlayer!=null && !(mc.currentScreen instanceof ScreenModelViewer);
     }
 
     @Unique private void opt$resolve(FrameBuffer input,Shader shader,float t,boolean world) {
@@ -79,11 +127,33 @@ abstract class FrameComposite {
         Commands.useProgram(0);
     }
 
+    // What drawing a fullscreen rectangle leaves behind.
+    @Unique private static void opt$plain() {
+        GLRenderer.disableState(State.BLEND);
+        GLRenderer.disableState(State.DEPTH_TEST);
+        GLRenderer.disableState(State.CULL_FACE);
+        GLRenderer.disableState(State.SCISSOR_TEST);
+    }
+
     @Inject(method="endRenderWorld",at=@At("HEAD"),cancellable=true,allow=1)
     private void opt$post(float t,CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
-        opt$resolve(worldFrameBuffer,postShader,t,true);
+        if (opt$corrected) {
+            Grade.end();
+            Commands.redirectWorld(-1,0);
+            opt$destination();
+            if (opt$last) {
+                // Both are as large as the window. The interface expects an empty one.
+                Commands.shareDepth(worldFrameBuffer.getId());
+                GLRenderer.setDepthMask(true);
+                Commands.clear(256);
+            }
+            Commands.viewport(0,0,fbWidth,fbHeight);
+            opt$plain();
+            LightmapHelper.instance.enableLightmapRendering();
+            Commands.useProgram(0);
+        } else opt$resolve(worldFrameBuffer,postShader,t,true);
         GameFrame.composites++;
     }
 
@@ -91,7 +161,14 @@ abstract class FrameComposite {
     private void opt$final(float t,CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
-        opt$resolve(gameFrameBuffer,finalShader,t,false);
+        Curve.end();
+        if (opt$last) {
+            Commands.redirectGame(-1);
+            gameFrameBuffer.unbind();
+            Commands.viewport(0,0,fbWidth,fbHeight);
+            opt$plain();
+            Commands.useProgram(0);
+        } else opt$resolve(gameFrameBuffer,finalShader,t,false);
         GameFrame.finals++;
     }
 }

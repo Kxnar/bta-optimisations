@@ -8,8 +8,6 @@ import dev.kxnar.bta.NbtScratch;
 import dev.kxnar.bta.LightPages;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
-import dev.kxnar.bta.NoiseWindow;
-import dev.kxnar.bta.RegionReadAhead;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 import net.minecraft.core.world.chunk.ChunkLoaderRegion;
 import org.spongepowered.asm.mixin.Mixin;
@@ -17,19 +15,6 @@ import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=ChunkLoaderRegion.class, remap=false)
 abstract class ChunkReadMixin {
-    @Redirect(method="loadChunk", at=@At(value="INVOKE", target=
-        "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkInputStream(Ljava/io/File;II)Ljava/io/DataInputStream;"), allow=1)
-    private DataInputStream opt$forecast(File dir, int x, int z,World world,int cx,int cz) {
-        DataInputStream actual = RegionFileCache.getChunkInputStream(dir,x,z);
-        if (RegionReadAhead.ENABLED && Thread.currentThread() instanceof NoiseWindow.Demand demand) {
-            RegionInput.Source source = actual instanceof RegionInput.Source zlib ? zlib : null;
-            demand.btaopt$reads().advance(dir,x,z,source,source == null ? null : demand.btaopt$next());
-        } else if (actual instanceof RegionInput.Source source) {
-            dev.kxnar.bta.SpawnReads.forecast(world,dir,x,z,source);
-        }
-        return actual;
-    }
-
     @Redirect(method="saveChunk", at=@At(value="INVOKE",target=
         "Lnet/minecraft/core/world/chunk/ChunkLoaderLegacy;storeChunkInCompound(Lnet/minecraft/core/world/chunk/Chunk;Lnet/minecraft/core/world/World;Lcom/mojang/nbt/tags/CompoundTag;)V"),allow=1)
     private void opt$store(Chunk chunk,World world,CompoundTag tag) {

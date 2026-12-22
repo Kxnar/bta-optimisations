@@ -1,96 +1,49 @@
 package dev.kxnar.bta.mixin;
 
-import dev.kxnar.bta.vk.GameFrame;
-import dev.kxnar.bta.vk.HudText;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.ScreenPhotoMode;
+import dev.kxnar.bta.mesh.TerrainView;
+import dev.kxnar.bta.vk.*;
 import net.minecraft.client.gui.hud.HudIngame;
 import net.minecraft.client.gui.hud.component.*;
-import net.minecraft.client.option.GameSettings;
-import net.minecraft.client.render.Lighting;
 import net.minecraft.client.render.font.FontRenderer;
 import net.minecraft.client.render.renderer.*;
-import net.minecraft.core.block.Blocks;
-import net.minecraft.core.enums.HumanArmorShape;
 import net.minecraft.core.util.helper.MathHelper;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=HudIngame.class,remap=false)
-abstract class FrameHud implements GameFrame.Hud {
-    @Shadow protected abstract void renderVignette(float intensity,int width,int height);
-    @Shadow protected abstract void renderPumpkinBlur(int width,int height);
-    @Shadow protected abstract void renderPortalOverlay(float intensity,int width,int height);
-    @Shadow protected abstract void updateAcidOverlayForFrame(int width,int height,float partial);
+abstract class FrameHud {
+    @Shadow public float prevVignetteBrightness;
 
-    // Filled from the pinned diagnostic producer by Inspector.attach.
-    @Unique private void opt$inspect(net.minecraft.core.lang.I18n locale,int width,int height) {
-        throw new AssertionError("Missing debug overlay");
-    }
-
-    @Unique private static void opt$atlas(Minecraft mc,int width) {
-        GLRenderer.pushFrame();
-        GLRenderer.enableState(State.BLEND);
-        GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA,BlendFactor.ONE_MINUS_SRC_ALPHA);
-        var out=GLRenderer.getTessellator();
-        var atlas=net.minecraft.client.render.texture.stitcher.TextureRegistry.worldAtlas;
-        atlas.bind(atlas.idToLayerMap.get(mc.debugAtlasLayer));
-        float scale=(float)(width-40)/atlas.getAtlasWidth();
-        float right=20+atlas.getAtlasWidth()*scale,bottom=20+atlas.getAtlasHeight()*scale;
-        out.startDrawingQuads();
-        out.addVertexWithUV(20,bottom,0,0,1);
-        out.addVertexWithUV(right,bottom,0,1,1);
-        out.addVertexWithUV(right,20,0,1,0);
-        out.addVertexWithUV(20,20,0,0,0);
-        out.draw();
-        GLRenderer.popFrame();
-        GameFrame.atlases++;
-    }
-
-    public void frameHud(Minecraft mc,float t) {
-        if (mc.currentScreen instanceof ScreenPhotoMode) return;
-        HudIngame hud=(HudIngame)(Object)this;
-        int w=mc.resolution.getScaledWidthScreenCoords(),h=mc.resolution.getScaledHeightScreenCoords();
-        mc.worldRenderer.setupScaledResolution();
-        GLRenderer.enableState(State.BLEND);
-        GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA,BlendFactor.ONE_MINUS_SRC_ALPHA);
-        if (GameSettings.IMMERSIVE_MODE.drawVignette() && GameSettings.VIGNETTE.value)
-            renderVignette(mc.thePlayer.getBrightness(t),w,h);
-        var head=mc.thePlayer.inventory.armorItemInSlot(HumanArmorShape.HEAD);
-        if (GameSettings.THIRD_PERSON_VIEW.value==0 && head!=null &&
-                (head.getItem()==Blocks.PUMPKIN_CARVED_IDLE.asItem() || head.getItem()==Blocks.PUMPKIN_REDSTONE.asItem()))
-            renderPumpkinBlur(w,h);
-        float portal=MathHelper.lerp(mc.thePlayer.prevTimeInPortal,mc.thePlayer.timeInPortal,t);
-        if (portal>0) renderPortalOverlay(portal,w,h);
-        updateAcidOverlayForFrame(w,h,t);
-        var components=HudComponents.INSTANCE.getComponents();
-        for (int i=0;i<components.size();i++) {
-            var component=components.get(i);
-            if (!component.isVisible()) continue;
-            GLRenderer.pushFrame();
-            component.renderScaled(hud,w,h,t);
-            GLRenderer.popFrame();
-        }
+    // The texture darkens by at most this much, which has to reach half a step
+    // of an 8-bit channel to change the image.
+    @Inject(method="renderVignette",at=@At("HEAD"),cancellable=true,allow=1)
+    private void opt$invisible(float light,int w,int h,CallbackInfo ci) {
+        float next=prevVignetteBrightness+(MathHelper.clamp(1-light,0f,1f)-prevVignetteBrightness)*.01f;
+        if (next>=.5f/255) return;
+        prevVignetteBrightness=next;
+        GLRenderer.setDepthMask(true);
+        GLRenderer.enableState(State.DEPTH_TEST);
         GLRenderer.setColor4f(1,1,1,1);
-        Lighting.disable();
-        int sleep=mc.thePlayer.getSleepTimer();
-        if (sleep>0) {
-            GLRenderer.disableState(State.DEPTH_TEST);
-            float alpha=sleep/100f;
-            if (alpha>1) alpha=1-(sleep-100)/10f;
-            hud.drawRect(0,0,w,h,(int)(220f*alpha)<<24|0x101020);
-            GLRenderer.enableState(State.DEPTH_TEST);
-        }
-        if (GameSettings.IMMERSIVE_MODE.drawOverlays()) {
-            hud.drawRecordPlayingOverlay(w,h,t);
-            if (GameSettings.SHOW_DEBUG_SCREEN.value) {
-                opt$inspect(net.minecraft.core.lang.I18n.getInstance(),w,h);
-                GameFrame.inspectors++;
-            } else hud.drawPlayerList(w,h);
-        }
-        if (GameSettings.KEY_TOGGLE_TEXTURE_ATLAS.isPressed()) opt$atlas(mc,w);
-        GameFrame.huds++;
+        GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA,BlendFactor.ONE_MINUS_SRC_ALPHA);
+        ci.cancel();
     }
+
+    // The debug screen counts BTA's own terrain lists, which are empty.
+    @ModifyConstant(method="renderGameOverlay",constant=@Constant(stringValue="OpenGL "),require=0)
+    private String opt$api(String name) { return "Vulkan 1.3 as OpenGL "; }
+
+    @ModifyArg(method="renderGameOverlay",at=@At(value="INVOKE",target="Ljava/lang/StringBuilder;append(I)Ljava/lang/StringBuilder;",ordinal=0),
+            slice=@Slice(from=@At(value="CONSTANT",args="stringValue= T: ")),require=0)
+    private int opt$visible(int none) { return Terrain.shown(0)+Terrain.shown(1); }
+
+    @ModifyArg(method="renderGameOverlay",at=@At(value="INVOKE",target="Ljava/lang/StringBuilder;append(I)Ljava/lang/StringBuilder;",ordinal=1),
+            slice=@Slice(from=@At(value="CONSTANT",args="stringValue= T: ")),require=0)
+    private int opt$total(int none) { return TerrainView.MAIN.stored(); }
+
+    @ModifyArg(method="renderGameOverlay",at=@At(value="INVOKE",target="Ljava/lang/StringBuilder;append(I)Ljava/lang/StringBuilder;",ordinal=2),
+            slice=@Slice(from=@At(value="CONSTANT",args="stringValue= T: ")),require=0)
+    private int opt$packets(int none) { return TerrainView.MAIN.stored(); }
 
     @Mixin(value=HudComponentInfoOverlay.class,remap=false)
     static abstract class Info {
