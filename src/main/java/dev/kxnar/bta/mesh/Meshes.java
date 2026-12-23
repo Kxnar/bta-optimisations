@@ -39,7 +39,9 @@ public final class Meshes implements Crew.Source {
         /** Sections that wait for a build, that are out of date, and that show something. */
         int dirty,stale,shown;
         Job job;
-        boolean waiting,edited;
+        boolean waiting,ripe,edited;
+        /** Its place in the list of waiting columns. */
+        int at;
     }
 
     private static final class Job {
@@ -74,6 +76,8 @@ public final class Meshes implements Crew.Source {
     private int xs,ys,zs;
     private boolean moved,joined;
     private final ArrayList<Column> waiting=new ArrayList<>();
+    /** Those of them for which something changed since they were last looked at. */
+    private final ArrayList<Column> ripe=new ArrayList<>();
     private final ArrayList<Column> edited=new ArrayList<>();
     private int pending,inFlight;
     private final Thread owner=Thread.currentThread();
@@ -97,6 +101,7 @@ public final class Meshes implements Crew.Source {
         this.ys=ys;
         this.zs=zs;
         waiting.clear();
+        ripe.clear();
         edited.clear();
         pending=0;
         columns=new Column[xs*zs];
@@ -176,10 +181,7 @@ public final class Meshes implements Crew.Source {
         }
         if (mask!=0) {
             column.dirty|=mask;
-            if (job==null && !column.waiting) {
-                column.waiting=true;
-                waiting.add(column);
-            }
+            if (job==null) await(column);
             changed=true;
         }
     }
@@ -269,6 +271,36 @@ public final class Meshes implements Crew.Source {
         return job;
     }
 
+    private void await(Column column) {
+        if (!column.waiting) {
+            column.waiting=true;
+            column.at=waiting.size();
+            waiting.add(column);
+        }
+        if (!column.ripe) {
+            column.ripe=true;
+            ripe.add(column);
+        }
+    }
+
+    private void settle(Column column) {
+        column.waiting=false;
+        Column last=waiting.remove(waiting.size()-1);
+        if (last==column) return;
+        waiting.set(column.at,last);
+        last.at=column.at;
+    }
+
+    /** A column became resident, which may have been the last one that a mesh next to it needs. Game thread. */
+    public static void arrived(World world,int x,int z) {
+        var m=running;
+        if (m==null || m.world!=world || m.slots==null) return;
+        for (int dz=-1;dz<=1;dz++) for (int dx=-1;dx<=1;dx++) {
+            var column=m.columns[Math.floorMod(z+dz,m.zs)*m.xs+Math.floorMod(x+dx,m.xs)];
+            if (column.x==x+dx && column.z==z+dz && column.waiting) m.await(column);
+        }
+    }
+
     private void schedule(StreamProvider stream) {
         long arrived=stream==null?arrivals+1:stream.published();
         if (stream==null) request();
@@ -278,18 +310,20 @@ public final class Meshes implements Crew.Source {
         changed=false;
         arrivals=arrived;
         ArrayList<Job> fresh=null;
-        for (int i=waiting.size()-1;i>=0;i--) {
-            var column=waiting.get(i);
+        // Any other provider brings its columns without telling.
+        if (stream==null) for (Column column:waiting) await(column);
+        for (Column column:ripe) {
+            column.ripe=false;
+            if (!column.waiting) continue;
             if (column.dirty!=0 && column.job==null) {
                 var job=prepare(column,stream);
                 if (job==null) continue;
                 if (fresh==null) fresh=new ArrayList<>();
                 fresh.add(job);
             }
-            column.waiting=false;
-            waiting.set(i,waiting.get(waiting.size()-1));
-            waiting.remove(waiting.size()-1);
+            settle(column);
         }
+        ripe.clear();
         if (fresh==null && !turned) return;
         synchronized (lock) {
             if (fresh!=null) queue.addAll(fresh);
@@ -327,9 +361,8 @@ public final class Meshes implements Crew.Source {
             commits++;
         }
         column.shown|=job.mask;
-        if (column.dirty!=0 && !column.waiting) {
-            column.waiting=true;
-            waiting.add(column);
+        if (column.dirty!=0) {
+            await(column);
             changed=true;
         }
     }
@@ -379,7 +412,7 @@ public final class Meshes implements Crew.Source {
                     }
                 }
                 if (edited.isEmpty()) break;
-                if (fresh) Crew.wake();
+                if (fresh) Crew.alarm();
                 Job mine;
                 synchronized (lock) {
                     mine=rush.poll();
@@ -416,20 +449,15 @@ public final class Meshes implements Crew.Source {
             traced=System.nanoTime();
             System.out.println("STREAM_MESHES"+state()+(world.getChunkProvider() instanceof StreamProvider p?" "+p.pipeline().summary():""));
         }
-        long now=System.nanoTime(),gap=now-lastFrame;
-        lastFrame=now;
         if (pending==0 && done.isEmpty()) return true;
         var stream=world.getChunkProvider() instanceof StreamProvider s?s:null;
         rush(stream);
-        // A mostly empty view is worth more of the frame than a smooth one.
-        long budget=pending>columns.length*8?FRAME_NS*2:FRAME_NS;
-        budget=Math.max(budget,Math.min(gap/5,12_000_000));
-        boolean idle=drain(System.nanoTime()+budget,stream);
+        // The same in every frame. A share of the last frame would let slow frames make the next one slower.
+        boolean idle=drain(System.nanoTime()+FRAME_NS,stream);
         schedule(stream);
         return idle;
     }
 
-    private long lastFrame=System.nanoTime();
     private int[] drawn,marks;
     private int drawnCount,mark;
 
@@ -519,10 +547,7 @@ public final class Meshes implements Crew.Source {
             column.job=null;
             inFlight--;
             column.dirty|=job.mask;
-            if (!column.waiting) {
-                column.waiting=true;
-                waiting.add(column);
-            }
+            await(column);
         }
         done.clear();
         changed=true;

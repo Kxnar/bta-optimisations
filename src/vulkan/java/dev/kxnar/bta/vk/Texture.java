@@ -68,7 +68,7 @@ final class Texture {
             vkDestroyImageView(gpu.dev,a,null);
             vkDestroyImage(gpu.dev,handle,null);
             vkFreeMemory(gpu.dev,allocation,null);
-            gpu.allocated-=n;
+            gpu.account(-n);
         });
         id=view=target=mem=bytes=0;
     }

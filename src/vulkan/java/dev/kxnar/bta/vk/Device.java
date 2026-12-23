@@ -1,5 +1,6 @@
 package dev.kxnar.bta.vk;
 
+import dev.kxnar.bta.site.Crew;
 import java.nio.*;
 import java.util.*;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -201,12 +202,17 @@ final class Device {
         return -1;
     }
 
+    /** Terrain memory is also allocated by another thread. */
+    synchronized void account(long size) {
+        allocated+=size;
+        peak=Math.max(peak,allocated);
+    }
+
     private long allocate(MemoryStack s,long size,int type) {
         need(type>=0,"No compatible Vulkan heap");
         var addr=s.mallocLong(1);
         check(vkAllocateMemory(dev,VkMemoryAllocateInfo.calloc(s).sType$Default().allocationSize(size).memoryTypeIndex(type),null,addr));
-        allocated+=size;
-        peak=Math.max(peak,allocated);
+        account(size);
         return addr.get(0);
     }
 
@@ -220,7 +226,7 @@ final class Device {
             if (mapped!=null) vkUnmapMemory(gpu.dev,memory);
             vkDestroyBuffer(gpu.dev,id,null);
             vkFreeMemory(gpu.dev,memory,null);
-            gpu.allocated-=size;
+            gpu.account(-size);
         }
     }
 
@@ -342,7 +348,10 @@ final class Device {
         if (!frame.busy || vkGetFenceStatus(dev,frame.fence)==VK_SUCCESS) return;
         long t=System.nanoTime();
         check(vkWaitForFences(dev,frame.fence,true,10_000_000_000L));
-        waitNs+=System.nanoTime()-t;
+        t=System.nanoTime()-t;
+        waitNs+=t;
+        // With vsync this also waits for the screen.
+        if (!discrete && !Commands.sync) Crew.waited(t);
     }
 
     void begin() {

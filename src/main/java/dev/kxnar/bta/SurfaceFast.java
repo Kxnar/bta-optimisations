@@ -60,7 +60,7 @@ public final class SurfaceFast {
         for (int s=minSec;s<=topSec;s++) if (sectionBlocks[s]==null) return false;
         int chunkX = chunk.pos.x;
         int chunkZ = chunk.pos.z;
-        Random rand = new Random((long) chunkX * 341873128712L + (long) chunkZ * 132897987541L);
+        Dice rand = new Dice((long) chunkX * 341873128712L + (long) chunkZ * 132897987541L);
         double beachScale = 0.03125;
         double[] sandBeachNoise = beachNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale, beachScale, 1.0);
         double[] gravelBeachNoise = beachNoise.getRegion(null, chunkX * 16, 109.0134, chunkZ * 16, 16, 1, 16, beachScale, 1.0, beachScale);
@@ -138,7 +138,7 @@ public final class SurfaceFast {
                                boolean generateStoneVariants, boolean genBasalt, boolean genGranite, boolean genLimestone,
                                int basaltLvl, int graniteLvl, int limestoneLvl,
                                int basaltId, int permafrostId, int graniteId, int limestoneId,
-                               int mudId, int gravelId, int sandId, int sandstoneId, int snowId, Random rand) {
+                               int mudId, int gravelId, int sandId, int sandstoneId, int snowId, Dice rand) {
         int col = (z << 4) | x;
         int startY = Math.min(maxY, (topSec << 4) + 15);
         int currentLayerDepth = -1;
@@ -216,20 +216,20 @@ public final class SurfaceFast {
                     }
                     currentLayerDepth = soilThickness;
                     int placed = y >= minY + oceanY - 1 ? topBlock : fillerBlock;
-                    result.setBlock(x,y,z,placed);
+                    put(result,blocks,cell,x,y,z,placed);
                     continue;
                 }
 
                 if (generateStoneVariants && currentLayerDepth <= 0) {
                     int stone = pickStone(biome, y, minY, maxY, genBasalt, genGranite, genLimestone,
                             basaltLvl, graniteLvl, limestoneLvl, basaltId, permafrostId, graniteId, limestoneId, rand);
-                    result.setBlock(x,y,z,stone);
+                    put(result,blocks,cell,x,y,z,stone);
                     continue;
                 }
 
                 if (currentLayerDepth > 0) {
                     --currentLayerDepth;
-                    result.setBlock(x,y,z,fillerBlock);
+                    put(result,blocks,cell,x,y,z,fillerBlock);
                 }
                 if (currentLayerDepth == 0) {
                     if (biome == Biomes.OVERWORLD_DESERT && fillerBlock == sandId) {
@@ -244,30 +244,36 @@ public final class SurfaceFast {
         }
     }
 
+    /** ChunkGeneratorResult.setBlock over a block that is not air. Only air changes its count. */
+    private static void put(ChunkGeneratorResult result, short[] blocks, int cell, int x, int y, int z, int id) {
+        if (id > 0) blocks[cell] = (short) id;
+        else if (id == 0) result.setBlock(x, y, z, 0);
+    }
+
     /** Exact short-circuit and RNG draw order matching SurfaceGeneratorOverworld.generateSurface. */
     private static int pickStone(Biome biome, int y, int minY, int maxY,
                                  boolean genBasalt, boolean genGranite, boolean genLimestone,
                                  int basaltLvl, int graniteLvl, int limestoneLvl,
-                                 int basaltId, int permafrostId, int graniteId, int limestoneId, Random rand) {
-        if (y >= minY + basaltLvl - rand.nextInt(3)
-                && y <= minY + 30 + basaltLvl - rand.nextInt(3) && genBasalt) {
+                                 int basaltId, int permafrostId, int graniteId, int limestoneId, Dice rand) {
+        if (rand.reaches(y, minY + basaltLvl)
+                && rand.within(y, minY + 30 + basaltLvl) && genBasalt) {
             return basaltId;
         }
         if (biome == Biomes.OVERWORLD_GLACIER
-                && y >= minY + 56 + graniteLvl / 4 - rand.nextInt(3) && y <= maxY) {
+                && rand.reaches(y, minY + 56 + graniteLvl / 4) && y <= maxY) {
             return permafrostId;
         }
         if (biome == Biomes.OVERWORLD_TUNDRA
-                && y >= minY + 56 + graniteLvl / 4 - rand.nextInt(3)
-                && y <= minY + 92 + graniteLvl / 8 - rand.nextInt(3)) {
+                && rand.reaches(y, minY + 56 + graniteLvl / 4)
+                && rand.within(y, minY + 92 + graniteLvl / 8)) {
             return permafrostId;
         }
-        if (y >= minY + 64 + graniteLvl - rand.nextInt(3)
-                && y <= minY + 128 + graniteLvl - rand.nextInt(3) && genGranite) {
+        if (rand.reaches(y, minY + 64 + graniteLvl)
+                && rand.within(y, minY + 128 + graniteLvl) && genGranite) {
             return graniteId;
         }
-        if (y < minY + 64 + limestoneLvl - rand.nextInt(3)
-                || y > minY + 128 + limestoneLvl - rand.nextInt(3) || !genLimestone) {
+        if (!rand.reaches(y, minY + 64 + limestoneLvl)
+                || !rand.within(y, minY + 128 + limestoneLvl) || !genLimestone) {
             return -1;
         }
         return limestoneId;

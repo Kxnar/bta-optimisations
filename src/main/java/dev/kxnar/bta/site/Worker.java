@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
  * of workers can run BTA's own block and feature code next to the game thread.
  */
 public final class Worker extends Thread {
+    final int index;
     SiteWorld site;
     final Flood flood=new Flood();
     /** Scratch owned by the mesher. */
@@ -24,6 +25,7 @@ public final class Worker extends Thread {
 
     Worker(int index) {
         super(null,null,"BTA worker "+index,0,false);
+        this.index=index;
         setDaemon(true);
         setPriority(Math.max(MIN_PRIORITY,NORM_PRIORITY-2));
     }

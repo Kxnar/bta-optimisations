@@ -17,8 +17,8 @@ public final class Crew {
 
     public static final int SIZE=size();
     private static final CopyOnWriteArrayList<Source> SOURCES=new CopyOnWriteArrayList<>();
-    private static final AtomicInteger EPOCH=new AtomicInteger();
-    private static final Object REST=new Object();
+    private static final AtomicInteger EPOCH=new AtomicInteger(),ALARMS=new AtomicInteger();
+    private static final Object REST=new Object(),RESERVE=new Object();
     private static volatile int resting;
     private static boolean started;
 
@@ -52,12 +52,75 @@ public final class Crew {
         if (resting!=0) synchronized (REST) { REST.notifyAll(); }
     }
 
+    /** The same for jobs in the band {@link #URGENT}, which every worker helps with. */
+    public static void alarm() {
+        ALARMS.incrementAndGet();
+        wake();
+        if (limit<SIZE) synchronized (RESERVE) { RESERVE.notifyAll(); }
+    }
+
+    // ---- How many work while somebody is playing. More of them fill the view
+    // sooner, but they share their caches, memory and, in a laptop, one power
+    // budget with the game thread and the graphics processor. All of these run
+    // slower then, and the frames with them. So the crew grows while frames are
+    // short and shrinks when they are not.
+
+    private static final int LEAST=Math.min(SIZE,Math.max(1,Integer.getInteger("btaopt.leastWorkers",1)));
+    /**
+     * Nanoseconds of work per frame above which the crew shrinks, and below which it may grow. That
+     * includes waiting for a processor, and for graphics that share their power and memory with the
+     * workers. It leaves out a graphics card, vsync and a frame limit, which fewer workers would not shorten.
+     */
+    private static final long LONG=Long.getLong("btaopt.frameMicros",7000)*1000,SHORT=LONG*3/4;
+    private static final boolean TRACE=Boolean.getBoolean("btaopt.trace");
+    private static final long WINDOW=150_000_000;
+    private static volatile int limit=SIZE;
+    private static long last,began,spent,waited;
+    private static int frames;
+    private static long sum,windows;
+
+    /** The game thread is about to show a frame. */
+    public static void frame() {
+        long now=System.nanoTime(),gap=now-last;
+        last=now;
+        frames++;
+        // Loading screens and pauses say nothing about frames.
+        if (gap>1_000_000_000L) limit(Math.max(LEAST,SIZE/2));
+        else if (now-began<WINDOW) return;
+        else {
+            long used=Load.used(),mean=(used-spent+waited)/frames;
+            sum+=limit;
+            windows++;
+            if (TRACE) System.out.println("STREAM_CREW limit="+limit+" frames="+frames+" used="+(used-spent)/frames/1000+" waited="+waited/frames/1000);
+            if (mean>LONG) limit(Math.max(LEAST,limit-(mean>2*LONG?2:1)));
+            else if (mean<SHORT) limit(Math.min(SIZE,limit+1));
+        }
+        began=now;
+        spent=Load.used();
+        waited=0;
+        frames=0;
+    }
+
+    /** The game thread has waited this long for graphics on the same chip. */
+    public static void waited(long nanos) { waited+=nanos; }
+
+    /** Nobody sees frames now, so everybody works. */
+    public static void rally() { limit(SIZE); }
+
+    private static void limit(int next) {
+        int before=limit;
+        limit=next;
+        if (next>before) synchronized (RESERVE) { RESERVE.notifyAll(); }
+    }
+
+    public static String stats() { return "CREW size="+SIZE+" limit="+limit+" mean="+(windows==0?SIZE:sum/windows); }
+
     static void work(Worker worker) {
         for (;;) {
-            int seen=EPOCH.get();
-            boolean busy=false;
+            int seen=EPOCH.get(),heard=ALARMS.get();
+            boolean busy=false,reserve=worker.index>=limit;
             search:
-            for (int band=URGENT;band<=IDLE;band++) for (Source source:SOURCES) {
+            for (int band=URGENT;band<=(reserve?URGENT:IDLE);band++) for (Source source:SOURCES) {
                 try { busy=source.work(worker,band); }
                 catch (Throwable failure) {
                     // Sources report their own failures. Nothing may end a worker.
@@ -67,6 +130,13 @@ public final class Crew {
                 if (busy) break search;
             }
             if (busy) continue;
+            if (reserve) {
+                synchronized (RESERVE) {
+                    try { if (worker.index>=limit && ALARMS.get()==heard) RESERVE.wait(250); }
+                    catch (InterruptedException ignored) { /* recheck */ }
+                }
+                continue;
+            }
             synchronized (REST) {
                 resting++;
                 try { if (EPOCH.get()==seen) REST.wait(250); }

@@ -123,7 +123,46 @@ public final class PerlinFast {
     // once, keeping the original order of the two operands (including -0).
     // No callbacks inside the sampling loop. Chunk generation and the density
     // worker must not share their scratch coordinates.
-    private static final ThreadLocal<double[]> AXES = ThreadLocal.withInitial(() -> new double[12]);
+    private static final class Work {
+        final double[] values = new double[12];
+        // Every column of samples has the same heights.
+        double[] ys = new double[33], fades = new double[33];
+        int[] cells = new int[33];
+        /** Samples that somebody will read, or null for all of them. */
+        boolean[] wanted;
+        boolean[] low = new boolean[0], high = low;
+
+        void heights(int size) {
+            if (cells.length >= size) return;
+            ys = new double[size];
+            fades = new double[size];
+            cells = new int[size];
+        }
+    }
+    private static final ThreadLocal<Work> WORK = ThreadLocal.withInitial(Work::new);
+
+    /** Which of the two limits each point of BTA's density depends on, by its main noise. */
+    public static void choose(double[] main) {
+        Work work = WORK.get();
+        if (work.low.length != main.length) {
+            work.low = new boolean[main.length];
+            work.high = new boolean[main.length];
+        }
+        for (int i = 0; i < main.length; i++) {
+            double mix = (main[i] / 10.0 + 1.0) / 2.0;
+            work.low[i] = !(mix > 1.0);
+            work.high[i] = !(mix < 0.0);
+        }
+    }
+
+    /** Until {@link #all}, noise volumes on this thread leave out what nobody reads. */
+    public static void only(boolean high) {
+        Work work = WORK.get();
+        work.wanted = high ? work.high : work.low;
+    }
+
+    public static void all() { WORK.get().wanted = null; }
+
     private static final byte[] FIRST = new byte[8 * 16], SECOND = new byte[8 * 16];
     static {
         for (int corner=0; corner<8; corner++) {
@@ -158,8 +197,20 @@ public final class PerlinFast {
         double lerpedXNegZ = 0.0;
         double lerpedXNegYNegZ = 0.0;
         int i = 0;
-        int lastY = -1;
-        double[] values = AXES.get();
+        Work work = WORK.get();
+        work.heights(ySize);
+        double[] values = work.values, ys = work.ys, fades = work.fades;
+        int[] cells = work.cells;
+        boolean[] wanted = work.wanted;
+        if (wanted != null && wanted.length != out.length) wanted = null;
+        for (int yi = 0; yi < ySize; ++yi) {
+            double yy = (y + (double) yi) * yScale + yo;
+            double fy = floor(yy, farLands);
+            cells[yi] = (int) fy & 0xFF;
+            yy -= fy;
+            ys[yi] = yy;
+            fades[yi] = fade(yy);
+        }
         for (int xi = 0; xi < xSize; ++xi) {
             double xx = (x + (double) xi) * xScale + xo;
             double fx = floor(xx, farLands);
@@ -176,31 +227,34 @@ public final class PerlinFast {
                 zz -= fz;
                 double w = fade(zz);
                 axis(values, 8, zz);
-                for (int yi = 0; yi < ySize; ++yi) {
-                    double yy = (y + (double) yi) * yScale + yo;
-                    double fy = floor(yy, farLands);
-                    int Y = (int) fy & 0xFF;
-                    yy -= fy;
-                    double v = fade(yy);
-                    if (yi == 0 || Y != lastY) {
-                        lastY = Y;
+                // BTA keeps the gradients of the first sample in each cell for the others in it.
+                int first = 0;
+                boolean stale = true;
+                for (int yi = 0; yi < ySize; ++yi, ++i) {
+                    if (yi != 0 && cells[yi] != cells[yi - 1]) {
+                        first = yi;
+                        stale = true;
+                    }
+                    if (wanted != null && !wanted[i]) continue;
+                    if (stale) {
+                        stale = false;
+                        int Y = cells[yi];
                         int A = pX + Y;
                         int AA = p[A] + Z;
                         int AB = p[A + 1] + Z;
                         int B = pX1 + Y;
                         int BA = p[B] + Z;
                         int BB = p[B + 1] + Z;
-                        axis(values, 4, yy);
+                        axis(values, 4, ys[first]);
                         lerpedX = lerp(u, corner(values, 0, p[AA]), corner(values, 1, p[BA]));
                         lerpedXNegY = lerp(u, corner(values, 2, p[AB]), corner(values, 3, p[BB]));
                         lerpedXNegZ = lerp(u, corner(values, 4, p[AA + 1]), corner(values, 5, p[BA + 1]));
                         lerpedXNegYNegZ = lerp(u, corner(values, 6, p[AB + 1]), corner(values, 7, p[BB + 1]));
                     }
+                    double v = fades[yi];
                     double lerpedXY = lerp(v, lerpedX, lerpedXNegY);
                     double lerpedXYNegZ = lerp(v, lerpedXNegZ, lerpedXNegYNegZ);
-                    double lerpedXYZ = lerp(w, lerpedXY, lerpedXYNegZ);
-                    out[i] = out[i] + lerpedXYZ * amplitude;
-                    i++;
+                    out[i] = out[i] + lerp(w, lerpedXY, lerpedXYNegZ) * amplitude;
                 }
             }
         }
