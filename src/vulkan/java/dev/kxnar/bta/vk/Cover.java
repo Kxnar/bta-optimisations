@@ -26,35 +26,49 @@ final class Cover {
     void put(int x,int y,int width,int height,ByteBuffer data) {
         int basePos=data.position();
         int total=w*h+63>>6;
+        boolean le=data.order()==java.nio.ByteOrder.LITTLE_ENDIAN;
         for (int row=0,j=basePos;row<height;row++) {
-            int ry=y+row,at=ry*w+x;
-            for (int col=x,i=at,end=at+width;i<end;i++,col++,j+=4) {
-                byte rv=data.get(j),gv=data.get(j+1),a=data.get(j+3);
+            int at=(y+row)*w+x,end=at+width;
+            for (int i=at;i<end;) {
                 int wi=i>>6;
-                long bit=1L<<i;
-                if (rv!=0) {
-                    if (r==null) r=new long[total];
-                    r[wi]|=bit;
-                    if (knownMask!=null && !knownMask.maskAt(col,ry)) knownMask.stale=true;
-                } else if (r!=null) r[wi]&=~bit;
-                if ((rv|gv)!=0) {
-                    if (rg==null) rg=new long[total];
-                    rg[wi]|=bit;
-                    if (knownEmissive!=null && !knownEmissive.emissiveAt(col,ry)) knownEmissive.stale=true;
-                } else if (rg!=null) rg[wi]&=~bit;
-                if (a!=-1) {
-                    if (holes==null) holes=new long[total];
-                    holes[wi]|=bit;
-                    if (known!=null && !known.at(col,ry)) known.stale=true;
-                } else if (holes!=null) holes[wi]&=~bit;
-                if (a==0 || a==-1) {
-                    solid&=a!=0;
-                    if (partial!=null) partial[wi]&=~bit;
-                    continue;
+                int stop=Math.min(end,(wi+1)<<6);
+                int count=stop-i;
+                long spanMask=count==64?-1L:((1L<<count)-1L)<<i;
+                long mR=0L,mRG=0L,mH=0L,mP=0L;
+                for (;i<stop;i++,j+=4) {
+                    int px=data.getInt(j);
+                    int rv,rgv,av;
+                    if (le) { rv=px&0xff; rgv=px&0xffff; av=px>>>24; }
+                    else { rv=px>>>24; rgv=px>>>16; av=px&0xff; }
+                    long bit=1L<<i;
+                    if (rv!=0) mR|=bit;
+                    if (rgv!=0) mRG|=bit;
+                    if (av!=255) {
+                        mH|=bit;
+                        if (av!=0) mP|=bit;
+                        else solid=false;
+                    }
                 }
-                binary=solid=false;
-                if (partial==null) partial=new long[total];
-                partial[wi]|=bit;
+                if (mR!=0) {
+                    if (r==null) r=new long[total];
+                    r[wi]=(r[wi]&~spanMask)|mR;
+                    if (knownMask!=null && knownMask.anyMissingMask(wi,mR)) knownMask.stale=true;
+                } else if (r!=null) r[wi]&=~spanMask;
+                if (mRG!=0) {
+                    if (rg==null) rg=new long[total];
+                    rg[wi]=(rg[wi]&~spanMask)|mRG;
+                    if (knownEmissive!=null && knownEmissive.anyMissingEmissive(wi,mRG)) knownEmissive.stale=true;
+                } else if (rg!=null) rg[wi]&=~spanMask;
+                if (mH!=0) {
+                    if (holes==null) holes=new long[total];
+                    holes[wi]=(holes[wi]&~spanMask)|mH;
+                    if (known!=null && known.anyMissingHole(wi,mH)) known.stale=true;
+                } else if (holes!=null) holes[wi]&=~spanMask;
+                if (mP!=0) {
+                    binary=solid=false;
+                    if (partial==null) partial=new long[total];
+                    partial[wi]=(partial[wi]&~spanMask)|mP;
+                } else if (partial!=null) partial[wi]&=~spanMask;
             }
         }
     }

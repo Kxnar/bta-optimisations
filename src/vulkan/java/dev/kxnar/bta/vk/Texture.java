@@ -175,8 +175,8 @@ final class Texture {
     }
 
     /** Record the copies that wait. */
-    void fill() {
-        if (waiting==0) return;
+    boolean fill() {
+        if (waiting==0 || id==0) { waiting=0; return false; }
         try (var s=MemoryStack.stackPush()) {
             var list=VkBufferImageCopy.calloc(waiting,s);
             for (int i=0,at=0;i<waiting;i++,at+=6) {
@@ -189,6 +189,7 @@ final class Texture {
         }
         waiting=0;
         loose=true;
+        return true;
     }
 
     private VkBufferImageCopy.Buffer region(MemoryStack s,int offset,int level,int x,int y,int width,int height) {
@@ -217,7 +218,6 @@ final class Texture {
             if (pixelFormat==6408) cover.put(x,y,width,height,data);
             else if (!cover.solid) cover=null;
         }
-        gpu.endPass();
         copy(at,level,x,y,width,height);
     }
 
