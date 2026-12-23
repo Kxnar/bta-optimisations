@@ -10,6 +10,7 @@ import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
 
 /** Shows sections that {@link Meshes} built. */
 @Mixin(value=ChunkRendererMultiDraw.class, remap=false)
@@ -19,6 +20,11 @@ abstract class SlotMixin extends ChunkRenderer implements Meshes.Slot {
 
     private SlotMixin(World w, List<TileEntity> tiles, int x, int y, int z, int size) {
         super(w, tiles, x, y, z, size);
+    }
+
+    @Redirect(method="reset",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/terrain/TerrainRendererMultiDraw;chunkDeleted(Lnet/minecraft/client/render/terrain/ChunkRendererMultiDraw;)V"),allow=1)
+    private void opt$resetDelete(TerrainRendererMultiDraw tr,ChunkRendererMultiDraw self) {
+        if (!Backend.DIRECT) tr.chunkDeleted(self);
     }
 
     @Override public TilePosc btaopt$position() { return pos; }
@@ -36,7 +42,7 @@ abstract class SlotMixin extends ChunkRenderer implements Meshes.Slot {
 
     // The visible end of ChunkRendererMultiDraw.rebuild.
     @Override public void btaopt$show(SectionMesh mesh,StreamProvider provider) {
-        terrainRenderer.chunkDeleted((ChunkRendererMultiDraw)(Object)this);
+        if (!Backend.DIRECT) terrainRenderer.chunkDeleted((ChunkRendererMultiDraw)(Object)this);
         ++updates;
         emptyBitSet=3;
         opt$draw(0,mesh.solid);
@@ -48,7 +54,7 @@ abstract class SlotMixin extends ChunkRenderer implements Meshes.Slot {
     @Override public void btaopt$reveal(boolean seen) {
         if (visible==seen) return;
         visible=seen;
-        terrainRenderer.chunkVisibilityChanged((ChunkRendererMultiDraw)(Object)this);
+        if (!Backend.DIRECT) terrainRenderer.chunkVisibilityChanged((ChunkRendererMultiDraw)(Object)this);
     }
 
     @Unique private void opt$tiles(short[] cells) {

@@ -29,6 +29,27 @@ public final class Terrain implements Packet.Store {
     void open() {
         buffer=gpu.direct(START);
         TerrainView.MAIN.store(this);
+        initLists(listRoom);
+    }
+
+    private void initLists(int capacity) {
+        int n=gpu.frames.length;
+        lists=new Device.Buffer[n];
+        listInts=new IntBuffer[n];
+        for (int i=0;i<2;i++) written[i]=new long[n];
+        Arrays.fill(written[0],-1);
+        Arrays.fill(written[1],-1);
+        int size=listBytes(capacity);
+        for (int i=0;i<n;i++) {
+            lists[i]=gpu.drawBuffer(size,"btaopt.localLists");
+            listInts[i]=lists[i].mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
+        }
+    }
+
+    private static int listBytes(int r) {
+        int fAt=r*10+BOXES*Probe.WORDS;
+        int wComp=fAt+((BOXES+31)>>5)+2+r*5+1;
+        return (wComp+Math.min(r,8192)*5)*4;
     }
 
     void close() {
@@ -47,13 +68,23 @@ public final class Terrain implements Packet.Store {
     @Override public int put(Packet packet) {
         int size=packet.size+15&-16;
         long at=space.take(size);
+        if (at+size>buffer.length && !pendingReclaim.isEmpty()) {
+            space.free(at,size);
+            reclaimAll();
+            at=space.take(size);
+        }
         if (at+size>buffer.length || early && coming!=null && coming.isDone()) grow(at+size);
-        else if (coming==null && buffer.length<MOST && space.top()>buffer.length/16*13) prepare(next(buffer.length));
+        else if (coming==null && buffer.length<MOST && pendingReclaim.isEmpty() && (space.top()>buffer.length-(buffer.length>>>4) || space.used()>buffer.length/8*7)) {
+            prepare(next(buffer.length));
+        }
         // While the GPU is still filling the lower part, anything written there from here would be lost.
-        if (buffer.mapped!=null && at>=filling) buffer.mapped.put((int)at,packet.data,0,packet.size);
-        else {
+        if (buffer.mapped!=null && at>=filling) {
+            if (packet.direct!=null) buffer.mapped.put((int)at,packet.direct,0,packet.size);
+            else buffer.mapped.put((int)at,packet.data,0,packet.size);
+        } else {
             int from=gpu.reserve(size,16);
-            gpu.slot.arena.mapped.put(from,packet.data,0,packet.size);
+            if (packet.direct!=null) gpu.slot.arena.mapped.put(from,packet.direct,0,packet.size);
+            else gpu.slot.arena.mapped.put(from,packet.data,0,packet.size);
             Commands.copy(gpu.slot.arena.id,buffer.id,from,at,size);
         }
         uploads++;
@@ -63,17 +94,55 @@ public final class Terrain implements Packet.Store {
 
     @Override public void free(int at,int words) { gpu.slot.freed.add((long)words<<32|at); }
 
-    /** No frame that could read these packets is still running. */
+    private final it.unimi.dsi.fastutil.longs.LongArrayList pendingReclaim=new it.unimi.dsi.fastutil.longs.LongArrayList();
+    private long pendingBytes;
+
+    /** No frame that could read these packets is still running. Amortize large teleports over frames. */
     void reclaim(Slot slot) {
         if (slot==filler) {
             filler=null;
             filling=0;
         }
-        for (int i=0;i<slot.freed.size();i++) {
-            long range=slot.freed.getLong(i);
-            space.free((range&0xffffffffL)<<4,range>>>32<<4);
+        int n=slot.freed.size();
+        if (n>0) {
+            for (int i=0;i<n;i++) {
+                long range=slot.freed.getLong(i);
+                pendingReclaim.add(range);
+                pendingBytes+=range>>>32<<4;
+            }
+            slot.freed.clear();
         }
-        slot.freed.clear();
+        if (pendingReclaim.isEmpty()) return;
+        if (pendingBytes==space.used()) {
+            space.clear();
+            pendingReclaim.clear();
+            pendingBytes=0;
+            return;
+        }
+        int budget=Math.min(pendingReclaim.size(),256);
+        long deadline=System.nanoTime()+250_000L;
+        for (int i=0;i<budget;i++) {
+            long range=pendingReclaim.popLong();
+            long bytes=range>>>32<<4;
+            pendingBytes-=bytes;
+            space.free((range&0xffffffffL)<<4,bytes);
+            if ((i&31)==31 && System.nanoTime()>=deadline) break;
+        }
+    }
+
+    private void reclaimAll() {
+        if (pendingBytes==space.used()) {
+            space.clear();
+            pendingReclaim.clear();
+            pendingBytes=0;
+            return;
+        }
+        while (!pendingReclaim.isEmpty()) {
+            long range=pendingReclaim.popLong();
+            long bytes=range>>>32<<4;
+            pendingBytes-=bytes;
+            space.free((range&0xffffffffL)<<4,bytes);
+        }
     }
 
     /** The next buffer. Drivers clear new memory, which takes too long for a frame. */
@@ -82,7 +151,10 @@ public final class Terrain implements Packet.Store {
     private Slot filler;
     private long filling;
 
-    private static int next(int length) { return (int)Math.min(MOST,length*2L); }
+    private static int next(int length) {
+        if (!gpu.discrete && length>=128*M) return (int)Math.min(MOST,length+64L*M);
+        return (int)Math.min(MOST,length*2L);
+    }
 
     /** To be used as soon as it is there, and not only once the current one is full. */
     private boolean early;
@@ -92,6 +164,7 @@ public final class Terrain implements Packet.Store {
      * would copy all of it, and hold up the GPU while it clears the memory.
      */
     @Override public void expect(int columns) {
+        Commands.pipe.prewarm();
         int size=buffer.length;
         while (size<MOST && size<columns*40_000L) size=next(size);
         if (size==buffer.length || coming!=null) return;
@@ -128,14 +201,16 @@ public final class Terrain implements Packet.Store {
             made=null;
         }
         buffer=made!=null?made:gpu.direct((int)Math.min(MOST,Math.max(old.length*2L,(need+M-1)&-M)));
-        Commands.settle();
         int used=(int)Math.min(old.length,space.top());
-        Commands.copy(old.id,buffer.id,0,0,used);
-        Commands.settle();
+        if (used>0) {
+            Commands.settle();
+            Commands.copy(old.id,buffer.id,0,0,used);
+            Commands.settle();
+            filler=gpu.slot;
+            filling=used;
+        }
         // Earlier frames still read the old one.
         gpu.slot.retired.add(old::free);
-        filler=gpu.slot;
-        filling=used;
         grown++;
     }
 
@@ -364,7 +439,7 @@ public final class Terrain implements Packet.Store {
     private final int[] box=new int[BOXES*Probe.WORDS],flagWords=new int[(BOXES+31)>>5];
     private int boxes,turn;
     private final int[][] asked=new int[4][];
-    private final int[] askedWords=new int[4];
+    private final int[] askedLen=new int[4],askedWords=new int[4];
 
     private static boolean closePacked(TerrainView view,int x,int y,int z,long pb) {
         double ex=view.eyeX,ey=view.eyeY,ez=view.eyeZ;
@@ -457,9 +532,13 @@ public final class Terrain implements Packet.Store {
     private double x,y,z;
     private boolean sealed,culls;
     private Device.Buffer[] lists=new Device.Buffer[0];
+    private IntBuffer[] listInts=new IntBuffer[0];
     private final long[][] written=new long[2][];
     private Device.Buffer list;
+    private IntBuffer listInt;
     int which;
+    private int listRoom=16384;
+    private volatile int wantRoom=16384;
     private int room,originX,originY,originZ;
     private long colour,deep,pipeline,whole,hiddenPipe,probe;
     private int placed;
@@ -485,10 +564,10 @@ public final class Terrain implements Packet.Store {
         drained=false;
         if (lists.length<=which) {
             lists=Arrays.copyOf(lists,which+1);
+            listInts=Arrays.copyOf(listInts,which+1);
             for (int i=0;i<2;i++) written[i]=Arrays.copyOf(written[i]==null?new long[0]:written[i],which+1);
         }
-        // A section can take several commands, but no scene shows that many sections from everywhere.
-        room=view.atX.length*3+1024;
+        room=listRoom;
         flagsAt=room*10+BOXES*Probe.WORDS;
         countAt=flagsAt+((BOXES+31)>>5)+1;
         compactAt=countAt+1;
@@ -501,37 +580,39 @@ public final class Terrain implements Packet.Store {
             var old=list;
             if (old!=null) gpu.slot.retired.add(old::free);
             list=lists[which]=gpu.drawBuffer(size,"btaopt.localLists");
+            listInts[which]=list.mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
             written[0][which]=written[1][which]=-1;
-            asked[which]=null;
+            askedLen[which]=0;
         }
+        listInt=listInts[which];
         if (seen.length!=view.atX.length) {
             seen=new boolean[view.atX.length];
             waterSeen=new boolean[view.atX.length];
             link=new int[seen.length];
-            Arrays.fill(asked,null);
+            Arrays.fill(askedLen,0);
         }
         // This submission was waited for, so its answers are complete.
         // Bulk-copy the small flag bitset once instead of uncached WC reads per slot.
+        int len=askedLen[which];
+        if (len==0) return;
+        askedLen[which]=0;
         int[] slots=asked[which];
-        if (slots==null) return;
-        asked[which]=null;
         int wc=askedWords[which];
         for (int i=0;i<wc;i++) flagWords[i]=list.mapped.getInt((flagsAt+i)*4);
-        for (int i=0;i<slots.length;i+=2) {
+        for (int i=0;i<len;i+=2) {
             int s=slots[i],bit=slots[i+1];
             boolean hit=(flagWords[bit>>5]>>>bit&1)!=0;
             if (s>=0) seen[s]=hit; else waterSeen[~s]=hit;
         }
     }
     private int flagsAt,countAt,compactAt,waterCountAt,waterCompactAt,waterRoom;
-    private static int roomFor(TerrainView view) { return view.atX.length*3+1024; }
-    int countAt() { return roomFor(TerrainView.MAIN)*10+BOXES*Probe.WORDS+((BOXES+31)>>5)+1; }
+    int countAt() { return listRoom*10+BOXES*Probe.WORDS+((BOXES+31)>>5)+1; }
     int compactAt() { return countAt()+1; }
-    int waterCountAt() { return compactAt()+roomFor(TerrainView.MAIN)*5; }
+    int waterCountAt() { return compactAt()+listRoom*5; }
     int waterCompactAt() { return waterCountAt()+1; }
 
     private void put(int[] from,int words,int at) {
-        list.mapped.duplicate().order(ByteOrder.nativeOrder()).position(at*4).slice().order(ByteOrder.nativeOrder()).asIntBuffer().put(from,0,words);
+        listInt.put(at,from,0,words);
     }
 
     private void search(boolean probing) {
@@ -572,6 +653,12 @@ public final class Terrain implements Packet.Store {
     private void solid(VkCommandBuffer cmd) {
         boolean probing=PROBE && probe!=0 && !(Device.PROFILE && FrameStats.without("probes"));
         search(probing);
+        int needCmds=Math.max(solid.n+cut.n+hidden.n,water.n+folded.n);
+        if (needCmds>room) {
+            int nextRoom=room;
+            while (nextRoom<needCmds) nextRoom*=2;
+            wantRoom=Math.max(wantRoom,nextRoom);
+        }
         int k=Math.min(solid.n,room),n=k+Math.min(cut.n,room-k),m=Math.min(hidden.n,room-n);
         if (boxes!=0 || written[0][which]!=solid.version) {
             written[0][which]=solid.version;
@@ -620,7 +707,11 @@ public final class Terrain implements Packet.Store {
         put(box,boxes*Probe.WORDS,room*10);
         int wc=(boxes+31)>>5;
         for (int i=0;i<wc;i++) list.mapped.putInt((flagsAt+i)*4,0);
-        asked[which]=Arrays.copyOf(tells,told*2);
+        int needTells=told*2;
+        int[] dst=asked[which];
+        if (dst==null || dst.length<needTells) asked[which]=dst=new int[Math.max(needTells,2048)];
+        System.arraycopy(tells,0,dst,0,needTells);
+        askedLen[which]=needTells;
         askedWords[which]=wc;
         try (var s=MemoryStack.stackPush()) {
             var info=VkDescriptorBufferInfo.calloc(1,s);
@@ -816,6 +907,7 @@ public final class Terrain implements Packet.Store {
         var t=Commands.ground;
         var view=TerrainView.MAIN;
         view.settle();
+        if (t.wantRoom>t.listRoom) t.listRoom=t.wantRoom;
         t.frames++;
         t.lowX=view.firstX()>>5;
         t.lowZ=view.firstZ()>>5;

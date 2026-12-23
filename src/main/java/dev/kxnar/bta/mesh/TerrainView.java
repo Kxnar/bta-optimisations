@@ -173,6 +173,7 @@ public final class TerrainView {
                 address[i]=store.put(packet);
                 words[i]=packet.size+15>>4;
             }
+            packet.release();
             if (pass==0) {
                 mask|=5;
                 solidBox[slot]=packBox(trimmed.box);
@@ -224,7 +225,7 @@ public final class TerrainView {
         int x1=(int)Math.floor(x+r),y1=(int)Math.floor(y+r),z1=(int)Math.floor(z+r);
         for (int i=(int)Math.floor(x-r);i<=x1;i++) for (int j=(int)Math.floor(y-r);j<=y1;j++)
             for (int k=(int)Math.floor(z-r);k<=z1;k++)
-                if (j>=0 && j<256 && world.isBlockOpaqueCube(cell.set(i,j,k))) return true;
+                if (j>=0 && j<256 && world.isBlockLoaded(cell.set(i,j,k)) && world.isBlockOpaqueCube(cell)) return true;
         return false;
     }
 

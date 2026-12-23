@@ -93,7 +93,7 @@ public final class Meshes implements Crew.Source {
     // ---- Dirty tracking. Game thread.
 
     /** BTA replaced its renderer grid. */
-    private void adopt(World world,ChunkRenderer[] slots,int xs,int ys,int zs) {
+    public void adopt(World world,ChunkRenderer[] slots,int xs,int ys,int zs) {
         cancel();
         Holes.refresh();
         this.world=world;
@@ -207,8 +207,22 @@ public final class Meshes implements Crew.Source {
         }
     }
 
+    private static void releaseJob(Job job) {
+        for (int y=0;y<16;y++) {
+            var mesh=job.built[y];
+            if (mesh!=null) {
+                if (mesh.solid!=null) mesh.solid.release();
+                if (mesh.translucent!=null) mesh.translucent.release();
+                job.built[y]=null;
+            }
+        }
+    }
+
+    private boolean resorting;
+    public void resorting(boolean active) { resorting=active; }
+
     public void touch(ChunkRenderer renderer) {
-        if (slots==null || !(renderer instanceof Slot slot)) return;
+        if (resorting || slots==null || !(renderer instanceof Slot slot)) return;
         var at=slot.btaopt$position();
         touch(at.x()>>4,at.y()>>4,at.z()>>4,at.x()>>4,at.y()>>4,at.z()>>4);
     }
@@ -339,7 +353,10 @@ public final class Meshes implements Crew.Source {
 
     private void show(Job job,StreamProvider stream) {
         var column=job.column;
-        if (column.job!=job) return;
+        if (column.job!=job) {
+            releaseJob(job);
+            return;
+        }
         column.job=null;
         inFlight--;
         int sx=Math.floorMod(job.x,xs),sz=Math.floorMod(job.z,zs);
@@ -505,6 +522,7 @@ public final class Meshes implements Crew.Source {
             }
         } finally {
             if (!job.cancelled) done.add(job);
+            else releaseJob(job);
             synchronized (lock) {
                 active--;
                 jobs++;
@@ -550,13 +568,13 @@ public final class Meshes implements Crew.Source {
             column.dirty|=job.mask;
             await(column);
         }
-        done.clear();
+        for (Job j;(j=done.poll())!=null;) releaseJob(j);
         changed=true;
         boolean interrupted=false;
         synchronized (lock) {
             while (active!=0) try { lock.wait(); } catch (InterruptedException e) { interrupted=true; }
         }
-        done.clear();
+        for (Job j;(j=done.poll())!=null;) releaseJob(j);
         if (interrupted) Thread.currentThread().interrupt();
     }
 

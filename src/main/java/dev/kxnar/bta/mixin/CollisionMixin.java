@@ -12,14 +12,25 @@ import org.spongepowered.asm.mixin.injection.*;
 abstract class CollisionMixin {
     @Shadow @Final protected AABBd bounds;
 
+    @Unique private static final ClassValue<Boolean> opt$fixed = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getCollisionAABB", WorldSource.class, TilePosc.class).getDeclaringClass() == BlockLogic.class
+                        && type.getMethod("getBoundsFromState", WorldSource.class, TilePosc.class).getDeclaringClass() == BlockLogic.class
+                        && type.getMethod("getBounds").getDeclaringClass() == BlockLogic.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
+
     // Only fixed-shape logic with the original bounds, collision and list methods.
     // Leave all entity and block filters and every loaded-chunk probe in place.
     @Redirect(method="getCollisionAABBs", at=@At(value="INVOKE", target=
         "Lnet/minecraft/core/block/BlockLogic;getCollisionAABB(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)Lorg/joml/primitives/AABBdc;"), allow=1)
     private AABBdc opt$prune(BlockLogic logic, WorldSource source, TilePosc pos,
                               World world, TilePosc original, AABBdc sweep, List<AABBdc> output) {
-        Class<?> type = logic.getClass();
-        if ((type == BlockLogic.class || type == BlockLogicStone.class || type == BlockLogicBedrock.class)
+        if (opt$fixed.get(logic.getClass())
                 && pos.getClass() == TilePos.class && sweep.getClass() == AABBd.class) {
             if (sweep.maxX() <= bounds.minX + pos.x() || sweep.minX() >= bounds.maxX + pos.x()
                     || sweep.maxZ() <= bounds.minZ + pos.z() || sweep.minZ() >= bounds.maxZ + pos.z()

@@ -25,7 +25,7 @@ final class Device {
     VkPhysicalDevice physical;
     VkDevice dev;
     VkQueue queue;
-    long surface;
+    long surface,pipelineCache;
     FrameFlight flight;
     int family,alignment,maximum,maxArrayLayers,storageAlignment,storageLimit;
     float nsPerTick;
@@ -154,6 +154,9 @@ final class Device {
             cleanup.push(()->vkDestroyDevice(dev,null));
             vkGetDeviceQueue(dev,family,0,p);
             queue=new VkQueue(p.get(0),dev);
+            check(vkCreatePipelineCache(dev,VkPipelineCacheCreateInfo.calloc(s).sType$Default(),null,out));
+            pipelineCache=out.get(0);
+            cleanup.push(()->vkDestroyPipelineCache(dev,pipelineCache,null));
             var memory=VkPhysicalDeviceMemoryProperties.malloc(s);
             vkGetPhysicalDeviceMemoryProperties(physical,memory);
             types=new int[memory.memoryTypeCount()];

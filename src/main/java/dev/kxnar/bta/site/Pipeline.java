@@ -611,7 +611,8 @@ public final class Pipeline implements Crew.Source {
         // Only the game thread writes these, and it calls this in every frame.
         boolean moved=player!=focused || x!=cx || z!=cz || gx!=this.gx || gz!=this.gz || reach!=this.reach || origin!=this.origin
                 || ox!=this.ox || oz!=this.oz;
-        if (!moved && !stale && joined) return;
+        boolean due=stale && (moved || System.nanoTime()-lastPrune>=50_000_000L);
+        if (!moved && !due && joined) return;
         lock.lock();
         try {
             focused=player;
@@ -632,7 +633,7 @@ public final class Pipeline implements Crew.Source {
                 stale=true;
                 sorted=none=false;
             }
-            if (stale) prune();
+            if (moved || due) prune();
         } finally { lock.unlock(); }
         if (!joined) {
             // Not from the constructor, because the world is still being built then.
@@ -642,20 +643,29 @@ public final class Pipeline implements Crew.Source {
         } else if (moved) Crew.wake();
     }
     private boolean stale,joined;
+    private long lastPrune;
+    private final ArrayList<Cell> pruneBuf=new ArrayList<>();
 
     private void square(int x,int z,int radius) {
         for (int dz=-radius;dz<=radius;dz++) for (int dx=-radius;dx<=radius;dx++) ensure(x+dx,z+dz);
     }
 
     private void prune() {
+        lastPrune=System.nanoTime();
         stale=false;
         int limit=Math.max(reach,2)+RAW_RING+KEEP;
-        for (Cell cell:cells.values().toArray(new Cell[0])) {
+        pruneBuf.clear();
+        for (Cell cell:cells.values()) {
             if (distance(cell)<=limit) continue;
             if (cell.busy || cell.readers!=0 || cell.stage==LIVE || cell==urgent) {
                 stale=true;
                 continue;
             }
+            pruneBuf.add(cell);
+        }
+        if (pruneBuf.isEmpty()) return;
+        for (int i=0,n=pruneBuf.size();i<n;i++) {
+            Cell cell=pruneBuf.get(i);
             Chunk chunk=cell.chunk;
             int stage=cell.stage;
             remove(cell);
@@ -664,6 +674,7 @@ public final class Pipeline implements Crew.Source {
                 post(chunk);
             }
         }
+        pruneBuf.clear();
         lit.removeIf(c->{
             if (c.stage==LIT) return false;
             c.listed=false;
@@ -726,8 +737,15 @@ public final class Pipeline implements Crew.Source {
                     at=i;
                 }
             }
-            if (best==null) none=true;
-            return best==null?null:claim(best);
+            if (best==null) {
+                none=true;
+                return null;
+            }
+            best.listed=false;
+            Cell last=lit.remove(lit.size()-1);
+            if (at<lit.size()) lit.set(at,last);
+            stage(best,LIVE);
+            return best;
         } finally { lock.unlock(); }
     }
     /** Nothing in {@link #lit} is wanted. Until that changes the game thread need not ask for the lock. */
@@ -849,8 +867,8 @@ public final class Pipeline implements Crew.Source {
         finally { lock.unlock(); }
     }
 
-    /** Place structure writes that arrived for live columns. */
-    public void settleSpills() {
+    /** Place structure writes that arrived for live columns within the time deadline. */
+    public void settleSpills(long deadline) {
         while (!liveSpills.isEmpty()) {
             Spill spill=nextLiveSpill();
             if (spill==null) return;
@@ -864,8 +882,11 @@ public final class Pipeline implements Crew.Source {
                 }
             } finally { lock.unlock(); }
             spill.place(world,cell.chunk);
+            if (deadline!=0 && System.nanoTime()>=deadline) return;
         }
     }
+
+    public void settleSpills() { settleSpills(0); }
 
     /**
      * Write every column that only exists here. Used before BTA's own full save,

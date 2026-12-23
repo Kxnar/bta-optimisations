@@ -21,6 +21,8 @@ import net.minecraft.core.world.pos.*;
  */
 public final class StreamProvider extends ChunkProviderThreadedClient implements Neighbourhood {
     private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
+    /** True during render-only queries that must never block waiting for ungenerated chunks. */
+    public static boolean noDemand;
     private static final long FRAME_NS=Long.getLong("btaopt.publishMicros",2000)*1000;
     private final Thread owner=Thread.currentThread();
     private final Pipeline pipeline;
@@ -103,7 +105,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (c!=null) return c;
         if (world.findingSpawnPoint) return sketch(key);
         // BTA still detaches block entities from their columns after it has saved the world.
-        if (!priority || over || !isChunkValid(key)) return empty;
+        if (!priority || over || noDemand || !isChunkValid(key)) return empty;
         // Something needs this column now. BTA would build it right here.
         focus();
         letGo();
@@ -256,13 +258,13 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     }
 
     private void publish(long budget) {
-        long start=System.nanoTime();
+        long deadline=System.nanoTime()+budget;
         do {
             var cell=pipeline.next();
             if (cell==null) break;
             insert(cell);
-        } while (System.nanoTime()-start<budget);
-        pipeline.settleSpills();
+        } while (System.nanoTime()<deadline);
+        pipeline.settleSpills(deadline);
     }
 
     /** Once per rendered frame, so new terrain does not wait for the next tick. */

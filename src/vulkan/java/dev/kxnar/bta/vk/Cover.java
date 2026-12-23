@@ -62,25 +62,25 @@ final class Cover {
     /** Where the holes are now, plus emissive and colour-mask layers if given. */
     dev.kxnar.bta.mesh.Holes holes(Cover emissive,Cover mask) {
         var result=new dev.kxnar.bta.mesh.Holes(w,h);
-        if (holes!=null) for (int k=0;k<holes.length;k++) for (long some=holes[k];some!=0;some&=some-1) {
-            int i=(k<<6)+Long.numberOfTrailingZeros(some);
-            result.add(i%w,i/w);
-        }
-        if (emissive!=null && emissive.w==w && emissive.h==h) {
-            if (emissive.rg!=null) for (int k=0;k<emissive.rg.length;k++) for (long some=emissive.rg[k];some!=0;some&=some-1) {
-                int i=(k<<6)+Long.numberOfTrailingZeros(some);
-                result.addEmissive(i%w,i/w);
-            }
-            emissive.knownEmissive=result;
-        } else result.markAllEmissive();
-        if (mask!=null && mask.w==w && mask.h==h) {
-            if (mask.r!=null) for (int k=0;k<mask.r.length;k++) for (long some=mask.r[k];some!=0;some&=some-1) {
-                int i=(k<<6)+Long.numberOfTrailingZeros(some);
-                result.addMask(i%w,i/w);
-            }
-            mask.knownMask=result;
-        } else result.markAllMask();
+        boolean hasEm=emissive!=null && emissive.w==w && emissive.h==h;
+        boolean hasMk=mask!=null && mask.w==w && mask.h==h;
+        result.copyFrom(holes,hasEm?emissive.rg:null,hasMk?mask.r:null);
+        if (hasEm) emissive.knownEmissive=result;
+        else result.markAllEmissive();
+        if (hasMk) mask.knownMask=result;
+        else result.markAllMask();
         return known=result;
+    }
+
+    /** Fill {@code out} with 1 where alpha==255 and 0 where alpha==0 (valid when {@link #binary}). */
+    boolean fillSolid(byte[] out) {
+        if (!binary || out.length!=w*h) return false;
+        if (holes==null) {
+            java.util.Arrays.fill(out,(byte)1);
+            return true;
+        }
+        for (int i=0;i<out.length;i++) out[i]=(byte)(((holes[i>>6]>>>i)&1L)^1L);
+        return true;
     }
 
     /** Whether every alpha in this part is 0 or 1. */

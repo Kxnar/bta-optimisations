@@ -123,6 +123,82 @@ final class Pipeline {
                 vkDestroyPipelineLayout(gpu.dev,layout,null);
                 vkDestroyDescriptorSetLayout(gpu.dev,set,null);
             });
+            if (gpu.bounds) {
+                fill=new Program();
+                fill.name="fill";
+                fill.modules[0]=ShaderCache.module(s,FILL_VERTEX,org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader,"fill");
+                fill.modules[1]=ShaderCache.module(s,FILL_PIXEL,org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader,"fill");
+            }
+            if (gpu.probes) probe=Probe.link(s);
+        }
+    }
+
+    private void warm(MemoryStack s,Key key) {
+        if (!pipelines.containsKey(key)) build(s,key,key.shader());
+    }
+
+    private Program shader(net.minecraft.client.render.shader.Shader shader,int attr) {
+        if (shader==null) return null;
+        Program p=programs.get(shader.id());
+        return p!=null && p.modules[0]!=0 && p.attributes==attr?p:null;
+    }
+
+    /** Pre-build the common gameplay pipelines during world open instead of frame 0 or mid-flight. */
+    void prewarm() {
+        if (!Swapchain.DIRECT || screen.z==null) return;
+        Clouds.prewarm();
+        int colorFmt=VK_FORMAT_B8G8R8A8_UNORM,depthFmt=screen.z.format;
+        int plainCurve=Curve.active && Curve.readable?Curve.PLAIN<<2:0;
+        int readCurve=Curve.active && Curve.readable?Curve.READ<<2:0;
+        int baseGrade=Grade.FULL|plainCurve;
+        int blendGrade=Grade.FULL|readCurve;
+        try (var s=MemoryStack.stackPush()) {
+            if (fill!=null) warm(s,new Key(fill,colorFmt,depthFmt,3,0,0,-1,false,15,-1,-1,false,0,0,false,false,0,0,true));
+            if (probe!=null) warm(s,new Key(probe,colorFmt,depthFmt,3,0,0,3,false,0,-1,-1,false,0,0,false,false,0,0,false));
+            Program g=null;
+            for (var p:programs.values()) if (p.ground!=null) { g=p.ground; break; }
+            if (g!=null) {
+                int mips=Commands.ground.atlasMips()?MIPS:0;
+                int tiled=Ground.greedyReady()?TILED|mips:0;
+                int extra=FAST|EARLY|FULL_LIGHT;
+                for (int gr:new int[]{baseGrade|extra,baseGrade|extra|tiled,baseGrade|WHOLE|extra|tiled})
+                    warm(s,new Key(g,colorFmt,depthFmt,3,1029,2304,3,true,15,-1,-1,false,0,0,true,false,0,gr,false));
+                int wExtra=FAST|tiled|FULL_LIGHT;
+                warm(s,new Key(g,colorFmt,depthFmt,3,0,2304,3,true,0,770,771,false,0,0,true,false,0,baseGrade|wExtra,false));
+                warm(s,new Key(g,colorFmt,depthFmt,3,0,2304,3,true,15,770,771,false,0,0,true,false,0,blendGrade|wExtra,false));
+            }
+            for (var cp:new Program[]{Clouds.layer,Clouds.walls}) if (cp!=null)
+                warm(s,new Key(cp,colorFmt,depthFmt,3,0,2304,3,true,15,770,771,false,0,0,true,false,0,blendGrade,false));
+            var sky=shader(net.minecraft.client.render.renderer.Shaders.COLOR_WORLD,0x1b);
+            if (sky!=null) warm(s,new Key(sky,colorFmt,depthFmt,3,1029,2304,3,false,15,-1,-1,false,0x6d6d006d6aL,0xcL,false,false,0L,baseGrade,true));
+            var lines=shader(net.minecraft.client.render.renderer.Shaders.LINES,0x3);
+            if (lines!=null && lines.modules[2]!=0) {
+                warm(s,new Key(lines,colorFmt,depthFmt,1,1029,2304,3,false,15,770,771,false,0x6d6aL,0xcL,false,false,0L,baseGrade,false));
+                warm(s,new Key(lines,colorFmt,depthFmt,2,1029,2304,3,false,15,770,771,false,0x6d6aL,0xcL,false,false,0L,baseGrade,false));
+            }
+            var entity=shader(net.minecraft.client.render.renderer.Shaders.ENTITY,0xf);
+            if (entity!=null) {
+                warm(s,new Key(entity,colorFmt,depthFmt,3,1029,2304,1,true,15,770,771,false,0x6426676aL,0x1c1c1c1cL,false,false,0x18140c00L,blendGrade,false));
+                warm(s,new Key(entity,colorFmt,depthFmt,3,0,2304,3,true,15,770,771,false,0x6426676aL,0x1c1c1c1cL,false,false,0x18140c00L,blendGrade,false));
+            }
+            var particle=shader(net.minecraft.client.render.renderer.Shaders.PARTICLE,0x7f);
+            if (particle!=null)
+                warm(s,new Key(particle,colorFmt,depthFmt,4,1029,2304,1,true,15,770,771,false,0x0b676725646a67L,0xa8a8a8a8a8a808L,false,false,0x241c14100c0000L,baseGrade,false));
+            var world=shader(net.minecraft.client.render.renderer.Shaders.WORLD,0x1f);
+            if (world!=null) {
+                int sunGrade=Grade.LINEAR|(Curve.active && Curve.readable?SKIP|readCurve:0);
+                warm(s,new Key(world,colorFmt,depthFmt,3,1029,2304,3,false,15,770,1,false,0x6d6d676d6aL,0x140014L,false,false,0L,sunGrade,true));
+                warm(s,new Key(world,colorFmt,depthFmt,3,0,2304,3,true,15,-1,-1,false,0x6d6d676d6aL,0x140014L,false,false,0L,baseGrade,false));
+                warm(s,new Key(world,colorFmt,depthFmt,3,0,2304,3,true,15,770,771,false,0x260b67256aL,0x1c1c1c1c1cL,false,false,0x1918100c00L,blendGrade,false));
+            }
+            var item=shader(net.minecraft.client.render.renderer.Shaders.ITEM,0x1f);
+            if (item!=null)
+                warm(s,new Key(item,colorFmt,depthFmt,3,1029,2304,3,true,15,770,771,false,0x260b67256aL,0x1c1c1c1c1cL,false,false,0x1918100c00L,0,false));
+            var ui=shader(net.minecraft.client.render.renderer.Shaders.INTERFACE,0x7);
+            if (ui!=null) {
+                warm(s,new Key(ui,colorFmt,depthFmt,3,0,2304,-1,false,15,0,769,false,0x676d6aL,0x140014L,false,false,0L,0,false));
+                warm(s,new Key(ui,colorFmt,depthFmt,3,0,2304,3,true,15,775,769,false,0x676d6aL,0x140014L,false,false,0L,0,false));
+            }
         }
     }
 
@@ -345,15 +421,16 @@ final class Pipeline {
         var bindings=VkVertexInputBindingDescription.calloc(n,s);
         int streams=0,binding=0;
         for (int i=0,j=0;j<n && i<8;i++) if ((p.attributes&(1<<i))!=0) {
-            var a=input(i);
             int delta=(int)(key.fields>>>(i*8))&255;
             if (delta==0) {
+                int st=(int)(key.strides>>>(i*8))&255;
                 binding=i;
-                bindings.get(streams++).binding(i).stride(a.enabled?stride(a):0)
-                        .inputRate(a.enabled && a.divisor!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
+                bindings.get(streams++).binding(i).stride(st&127)
+                        .inputRate((st&128)!=0?VK_VERTEX_INPUT_RATE_INSTANCE:VK_VERTEX_INPUT_RATE_VERTEX);
             }
+            int fmt=(int)(key.formats>>>(i*8))&255;
             attribs.get(j++).location(i).binding(binding).offset(delta)
-                    .format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : format(a));
+                    .format(p.terrain && i==1 ? VK_FORMAT_R32G32B32A32_UINT : fmt);
         }
         bindings.limit(streams);
         var vi=VkPipelineVertexInputStateCreateInfo.calloc(s).sType$Default()
@@ -389,7 +466,7 @@ final class Pipeline {
                 .pDynamicState(VkPipelineDynamicStateCreateInfo.calloc(s).sType$Default()
                         .pDynamicStates(s.ints(VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR,VK_DYNAMIC_STATE_DEPTH_BIAS)));
         var handle=s.mallocLong(1);
-        check(vkCreateGraphicsPipelines(gpu.dev,0,info,null,handle));
+        check(vkCreateGraphicsPipelines(gpu.dev,gpu.pipelineCache,info,null,handle));
         pipelines.put(key,handle.get(0));
         created++;
         return handle.get(0);
@@ -544,8 +621,12 @@ final class Pipeline {
         }
     }
 
-    /** Pipeline for the current state, with every other binding made. Nothing may flush uploads after this. */
     private void prepare(MemoryStack s,Program p,Target f,int mode,Mesh mesh,long storage,int start,int count,int instances) {
+        prepare(s,p,f,mode,mesh,storage,start,count,instances,0);
+    }
+
+    /** Pipeline for the current state, with every other binding made. Nothing may flush uploads after this. */
+    private void prepare(MemoryStack s,Program p,Target f,int mode,Mesh mesh,long storage,int start,int count,int instances,int extraGrade) {
         int surfaceHeight=f.rgba!=null && f.rgba.surface?f.rgba.h:0;
         boolean depth=test && f.z!=null,pulled=storage!=0;
         long formats=pulled?0:mesh.formats,strides=pulled?0:mesh.strides,fields=pulled?0:mesh.fields;
@@ -567,6 +648,7 @@ final class Pipeline {
             }
             grade|=curve<<2;
         }
+        grade|=extraGrade;
         Variant hit=p.variants,prior=null;
         while (hit!=null) {
             var key=hit.key;
@@ -581,7 +663,8 @@ final class Pipeline {
         if (hit==null) {
             var key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,
                     formats,strides,pulled,neutral,fields,grade,aside);
-            p.variants=hit=new Variant(key,build(s,key,p),p.variants);
+            Long existing=pipelines.get(key);
+            p.variants=hit=new Variant(key,existing!=null?existing:build(s,key,p),p.variants);
         } else if (prior!=null) {
             variantHits++;
             prior.next=hit.next;
@@ -679,12 +762,16 @@ final class Pipeline {
             room(p,16);
             // The second pass can come after an early submission, when nothing is left to record.
             if (kind==0 || Commands.ground.which!=gpu.frame()) Commands.ground.claim();
-            prepare(s,p,f,4,null,Commands.ground.buffer(),0,QUADS,1);
-            if (!indexedBound) {
-                stream.index(indices.id);
-                indexedBound=true;
-            }
             if (kind==0) {
+                var light=Curve.image(programs.get(program),"lighttex");
+                boolean isWhole=Commands.ground.whole(light) && !(PROFILE && FrameStats.without("whole"));
+                int tiledBits=Commands.ground.greedy()?TILED|(Commands.ground.atlasMips()?MIPS:0):0;
+                int extra=(Commands.ground.flagsValid()?FAST:0)|(isWhole?EARLY:0)|fogBits();
+                prepare(s,p,f,4,null,Commands.ground.buffer(),0,QUADS,1,extra);
+                if (!indexedBound) {
+                    stream.index(indices.id);
+                    indexedBound=true;
+                }
                 if (probe==null && gpu.probes) probe=Probe.link(s);
                 long handle=0;
                 if (gpu.probes && f.rgba!=null && f.z!=null && test && writeDepth && compare==515) {
@@ -693,47 +780,26 @@ final class Pipeline {
                     handle=known==null?build(s,key,probe):known;
                 }
                 long cut=gpu.lastPipeline,whole=cut,hiddenPipe=cut;
-                var light=Curve.image(programs.get(program),"lighttex");
-                boolean isWhole=Commands.ground.whole(light) && !(PROFILE && FrameStats.without("whole"));
-                int tiledBits=Commands.ground.greedy()?TILED|(Commands.ground.atlasMips()?MIPS:0):0;
-                int extra=(Commands.ground.flagsValid()?FAST:0)|(isWhole?EARLY:0)|fogBits();
                 var k=p.variants.key;
-                if (extra!=0) {
-                    var ck=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
-                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|extra,k.behind);
-                    Long known=pipelines.get(ck);
-                    cut=known==null?build(s,ck,p):known;
-                    if (cut!=gpu.lastPipeline) {
-                        stream.pipeline(cut);
-                        gpu.lastPipeline=cut;
-                    }
-                    whole=cut;
-                }
                 if (tiledBits!=0) {
                     var hk=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
-                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|extra|tiledBits,k.behind);
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|tiledBits,k.behind);
                     Long hKnown=pipelines.get(hk);
                     hiddenPipe=hKnown==null?build(s,hk,p):hKnown;
                 } else hiddenPipe=cut;
                 if (isWhole) {
                     var key=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
-                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|WHOLE|extra|tiledBits,k.behind);
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|WHOLE|tiledBits,k.behind);
                     Long known=pipelines.get(key);
                     whole=known==null?build(s,key,p):known;
                 } else whole=hiddenPipe;
                 Commands.ground.target(f,cut,whole,hiddenPipe,handle);
             } else {
-                var k=p.variants.key;
                 int wExtra=(Commands.ground.flagsValid()?FAST:0)|(Commands.ground.greedy()?TILED|(Commands.ground.atlasMips()?MIPS:0):0)|fogBits();
-                if (wExtra!=0) {
-                    var wk=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
-                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|wExtra,k.behind);
-                    Long known=pipelines.get(wk);
-                    long wp=known==null?build(s,wk,p):known;
-                    if (wp!=gpu.lastPipeline) {
-                        stream.pipeline(wp);
-                        gpu.lastPipeline=wp;
-                    }
+                prepare(s,p,f,4,null,Commands.ground.buffer(),0,QUADS,1,wExtra);
+                if (!indexedBound) {
+                    stream.index(indices.id);
+                    indexedBound=true;
                 }
             }
             issued(p,0);

@@ -67,9 +67,14 @@ final class PacketEncoder {
     }
 
     private Packet finish(int size,int n,int flags,int[] starts,byte[] box,boolean flat) {
+        ByteBuffer direct=PacketPool.take(size);
+        if (direct!=null) {
+            direct.put(0,words,0,size);
+            return new Packet(null,direct,size,n,flags,starts,box,false,flat,false);
+        }
         byte[] data=new byte[size];
         words.get(0,data);
-        return new Packet(data,size,n,flags,starts,box,false,flat);
+        return new Packet(data,null,size,n,flags,starts,box,false,flat,false);
     }
 
     /** Index into {@link #next} for a quad at this height above the section's side in its own direction. */
@@ -233,12 +238,20 @@ final class PacketEncoder {
             int f=tflags[t],base=t*TINTS;
             table[base+7]=table[base+15]=table[base+23]=table[base+31]=f;
         }
-        byte[] data=new byte[outN*16+known*TEMPLATE];
-        ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,outN*4).put(table,0,known*TINTS);
+        int totalBytes=outN*16+known*TEMPLATE;
+        ByteBuffer direct=PacketPool.take(totalBytes);
+        byte[] data=null;
+        if (direct!=null) {
+            IntBuffer ib=direct.asIntBuffer();
+            ib.put(ordered,0,outN*4).put(table,0,known*TINTS);
+        } else {
+            data=new byte[totalBytes];
+            ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,outN*4).put(table,0,known*TINTS);
+        }
         byte[] box={low(low[0]-originX),low(low[1]-originY),low(low[2]-originZ),
                 high(high[0]-originX),high(high[1]-originY),high(high[2]-originZ)};
         for (byte b:box) if (b==Byte.MIN_VALUE) box=null;
-        return new Packet(data,data.length,outN,Packet.TABLE,starts,box,false,flat,anyMerged);
+        return new Packet(data,direct,totalBytes,outN,Packet.TABLE,starts,box,false,flat,anyMerged);
     }
 
     private static int byteAt(int word,int k) { return word>>>(8*k)&255; }
@@ -491,7 +504,7 @@ final class PacketEncoder {
 
     /** The vertices a packet draws, for comparison with BTA's own. */
     static void restore(Packet packet,ByteBuffer out) {
-        var in=ByteBuffer.wrap(packet.data).order(ByteOrder.nativeOrder());
+        var in=packet.direct!=null?packet.direct:ByteBuffer.wrap(packet.data).order(ByteOrder.nativeOrder());
         for (int q=0;q<packet.quads;q++) {
             if ((packet.flags&Packet.TABLE)!=0) {
                 int block=in.getInt(q*16),word1=in.getInt(q*16+4);

@@ -27,6 +27,12 @@ public final class Holes {
         mask=new long[n];
     }
 
+    public void copyFrom(long[] holes,long[] em,long[] mk) {
+        if (holes!=null) System.arraycopy(holes,0,some,0,Math.min(holes.length,some.length));
+        if (em!=null) System.arraycopy(em,0,emissive,0,Math.min(em.length,emissive.length));
+        if (mk!=null) System.arraycopy(mk,0,mask,0,Math.min(mk.length,mask.length));
+    }
+
     public void add(int x,int y) { some[y*w+x>>6]|=1L<<y*w+x; }
     public void addEmissive(int x,int y) { emissive[y*w+x>>6]|=1L<<y*w+x; }
     public void addMask(int x,int y) { mask[y*w+x>>6]|=1L<<y*w+x; }

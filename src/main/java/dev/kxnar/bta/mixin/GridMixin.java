@@ -38,8 +38,20 @@ abstract class GridMixin {
         return at.x()==xx && at.z()==zz?0:height;
     }
 
+    @Inject(method="resortChunks",at=@At("HEAD"),allow=1)
+    private void opt$resorting(int x,int y,int z,CallbackInfo ci) { opt$meshes.resorting(true); }
+
     @Inject(method="resortChunks",at=@At("RETURN"),allow=1)
-    private void opt$moved(int x,int y,int z,CallbackInfo ci) { opt$meshes.moved(); }
+    private void opt$moved(int x,int y,int z,CallbackInfo ci) {
+        opt$meshes.resorting(false);
+        opt$meshes.moved();
+    }
+
+    @Inject(method="allChanged",at=@At("RETURN"),allow=2)
+    private void opt$allChanged(CallbackInfo ci) {
+        if (world!=null && chunkRenderers!=null && xChunks>0 && yChunks>0 && zChunks>0)
+            opt$meshes.adopt(world,chunkRenderers,xChunks,yChunks,zChunks);
+    }
 
     @Inject(method="setDirty",at=@At("HEAD"),cancellable=true,allow=1)
     private void opt$dirty(int x0,int y0,int z0,int x1,int y1,int z1,CallbackInfo ci) {

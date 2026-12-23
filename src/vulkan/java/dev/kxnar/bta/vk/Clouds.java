@@ -19,7 +19,8 @@ public final class Clouds {
     private Clouds() {}
     private static final String VERTEX="5aa35060aed441cf6d53b684c9812311666e5dc9d60e329b37ce8c0435c190c4",FRAGMENT="fa080e268d64ca715be96e56471e34222875bb9a75355b76bd609aaba6d579d1";
     private static final int SIZE=192,CELLS=256;
-    private static Program source,layer,walls;
+    private static Program source;
+    static Program layer,walls;
     private static boolean known;
 
     private static Texture texture;
@@ -30,6 +31,8 @@ public final class Clouds {
     private static int count;
     private static final int[] list=new int[5];
     private static long meshes;
+
+    static void prewarm() { link(); }
 
     private static boolean link() {
         Program p=Commands.programs.get(Shaders.CLOUDS.id());
@@ -109,9 +112,11 @@ public final class Clouds {
     }
 
     private static void read(Texture image,float test) {
-        var pixels=ByteBuffer.allocateDirect(4*CELLS*CELLS);
-        image.read(0,0,0,CELLS,CELLS,pixels);
-        for (int i=0;i<CELLS*CELLS;i++) solid[i]=(byte)((pixels.get(4*i+3)&255)/255f<test?0:1);
+        if (image.cover==null || !(test>0f && test<=1f) || !image.cover.fillSolid(solid)) {
+            var pixels=ByteBuffer.allocateDirect(4*CELLS*CELLS);
+            image.read(0,0,0,CELLS,CELLS,pixels);
+            for (int i=0;i<CELLS*CELLS;i++) solid[i]=(byte)((pixels.get(4*i+3)&255)/255f<test?0:1);
+        }
         texture=image;
         version=image.version;
         cut=test;

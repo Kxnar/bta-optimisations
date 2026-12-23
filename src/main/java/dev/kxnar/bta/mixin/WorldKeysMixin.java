@@ -51,6 +51,8 @@ abstract class WorldKeysMixin {
             opt$keys = new ChunkPos[1024];
             if (chunkProvider instanceof Neighbourhood area
                     && !Boolean.getBoolean("btaopt.disable.directKeys")) opt$area=area;
+        } else if ((Object)this instanceof dev.kxnar.bta.site.SiteWorld) {
+            opt$keys = new ChunkPos[64];
         }
     }
 
@@ -68,7 +70,8 @@ abstract class WorldKeysMixin {
         ChunkPos[] table;
         if ((table=opt$keys)==null || (chunkProvider instanceof dev.kxnar.bta.StreamProvider stream
                 ? !stream.owns() : Slices.self()!=opt$reader)) return new ChunkPos(x,z);
-        int slot=(x&31)|((z&31)<<5);
+        int mask=table.length==64?7:31,shift=table.length==64?3:5;
+        int slot=(x&mask)|((z&mask)<<shift);
         ChunkPos key=table[slot];
         if (key!=null && key.x==x && key.z==z) return key;
         return opt$fill(table, slot, x, z);

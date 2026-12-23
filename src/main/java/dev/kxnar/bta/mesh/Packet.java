@@ -1,12 +1,16 @@
 package dev.kxnar.bta.mesh;
 
+import java.nio.ByteBuffer;
+
 /** One finished render pass of a section, made on a worker and only copied by the game thread. */
 public final class Packet {
     /** Set in {@link #flags} when quads name a template of their own instead of a shared cube face. */
     public static final int TABLE=0x80000000;
 
-    /** Device words, or BTA's own vertices when {@link #raw}. */
+    /** Device words, or BTA's own vertices when {@link #raw}. Null when backed by {@link #direct}. */
     public final byte[] data;
+    /** Pooled off-heap device words for Vulkan packets; returned via {@link #release()}. */
+    public ByteBuffer direct;
     public final int size,quads,flags;
     /**
      * First quad of each run of equal facing, then the number of quads. Runs are
@@ -22,11 +26,16 @@ public final class Packet {
     public final boolean tiled;
 
     Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat) {
-        this(data,size,quads,flags,starts,box,raw,flat,false);
+        this(data,null,size,quads,flags,starts,box,raw,flat,false);
     }
 
     Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,boolean tiled) {
+        this(data,null,size,quads,flags,starts,box,raw,flat,tiled);
+    }
+
+    Packet(byte[] data,ByteBuffer direct,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,boolean tiled) {
         this.data=data;
+        this.direct=direct;
         this.size=size;
         this.quads=quads;
         this.flags=flags;
@@ -37,8 +46,17 @@ public final class Packet {
         this.tiled=tiled;
     }
 
+    /** Return any pooled off-heap buffer once uploaded or discarded. */
+    public void release() {
+        ByteBuffer d=direct;
+        if (d!=null) {
+            direct=null;
+            PacketPool.give(d);
+        }
+    }
+
     /** The same description without the data, once that is stored. */
-    Packet trim() { return data==null?this:new Packet(null,size,quads,flags,starts,box,raw,flat,tiled); }
+    Packet trim() { return data==null && direct==null?this:new Packet(null,null,size,quads,flags,starts,box,raw,flat,tiled); }
 
     /** Whether some of this section's geometry lies in a neighbouring section. */
     public boolean loose() {

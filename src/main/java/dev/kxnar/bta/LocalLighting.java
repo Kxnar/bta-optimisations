@@ -57,6 +57,8 @@ public final class LocalLighting extends LightingEngineLegacy {
         } finally { --scheduling; }
     }
 
+    private int lastVolume;
+
     @Override public boolean updatingLighting() {
         if (processing>=50) return false;
         processing++;
@@ -65,7 +67,7 @@ public final class LocalLighting extends LightingEngineLegacy {
             int n=0;
             while (!lightingToUpdate.isEmpty()) {
                 stepOne();
-                if ((++n&63)==0 && System.nanoTime()-start>3_000_000L) return true;
+                if (((++n&7)==0 || lastVolume>64) && System.nanoTime()-start>1_500_000L) return true;
             }
             return false;
         } finally { --processing; }
@@ -76,7 +78,7 @@ public final class LocalLighting extends LightingEngineLegacy {
         LightUpdate b=lightingToUpdate.remove(lightingToUpdate.size()-1);
         boxes++;
         int height=world.getHeightBlocks();
-        int volume=(b.maxX-b.minX+1)*(b.maxY-b.minY+1)*(b.maxZ-b.minZ+1);
+        int volume=lastVolume=(b.maxX-b.minX+1)*(b.maxY-b.minY+1)*(b.maxZ-b.minZ+1);
         if (volume>256*height || height>256 || b.layer==null || !(world.getChunkProvider() instanceof StreamProvider)) {
             b.performLightUpdate(this,world);
         } else {

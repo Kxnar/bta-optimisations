@@ -38,6 +38,7 @@ abstract class RegionMixin {
         if (compressor instanceof RegionOutput output) {
             var page=dev.kxnar.bta.SaveBatch.stream(output);
             if (page!=null) return page;
+            return new DataOutputStream(output);
         }
         return new DataOutputStream(new BufferedOutputStream(compressor, 8192));
     }

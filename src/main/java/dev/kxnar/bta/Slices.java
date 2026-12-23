@@ -24,9 +24,11 @@ public final class Slices {
 
     private static final boolean OFF=Boolean.getBoolean("btaopt.disable.slices");
     /** How far into a tick its work should be done. */
-    private static final double DONE=Double.parseDouble(System.getProperty("btaopt.slices.done","0.6"));
+    private static final double DONE=Double.parseDouble(System.getProperty("btaopt.slices.done","0.85"));
     /** Less than this is not worth waking the other thread for. */
     private static final long LEAST=150_000;
+    /** Cap per-frame slice budget so heavy ticks spread across frames instead of hitching one frame. */
+    private static final long MAX_SLICE=2_500_000,TAIL_SLICE=4_000_000;
     private static final int GAME=0,TICK=1;
 
     private static Thread game,other;
@@ -82,7 +84,7 @@ public final class Slices {
     /** Between two frames. */
     public static void slice(float partialTicks,float ticksPerSecond) {
         long now=System.nanoTime();
-        pace+=(Math.min(now-last,50_000_000)-pace)/8;
+        pace+=(Math.min(now-last,16_000_000)-pace)/8;
         last=now;
         length=(long)(1e9/ticksPerSecond);
         if (rest!=null && !fresh) lend(budget(partialTicks));
@@ -91,11 +93,11 @@ public final class Slices {
     private static long length=50_000_000;
 
     private static long budget(float done) {
-        double frames=(DONE-done)*length/pace;
-        if (frames<=1) return Long.MAX_VALUE/2;
+        double frames=(DONE-done)*length/Math.max(pace,500_000);
+        if (frames<=1) return TAIL_SLICE;
         // More to do than last time: do not leave it all to the end.
         long left=Math.max(expected-spent,expected/4);
-        return Math.max(LEAST,(long)(left/frames));
+        return Math.min(MAX_SLICE,Math.max(LEAST,(long)(left/frames)));
     }
 
     /** Whatever the last tick still owes. */
@@ -135,7 +137,8 @@ public final class Slices {
         if (rest!=null) return;
         entities=tiles=clock=particles=false;
         player=null;
-        expected+=(spent-expected)/(spent>expected?2:8);
+        long clamped=Math.min(spent,20_000_000L);
+        expected+=(clamped-expected)/(clamped>expected?4:8);
         var t=failure;
         failure=null;
         if (t!=null) Slices.<RuntimeException>raise(t);

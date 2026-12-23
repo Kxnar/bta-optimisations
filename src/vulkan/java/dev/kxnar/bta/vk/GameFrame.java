@@ -61,8 +61,13 @@ public final class GameFrame {
 
     public void world(float t,long deadline) {
         entered=true;
+        boolean prev=dev.kxnar.bta.StreamProvider.noDemand;
+        dev.kxnar.bta.StreamProvider.noDemand=true;
         try { scene(t,deadline); }
-        finally { entered=false; }
+        finally {
+            dev.kxnar.bta.StreamProvider.noDemand=prev;
+            entered=false;
+        }
     }
 
     private void scene(float t,long deadline) {
