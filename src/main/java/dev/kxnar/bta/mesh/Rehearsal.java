@@ -17,7 +17,7 @@ import net.minecraft.core.world.settings.WorldConfiguration;
  * whole thing stops as soon as a real world opens.
  */
 public final class Rehearsal implements Crew.Source {
-    private static final int REACH=Integer.getInteger("btaopt.rehearsal",4);
+    private static final int REACH=Integer.getInteger("btaopt.rehearsal",8);
     private static final int CROWD=Math.max(1,Crew.SIZE/2);
     private static Rehearsal running;
 

@@ -34,11 +34,11 @@ abstract class ClimateMixin {
         if (provider.getClass() != BiomeProviderOverworld.class || world.getClass() != WorldClient.class && !(world instanceof SiteWorld)
                 || width != 16 || height != 2 || depth != 16)
             return provider.getBiomes(out, heat, humidity, variety, x, y, z, width, height, depth);
-        for (int dx = 0; dx < 16; dx++) for (int dz = 0; dz < 16; dz++) {
-            int sample = dx * 16 + dz;
-            for (int dy = 0; dy < 2; dy++) {
-                // Java shifts the sum, including the section origin.
-                double altitude = world.getWorldType().getYPercentage(world, (y + dy) << 3);
+        for (int dy = 0; dy < 2; dy++) {
+            // Java shifts the sum, including the section origin.
+            double altitude = world.getWorldType().getYPercentage(world, (y + dy) << 3);
+            for (int dx = 0; dx < 16; dx++) for (int dz = 0; dz < 16; dz++) {
+                int sample = dx * 16 + dz;
                 out[dy * 256 + dz * 16 + dx] = provider.lookupBiome(
                         heat[sample], humidity[sample], altitude, variety[sample]);
             }
@@ -50,5 +50,21 @@ abstract class ClimateMixin {
                     || !Arrays.equals(check, out)) throw new AssertionError("climate drift");
         }
         return out;
+    }
+
+    @Unique private Biome opt$biome;
+    @Unique private int opt$id;
+
+    // BTA searches its list of biomes for each of the 8192 cells.
+    @Redirect(method="generate",at=@At(value="INVOKE",target=
+            "Lnet/minecraft/core/data/registry/Registry;getNumericIdOfItem(Ljava/lang/Object;)I"),allow=1)
+    private int opt$number(net.minecraft.core.data.registry.Registry<Object> registry,Object item) {
+        // A worker owns its generator.
+        if (!(world instanceof SiteWorld)) return registry.getNumericIdOfItem(item);
+        if (item!=opt$biome || item==null) {
+            opt$id=registry.getNumericIdOfItem(item);
+            opt$biome=(Biome)item;
+        }
+        return opt$id;
     }
 }

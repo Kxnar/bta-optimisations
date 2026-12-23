@@ -32,7 +32,6 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     private long published,evictions;
     private int px,pz,gx,gz,radius=-1;
     private boolean player,crowded;
-    private long lastFrame=System.nanoTime();
 
     // Direct-mapped, and wider than any square BTA loads. After a teleport an old
     // column can share a slot with a new one, and then the newer one keeps it.
@@ -44,6 +43,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         super(world,storage,generator);
         dev.kxnar.bta.mesh.Rehearsal.end();
         pipeline=new Pipeline(world,storage,SharedLight.sunlight());
+        dev.kxnar.bta.site.Crew.rally();
     }
 
     public boolean owns() { return owner==Thread.currentThread(); }
@@ -188,8 +188,9 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     }
 
     @Override public void setCurrentChunkOver(ChunkPosc key) {
+        // BTA calls this in every tick, but only another position leaves columns behind.
+        if (chunkOver==null || chunkOver.x!=key.x() || chunkOver.z!=key.z()) crowded=true;
         super.setCurrentChunkOver(key);
-        crowded=true;
         if (owns() && !world.findingSpawnPoint) focus();
     }
 
@@ -208,6 +209,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         }
         chunk.onLoad();
         published++;
+        dev.kxnar.bta.mesh.Meshes.arrived(world,chunk.pos.x,chunk.pos.z);
         // A block changed on the far side of a seam while this column was being lit.
         int sides=pipeline.staleSides(cell);
         if (sides!=0) relight(chunk,sides);
@@ -267,18 +269,15 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     public void frame() {
         if (!owns() || world.findingSpawnPoint) return;
         focus();
-        // While frames are long anyway, a share of each keeps new terrain coming at the same rate.
-        long now=System.nanoTime(),gap=now-lastFrame;
-        lastFrame=now;
-        publish(Math.max(FRAME_NS,Math.min(gap/5,12_000_000)));
+        publish(FRAME_NS);
     }
 
     @Override public boolean tick() {
         ++tickCount;
         if (world.findingSpawnPoint) return false;
         letGo();
+        // The frame that follows publishes new columns, so that a frame with a tick does not do it twice.
         focus();
-        publish(FRAME_NS);
         if (crowded) evict();
         return false;
     }
@@ -355,6 +354,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         super.close();
         pipeline.close();
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
+        System.out.println(dev.kxnar.bta.site.Crew.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" published="+published+" evictions="+evictions);
     }
 }

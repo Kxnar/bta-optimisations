@@ -1,8 +1,12 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.Animations;
 import dev.kxnar.bta.TextureUploads;
 import java.nio.ByteBuffer;
+import java.util.*;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.TextureManager;
+import net.minecraft.client.render.dynamictexture.DynamicTexture;
 import net.minecraft.client.render.texture.Texture;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
 import org.lwjgl.opengl.GL41;
@@ -11,7 +15,31 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value=TextureManager.class, remap=false)
-abstract class AnimationMixin {
+abstract class AnimationMixin implements Animations.Sliced {
+    @Shadow public abstract void updateDynamicTextures(boolean isPaused);
+    @Unique private final Animations<DynamicTexture> opt$animations = new Animations<>();
+    @Unique private boolean opt$slicing, opt$paused;
+
+    // Its loop, error handling and pause test stay in the game. Only the list is another one.
+    @Redirect(method="updateDynamicTextures", at=@At(value="INVOKE",
+            target="Ljava/util/Map;values()Ljava/util/Collection;"), allow=1)
+    private Collection<DynamicTexture> opt$some(Map<?, DynamicTexture> textures, boolean isPaused) {
+        if (opt$slicing) return opt$animations.due(Minecraft.getMinecraft().timer.partialTicks);
+        // Without a world there is no frame hook that would do the rest.
+        if (Minecraft.getMinecraft().currentWorld == null) {
+            opt$animations.clear();
+            return textures.values();
+        }
+        opt$paused = isPaused;
+        return opt$animations.tick(textures.values());
+    }
+
+    @Override public void btaopt$slice(float partialTicks) {
+        opt$slicing = true;
+        try { updateDynamicTextures(opt$paused); }
+        finally { opt$slicing = false; }
+    }
+
     @Unique private int opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip;
     @Unique private boolean opt$baseUnchanged;
 
@@ -19,6 +47,7 @@ abstract class AnimationMixin {
             at=@At("HEAD"), require=3, allow=3)
     private void opt$reset(CallbackInfo ci) {
         TextureUploads.reset();
+        opt$animations.clear();
     }
 
     @Redirect(method="updateDynamicTexture", at=@At(value="INVOKE",

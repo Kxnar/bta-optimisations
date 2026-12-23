@@ -70,7 +70,7 @@ public final class Bench {
         } catch (NoSuchFieldException e) {}
         throw new NoSuchFieldException(name);
     }
-    private static Field dirtyField,slots,loadedField,compiledField;
+    private static Field dirtyField,slots,loadedField;
 
     private static int loaded(Minecraft mc) throws Exception {
         var provider=mc.currentWorld.getChunkProvider();
@@ -81,9 +81,9 @@ public final class Bench {
     }
     /** Sections in range whose current position has not been meshed yet. */
     private static int missing(Minecraft mc) throws Exception {
-        if (slots==null) { slots=find(mc.renderGlobal.getClass(),"chunkRenderers"); compiledField=find(ChunkRenderer.class,"compiled"); }
+        if (slots==null) slots=find(mc.renderGlobal.getClass(),"chunkRenderers");
         int k=0;
-        for (ChunkRenderer r:(ChunkRenderer[])slots.get(mc.renderGlobal)) if (!compiledField.getBoolean(r)) k++;
+        for (ChunkRenderer r:(ChunkRenderer[])slots.get(mc.renderGlobal)) if (!((bench.mixin.Compiled)r).bench$compiled()) k++;
         return k;
     }
     private static int dirty(Minecraft mc) throws Exception {
@@ -93,7 +93,7 @@ public final class Bench {
     private static int total() { return (2*RD+1)*(2*RD+1)*16; }
 
     private static void begin(int next) {
-        state=next; phase=last=System.nanoTime(); n=0; holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
+        state=next; phase=last=System.nanoTime(); n=0; sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
         profile(next==3?2:0);
     }
     private static long first,latest;
@@ -108,16 +108,30 @@ public final class Bench {
         } catch (Throwable t) { absent=true; }
     }
 
+    /** Nanoseconds the game thread has run, and has been ready to run without getting a processor. */
+    private static long[] sched() {
+        try {
+            String[] f=Files.readString(Path.of("/proc/thread-self/schedstat")).trim().split(" ");
+            return new long[]{Long.parseLong(f[0]),Long.parseLong(f[1])};
+        } catch (Exception elsewhere) { return new long[2]; }
+    }
+    private static long[] sched=new long[2];
+
     private static void frames(String name,long now) {
+        long[] ran=sched();
         long[] dt=Arrays.copyOf(times,n);
         Arrays.sort(dt);
         double s=(now-phase)/1e9;
         long sum=0; int over=0;
+        // Share of the time that passed in frames a 60 Hz player would notice.
+        int soon=0; double late=0;
+        for (long t:dt) if (t>16_666_667L) { soon++; late+=t; }
         int worst=Math.max(1,n/100);
         for (int i=n-worst;i<n;i++) sum+=dt[i];
         for (long t:dt) if (t>33_333_333L) over++;
-        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over33=%d n=%d s=%.2f holes=%.4f%n",
-                name,n/s,1e9*worst/sum,dt[n/2]/1e6,dt[(int)(n*.95)]/1e6,dt[(int)(n*.99)]/1e6,dt[n-1]/1e6,over,n,s,
+        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over16=%d over33=%d late=%.1f%% cpu=%.0f%% queued=%.0f%% n=%d s=%.2f holes=%.4f%n",
+                name,n/s,1e9*worst/sum,dt[n/2]/1e6,dt[(int)(n*.95)]/1e6,dt[(int)(n*.99)]/1e6,dt[n-1]/1e6,soon,over,late/(now-phase)*100,
+                (ran[0]-sched[0])/(s*1e7),(ran[1]-sched[1])/(s*1e7),n,s,
                 samples==0?0:holes/samples);
     }
 
@@ -197,7 +211,13 @@ public final class Bench {
                 mc.gameWindow.getWidthPixels(),mc.gameWindow.getHeightPixels());
     }
 
+    /** Looking at every section takes long at a high distance, so it is not part of most frames. */
+    private static final long LOOK=50_000_000L;
+    private static long looked;
+
     private static boolean settled(Minecraft mc,long now,String name) throws Exception {
+        if (quiet==0 && now-looked<LOOK) return false;
+        looked=now;
         int miss=missing(mc),all=total();
         if (half==0 && miss<=all/2) half=now-phase;
         if (ninety==0 && miss<=all/10) ninety=now-phase;

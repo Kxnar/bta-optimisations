@@ -8,13 +8,15 @@ With the default settings:
 
 | | Original | With the mod | |
 |---|---:|---:|---:|
-| New world until every chunk in view is drawn | 46.2 s | 4.1 s | 11× faster |
-| Teleport to new terrain until every chunk is drawn | 52.7 s | 1.7 s | 31× faster |
-| Frame rate standing, turning around once | 188 | 627 | 3.3× |
-| Frame rate flying at 40 blocks per second into new terrain | 160 | 541 | 3.4× |
-| Part of the view that is missing during that flight | 40 % | 0.1 % | |
+| New world until every chunk in view is drawn | 44.4 s | 5.3 s | 8× faster |
+| Teleport to new terrain until every chunk is drawn | 52.7 s | 1.8 s | 29× faster |
+| Frame rate standing, turning around once | 175 | 575 | 3.3× |
+| Frame rate flying at 40 blocks per second into new terrain | 144 | 460 | 3.2× |
+| Part of the view that is missing during that flight | 32 % | 0.4 % | |
 
-With Halplibe, Legacy UI, Mod Menu, gamma 152 %, some colour correction and heat haze:
+The version before the changes for smoother frames, of 22 December 2026, filled a new world in 4.1 s in the same session, but at 25 frames per second instead of 85.
+
+With Halplibe, Legacy UI, Mod Menu, gamma 152 %, some colour correction and heat haze, measured before the changes for smoother frames:
 
 | | Original | With the mod | |
 |---|---:|---:|---:|
@@ -23,15 +25,36 @@ With Halplibe, Legacy UI, Mod Menu, gamma 152 %, some colour correction and heat
 | Frame rate standing, turning around once | 186 | 573 | 3.1× |
 | Frame rate flying at 40 blocks per second into new terrain | 163 | 516 | 3.2× |
 
-The original was only timed once for the teleport. Runs differ by about 10 %. In some other sessions the original ran at only about 135 frames per second while standing. No such run is in these tables.
+The original was only timed once for the teleport, in an earlier session. Runs differ by about 10 %. In some other sessions the original ran at only about 135 frames per second while standing. One of the three runs in the first table was like that, with 122, and the median leaves it out.
 
-The slowest hundredth of the frames while standing goes from 68 to 114 frames per second. These are mostly the 20 frames per second that also run a tick, so they improve less than the average.
+The slowest hundredth of the frames while standing goes from 65 to 134 frames per second. These are mostly the 20 frames per second that also run a tick, so they improve less than the average.
+
+### Render distance 24 with GameMode
+
+A new world at render distance 24, started with GameMode and `amd_performance_level=auto`. Median of three runs each, alternating between the mod before and after the changes for smoother frames of 22 December 2026:
+
+| | Before | After |
+|---|---:|---:|
+| Frame rate while the view fills | 22 | 113 |
+| Slowest hundredth of those frames | 3.5 | 14 |
+| Share of that time spent in frames longer than 16.7 ms | 81 % | 27 % |
+| New world until every chunk in view is drawn | 11.0 s | 14.9 s |
+| Frame rate standing, turning around once | 275 | 282 |
+| Frame rate flying at 40 blocks per second into new terrain | 205 | 235 |
+| Share of time in frames longer than 16.7 ms, flying | 10 % | 5 % |
+| Part of the view that is missing during that flight | 0.1 % | 0.1 % |
+
+The second and third figure before the changes are from two runs.
+
+**Do not set `amd_performance_level=high` on a laptop like this one.** The processor and its graphics share one power budget. With the graphics clock held at its maximum the cores run much slower, and an earlier build of the new version needed 24 s for the same view and drew 206 frames per second while standing.
 
 **The higher frame rate needs Vulkan.** With OpenGL the chunks are as fast, but this laptop draws 191 frames per second instead of 188 while standing and 151 instead of 160 while flying, now with the complete view. Without a discrete graphics card, the graphics processor is what limits the frame rate here. With a faster one the processor will, and the factor will be a different one.
 
 ## How it works
 
-**Chunks.** The original generates, decorates and lights chunks on the game thread, one after the other. Here all cores do that. Each worker holds the 3x3 columns that a decorator may write to, and runs the game's own generators on them. A column is lit once, when nothing can write near it any more. The game thread only links finished columns into the world. Terrain noise, caves and surfaces have faster versions that give the same blocks.
+**Chunks.** The original generates, decorates and lights chunks on the game thread, one after the other. Here all cores do that. Each worker holds the 3x3 columns that a decorator may write to, and runs the game's own generators on them. A column is lit once, when nothing can write near it any more. The game thread only links finished columns into the world, for at most 2 ms per frame. Terrain noise, caves and surfaces have faster versions that give the same blocks.
+
+**Smooth frames.** While you play, the number of workers follows the time that the game thread needs per frame. With graphics on the same chip that includes waiting for them, because busy cores take their power. Above 7 ms some workers rest, down to one, and with short frames they come back. Loading screens use all of them. Animated textures are redrawn over the frames of a tick instead of all in one. When terrain needs a larger buffer on the graphics card, another thread allocates it ahead of time.
 
 **Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world.
 
@@ -50,8 +73,8 @@ The slowest hundredth of the frames while standing goes from 68 to 114 frames pe
 
 ## Limits
 
-- The title screen uses all cores for a few seconds after the start.
-- While a new view fills up, which takes about four seconds, the frame rate is 17 to 30. It is also lower for a few more seconds after that.
+- The title screen uses half of the workers for several seconds after the start. The longer you stay there, the smoother the first world loads.
+- While a new view fills up, frames are longer. Most of the long ones also run a tick. In the first second or two of a world single frames take up to about 0.4 s, while Java compiles the code it needs.
 - With a gamma other than 100 %, menus, rain, auroras and rainbows need one more pass over the image. That costs a tenth to a fifth of the frame rate.
 - Bloom, FXAA, a render scale other than 100 % and strong heat haze go through the game's own shaders, at their usual cost.
 - With Vulkan, up to 128 MB of memory hold the data of the frames on their way.
