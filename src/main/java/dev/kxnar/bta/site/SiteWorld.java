@@ -56,9 +56,21 @@ public final class SiteWorld extends World {
         return chunk;
     }
 
+    /** Falling-block cells already checked during immediate decoration, matching World.immediatelyUpdatedPositions without allocations. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet immediateFall=new it.unimi.dsi.fastutil.longs.LongOpenHashSet(256);
+
+    private static long packFall(int x,int y,int z,int id) {
+        return (long)(x&0x3ffffff)<<38|(long)(z&0x3ffffff)<<12|(long)(y&0xff)<<4|id&15;
+    }
+
+    private boolean loaded8(int x,int z) {
+        return site.held(x-8>>4,z-8>>4)!=null && site.held(x+8>>4,z+8>>4)!=null;
+    }
+
     /** ChunkProviderThreaded.decorate on the held 3x3. */
     void decorate(Chunk chunk) {
         hooks.btaopt$immediate().clear();
+        immediateFall.clear();
         chunk.isTerrainPopulated=true;
         try {
             generator.decorate(chunk);
@@ -79,7 +91,31 @@ public final class SiteWorld extends World {
      * update waits until the columns around it are live.
      */
     @Override public void scheduleBlockUpdate(TilePosc pos,Block<?> block,long delay) {
-        if (areBlocksLoaded(pos,8)) {
+        int id=block.id();
+        if (scheduledUpdatesAreImmediate && Traits.FALLS[id]) {
+            int x=pos.x(),y=pos.y(),z=pos.z();
+            boolean loaded=loaded8(x,z);
+            long k=packFall(x,y,z,id);
+            if (loaded && immediateFall.contains(k)) {
+                var entry=new net.minecraft.core.NextTickListEntry(pos,block);
+                if (hooks.btaopt$tickSet().add(entry)) hooks.btaopt$ticks().add(entry.setDelay(delay));
+                return;
+            }
+            if (y>0) {
+                Chunk chunk=site.held(x>>4,z>>4);
+                if (chunk!=null) {
+                    short[] ids=chunk.getSection(y-1>>4).blocks;
+                    if (ids!=null && !Traits.OVERWRITE[ids[(y-1&15)<<8|(z&15)<<4|x&15]&0x3fff]) {
+                        if (loaded && getBlockType(pos)==block) immediateFall.add(k);
+                        return;
+                    }
+                }
+            }
+            if (loaded) {
+                super.scheduleBlockUpdate(pos,block,delay);
+                return;
+            }
+        } else if (areBlocksLoaded(pos,8)) {
             super.scheduleBlockUpdate(pos,block,delay);
             return;
         }
@@ -87,17 +123,26 @@ public final class SiteWorld extends World {
         if (hooks.btaopt$tickSet().add(entry)) hooks.btaopt$ticks().add(entry.setDelay(scheduledUpdatesAreImmediate?0:delay));
     }
 
-    /** Hand over ticks that BTA scheduled instead of running on the spot. */
-    List<net.minecraft.core.NextTickListEntry> drainTicks() {
+    /** Hand over ticks that BTA scheduled instead of running on the spot, packed as [x, y, z, delay<<14 | id]. */
+    int[] drainTicks() {
         tileEntityList.clear();
         entities.clear();
         hooks.btaopt$immediate().clear();
+        immediateFall.clear();
         var ticks=hooks.btaopt$ticks();
-        if (ticks.isEmpty()) return List.of();
-        var result=new ArrayList<>(ticks);
+        if (ticks.isEmpty()) return null;
+        int[] packed=new int[ticks.size()*4];
+        int n=0;
+        for (var tick:ticks) {
+            packed[n++]=tick.tilePos.x;
+            packed[n++]=tick.tilePos.y;
+            packed[n++]=tick.tilePos.z;
+            int d=(int)Math.min(0x3ffffL,Math.max(0L,tick.delay));
+            packed[n++]=d<<14|tick.block.id()&0x3fff;
+        }
         ticks.clear();
         hooks.btaopt$tickSet().clear();
-        return result;
+        return packed;
     }
 
     @Override protected ChunkProvider createChunkProvider(LevelStorage storage) { return new SiteProvider(); }
@@ -128,24 +173,39 @@ public final class SiteWorld extends World {
     }
 
     // Straight array access for the calls that dominate feature placement.
-    private static boolean outside(TilePosc p) {
-        return (p.y()&~255)!=0 || p.x()<-32000000 || p.z()<-32000000 || p.x()>32000000 || p.z()>32000000;
+    private static boolean outside(int x,int y,int z) {
+        return (y&~255)!=0 || x<-32000000 || z<-32000000 || x>32000000 || z>32000000;
     }
 
-    private int id(TilePosc p) {
-        if (outside(p)) return 0;
-        int x=p.x(),y=p.y(),z=p.z();
+    private static boolean outside(TilePosc p) { return outside(p.x(),p.y(),p.z()); }
+
+    private int id(int x,int y,int z) {
+        if (outside(x,y,z)) return 0;
         short[] blocks=site.column(x>>4,z>>4).getSection(y>>4).blocks;
         return blocks==null?0:blocks[(y&15)<<8|(z&15)<<4|x&15]&0x3fff;
     }
 
+    private int id(TilePosc p) { return id(p.x(),p.y(),p.z()); }
+
     @Override public Block<?> getBlockType(TilePosc p) { return Blocks.getBlock(id(p)); }
     @Override public Material getBlockMaterial(TilePosc p) { return getBlockType(p).getMaterial(); }
+    @Override public int getBlockId(int x,int y,int z) { return Blocks.getBlock(id(x,y,z)).id(); }
+    @Override public Block<?> getBlock(int x,int y,int z) { return Blocks.getBlock(id(x,y,z)); }
+    @Override public Material getBlockMaterial(int x,int y,int z) { return Blocks.getBlock(id(x,y,z)).getMaterial(); }
+    @Override public int getBlockMetadata(int x,int y,int z) {
+        if (outside(x,y,z)) return 0;
+        var sec=site.column(x>>4,z>>4).getSection(y>>4);
+        return sec.blocks==null || sec.data==null?0:sec.data.get(x&15,y&15,z&15);
+    }
     @Override public int getHeightValue(int x,int z) {
         Chunk chunk=site.held(x>>4,z>>4);
         return chunk==null?0:chunk.heightMap[(z&15)<<4|x&15];
     }
     @Override public boolean isBlockLoaded(TilePosc p) { return !outside(p) && site.held(p.x()>>4,p.z()>>4)!=null; }
+    @Override public boolean areBlocksLoaded(TilePosc p,int radius) {
+        int r=radius<0?-radius:radius,x=p.x(),z=p.z();
+        return site.held(x-r>>4,z-r>>4)!=null && site.held(x+r>>4,z+r>>4)!=null;
+    }
     @Override public boolean areBlocksLoaded(TilePosc a,TilePosc b) {
         return site.held(Math.min(a.x(),b.x())>>4,Math.min(a.z(),b.z())>>4)!=null
                 && site.held(Math.max(a.x(),b.x())>>4,Math.max(a.z(),b.z())>>4)!=null;
@@ -162,18 +222,21 @@ public final class SiteWorld extends World {
     }
 
     @Override public net.minecraft.core.world.biome.Biome getBlockBiome(TilePosc p) {
-        int y=p.y();
+        return getBlockBiome(p.x(),p.y(),p.z());
+    }
+
+    @Override public net.minecraft.core.world.biome.Biome getBlockBiome(int x,int y,int z) {
         if ((y&~255)==0) {
-            int cx=p.x()>>4,cz=p.z()>>4;
+            int cx=x>>4,cz=z>>4;
             Chunk chunk=shaping;
             if (chunk==null || chunk.pos.x!=cx || chunk.pos.z!=cz) chunk=site.held(cx,cz);
             if (chunk!=null) {
-                int id=chunk.getSection(y>>4).biome[(y&8)<<5|(p.z()&15)<<4|p.x()&15];
+                int id=chunk.getSection(y>>4).biome[(y&8)<<5|(z&15)<<4|x&15];
                 var biome=id<0?null:net.minecraft.core.data.registry.Registries.BIOMES.getItemByNumericId(id);
                 if (biome!=null) return biome;
             }
         }
-        return super.getBlockBiome(p);
+        return super.getBlockBiome(new TilePos(x,y,z));
     }
 
     /** WorldFeatureOre.place. The random draws and the order of writes are BTA's. */
@@ -257,7 +320,19 @@ public final class SiteWorld extends World {
         if (section.data!=null) section.data.data[cell]=0;
         chunk.isModified=true;
         ((SiteChunk)(Object)chunk).btaopt$edited();
-        if (Traits.PLACED[ore]) Blocks.blocksList[ore].onPlacedByWorld(this,new TilePos(x,y,z));
+        if (Traits.PLACED[ore]) {
+            if (scheduledUpdatesAreImmediate && Traits.FALLS[ore] && y>0 && !canFallBelow(chunk,section,x,y,z)) {
+                if (loaded8(x,z)) immediateFall.add(packFall(x,y,z,ore));
+                return;
+            }
+            Blocks.blocksList[ore].onPlacedByWorld(this,new TilePos(x,y,z));
+        }
+    }
+
+    private static boolean canFallBelow(Chunk chunk,ChunkSection section,int x,int y,int z) {
+        int by=y-1;
+        short[] ids=((by>>4)==(y>>4)?section:chunk.getSection(by>>4)).blocks;
+        return ids==null || Traits.OVERWRITE[ids[(by&15)<<8|(z&15)<<4|x&15]&0x3fff];
     }
 
     @Override public void updateTileEntityChunkAndSendToPlayer(TilePos pos,TileEntity entity) {

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.site;
 
 import dev.kxnar.bta.TickBands;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -45,7 +46,8 @@ public final class Pipeline implements Crew.Source {
         int lampEdits;
         final int[] seen=new int[9];
         List<Spill> spills;
-        List<NextTickListEntry> ticks;
+        /** Packed pending ticks from decoration: [x, y, z, delay<<14 | blockId]. */
+        IntArrayList ticks;
 
         Cell(int x,int z) {
             this.x=x;
@@ -53,7 +55,6 @@ public final class Pipeline implements Crew.Source {
             near[4]=this;
         }
         public Chunk chunk() { return chunk; }
-        public List<NextTickListEntry> ticks() { return ticks; }
     }
 
     final World world;
@@ -513,7 +514,7 @@ public final class Pipeline implements Crew.Source {
             own(held[i],site,true);
         }
         List<Spill> beyond;
-        List<NextTickListEntry> ticks;
+        int[] ticks;
         site.site.enter(cell.x,cell.z,held);
         try { site.decorate(cell.chunk); }
         finally {
@@ -528,11 +529,14 @@ public final class Pipeline implements Crew.Source {
                 n.lamps=null;
             }
             stage(cell,DECORATED);
-            for (NextTickListEntry tick:ticks) {
-                Cell at=cells.get(key(tick.tilePos.x>>4,tick.tilePos.z>>4));
+            if (ticks!=null) for (int i=0;i<ticks.length;i+=4) {
+                Cell at=cells.get(key(ticks[i]>>4,ticks[i+2]>>4));
                 if (at==null) continue;
-                if (at.ticks==null) at.ticks=new ArrayList<>();
-                at.ticks.add(tick);
+                if (at.ticks==null) at.ticks=new IntArrayList(8);
+                at.ticks.add(ticks[i]);
+                at.ticks.add(ticks[i+1]);
+                at.ticks.add(ticks[i+2]);
+                at.ticks.add(ticks[i+3]);
             }
             for (Spill spill:beyond) deliver(spill);
         } finally { lock.unlock(); }
@@ -918,6 +922,8 @@ public final class Pipeline implements Crew.Source {
         }
     }
 
+    private final TilePos tickPos=new TilePos();
+
     /** Hand over ticks from decoration once BTA's own loaded-area test can pass. */
     public void scheduleTicks(Cell arrived) {
         for (Cell cell:arrived.near) {
@@ -927,7 +933,13 @@ public final class Pipeline implements Crew.Source {
             if (!ready) continue;
             var ticks=cell.ticks;
             cell.ticks=null;
-            for (NextTickListEntry tick:ticks) world.scheduleBlockUpdate(tick.tilePos,tick.block,Math.max(0,tick.delay));
+            int[] raw=ticks.elements();
+            for (int i=0,n=ticks.size();i<n;i+=4) {
+                tickPos.set(raw[i],raw[i+1],raw[i+2]);
+                int meta=raw[i+3];
+                var block=Blocks.blocksList[meta&0x3fff];
+                if (block!=null) world.scheduleBlockUpdate(tickPos,block,meta>>>14);
+            }
         }
     }
 

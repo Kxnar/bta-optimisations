@@ -1,25 +1,41 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.Neighbourhood;
+import dev.kxnar.bta.StreamProvider;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import java.util.*;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.NextTickListEntry;
 import net.minecraft.core.block.Block;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.World;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** Keep both Java sets, delays, entry IDs, immediate updates and the 1,000-entry boundary. */
 @Mixin(value=World.class,remap=false)
 abstract class ScheduleMixin {
     @Unique private static final boolean opt$checkSchedule=Boolean.getBoolean("btaopt.audit");
     @Unique private static int opt$removedTicks;
-    @Shadow @Final private Set<NextTickListEntry> tickNextTickSet;
+    @Shadow @Final @Mutable private Set<NextTickListEntry> tickNextTickSet;
+
+    // Pre-sized open-addressed set on WorldClient: eliminates HashMap.resize stalls, HashMap$Node
+    // allocations, and bucket collisions from NextTickListEntry.hashCode()'s low-bit block ID shift.
+    @Inject(method="<init>(Lnet/minecraft/core/world/Dimension;Lnet/minecraft/core/world/save/LevelStorage;Lnet/minecraft/core/world/settings/WorldConfiguration;Lnet/minecraft/core/world/save/LevelData;Lnet/minecraft/core/world/save/DimensionData;)V",
+            at=@At("RETURN"),allow=1)
+    private void opt$tickSet(CallbackInfo ci) {
+        if (((Object)this).getClass()==WorldClient.class && tickNextTickSet.isEmpty())
+            tickNextTickSet=new ObjectOpenHashSet<>(16384);
+    }
 
     @Unique private boolean opt$ordinary(Set<?> entries,Object value) {
-        return entries==tickNextTickSet && entries.getClass()==HashSet.class && value.getClass()==NextTickListEntry.class
-                && ((NextTickListEntry)value).block.getClass()==Block.class;
+        Class<?> kind=entries.getClass();
+        return entries==tickNextTickSet && (kind==ObjectOpenHashSet.class || kind==HashSet.class)
+                && value.getClass()==NextTickListEntry.class && ((NextTickListEntry)value).block.getClass()==Block.class;
     }
 
     // These are adjacent contains/add calls on a private set, after delay assignment.
@@ -47,6 +63,23 @@ abstract class ScheduleMixin {
             if (++opt$removedTicks==1000) System.out.println("AUDIT ordered deadlines=1000");
         }
         return true;
+    }
+
+    @Redirect(method="tickPendingTicks",at=@At(value="INVOKE",
+            target="Lnet/minecraft/core/world/World;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),allow=1)
+    private Block<?> opt$pendingBlock(World world,TilePosc pos) {
+        if (world.getClass()==WorldClient.class && pos.getClass()==TilePos.class && (pos.y()&~255)==0
+                && world.getChunkProvider() instanceof StreamProvider stream && stream.owns()) {
+            Chunk c=stream.resident(pos.x()>>4,pos.z()>>4);
+            if (c!=null && c.getClass()==Chunk.class) {
+                ChunkSection s=c.getSection(pos.y()>>4);
+                if (s.getClass()==ChunkSection.class) {
+                    short[] ids=s.blocks;
+                    return Blocks.getBlock(ids==null?0:ids[(pos.y()&15)<<8|(pos.z()&15)<<4|pos.x()&15]&0x3fff);
+                }
+            }
+        }
+        return world.getBlockType(pos);
     }
 
     @Redirect(method="scheduleBlockUpdate(Lnet/minecraft/core/world/pos/TilePosc;Lnet/minecraft/core/block/Block;J)V",at=@At(value="INVOKE",target=
