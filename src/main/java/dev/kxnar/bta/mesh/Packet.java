@@ -10,7 +10,7 @@ public final class Packet {
     public final int size,quads,flags;
     /**
      * First quad of each run of equal facing, then the number of quads. Runs are
-     * in {@link Facing#ORDER}. Null if the quads keep BTA's order throughout.
+     * in {@link Facing#ORDER}, first those without holes and then all others. Null if the quads keep BTA's order throughout.
      */
     public final int[] starts;
     /** Extent in blocks from the section's corner, rounded outwards. x0 y0 z0 x1 y1 z1. */
@@ -45,5 +45,9 @@ public final class Packet {
         /** Returns where the packet starts, in 16-byte words. */
         int put(Packet packet);
         void free(int at,int words);
+        /** The view now has this many columns. */
+        default void expect(int columns) {}
+        /** What the block atlas looks like now, or null if it does not matter. */
+        default Holes holes() { return null; }
     }
 }

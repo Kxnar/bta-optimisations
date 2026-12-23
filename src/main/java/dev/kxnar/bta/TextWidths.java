@@ -19,7 +19,7 @@ public final class TextWidths {
     public static void invalidate() { GENERATION.incrementAndGet(); }
 
     public double measure(FontRenderer renderer,Font font,CharSequence text) {
-        if (Thread.currentThread()!=owner || renderer.getClass()!=FontRendererDefault.class
+        if (Slices.self()!=owner || renderer.getClass()!=FontRendererDefault.class
                 || !(text instanceof String key) || key.length()<4 || key.length()>128
                 || (font!=Fonts.DEFAULT && font!=Fonts.MONOSPACE && font!=Fonts.UNICODE)
                 || ((FontRendererDefault)renderer).fallbackFont!=Fonts.UNICODE)

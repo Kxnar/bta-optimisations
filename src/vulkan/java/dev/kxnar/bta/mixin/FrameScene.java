@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.Slices;
 import dev.kxnar.bta.vk.*;
 import java.util.List;
 import org.joml.Matrix4f;
@@ -195,7 +196,7 @@ abstract class FrameScene implements GameFrame.Hooks {
                     var p=layer.get(i);
                     double dx=p.x-x,dy=p.y-y,dz=p.z-z;
                     if (dx*dx+dy*dy+dz*dz>radius*radius) continue;
-                    p.render(mesh,t);
+                    p.render(mesh,Slices.particle(t));
                 }
                 mesh.drawParticles();
             }

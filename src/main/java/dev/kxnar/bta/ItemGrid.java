@@ -79,13 +79,13 @@ public final class ItemGrid {
 
     public void moving(int index) {
         // Include a moving object even when a nested callback examines a transient box.
-        if (Thread.currentThread()!=owner) { escaped=true; return; }
+        if (Slices.self()!=owner) { escaped=true; return; }
         revision++;
         moving[index>>>6] |= 1L<<index;
     }
 
     public void locate(int index,AABBd box) {
-        if (Thread.currentThread()!=owner) { escaped=true; return; }
+        if (Slices.self()!=owner) { escaped=true; return; }
         int word=index>>>6;
         long bit=1L<<index;
         long cells=mask(coverage(box.minX,box.maxX),coverage(box.minY,box.maxY),coverage(box.minZ,box.maxZ));
@@ -109,7 +109,7 @@ public final class ItemGrid {
     }
 
     public boolean query(List<Entity> entities,AABBd box,List<Entity> out,boolean itemsOnly,Entity exclude) {
-        if (escaped || source!=entities || source.size()!=masks.length || Thread.currentThread()!=owner) return false;
+        if (escaped || source!=entities || source.size()!=masks.length || Slices.self()!=owner) return false;
         int x=coverage(box.minX,box.maxX), y=coverage(box.minY,box.maxY), z=coverage(box.minZ,box.maxZ);
         int start=out.size();
         long mask=mask(x,y,z);

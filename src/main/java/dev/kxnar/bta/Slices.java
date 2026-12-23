@@ -1,0 +1,226 @@
+package dev.kxnar.bta;
+
+import java.util.concurrent.locks.LockSupport;
+import net.minecraft.core.util.debug.Debug;
+
+/**
+ * BTA does a whole tick within one frame, which then takes several times as long
+ * as the others. Here only the start of a tick does, up to where the player has
+ * moved. The rest is done a little at a time between the frames that follow.
+ *
+ * It is the same code in the same order: it runs on a thread of its own, but only
+ * while the game thread stands still, and may stop between two entities, chunks or
+ * the like. Whatever a tick still owes is done before the next one starts, and
+ * before the world is saved or left. If there are few frames there are few stops.
+ */
+public final class Slices {
+    private Slices() {}
+
+    /** An entity knows which tick last moved it. */
+    public interface Moved {
+        int btaopt$moved();
+        void btaopt$moved(int tick);
+    }
+
+    private static final boolean OFF=Boolean.getBoolean("btaopt.disable.slices");
+    /** How far into a tick its work should be done. */
+    private static final double DONE=Double.parseDouble(System.getProperty("btaopt.slices.done","0.6"));
+    /** Less than this is not worth waking the other thread for. */
+    private static final long LEAST=150_000;
+    private static final int GAME=0,TICK=1;
+
+    private static Thread game,other;
+    private static volatile int turn;
+    // Everything below belongs to whoever has the turn.
+    private static Runnable rest,errand;
+    private static Throwable failure,refused;
+    private static long until;
+    private static boolean running,fresh,free;
+    private static int tick;
+    private static Object player;
+    private static long last,pace=16_000_000,spent,expected;
+    private static long ticks,pieces,longest;
+    /** Nanoseconds in all slices, and in the first ones of each tick. */
+    public static long total,starts;
+
+    /** What a tick has not come to yet. */
+    private static boolean entities,tiles,clock,particles;
+
+    public static boolean on() { return !OFF; }
+
+    /** The current thread, or the game thread if that has lent its turn to this one. */
+    public static Thread self() {
+        var t=Thread.currentThread();
+        return t==other?game:t;
+    }
+
+    /** Whether this is a tick on its own thread. It cannot use the window or OpenGL. */
+    public static boolean away() { return other!=null && Thread.currentThread()==other; }
+
+    // ---- The game thread.
+
+    /** Begins the rest of a tick. It goes on at least until this player has moved. */
+    public static void begin(Runnable work,Object first) {
+        finish();
+        if (other==null) {
+            game=Thread.currentThread();
+            other=new Thread(null,Slices::run,"BTA tick",16<<20,false);
+            other.setDaemon(true);
+            other.start();
+        }
+        tick++;
+        ticks++;
+        rest=work;
+        player=first;
+        free=first==null;
+        entities=tiles=clock=particles=true;
+        spent=0;
+        fresh=true;
+        lend(budget(0));
+    }
+
+    /** Between two frames. */
+    public static void slice(float partialTicks,float ticksPerSecond) {
+        long now=System.nanoTime();
+        pace+=(Math.min(now-last,50_000_000)-pace)/8;
+        last=now;
+        length=(long)(1e9/ticksPerSecond);
+        if (rest!=null && !fresh) lend(budget(partialTicks));
+        fresh=false;
+    }
+    private static long length=50_000_000;
+
+    private static long budget(float done) {
+        double frames=(DONE-done)*length/pace;
+        if (frames<=1) return Long.MAX_VALUE/2;
+        // More to do than last time: do not leave it all to the end.
+        long left=Math.max(expected-spent,expected/4);
+        return Math.max(LEAST,(long)(left/frames));
+    }
+
+    /** Whatever the last tick still owes. */
+    public static void finish() {
+        if (rest!=null && !running) lend(Long.MAX_VALUE/2);
+    }
+
+    private static void lend(long budget) {
+        long start=System.nanoTime();
+        until=start+budget;
+        running=true;
+        Debug.push("slice");
+        var frame=Debug.currentProfiler;
+        clocks(true,frame);
+        try {
+            for (;;) {
+                turn=TICK;
+                LockSupport.unpark(other);
+                while (turn!=GAME) LockSupport.park(Slices.class);
+                var task=errand;
+                if (task==null) break;
+                errand=null;
+                try { task.run(); }
+                catch (Throwable t) { refused=t; }
+            }
+        } finally {
+            running=false;
+            clocks(false,frame);
+            Debug.pop();
+        }
+        long took=System.nanoTime()-start;
+        spent+=took;
+        total+=took;
+        if (fresh) starts+=took;
+        pieces++;
+        longest=Math.max(longest,took);
+        if (rest!=null) return;
+        entities=tiles=clock=particles=false;
+        player=null;
+        expected+=(spent-expected)/(spent>expected?2:8);
+        var t=failure;
+        failure=null;
+        if (t!=null) Slices.<RuntimeException>raise(t);
+    }
+
+    // BTA's profiler has one stack, which each frame starts afresh. A tick that
+    // has stopped keeps its part, with all clocks in it standing still.
+    private static Debug.Profiler ground,section;
+    private static void clocks(boolean go,Debug.Profiler frame) {
+        if (section==null) ground=section=frame;
+        long now=System.nanoTime();
+        if (!go) section=Debug.currentProfiler;
+        for (var p=section;p!=null && p!=ground;p=p.parent) {
+            if (!go) p.time+=now-p.startTime;
+            p.startTime=now;
+        }
+        Debug.currentProfiler=go?section:frame;
+        if (!go && rest==null) section=null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T extends Throwable> void raise(Throwable t) throws T { throw (T)t; }
+
+    // ---- The tick.
+
+    private static void run() {
+        for (;;) {
+            wait(TICK);
+            try { rest.run(); }
+            catch (Throwable t) { failure=t; }
+            rest=null;
+            back();
+        }
+    }
+
+    private static void back() {
+        turn=GAME;
+        LockSupport.unpark(game);
+    }
+
+    private static void wait(int whose) {
+        while (turn!=whose) LockSupport.park(Slices.class);
+    }
+
+    /** A tick may stop here. Nothing it holds may come from a pool, and no lock. */
+    public static void pause() {
+        if (System.nanoTime()<until || Thread.currentThread()!=other) return;
+        if (!free) {
+            if (entities && ((Moved)player).btaopt$moved()!=tick) return;
+            free=true;
+        }
+        back();
+        wait(TICK);
+    }
+
+    /** Has the game thread do something that a tick must not do itself, and waits for it. */
+    public static void errand(Runnable task) {
+        errand=task;
+        back();
+        wait(TICK);
+        var t=refused;
+        refused=null;
+        if (t!=null) Slices.<RuntimeException>raise(t);
+    }
+
+    public static int tick() { return tick; }
+    public static void entitiesDone() { if (away()) entities=false; }
+    public static void tilesDone() { if (away()) tiles=false; }
+    public static void clockDone() { if (away()) clock=false; }
+
+    // ---- How far between two ticks to show things. What has yet to move goes on
+    // as it did in the last tick, or it would stand still for a frame or two and
+    // then jump. That is seldom far off, and this tick begins where that one ended.
+
+    public static float entity(Object entity,float part) {
+        return entities && ((Moved)entity).btaopt$moved()!=tick?1+Math.min(part,0.3f):part;
+    }
+    public static float tile(float part) { return tiles?1+Math.min(part,0.3f):part; }
+    public static float particle(float part) { return particles?1+part:part; }
+    /** For what shows the age of a particle together with the place of something else. */
+    public static boolean late() { return particles && !away(); }
+    /** The sun and all that depends on it. */
+    public static float clock(float part) { return clock && part>0 && !away()?1:part; }
+
+    public static String stats() {
+        return "SLICES ticks="+ticks+" pieces="+pieces+" first_us="+starts/1000/Math.max(ticks,1)+" expected_us="+expected/1000+" longest_us="+longest/1000;
+    }
+}

@@ -147,7 +147,7 @@ public final class FinalWrites {
     // Keep all of those callbacks on the owning game thread, after serialization.
     public static void poll() {
         Closing scope=pending;
-        if (scope==null || scope.captured.getCount()!=0 || scope.owner!=Thread.currentThread() || requested(scope.world)) return;
+        if (scope==null || scope.captured.getCount()!=0 || scope.owner!=Slices.self() || requested(scope.world)) return;
         pending=null;
         try {
             scope.world.getChunkProvider().unloadAllChunks();

@@ -46,19 +46,60 @@ A new world at render distance 24, started with GameMode and `amd_performance_le
 
 The second and third figure before the changes are from two runs.
 
+The next changes, of 23 December 2026, are about the slowest frames. Again the median of three alternating runs, each started once the case had cooled to the same temperature, with one more teleport to new terrain. The first column is the version from the second column above:
+
+| | Before | After |
+|---|---:|---:|
+| Frame rate standing, turning around once | 478 | 466 |
+| Slowest hundredth of those frames | 116 | 224 |
+| Slowest twentieth | 163 | 273 |
+| Frame rate flying at 40 blocks per second into new terrain | 326 | 350 |
+| Slowest hundredth | 62 | 117 |
+| Slowest twentieth | 88 | 172 |
+| Frame rate while the view of a new world fills | 112 | 115 |
+| Slowest hundredth | 13.6 | 9.1 |
+| Slowest twentieth | 30 | 29 |
+| Share of that time in frames longer than 16.7 ms | 24 % | 16 % |
+| New world until every chunk in view is drawn | 11.3 s | 9.8 s |
+| Frame rate after a teleport while the view fills | 144 | 138 |
+| Slowest hundredth | 21 | 15 |
+| Slowest twentieth | 40 | 31 |
+| Time in frames longer than 16.7 ms after a teleport | 2.0 s | 1.4 s |
+| Teleport until every chunk is drawn | 10.6 s | 5.8 s |
+
+The average barely changes, because the graphics processor sets it here. After a teleport the lows are worse although less time goes to long frames: about as many of them, mostly garbage collection and the first few frames, now fall into half the time.
+
 **Do not set `amd_performance_level=high` on a laptop like this one.** The processor and its graphics share one power budget. With the graphics clock held at its maximum the cores run much slower, and an earlier build of the new version needed 24 s for the same view and drew 206 frames per second while standing.
 
 **The higher frame rate needs Vulkan.** With OpenGL the chunks are as fast, but this laptop draws 191 frames per second instead of 188 while standing and 151 instead of 160 while flying, now with the complete view. Without a discrete graphics card, the graphics processor is what limits the frame rate here. With a faster one the processor will, and the factor will be a different one.
+
+### Why the average does not double again
+
+At render distance 24 a frame keeps the graphics processor busy for about 2 ms while standing. Solid terrain takes 1.5 ms of that, water 0.2 ms, the sky 0.1 ms and the interface 0.1 ms.
+
+This laptop's processor and graphics share memory that copies 22.5 GB/s in a test on the processor. Twice the frame rate, about 960, would leave some 23 MB per frame for everything. One colour and one depth value per pixel at 1920x1080 are 16.6 MB before compression. A smaller picture does not reach it either: single runs with the profiler on drew 583 frames per second at 960x540 and 785 at 320x180.
+
+Tried and taken out again on 23 December 2026, each compared within one run:
+
+| Idea | Result |
+|---|---|
+| Test every face on the graphics card against a depth pyramid, and draw only those that show | 63,000 solid faces instead of 155,000, but terrain took 1.8 ms instead of 1.5 ms. Reading the depth and testing cost more than was saved, and the order from front to back was lost. |
+| Join neighbouring faces of whole blocks with the same light | Smooth light differs almost everywhere. Few faces in such a view are whole blocks, and most of those cannot be joined. |
+| One flat colour instead of the shader for faces without holes, as a lower bound | 0.12 ms less |
+| Discard holes in leaves before reading the other textures | No difference |
+| Ask only every eighth frame whether visible water still shows | 0.02 to 0.03 ms less, not worth it |
 
 ## How it works
 
 **Chunks.** The original generates, decorates and lights chunks on the game thread, one after the other. Here all cores do that. Each worker holds the 3x3 columns that a decorator may write to, and runs the game's own generators on them. A column is lit once, when nothing can write near it any more. The game thread only links finished columns into the world, for at most 2 ms per frame. Terrain noise, caves and surfaces have faster versions that give the same blocks.
 
-**Smooth frames.** While you play, the number of workers follows the time that the game thread needs per frame. With graphics on the same chip that includes waiting for them, because busy cores take their power. Above 7 ms some workers rest, down to one, and with short frames they come back. Loading screens use all of them. Animated textures are redrawn over the frames of a tick instead of all in one. When terrain needs a larger buffer on the graphics card, another thread allocates it ahead of time.
+**Smooth frames.** While you play, the number of workers follows the time that the game thread needs per frame. With graphics on the same chip that includes waiting for them, because busy cores take their power. Above 7 ms some workers rest, down to one, and with short frames they come back. Loading screens use all of them. Animated textures are redrawn over the frames of a tick instead of all in one. The buffer for terrain on the graphics card gets its size from the render distance, and another thread allocates it.
+
+**Ticks.** The original does a whole tick, 20 times per second, within one frame. In single player only the start of a tick does here, up to where you have moved. The rest is done in pieces between the frames that follow. It is the same code in the same order, one step at a time, and it is always finished before the next tick or a save. Creatures and particles that a tick has not come to yet go on moving as they did in the last one, until it does.
 
 **Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world.
 
-**What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. The graphics card then tests the boxes of those that remain against the finished foreground. Faces that point away from you are skipped by the section.
+**What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. The graphics card then tests the boxes of those that remain against the finished foreground, hidden ones in groups of up to eight. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
 
 **Vulkan.** It replaces the game's OpenGL calls underneath its own rendering code, so textures, models, menus and texture packs go the same way as before. A second thread records the commands. Terrain, clouds, colour correction and gamma are drawn with fewer passes and the same result. The sky comes after the terrain that covers it. If frames take less than 3 ms, the game may run up to three frames ahead of the graphics card, so that a tick does not leave it idle. With longer frames, or with vsync, it is one.
 
@@ -74,7 +115,9 @@ The second and third figure before the changes are from two runs.
 ## Limits
 
 - The title screen uses half of the workers for several seconds after the start. The longer you stay there, the smoother the first world loads.
-- While a new view fills up, frames are longer. Most of the long ones also run a tick. In the first second or two of a world single frames take up to about 0.4 s, while Java compiles the code it needs.
+- While a new view fills up, frames are longer. In the first second or two of a world single frames take up to about 0.4 s, while Java compiles the code it needs.
+- When Java collects garbage, every 6 to 18 seconds in the measurements, a single frame takes 20 to 30 ms.
+- On a server, a tick is still done within one frame.
 - With a gamma other than 100 %, menus, rain, auroras and rainbows need one more pass over the image. That costs a tenth to a fifth of the frame rate.
 - Bloom, FXAA, a render scale other than 100 % and strong heat haze go through the game's own shaders, at their usual cost.
 - With Vulkan, up to 128 MB of memory hold the data of the frames on their way.
@@ -85,6 +128,8 @@ The second and third figure before the changes are from two runs.
 
 - Add `:gl` or `:vk` to a jar to choose the renderer.
 - `--rd`, `--size`, `--still`, `--fly`, `--jumps` and `--speed` change the course. `--option name=value` changes a game option, and `--legacy` adds the three mods from above.
-- `fill` and `jump` are the seconds until all sections in range are drawn. `still` and `fly` are frame rates. `low1` is the frame rate of the slowest hundredth, and `holes` the missing part of the view.
+- `fill` and `jump` are the seconds until all sections in range are drawn. `still` and `fly` are frame rates. `low1` and `low5` are the frame rate of the slowest hundredth and twentieth, and `holes` the missing part of the view.
 - `--reopen 3` also quits to the title and opens the world again three times. It follows 121 columns through the save, and fails if a block, entity or block entity is not the same in the reopened world. `--hurry` quits from terrain that is still being prepared. The line `since then` counts what the reopened world has changed by itself, for example gravel that was falling when it closed. The original game does that too.
+- `--warm 20` is the least number of seconds that loading takes, so that Java has compiled as much for a version that loads faster. `--parts` prints what the game thread did in the slowest frames.
+- A laptop that has been busy for long may lower its own power limit, and then everything takes twice as long. Let it cool down to the same temperature before each run.
 - Runs wait for each other. `--shared` allows several at once, which is only good for checks and not for figures.

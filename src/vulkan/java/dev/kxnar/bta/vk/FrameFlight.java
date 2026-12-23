@@ -21,7 +21,10 @@ public final class FrameFlight {
     // A short idle update provides little overlap. Avoid a worker wake
     // immediately followed by a wait unless a tick or lighting pass is due.
     public static boolean useful(net.minecraft.client.Minecraft mc) {
-        return !ACTIVE || ALWAYS || mc.timer.partialTicks>=0.94f
+        if (!ACTIVE || ALWAYS) return true;
+        // Without long ticks the next frame is begun at once, and would only wait for the worker.
+        if (dev.kxnar.bta.Slices.on() && !mc.isMultiplayerWorld()) return false;
+        return mc.timer.partialTicks>=0.94f
                 || mc.currentWorld.getLightingEngine().pendingUpdates()>0;
     }
 

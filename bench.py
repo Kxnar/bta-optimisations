@@ -29,6 +29,8 @@ def launch(client, args, wrap=()):
     classpath = list(DEPS)
     mods = [BENCH]
     flags = ['-Xms'+args.heap, '-Xmx'+args.heap]
+    if args.parts:
+        flags.append('-Xlog:gc*:file=gc.log')
     if jar != 'stock':
         mods.append(Path(jar))
         flags += MODES[mode or 'auto']
@@ -61,8 +63,8 @@ def launch(client, args, wrap=()):
         shutil.copytree(args.open, game/'saves'/'Bench')
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
-    flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, speed=args.speed, still=args.still, fly=args.fly,
-              jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
+    flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, warm=args.warm, speed=args.speed, still=args.still, fly=args.fly,
+              jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
@@ -98,6 +100,7 @@ def parser():
     p.add_argument('--rd', type=int, default=12)
     p.add_argument('--size', default='1920x1080')
     p.add_argument('--speed', type=float, default=40)
+    p.add_argument('--warm', type=int, default=20, help='seconds that loading takes at least')
     p.add_argument('--still', type=int, default=5)
     p.add_argument('--fly', type=int, default=8)
     p.add_argument('--jumps', type=int, default=1)
@@ -117,6 +120,7 @@ def parser():
     p.add_argument('--hurry', action='store_true', help='before each --reopen go to new terrain, and quit before it is finished')
     p.add_argument('--mod', action='append', default=[], help='another mod to load')
     p.add_argument('--jfr', action='store_true')
+    p.add_argument('--parts', action='store_true', help='what the game thread did in the slowest frames')
     p.add_argument('--shots', action='store_true')
     p.add_argument('--dump', action='store_true', help='write blocks and light to world.gz')
     p.add_argument('--open', type=Path, help='open a copy of this save instead of a new world')

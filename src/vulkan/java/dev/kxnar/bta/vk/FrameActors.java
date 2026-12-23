@@ -1,5 +1,6 @@
 package dev.kxnar.bta.vk;
 
+import dev.kxnar.bta.Slices;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.EntityRendererDispatcher;
 import net.minecraft.client.render.TileEntityRenderDispatcher;
@@ -18,6 +19,7 @@ public final class FrameActors {
     private FrameActors() {}
 
     public static <T extends Entity> void actor(EntityRendererDispatcher dispatch,TessellatorGeneral mesh,T actor,float t) {
+        t=Slices.entity(actor,t);
         double x=actor.xo+(actor.x-actor.xo)*t;
         double y=actor.yo+(actor.y-actor.yo)*t;
         double z=actor.zo+(actor.z-actor.zo)*t;
@@ -36,6 +38,7 @@ public final class FrameActors {
 
     public static <T extends TileEntity> void tile(TileEntityRenderDispatcher dispatch,TessellatorGeneral mesh,
                                                   ICamera camera,World world,T tile,float t) {
+        t=Slices.tile(t);
         var model=TileEntityRenderDispatcher.instance.getRenderer(tile);
         if (model==null || tile.getDistanceFrom(dispatch.viewLerpPosX,dispatch.viewLerpPosY,dispatch.viewLerpPosZ)
                 >4096.0*GameSettings.ENTITY_RENDER_DISTANCE.value || !model.isVisible(tile,camera,t)) return;

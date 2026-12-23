@@ -1,0 +1,93 @@
+package bench.mixin;
+
+import static bench.Parts.*;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import org.spongepowered.asm.mixin.Mixin;
+
+/** Clocks around the parts of a frame, for {@link bench.Parts}. */
+abstract class Timed {
+    @Mixin(value=net.minecraft.client.Minecraft.class,remap=false)
+    static abstract class Game {
+        @WrapMethod(method="runTick") private void bench$tick(Operation<Void> run) { enter(TICK); try { run.call(); } finally { leave(TICK); } }
+    }
+    @Mixin(value=net.minecraft.client.world.WorldClient.class,remap=false)
+    static abstract class Tiles {
+        @WrapMethod(method="updateTileEntities") private void bench$tiles(Operation<Void> run) { enter(TILES); run.call(); leave(TILES); }
+    }
+    @Mixin(value=net.minecraft.core.world.World.class,remap=false)
+    static abstract class Worlds {
+        @WrapMethod(method="updateEntities") private void bench$entities(Operation<Void> run) { enter(ENTITIES); run.call(); leave(ENTITIES); }
+        @WrapMethod(method="tick") private void bench$world(Operation<Void> run) { enter(WORLD); run.call(); leave(WORLD); }
+        @WrapMethod(method="tickPendingTicks") private boolean bench$pending(boolean all,Operation<Boolean> run) {
+            enter(PENDING); boolean more=run.call(all); leave(PENDING); return more; }
+        @WrapMethod(method="updateBlocksAndPlayCaveSounds") private void bench$blocks(Operation<Void> run) { enter(BLOCKS); run.call(); leave(BLOCKS); }
+        @WrapMethod(method="randomDisplayUpdates(III)V") private void bench$display(int x,int y,int z,Operation<Void> run) {
+            enter(DISPLAY); run.call(x,y,z); leave(DISPLAY); }
+        @WrapMethod(method="updatingLighting") private boolean bench$light(Operation<Boolean> run) {
+            enter(LIGHT); boolean more=run.call(); leave(LIGHT); return more; }
+    }
+    @Mixin(value=net.minecraft.core.world.SpawnerMobs.class,remap=false)
+    static abstract class Spawns {
+        @WrapMethod(method="performSpawning") private static int bench$spawn(net.minecraft.core.world.World world,
+                net.minecraft.core.world.config.spawning.SpawnerConfig config,Operation<Integer> run) {
+            enter(SPAWN); int n=run.call(world,config); leave(SPAWN); return n; }
+    }
+    @Mixin(value=net.minecraft.client.render.ParticleEngine.class,remap=false)
+    static abstract class Particles {
+        @WrapMethod(method="tick") private void bench$particles(Operation<Void> run) { enter(PARTICLES); run.call(); leave(PARTICLES); }
+    }
+    @Mixin(value=net.minecraft.client.render.TextureManager.class,remap=false)
+    static abstract class Pictures {
+        @WrapMethod(method="updateDynamicTextures") private void bench$pictures(boolean paused,Operation<Void> run) {
+            enter(PICTURES); run.call(paused); leave(PICTURES); }
+    }
+    @Mixin(value=net.minecraft.client.render.window.GameWindowGLFW.class,remap=false)
+    static abstract class Windows {
+        @WrapMethod(method="update") private void bench$window(Operation<Void> run) { enter(WINDOW); run.call(); leave(WINDOW); }
+    }
+    @Mixin(value=net.minecraft.client.render.WorldRenderer.class,remap=false)
+    static abstract class Scenes {
+        @WrapMethod(method="renderWorld") private void bench$scene(float t,long end,Operation<Void> run) { enter(SCENE); run.call(t,end); leave(SCENE); }
+    }
+    @Mixin(value=net.minecraft.client.render.WorldRenderer.class,remap=false)
+    static abstract class Draws {
+        @WrapMethod(method="updateCameraAndRender") private void bench$draw(float t,Operation<Void> run) { enter(DRAW); run.call(t); leave(DRAW); }
+    }
+    @Mixin(targets="dev.kxnar.bta.StreamProvider",remap=false)
+    static abstract class Publish {
+        @WrapMethod(method="frame") private void bench$publish(Operation<Void> run) { enter(PUBLISH); run.call(); leave(PUBLISH); }
+    }
+    @Mixin(targets="dev.kxnar.bta.vk.Terrain",remap=false)
+    static abstract class Terrain {
+        @WrapMethod(method="solid(Lnet/minecraft/core/world/World;Lorg/joml/Vector3d;)I") private static int bench$terrain(net.minecraft.core.world.World world,
+                org.joml.Vector3d eye,Operation<Integer> run) { enter(TERRAIN); int n=run.call(world,eye); leave(TERRAIN); return n; }
+    }
+    @Mixin(targets="dev.kxnar.bta.vk.GameFrame",remap=false)
+    static abstract class Entry {
+        @WrapMethod(method="hand") private void bench$hand(float t,Operation<Void> run) { enter(ENTRY); run.call(t); leave(ENTRY); }
+    }
+    @Mixin(value=net.minecraft.client.render.LightmapHelper.class,remap=false)
+    static abstract class Glows {
+        @WrapMethod(method="update") private void bench$glow(float t,Operation<Void> run) { enter(GLOW); run.call(t); leave(GLOW); }
+    }
+    @Mixin(value=net.minecraft.client.gui.toasts.GuiElementToastsHud.class,remap=false)
+    static abstract class Toasts {
+        @WrapMethod(method="render") private void bench$toasts(float t,Operation<Void> run) { enter(TOASTS); run.call(t); leave(TOASTS); }
+    }
+    @Mixin(value=net.minecraft.client.render.RenderGlobal.class,remap=false)
+    static abstract class Meshes {
+        @WrapMethod(method="updateDirtyChunks") private boolean bench$meshes(net.minecraft.client.render.camera.ICamera eye,Operation<Boolean> run) {
+            enter(MESHES); boolean done=run.call(eye); leave(MESHES); return done; }
+    }
+    @Mixin(value=net.minecraft.client.gui.hud.HudIngame.class,remap=false)
+    static abstract class Huds {
+        @WrapMethod(method="renderGameOverlay") private void bench$hud(float t,boolean screen,int x,int y,Operation<Void> run) {
+            enter(HUD); run.call(t,screen,x,y); leave(HUD); }
+    }
+    @Mixin(value=net.minecraft.client.sound.SoundEngine.class,remap=false)
+    static abstract class Sounds {
+        @WrapMethod(method="updateListener") private void bench$sound(net.minecraft.core.entity.Mob ears,float t,Operation<Void> run) {
+            enter(SOUND); run.call(ears,t); leave(SOUND); }
+    }
+}

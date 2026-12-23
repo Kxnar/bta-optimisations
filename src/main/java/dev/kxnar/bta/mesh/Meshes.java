@@ -95,6 +95,7 @@ public final class Meshes implements Crew.Source {
     /** BTA replaced its renderer grid. */
     private void adopt(World world,ChunkRenderer[] slots,int xs,int ys,int zs) {
         cancel();
+        Holes.refresh();
         this.world=world;
         this.slots=slots;
         this.xs=xs;
@@ -562,7 +563,7 @@ public final class Meshes implements Crew.Source {
     /** Stop every build before block models or textures change. Work resumes with the next frame. */
     public static void halt() {
         var meshes=running;
-        if (meshes!=null && meshes.inFlight!=0 && Thread.currentThread()==meshes.owner) meshes.cancel();
+        if (meshes!=null && meshes.inFlight!=0 && dev.kxnar.bta.Slices.self()==meshes.owner) meshes.cancel();
     }
 
     /** Time the game thread has spent waiting for sections the player just edited. */

@@ -89,17 +89,20 @@ final class SectionMesher {
         return new Packet(data,size,size/168,0,null,null,true,false);
     }
 
-    /** The packet has to hold exactly BTA's quads, and in BTA's order within each facing. */
+    /** The packet has to hold exactly BTA's quads, each of them once. */
     private static void audit(Packet packet,ByteBuffer vertices) {
         var made=ByteBuffer.allocate(packet.quads*168).order(ByteOrder.nativeOrder());
         PacketEncoder.restore(packet,made);
+        var used=new java.util.BitSet();
         int from=0;
-        for (int run=0;run<(packet.starts==null?1:Facing.COUNT);run++) {
+        for (int run=0;run<(packet.starts==null?1:PacketEncoder.RUNS);run++) {
             int end=packet.starts==null?packet.quads:packet.starts[run+1];
-            int scan=0;
             for (int q=packet.starts==null?0:packet.starts[run];q<end;q++) {
-                while (scan<packet.quads && !vertices.slice(scan*168,168).equals(made.slice(q*168,168))) scan++;
-                if (scan++==packet.quads) throw new AssertionError("terrain packet differs in run "+run);
+                // Quads in one plane keep their order, so the first of the same is always the right one.
+                int scan=packet.starts==null?q:0;
+                while (scan<packet.quads && (used.get(scan) || !vertices.slice(scan*168,168).equals(made.slice(q*168,168)))) scan++;
+                if (scan==packet.quads || packet.starts==null && scan!=q) throw new AssertionError("terrain packet differs in run "+run);
+                used.set(scan);
                 from++;
             }
         }

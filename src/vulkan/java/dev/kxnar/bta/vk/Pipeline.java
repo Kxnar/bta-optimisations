@@ -318,7 +318,7 @@ final class Pipeline {
     }
 
     /** Bit of Key.grade above the mode of Grade and that of Curve. */
-    private static final int SKIP=16;
+    private static final int SKIP=16,WHOLE=32;
 
     private long build(MemoryStack s,Key key,Program p) {
         int curve=key.grade>>2&3;
@@ -330,10 +330,10 @@ final class Pipeline {
                     .stage(i==0?VK_SHADER_STAGE_VERTEX_BIT:i==1?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_GEOMETRY_BIT);
         if (key.grade!=0) {
             // See Program.GRADE and Curve.CODE.
-            var entries=VkSpecializationMapEntry.calloc(5,s);
-            for (int i=0;i<5;i++) entries.get(i).set(i,i*4,4);
-            stages.get(1).pSpecializationInfo(VkSpecializationInfo.calloc(s).pMapEntries(entries).pData(s.malloc(20)
-                    .putInt(0,key.grade&3).putInt(4,curve).putInt(8,key.src).putInt(12,key.dst).putInt(16,key.grade&SKIP)));
+            var entries=VkSpecializationMapEntry.calloc(6,s);
+            for (int i=0;i<6;i++) entries.get(i).set(i,i*4,4);
+            stages.get(1).pSpecializationInfo(VkSpecializationInfo.calloc(s).pMapEntries(entries).pData(s.malloc(24)
+                    .putInt(0,key.grade&3).putInt(4,curve).putInt(8,key.src).putInt(12,key.dst).putInt(16,key.grade&SKIP).putInt(20,key.grade&WHOLE)));
         }
         int n=key.pulled?0:Integer.bitCount(p.attributes);
         var attribs=VkVertexInputAttributeDescription.calloc(n,s);
@@ -687,7 +687,15 @@ final class Pipeline {
                     Long known=pipelines.get(key);
                     handle=known==null?build(s,key,probe):known;
                 }
-                Commands.ground.target(f,gpu.lastPipeline,handle);
+                long whole=gpu.lastPipeline;
+                if (Commands.ground.whole(Curve.image(programs.get(program),"lighttex")) && !(PROFILE && FrameStats.without("whole"))) {
+                    var k=p.variants.key;
+                    var key=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|WHOLE,k.behind);
+                    Long known=pipelines.get(key);
+                    whole=known==null?build(s,key,p):known;
+                }
+                Commands.ground.target(f,gpu.lastPipeline,whole,handle);
             }
             issued(p,0);
             stream.ground(kind);

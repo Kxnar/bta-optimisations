@@ -1,5 +1,6 @@
 package dev.kxnar.bta.site;
 
+import dev.kxnar.bta.Slices;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.block.entity.TileEntity;
@@ -76,7 +77,7 @@ final class SiteProvider implements ChunkProvider {
 
     private Chunk beyond(int x,int z) {
         // Something that a feature created may still look here after its column went live.
-        if (!open || Thread.currentThread()!=owner || Math.abs(x-cx)>REACH || Math.abs(z-cz)>REACH) return nowhere;
+        if (!open || Slices.self()!=owner || Math.abs(x-cx)>REACH || Math.abs(z-cz)>REACH) return nowhere;
         for (Overlay overlay:overlays) if (overlay.copy.pos.x==x && overlay.copy.pos.z==z) return overlay.copy;
         Overlay overlay=new Overlay(world,world.pipeline.peek(world,x,z),x,z);
         overlays.add(overlay);

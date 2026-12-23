@@ -95,6 +95,7 @@ public final class TerrainView {
         visible=new int[slots];
         count=0;
         columns=new int[xs*zs];
+        if (store!=null) store.expect(xs*zs);
         marks=new int[nx*ny*nz];
         queue=new int[nx*ny*nz];
         stamp=0;

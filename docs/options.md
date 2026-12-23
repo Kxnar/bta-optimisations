@@ -39,7 +39,9 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.disable.probes=true` | Do not ask the GPU which sections are hidden. |
 | `-Dbtaopt.disable.ground=true`, `-Dbtaopt.disable.neutralPost=true` | Use BTA's own terrain shader or its general post shaders in Vulkan. |
 | `-Dbtaopt.disable.curve=true` | Apply gamma in BTA's separate pass at the end instead of in every shader. |
-| `-Dbtaopt.disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. |
+| `-Dbtaopt.disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. In single player that is so anyway, unless `slices` is disabled. |
+| `-Dbtaopt.disable.slices=true` | Do each tick within one frame, as the original does. |
+| `-Dbtaopt.slices.done=0.6` | How far into the time of a tick its work should be done. |
 | `-Dbtaopt.disable.recorder=true` | Record all Vulkan commands on the game thread. |
 | `-Dbtaopt.disable.shaderCache=true` | Compile Vulkan shaders at every start. |
 | `-Dbtaopt.disable.sharedLight=true` | Give every section its own page of light. |
