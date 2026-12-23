@@ -425,7 +425,10 @@ public final class Pipeline implements Crew.Source {
             }
             while (dev.kxnar.bta.SaveBatch.pending(world,x,z)) LockSupport.parkNanos(200_000);
             Chunk saved=storage.loadChunk(world,x,z);
-            if (saved!=null) return saved;
+            if (saved!=null) {
+                Stock.settleLoaded(saved);
+                return saved;
+            }
         } catch (java.io.IOException broken) {
             System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR,"Error loading chunk at "+x+", "+z,broken);
         }
@@ -434,9 +437,11 @@ public final class Pipeline implements Crew.Source {
 
     private void raw(Worker worker,Cell cell) {
         SiteWorld site=worker.site(this);
+        reuse();
         Chunk chunk=load(cell.x,cell.z);
         if (chunk==null) {
             chunk=site.generate(cell.x,cell.z);
+            Stock.settle(chunk);
             // Identical terrain can be generated again at any time.
             chunk.isModified=false;
         }
@@ -446,6 +451,32 @@ public final class Pipeline implements Crew.Source {
             cell.busy=false;
             stage(cell,chunk.isTerrainPopulated?DECORATED:RAW);
         } finally { lock.unlock(); }
+    }
+
+    /** Columns that have left, first the one that did so first. Lock held. */
+    private final ArrayDeque<Stock.Left> left=new ArrayDeque<>();
+
+    /** Takes back the arrays of a few columns, as many as this one needs and some more. */
+    private void reuse() {
+        Stock.Left[] ripe=null;
+        long quiet=Stock.quiet();
+        Stock.reuse(quiet);
+        lock.lock();
+        try {
+            for (int i=0,n=0;i<16 && n<4;i++) {
+                var first=left.peek();
+                if (first==null || !first.ripe(quiet)) break;
+                left.poll();
+                // The save thread reads the arrays themselves.
+                if (!written(first.x,first.z)) {
+                    left.add(new Stock.Left(first));
+                    continue;
+                }
+                if (ripe==null) ripe=new Stock.Left[4];
+                ripe[n++]=first;
+            }
+        } finally { lock.unlock(); }
+        if (ripe!=null) for (var column:ripe) if (column!=null) column.collect();
     }
 
     private static void own(Chunk chunk,World world,boolean loaded) {
@@ -547,11 +578,13 @@ public final class Pipeline implements Crew.Source {
         byte[][] pages=worker.flood.solve(near,lamps,!world.getWorldType().hasCeiling(),sun);
         Chunk chunk=cell.chunk;
         boolean quiet=true,differs=false;
+        var old=new byte[16][];
         for (int i=0;i<16;i++) {
             var section=chunk.getSection(i);
             byte[] page=pages[i];
             if (!differs) differs=page==null?section.lightData!=null && !dark(section.lightData)
                     :!Arrays.equals(page,section.lightData);
+            if (section.lightData!=null && section.lightData.length==4096 && !dev.kxnar.bta.SharedLight.shared(section.lightData)) old[i]=section.lightData;
             section.lightData=page;
             if (quiet && section.blocks!=null) for (short id:section.blocks) if (Traits.REACTS[id&0x3fff]) { quiet=false; break; }
         }
@@ -563,6 +596,7 @@ public final class Pipeline implements Crew.Source {
         lock.lock();
         try {
             cell.busy=false;
+            if (Stock.on()) left.add(new Stock.Left(cell.x,cell.z,null,old));
             boolean clean=true;
             for (Cell n:cell.near) {
                 n.readers--;
@@ -625,6 +659,7 @@ public final class Pipeline implements Crew.Source {
             this.ox=ox;
             this.oz=oz;
             if (moved) {
+                Stock.expect(reach-1);
                 if (player) {
                     square(x,z,reach+RAW_RING);
                     if (gx!=x || gz!=z) square(gx,gz,reach+RAW_RING);
@@ -673,6 +708,7 @@ public final class Pipeline implements Crew.Source {
                 own(chunk,world,false);
                 post(chunk);
             }
+            if (stage>=RAW && Stock.on()) left.add(new Stock.Left(cell.x,cell.z,chunk,null));
         }
         pruneBuf.clear();
         lit.removeIf(c->{
@@ -1006,11 +1042,13 @@ public final class Pipeline implements Crew.Source {
             boolean before=paused;
             paused=true;
             while (active!=0) changed.awaitUninterruptibly();
+            Stock.leave(cells.values());
             cells.clear();
             open.clear();
             bare.clear();
             bared=0;
             lit.clear();
+            left.clear();
             // The next focus starts over.
             reach=-1;
             paused=before;

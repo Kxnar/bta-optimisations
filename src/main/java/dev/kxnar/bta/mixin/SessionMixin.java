@@ -22,10 +22,16 @@ abstract class SessionMixin {
     }
 
 
+    @Inject(method="changeWorld(Lnet/minecraft/client/world/WorldClient;Ljava/lang/String;Lnet/minecraft/core/entity/player/Player;)V",
+            at=@At("HEAD"),allow=1)
+    private void opt$leave(CallbackInfo ci) { dev.kxnar.bta.Veil.lift(); }
+
     @Redirect(method={"startWorld","shutdownMinecraftApplet",
         "changeWorld(Lnet/minecraft/client/world/WorldClient;Ljava/lang/String;Lnet/minecraft/core/entity/player/Player;)V"},
         at=@At(value="INVOKE",target="Ljava/lang/System;gc()V"),require=3,allow=3)
     private void opt$collect() {
+        // The last thing that changeWorld does before it takes down the loading screen.
+        if (currentWorld!=null && !currentWorld.isClientSide && currentWorld.getClass()==WorldClient.class) dev.kxnar.bta.Veil.drop();
         if (currentWorld!=null && currentWorld.getClass()!=WorldClient.class) System.gc();
     }
 

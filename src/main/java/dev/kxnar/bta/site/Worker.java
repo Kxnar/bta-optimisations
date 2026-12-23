@@ -11,6 +11,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 public final class Worker extends Thread {
     final int index;
     SiteWorld site;
+    /** When its current job began, or 0. */
+    volatile long since;
     final Flood flood=new Flood();
     /** Scratch owned by the mesher. */
     public Object mesher;

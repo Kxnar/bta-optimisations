@@ -44,6 +44,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     public StreamProvider(World world,ChunkLoader storage,ChunkGenerator generator) {
         super(world,storage,generator);
         dev.kxnar.bta.mesh.Rehearsal.end();
+        dev.kxnar.bta.site.Stock.open();
         pipeline=new Pipeline(world,storage,SharedLight.sunlight());
         dev.kxnar.bta.site.Crew.rally();
     }
@@ -270,6 +271,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     /** Once per rendered frame, so new terrain does not wait for the next tick. */
     public void frame() {
         if (!owns() || world.findingSpawnPoint) return;
+        dev.kxnar.bta.site.Stock.frame();
         focus();
         publish(FRAME_NS);
     }
@@ -371,6 +373,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
         System.out.println(dev.kxnar.bta.site.Crew.stats());
         System.out.println(Slices.stats());
+        System.out.println(dev.kxnar.bta.site.Stock.stats());
+        dev.kxnar.bta.site.Stock.close();
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" published="+published+" evictions="+evictions);
     }
 }

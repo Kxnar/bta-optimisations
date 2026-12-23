@@ -43,7 +43,7 @@ public final class Crew {
         }
         if (!started) {
             started=true;
-            for (int i=0;i<SIZE;i++) new Worker(i).start();
+            for (int i=0;i<SIZE;i++) (crew[i]=new Worker(i)).start();
         }
         wake();
     }
@@ -124,6 +124,17 @@ public final class Crew {
 
     public static String stats() { return "CREW size="+SIZE+" limit="+limit+" mean="+(windows==0?SIZE:sum/windows); }
 
+    private static final Worker[] crew=new Worker[SIZE];
+    /** When the job that has been running for the longest began, or now. */
+    static long oldest() {
+        long now=System.nanoTime(),oldest=now;
+        for (Worker worker:crew) {
+            long since=worker==null?0:worker.since;
+            if (since!=0 && since-oldest<0) oldest=since;
+        }
+        return oldest;
+    }
+
     static void work(Worker worker) {
         for (;;) {
             int seen=EPOCH.get(),heard=ALARMS.get();
@@ -131,12 +142,13 @@ public final class Crew {
             Source[] list=sources;
             search:
             for (int band=URGENT;band<=(reserve?URGENT:IDLE);band++) for (int i=0;i<list.length;i++) {
+                worker.since=System.nanoTime();
                 try { busy=list[i].work(worker,band); }
                 catch (Throwable failure) {
                     // Sources report their own failures. Nothing may end a worker.
                     System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR,"Background job failed",failure);
                     busy=true;
-                }
+                } finally { worker.since=0; }
                 if (busy) break search;
             }
             if (busy) continue;

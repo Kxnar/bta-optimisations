@@ -72,6 +72,7 @@ public final class Slices {
         }
         tick++;
         ticks++;
+        begun=System.nanoTime();
         rest=work;
         quiet=false;
         player=first;
@@ -81,6 +82,10 @@ public final class Slices {
         fresh=true;
         lend(budget(0));
     }
+
+    private static long begun;
+    /** Between two frames: every part of a tick that has not ended began after this time. */
+    public static long idleSince() { return rest!=null?begun:System.nanoTime(); }
 
     /** Between two frames. */
     public static void slice(float partialTicks,float ticksPerSecond) {

@@ -48,6 +48,7 @@ abstract class PaceMixin {
             return;
         }
         if (textureManager instanceof Animations.Sliced some) some.btaopt$slice(timer.partialTicks);
+        dev.kxnar.bta.Veil.frame();
         if (!isGamePaused) Crew.frame();
     }
 }

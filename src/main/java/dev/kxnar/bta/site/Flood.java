@@ -192,7 +192,7 @@ final class Flood {
             if (h>highest) highest=h;
         }
         if (highest<=base && sun!=null) return sun;
-        byte[] page=new byte[4096];
+        byte[] page=Stock.page(false);
         int any=0;
         for (int y=0;y<16;y++) {
             int wy=base+y;
@@ -205,7 +205,9 @@ final class Flood {
                 }
             }
         }
-        return any==0?null:page;
+        if (any!=0) return page;
+        Stock.give(page);
+        return null;
     }
 
     private void addBlockLight(byte[][] pages,int section,byte[] sun) {
@@ -215,8 +217,8 @@ final class Flood {
             for (int x=0;x<16;x++) {
                 int value=level[cell+x];
                 if (value==0) continue;
-                if (page==null) page=new byte[4096];
-                else if (page==sun) page=page.clone();
+                if (page==null) page=Stock.page(true);
+                else if (page==sun) page=Stock.copy(page);
                 page[out|x]|=(byte)value;
             }
         }

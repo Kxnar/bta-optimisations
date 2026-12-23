@@ -259,7 +259,7 @@ public final class Caves {
             short[] ids=blocks[section];
             if (ids==null) {
                 if (id==0) return;
-                ids=blocks[section]=new short[4096];
+                ids=blocks[section]=Stock.blocks(true);
             }
             if (id==0 && ids[cell]!=0) counts[section]--;
             else if (id!=0 && ids[cell]==0) counts[section]++;

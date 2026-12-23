@@ -367,8 +367,36 @@ public final class Bench {
         catch (Throwable t) { state=-1; t.printStackTrace(); System.out.println("BENCH failed "+t); Runtime.getRuntime().halt(1); }
     }
 
+    private static java.lang.reflect.Method veil;
+    private static long veiled;
+    /** Whether the loading screen is still up while the mod draws the first frames. */
+    private static boolean veiled() throws Exception {
+        if (absentVeil) return false;
+        try { if (veil==null) veil=Class.forName("dev.kxnar.bta.Veil").getMethod("down"); }
+        catch (ClassNotFoundException stock) { absentVeil=true; return false; }
+        return (boolean)veil.invoke(null);
+    }
+    private static boolean absentVeil;
+
     private static void step(Minecraft mc) throws Exception {
         long now=System.nanoTime();
+        // Nobody sees these frames. They count as opening the world.
+        if (state==1 && !filled && veiled>=0) {
+            if (veiled()) {
+                if (veiled==0) veiled=now;
+                put(mc,px,py,pz,0,20);
+                if (mc.currentWorld!=null) mc.currentWorld.setWorldTime(TIME);
+                return;
+            }
+            if (veiled>0) {
+                System.out.printf(Locale.ROOT,"BENCH veil s=%.3f%n",(now-veiled)/1e9);
+                begin(1);
+                Parts.clear();
+                veiled=-1;
+                return;
+            }
+            veiled=-1;
+        }
         if (state==0) {
             if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
             // Nobody opens a world in the first frame of the title screen.

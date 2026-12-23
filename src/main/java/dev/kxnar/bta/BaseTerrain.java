@@ -129,7 +129,7 @@ public final class BaseTerrain {
                                 int id = by == 0 && ly <= rolls[ly*16+lx*4+lz] ? layout.floor
                                         : value > 0 ? layout.rock : y < layout.ocean ? layout.water : 0;
                                 if (id == 0) continue;
-                                if (blocks[section] == null) blocks[section] = new short[4096];
+                                if (blocks[section] == null) blocks[section] = dev.kxnar.bta.site.Stock.blocks(true);
                                 blocks[section][cell] = (short)id;
                                 counts[section]++;
                             }
@@ -147,7 +147,7 @@ public final class BaseTerrain {
             if (layers <= 0) return;
             int section = bottom >> 4;
             short[] to = blocks[section];
-            if (to == null) to = blocks[section] = new short[4096];
+            if (to == null) to = blocks[section] = dev.kxnar.bta.site.Stock.blocks(true);
             short value = (short)id;
             for (int ly=0; ly<layers; ++ly) for (int lz=0; lz<4; ++lz) {
                 int cell = ((bottom+ly & 15)<<8) + column + (lz<<4);
