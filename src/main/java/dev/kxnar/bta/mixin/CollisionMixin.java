@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.Plain;
 import java.util.List;
+import net.minecraft.core.entity.Entity;
 import net.minecraft.core.block.*;
 import net.minecraft.core.world.*;
 import net.minecraft.core.world.pos.*;
@@ -9,7 +11,7 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
 @Mixin(value=BlockLogic.class, remap=false)
-abstract class CollisionMixin {
+abstract class CollisionMixin implements Plain {
     @Shadow @Final protected AABBd bounds;
 
     @Unique private static final ClassValue<Boolean> opt$fixed = new ClassValue<>() {
@@ -23,6 +25,20 @@ abstract class CollisionMixin {
             }
         }
     };
+
+    @Unique private static final ClassValue<Boolean> opt$plain = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            try {
+                return opt$fixed.get(type)
+                        && type.getMethod("collidesWithEntity", Entity.class, World.class, TilePosc.class).getDeclaringClass() == BlockLogic.class
+                        && type.getMethod("getCollisionAABBs", World.class, TilePosc.class, AABBdc.class, List.class).getDeclaringClass() == BlockLogic.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
+
+    @Override public AABBd btaopt$plain() { return opt$plain.get(getClass()) ? bounds : null; }
 
     // Only fixed-shape logic with the original bounds, collision and list methods.
     // Leave all entity and block filters and every loaded-chunk probe in place.

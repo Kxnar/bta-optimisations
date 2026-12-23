@@ -18,6 +18,6 @@
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
     "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "Lights$Neighbours", "HeaderMixin",
     "ClimateMixin", "BaseTerrainMixin", "SurfaceMixin", "PerlinMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",
-    "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin", "SweepMixin", "SpawnMixin", "ItemModelsMixin", "ItemCellMixin", "ItemMoveMixin", "ItemGridMixin", "DrawMixin", "CloneMixin"
+    "BlockTablesMixin", "BandsMixin", "BandWritesMixin", "CollisionMixin", "SweepMixin", "SweepMixin$Walls", "SpawnMixin", "ItemModelsMixin", "ItemCellMixin", "ItemMoveMixin", "ItemGridMixin", "DrawMixin", "CloneMixin"
   ]
 }
