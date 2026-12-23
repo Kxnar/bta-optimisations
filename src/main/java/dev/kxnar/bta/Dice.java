@@ -41,4 +41,24 @@ public final class Dice extends Random {
         do bits=next(31); while (bits>=0x7ffffffe);
         return bits;
     }
+
+    private static final long MULTIPLIER2=MULTIPLIER*MULTIPLIER,ADD2=0xb*(MULTIPLIER+1);
+    private static final long MULTIPLIER4=MULTIPLIER2*MULTIPLIER2,ADD4=ADD2*(MULTIPLIER2+1);
+    /** Every bit of a state that a number drawn again does not have to have set. */
+    private static final long LOOSE=~(0x3fffffffL<<18);
+
+    /** Like {@code count} calls of nextInt(3). Four independent streams, since each draw waits for the one before. */
+    void skip(int count) {
+        long last=state,a=last*MULTIPLIER+0xb,b=last*MULTIPLIER2+ADD2,c=b*MULTIPLIER+0xb,d=last*MULTIPLIER4+ADD4;
+        for (;count>=4;count-=4) {
+            if ((a|LOOSE)==-1 || (b|LOOSE)==-1 || (c|LOOSE)==-1 || (d|LOOSE)==-1) break;
+            last=d;
+            a=a*MULTIPLIER4+ADD4;
+            b=b*MULTIPLIER4+ADD4;
+            c=c*MULTIPLIER4+ADD4;
+            d=d*MULTIPLIER4+ADD4;
+        }
+        state=last&MASK;
+        for (;count>0;count--) draw();
+    }
 }

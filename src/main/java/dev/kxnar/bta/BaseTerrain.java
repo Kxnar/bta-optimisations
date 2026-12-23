@@ -103,19 +103,22 @@ public final class BaseTerrain {
                 rng.skip(128*(stride-2));
                 int column = (bz<<6) + bx*4;
                 for (int by=0; by<stride-1; by++) {
-                    double least = Double.POSITIVE_INFINITY, most = Double.NEGATIVE_INFINITY;
+                    int first = (bx*5+bz)*stride + by, second = first+stride, third = first+5*stride, fourth = third+stride;
+                    int bottom = layout.bottom+8*by;
+                    if (by > 0 && (bottom & 7) == 0) {
+                        boolean rock = density[first] > 0;
+                        double least = rock ? CLEAR : -1e6, most = rock ? 1e6 : -CLEAR;
+                        if (between(density,first,least,most) && between(density,second,least,most)
+                                && between(density,third,least,most) && between(density,fourth,least,most)) {
+                            fill(bottom,column,rock ? layout.rock : layout.water,rock ? 8 : Math.min(8,layout.ocean-bottom));
+                            continue;
+                        }
+                    }
                     for (int i=0; i<4; ++i) {
-                        int k = ((bx+i/2)*5 + bz+i%2)*stride + by;
+                        int k = i==0 ? first : i==1 ? second : i==2 ? third : fourth;
                         double low = density[k], high = density[k+1];
                         corner[i] = low;
                         step[i] = (high-low)*0.125;
-                        least = Math.min(least,Math.min(low,high));
-                        most = Math.max(most,Math.max(low,high));
-                    }
-                    int bottom = layout.bottom+8*by;
-                    if (by > 0 && (bottom & 7) == 0 && (least > CLEAR && most < 1e6 || most < -CLEAR && least > -1e6)) {
-                        fill(bottom,column,least > 0 ? layout.rock : layout.water,least > 0 ? 8 : Math.min(8,layout.ocean-bottom));
-                        continue;
                     }
                     for (int ly=0; ly<8; ++ly) {
                         int y = bottom+ly;
@@ -140,6 +143,12 @@ public final class BaseTerrain {
                     }
                 }
             }
+        }
+
+        /** Whether this corner and the one above it are. */
+        private static boolean between(double[] density, int k, double least, double most) {
+            double low = density[k], high = density[k+1];
+            return low > least && low < most && high > least && high < most;
         }
 
         /** The same block in the lowest layers of one 4x8x4 cell. */

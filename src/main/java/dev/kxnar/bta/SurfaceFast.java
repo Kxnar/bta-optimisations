@@ -145,6 +145,7 @@ public final class SurfaceFast {
         int topBlock = -1;
         short fillerBlock = -1;
         Biome lastBiome = null;
+        int owed = 0;
 
         // If upper sections were completely empty air, seed state from the air cell at startY + 1.
         if (startY < maxY) {
@@ -221,7 +222,23 @@ public final class SurfaceFast {
                 }
 
                 if (generateStoneVariants && currentLayerDepth <= 0) {
-                    int stone = pickStone(biome, y, minY, maxY, genBasalt, genGranite, genLimestone,
+                    long sure = sure(biome == Biomes.OVERWORLD_GLACIER, biome == Biomes.OVERWORLD_TUNDRA, y, minY, genBasalt, genGranite, genLimestone,
+                            basaltLvl, graniteLvl, limestoneLvl, basaltId, permafrostId, graniteId, limestoneId);
+                    if (sure != 0) {
+                        int low = Math.max((int) (sure >> 32), Math.max(secLow, y & -8));
+                        int draws = (int) sure & 15, stone = (int) sure >> 4;
+                        int from = y;
+                        do {
+                            if (stone > 0) blocks[cell] = (short) stone;
+                            cell -= 256;
+                        } while (--y >= low && blocks[cell] == worldFillBlock);
+                        owed += draws * (from - y);
+                        ++y;
+                        continue;
+                    }
+                    rand.skip(owed);
+                    owed = 0;
+                    int stone = pickStone(biome == Biomes.OVERWORLD_GLACIER, biome == Biomes.OVERWORLD_TUNDRA, y, minY, maxY, genBasalt, genGranite, genLimestone,
                             basaltLvl, graniteLvl, limestoneLvl, basaltId, permafrostId, graniteId, limestoneId, rand);
                     put(result,blocks,cell,x,y,z,stone);
                     continue;
@@ -232,6 +249,8 @@ public final class SurfaceFast {
                     put(result,blocks,cell,x,y,z,fillerBlock);
                 }
                 if (currentLayerDepth == 0) {
+                    rand.skip(owed);
+                    owed = 0;
                     if (biome == Biomes.OVERWORLD_DESERT && fillerBlock == sandId) {
                         currentLayerDepth = rand.nextInt(8) + 2;
                         fillerBlock = (short) sandstoneId;
@@ -242,6 +261,7 @@ public final class SurfaceFast {
                 }
             }
         }
+        rand.skip(owed);
     }
 
     /** ChunkGeneratorResult.setBlock over a block that is not air. Only air changes its count. */
@@ -251,7 +271,7 @@ public final class SurfaceFast {
     }
 
     /** Exact short-circuit and RNG draw order matching SurfaceGeneratorOverworld.generateSurface. */
-    private static int pickStone(Biome biome, int y, int minY, int maxY,
+    static int pickStone(boolean glacier, boolean tundra, int y, int minY, int maxY,
                                  boolean genBasalt, boolean genGranite, boolean genLimestone,
                                  int basaltLvl, int graniteLvl, int limestoneLvl,
                                  int basaltId, int permafrostId, int graniteId, int limestoneId, Dice rand) {
@@ -259,12 +279,10 @@ public final class SurfaceFast {
                 && rand.within(y, minY + 30 + basaltLvl) && genBasalt) {
             return basaltId;
         }
-        if (biome == Biomes.OVERWORLD_GLACIER
-                && rand.reaches(y, minY + 56 + graniteLvl / 4) && y <= maxY) {
+        if (glacier && rand.reaches(y, minY + 56 + graniteLvl / 4) && y <= maxY) {
             return permafrostId;
         }
-        if (biome == Biomes.OVERWORLD_TUNDRA
-                && rand.reaches(y, minY + 56 + graniteLvl / 4)
+        if (tundra && rand.reaches(y, minY + 56 + graniteLvl / 4)
                 && rand.within(y, minY + 92 + graniteLvl / 8)) {
             return permafrostId;
         }
@@ -278,4 +296,50 @@ public final class SurfaceFast {
         }
         return limestoneId;
     }
+
+    /**
+     * What pickStone returns wherever its random numbers cannot change that, or 0. The lowest y this holds for is
+     * in the upper half, then the block, or 0 for none, and the count of numbers drawn in the lowest four bits.
+     */
+    static long sure(boolean glacier, boolean tundra, int y, int minY, boolean genBasalt, boolean genGranite, boolean genLimestone,
+                     int basaltLvl, int graniteLvl, int limestoneLvl,
+                     int basaltId, int permafrostId, int graniteId, int limestoneId) {
+        int low = minY, draws = 1;
+        int from = minY + basaltLvl, to = from + 30;
+        if (y >= from - 2) {
+            if (y < from || y > to - 2 && y <= to) return 0;
+            draws++;
+            low = from;
+            if (y > to) low = to + 1;
+            else if (genBasalt) return sure(low, basaltId, draws);
+        }
+        if (glacier || tundra) {
+            from = minY + 56 + graniteLvl / 4;
+            to = minY + 92 + graniteLvl / 8;
+            draws++;
+            if (y >= from - 2) {
+                if (y < from) return 0;
+                low = Math.max(low, from);
+                if (glacier) return sure(low, permafrostId, draws);
+                if (y > to - 2 && y <= to) return 0;
+                draws++;
+                if (y <= to) return sure(low, permafrostId, draws);
+                low = Math.max(low, to + 1);
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            from = minY + 64 + (i == 0 ? graniteLvl : limestoneLvl);
+            to = from + 64;
+            draws++;
+            if (y < from - 2) continue;
+            if (y < from || y > to - 2 && y <= to) return 0;
+            draws++;
+            low = Math.max(low, from);
+            if (y > to) low = Math.max(low, to + 1);
+            else if (i == 0 ? genGranite : genLimestone) return sure(low, i == 0 ? graniteId : limestoneId, draws);
+        }
+        return sure(low, 0, draws);
+    }
+
+    private static long sure(int low, int id, int draws) { return (long) low << 32 | id << 4 | draws; }
 }
