@@ -114,3 +114,32 @@ The earlier flat-world driver checked queue sizes without the generation thread 
 | Whole process | 25.53 s | 17.40 s | −30.61% | −34.68% to −19.58% |
 
 Pair three got slower during streaming. Pair four had a low control FPS of 448. Both remain in the data. The short settled window is especially sensitive to pauses. The startup gain was consistent. These results cover this machine and workload only.
+
+## Better With Backpacks
+
+Checked on Linux with BTA 8.0.1, Fabric Loader 0.18.4-bta.11, HalpLibe 6.2.0+8.0.1 and Better With Backpacks 1.2.0-8.0, the only release for BTA 8.0. The mod JAR has SHA-256 `e01157234b01b12c92d13f5ec8f10abd437a947f9d1438980063ad1a00881512`, the same as release 0.1.0.
+
+`play.py` plays the same script in several clients with a simulated keyboard and mouse. After each step it compares the inventory, the open container and the full item data with the first client. It uses disposable worlds on a hidden desktop. `Backpacks.jar`, `HalpLibe.jar` and `server` below are the downloaded mods and an unpacked BTA Fabric server.
+
+```sh
+MOD=build/libs/bta-optimisations-0.1.0.jar
+python3 play.py stock $MOD:gl $MOD:vk --mod Backpacks.jar --mod HalpLibe.jar
+python3 play.py stock $MOD:gl $MOD:vk --mod Backpacks.jar --mod HalpLibe.jar --scripts "" --server server
+```
+
+| Script | What it does | OpenGL | Vulkan |
+|---|---|---:|---:|
+| `use` | Craft all four sizes, hold, open, move items in every way, upgrade, throw, save and reopen, quit with one open | 42 of 42 | 42 of 42 |
+| `travel` | Fill a diamond backpack, leave it on the ground and in a chest while the chunks unload, die, change dimension, reopen | 11 of 11 | 11 of 11 |
+| `look` | Pictures of each size in hand, on the ground, in the guidebook, in third person and after reloading textures | 3 of 3 | 3 of 3 |
+| `server` | Join a server, open, move an item, join again | 9 of 9 | 9 of 9 |
+
+`use` also passed with Legacy UI 2.1.0 and Mod Menu 5.0.2 installed. Legacy UI's own crafting screen was off, because the script uses the normal grid. After `use`, stock opened the saves of both renderers and they opened the stock save, with the same items.
+
+In still pictures, Vulkan differs from stock by at most 7 pixels and OpenGL by none. Pictures with a moving arm, a fading item name or a thrown item differ by up to about 8,200 pixels. Two stock runs of `look` also differ, by up to 3,150 pixels. These were compared by eye.
+
+With `--flag=-Dbtaopt.audit=true`, mesh workers log a few failed checks and build those sections again. This happens as often without Better With Backpacks: a worker's check can race with a block edit.
+
+The two bugs in Better With Backpacks happen in stock too. Its upgrade recipes are plain shaped recipes that do not copy the contents. Its server code reads the slot at `getContainerSize()`, which does not exist, so BTA drops the connection. Nothing was lost after joining again, but the move was not kept.
+
+Not checked: Windows, other versions, resource packs that change backpacks, Legacy UI's crafting screen, and moving items in a backpack on a server, which the bug above prevents.

@@ -24,7 +24,7 @@ def split_client(client):
     return client, 'auto'
 
 
-def launch(client, args):
+def launch(client, args, wrap=()):
     jar, mode = split_client(client)
     classpath = list(DEPS)
     mods = [BENCH]
@@ -62,7 +62,7 @@ def launch(client, args):
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
     flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, speed=args.speed, still=args.still, fly=args.fly,
-              jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), resize=str(args.resize).lower()).items()]
+              jumps=args.jumps, tour=str(args.tour).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
@@ -74,7 +74,7 @@ def launch(client, args):
             import winbench
             status = winbench.run(command, game, env, log, timeout)
         else:
-            with subprocess.Popen(['unshare', '-Urn', *command], cwd=game, env=env,
+            with subprocess.Popen(['unshare', '-Urn', *wrap, *command], cwd=game, env=env,
                                   stdout=log, stderr=subprocess.STDOUT) as child:
                 try:
                     status = child.wait(timeout=timeout)
@@ -92,7 +92,7 @@ def launch(client, args):
     return game, text, status
 
 
-def main():
+def parser():
     p = argparse.ArgumentParser()
     p.add_argument('clients', nargs='+', help='stock, or JAR[:auto|gl|vk]')
     p.add_argument('--rd', type=int, default=12)
@@ -127,10 +127,15 @@ def main():
     p.add_argument('--kit', action='store_true', help='survival mode with things in hand, on the ground and around')
     p.add_argument('--pairs', type=int, default=0)
     p.add_argument('--resize', action='store_true', help='keep changing the size of the window while standing')
+    p.add_argument('--play', default='', help=argparse.SUPPRESS)  # play.py
     p.add_argument('--shared', action='store_true', help='not a measurement, may run beside others')
     p.add_argument('--keep', action='store_true')
     p.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
-    args = p.parse_args()
+    return p
+
+
+def isolate(script, args):
+    """Build the benchmark mod, then run this script again on a private desktop."""
     if not args.inside:
         # Several checks may start together, so only build what changed.
         if not BENCH.exists() or any(f.stat().st_mtime > BENCH.stat().st_mtime for f in (ROOT/'src/bench').rglob('*') if f.is_file()):
@@ -143,8 +148,13 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_SH if args.shared else fcntl.LOCK_EX)
         raise SystemExit(subprocess.run(['/home/kenar/.local/bin/agent-gui', 'env', 'PRISM='+prism, 'BTA_SOURCE='+INSTANCE.name, 'BTA_BUILD_DIR='+str(OUT),
             *(f'{k}={v}' for k, v in os.environ.items() if k.startswith(('RADV_', 'MESA_', 'VK_'))),
-            'PYTHONDONTWRITEBYTECODE=1', 'bash', 'src/test/isolated-renderer.sh', 'python3', '-u', 'bench.py', '--inside', *sys.argv[1:]],
+            'PYTHONDONTWRITEBYTECODE=1', 'bash', 'src/test/isolated-renderer.sh', 'python3', '-u', script, '--inside', *sys.argv[1:]],
             cwd=Path(__file__).resolve().parent).returncode)
+
+
+def main():
+    args = parser().parse_args()
+    isolate('bench.py', args)
     if WINDOWS:
         import msvcrt
         lock = open(Path(tempfile.gettempdir())/'bta-opt-bench.lock', 'a+b')

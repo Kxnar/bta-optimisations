@@ -2,6 +2,7 @@ from types import SimpleNamespace
 import unittest
 
 from bench import split_client, validate
+from play import lines
 
 
 class Benchmark(unittest.TestCase):
@@ -15,6 +16,11 @@ class Benchmark(unittest.TestCase):
         self.assertEqual((path, 'vk'), split_client(path + ':vk'))
         with self.assertRaises(ValueError):
             split_client(path + ':bad')
+
+    def test_script_lines(self):
+        log = '[09:00:00] [LogUtils/INFO]: [STDOUT]: PLAY start slot=0\nPLAY end slot=1\nSHOT PLAY x.png\n'
+        self.assertEqual(['start slot=0', 'end slot=1'], lines(log, 'PLAY'))
+        self.assertEqual(['PLAY x.png'], lines(log, 'SHOT'))
 
     def test_measurement(self):
         validate('stock', '.', self.base, 0, self.args)

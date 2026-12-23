@@ -7,6 +7,7 @@ import org.spongepowered.asm.mixin.extensibility.*;
 /** Measurements run without the hooks that only {@link Reopen} needs. */
 public final class Hooks implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target,String mixin) {
+        if (mixin.endsWith(".Device")) return !System.getProperty("bench.play","").isEmpty();
         return Integer.getInteger("bench.reopen",0)>0 || !mixin.endsWith(".Column") && !mixin.endsWith(".Storage");
     }
     @Override public void onLoad(String pkg) {}
