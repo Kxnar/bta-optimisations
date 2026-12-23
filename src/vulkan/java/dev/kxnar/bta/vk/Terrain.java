@@ -274,6 +274,46 @@ public final class Terrain implements Packet.Store {
         pass.add(first,end-first,at,1);
     }
 
+    private static long box(int[] rows,int o) {
+        return rows[o+TerrainView.BOX]&0xffffffffL|(long)rows[o+TerrainView.BOX+1]<<32;
+    }
+
+    private void shown(TerrainView view,int[] rows,int o,int slot,int at,long pb,boolean culls) {
+        int kind=(int)(pb>>>32+TerrainView.KIND)&3;
+        if (kind==TerrainView.WHOLE) {
+            cut.add(0,rows[o+TerrainView.QUADS],at,1);
+            return;
+        }
+        int faces=pb>=0 || !culls?~0:facesPacked(view,rows[o],rows[o+1],rows[o+2],pb);
+        if (kind==TerrainView.LONG) {
+            int[] starts=view.parts[slot*2].starts;
+            runs(solid,starts,0,faces,at);
+            runs(cut,starts,Facing.COUNT,faces,at);
+            return;
+        }
+        int next=runs(solid,rows,o+TerrainView.RUNS,0,0,faces,at);
+        if (kind==TerrainView.BOTH) runs(cut,rows,o+TerrainView.RUNS,Facing.COUNT,next,faces,at);
+    }
+
+    /** The same from {@link TerrainView#rows}, for the runs from this one on, that begin with this quad. */
+    private static int runs(Pass pass,int[] rows,int o,int from,int a,int faces,int at) {
+        int first=0,end=0;
+        for (int run=from;run<from+Facing.COUNT;run++,faces>>=1) {
+            int count=rows[o+(run>>1)]>>>(run<<4)&0xffff;
+            if (count==0) continue;
+            if ((faces&1)!=0) {
+                if (a-end>GAP || end==0) {
+                    if (end!=0) pass.add(first,end-first,at,1);
+                    first=a;
+                }
+                end=a+count;
+            }
+            a+=count;
+        }
+        if (end!=0) pass.add(first,end-first,at,1);
+        return a;
+    }
+
     private void build(TerrainView view,boolean culls,boolean probing) {
         // Runs may only be skipped if the rasterizer would drop them as well.
         culls&=view.oneEye;
@@ -287,31 +327,22 @@ public final class Terrain implements Packet.Store {
         solid.clear();
         cut.clear();
         hidden.clear();
-        boxes=told=groups=0;
+        boxes=told=groups=members=0;
         round++;
-        int[] vSol=view.visibleSolid,atX=view.atX,atY=view.atY,atZ=view.atZ,addr=view.address,sQuads=view.solidQuads,sFlags=view.solidFlags;
-        long[] sBox=view.solidBox;
-        Packet[] parts=view.parts;
-        boolean[] seen=this.seen;
+        int[] vSol=view.visibleSolid,rows=view.rows;
+        long[] seen=this.seen;
         int sCount=view.solidCount;
         solid.sections=sCount;
         int lowX=this.lowX,lowZ=this.lowZ,wide=this.wide;
         boolean smallGrid=view.width()<=64;
         for (int i=0;i<sCount;i++) {
             int slot=vSol[i];
-            long pb=sBox[slot];
-            int sx=atX[slot],sy=atY[slot],sz=atZ[slot];
-            boolean here=!probing || pb==0 || closePacked(view,sx,sy,sz,pb);
-            if (!here && !seen[slot] && gather(sx,sy,sz,slot,pb,smallGrid)) continue;
-            var packet=parts[slot*2];
-            int at=addr[slot*2]|(((sz>>9)-lowZ)*wide+(sx>>9)-lowX)<<26|packet.flags;
-            int[] starts=packet.starts;
-            if (starts==null) cut.add(0,packet.quads,at,1);
-            else {
-                int faces=pb==0 || !culls?~0:facesPacked(view,sx,sy,sz,pb);
-                runs(solid,starts,0,faces,at);
-                runs(cut,starts,Facing.COUNT,faces,at);
-            }
+            int o=TerrainView.FIRST+slot*TerrainView.ROW,sx=rows[o],sy=rows[o+1],sz=rows[o+2];
+            long pb=box(rows,o);
+            boolean here=!probing || pb>=0 || closePacked(view,sx,sy,sz,pb);
+            int at=rows[o+TerrainView.AT]|(((sz>>9)-lowZ)*wide+(sx>>9)-lowX)<<26;
+            if (!here && (seen[slot>>6]>>>slot&1)==0 && gather(sx,sy,sz,slot,pb,smallGrid,at,rows[o+TerrainView.QUADS])) continue;
+            shown(view,rows,o,slot,at,pb,culls);
             // Look again now and then whether visible sections still are.
             if (here || (slot+turn&7)!=0 || boxes+groups==BOXES) continue;
             answers(slot);
@@ -323,23 +354,13 @@ public final class Terrain implements Packet.Store {
             // The camera can be in the box around them without being close to any of them.
             boolean here=close(view,x0,y0,z0,x1,y1,z1);
             int first=hidden.n;
-            for (int slot=head[g];slot>=0;slot=link[slot]) {
-                int sx=atX[slot],sy=atY[slot],sz=atZ[slot];
-                int region=((sz>>9)-lowZ)*wide+(sx>>9)-lowX;
+            for (int k=head[g];k>=0;k=nextOf[k]) {
+                int slot=slotOf[k];
                 if (here) {
-                    var packet=parts[slot*2];
-                    int at=addr[slot*2]|region<<26|packet.flags;
-                    int[] starts=packet.starts;
-                    if (starts==null) cut.add(0,packet.quads,at,1);
-                    else {
-                        long pb=sBox[slot];
-                        int faces=pb==0 || !culls?~0:facesPacked(view,sx,sy,sz,pb);
-                        runs(solid,starts,0,faces,at);
-                        runs(cut,starts,Facing.COUNT,faces,at);
-                    }
+                    int o=TerrainView.FIRST+slot*TerrainView.ROW;
+                    shown(view,rows,o,slot,atOf[k],box(rows,o),culls);
                 } else {
-                    int at=addr[slot*2]|region<<26|sFlags[slot];
-                    hidden.add(0,sQuads[slot],at,0);
+                    hidden.add(0,quadsOf[k],atOf[k],0);
                     answers(slot);
                 }
             }
@@ -352,7 +373,8 @@ public final class Terrain implements Packet.Store {
         // Furthest first, as blending wants it. But BTA usually draws only the depth first, so that
         // no more than one layer shows. The nearest layer that comes first has the same effect.
         // Only sections that can cover parts of themselves still need to draw that depth.
-        int[] vWat=view.visibleWater;
+        int[] vWat=view.visibleWater,atX=view.atX,atZ=view.atZ,addr=view.address;
+        Packet[] parts=view.parts;
         int wCount=view.waterCount;
         long[] wBox=view.waterBox;
         water.sections=wCount;
@@ -438,7 +460,9 @@ public final class Terrain implements Packet.Store {
 
     private static final int BOXES=5461;
     private static final boolean PROBE=!Boolean.getBoolean("btaopt.disable.probes");
-    private boolean[] seen=new boolean[0],waterSeen=new boolean[0];
+    /** One bit per slot. */
+    private long[] seen=new long[0];
+    private boolean[] waterSeen=new boolean[0];
     private final int[] box=new int[BOXES*Probe.WORDS],flagWords=new int[(BOXES+31)>>5];
     private static final int[] ZERO_FLAGS=new int[(BOXES+31)>>5];
     private int boxes,turn;
@@ -465,8 +489,12 @@ public final class Terrain implements Packet.Store {
     private int[] link=new int[0];
     private int groups,round;
 
+    // Sections of all groups, in the order they were found.
+    private int[] slotOf=new int[1024],atOf=new int[1024],quadsOf=new int[1024],nextOf=new int[1024];
+    private int members;
+
     /** False if there is no box left to test it with, so that it has to be drawn. */
-    private boolean gather(int x,int y,int z,int slot,long pb,boolean smallGrid) {
+    private boolean gather(int x,int y,int z,int slot,long pb,boolean smallGrid,int at,int quads) {
         int key=smallGrid?(x>>5&31)<<8|(z>>5&31)<<3|y>>5&7:(x>>5&63)<<9|(z>>5&63)<<3|y>>5&7;
         int g=mine[key];
         int bx0=x+(byte)pb,by0=y+(byte)(pb>>8),bz0=z+(byte)(pb>>16);
@@ -488,8 +516,18 @@ public final class Terrain implements Packet.Store {
             if (by1>reach[go+4]) reach[go+4]=by1;
             if (bz1>reach[go+5]) reach[go+5]=bz1;
         }
-        link[slot]=head[g];
-        head[g]=slot;
+        int k=members++;
+        if (k==slotOf.length) {
+            slotOf=Arrays.copyOf(slotOf,k*2);
+            atOf=Arrays.copyOf(atOf,k*2);
+            quadsOf=Arrays.copyOf(quadsOf,k*2);
+            nextOf=Arrays.copyOf(nextOf,k*2);
+        }
+        slotOf[k]=slot;
+        atOf[k]=at;
+        quadsOf[k]=quads;
+        nextOf[k]=head[g];
+        head[g]=k;
         return true;
     }
 
@@ -589,10 +627,11 @@ public final class Terrain implements Packet.Store {
             askedLen[which]=0;
         }
         listInt=listInts[which];
-        if (seen.length!=view.atX.length) {
-            seen=new boolean[view.atX.length];
-            waterSeen=new boolean[view.atX.length];
-            link=new int[seen.length];
+        int slots=view.atX.length;
+        if (waterSeen.length!=slots) {
+            seen=new long[slots+63>>6];
+            waterSeen=new boolean[slots];
+            link=new int[slots];
             Arrays.fill(askedLen,0);
         }
         // This submission was waited for, so its answers are complete.
@@ -600,13 +639,15 @@ public final class Terrain implements Packet.Store {
         int len=askedLen[which];
         if (len==0) return;
         askedLen[which]=0;
-        int[] slots=asked[which];
+        int[] tested=asked[which];
         int wc=askedWords[which];
         listInt.get(flagsAt,flagWords,0,wc);
         for (int i=0;i<len;i+=2) {
-            int s=slots[i],bit=slots[i+1];
+            int s=tested[i],bit=tested[i+1];
             boolean hit=(flagWords[bit>>5]>>>bit&1)!=0;
-            if (s>=0) seen[s]=hit; else waterSeen[~s]=hit;
+            if (s<0) waterSeen[~s]=hit;
+            else if (hit) seen[s>>6]|=1L<<s;
+            else seen[s>>6]&=~(1L<<s);
         }
     }
     private int flagsAt,countAt,compactAt,waterCountAt,waterCompactAt,waterRoom;
@@ -619,11 +660,17 @@ public final class Terrain implements Packet.Store {
         listInt.put(at,from,0,words);
     }
 
+    private long finding,listing;
+
     private void search(boolean probing) {
         var view=TerrainView.MAIN;
+        long from=System.nanoTime();
         view.update(projection,base,x,y,z,sealed);
+        long found=System.nanoTime();
         turn++;
         build(view,culls,probing && view.oneEye);
+        finding+=found-from;
+        listing+=System.nanoTime()-found;
     }
 
     /** Called while recording. Starts with the solid pass. */
@@ -990,6 +1037,6 @@ public final class Terrain implements Packet.Store {
     String stats() {
         return "TERRAIN uploads="+uploads+" bytes="+bytes+" used="+space.used()+" top="+space.top()+" size="+buffer.length
                 +" mapped="+(buffer.mapped!=null)+" grown="+grown+" frames="+frames+" rebuilds="+rebuilds
-                +" commands="+(frames==0?0:commands/frames)+" quads="+(frames==0?0:quads/frames)+" maybe_hidden="+(frames==0?0:late/frames)+" cut_quads="+(frames==0?0:cuts/frames)+" cut_draws="+(frames==0?0:cutDraws/frames)+" boxes="+(frames==0?0:tests/frames)+(Backend.AUDIT?" verified="+verified+" wrong="+wrong:"")+TerrainView.MAIN.stats();
+                +" commands="+(frames==0?0:commands/frames)+" quads="+(frames==0?0:quads/frames)+" maybe_hidden="+(frames==0?0:late/frames)+" cut_quads="+(frames==0?0:cuts/frames)+" cut_draws="+(frames==0?0:cutDraws/frames)+" boxes="+(frames==0?0:tests/frames)+" search_us="+(frames==0?0:finding/frames/1000)+" lists_us="+(frames==0?0:listing/frames/1000)+(Backend.AUDIT?" verified="+verified+" wrong="+wrong:"")+TerrainView.MAIN.stats();
     }
 }

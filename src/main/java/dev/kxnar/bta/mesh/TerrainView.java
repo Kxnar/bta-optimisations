@@ -28,13 +28,29 @@ public final class TerrainView {
     public Packet[] parts;
     /** Block position of the section in each slot. */
     public int[] atX,atY,atZ;
-    /** Packed per-slot solid/water metadata (zero pointer chase during Terrain.build). */
-    public long[] solidBox=new long[0],waterBox=new long[0];
-    public int[] solidQuads=new int[0],solidFlags=new int[0];
-    private long[] openings;
-    /** Bit 0: has any geometry; Bit 1: openings!=ALL; Bit 2: has solid; Bit 3: has water. */
-    private byte[] cellMask=new byte[0];
-    private int[] looseSlots=new int[0],loosePos=new int[0];
+    /** Packed extents of water, or 0. */
+    public long[] waterBox=new long[0];
+    /**
+     * Everything it takes to draw the first pass of a slot, in one cache line. This thread sleeps between
+     * frames, so what it reads usually comes from main memory, and lists are as slow as the lines they take.
+     * The position, the address with its flags, the extent with {@link #KIND}, the number of quads, and
+     * the lengths of the runs in {@link Packet#starts}, two to a word.
+     */
+    public int[] rows=new int[0];
+    /** Rows start at a multiple of 64 bytes, behind the header and some room. */
+    public static final int ROW=16,FIRST=12,AT=3,BOX=4,QUADS=6,RUNS=7;
+    /** Where the upper word of the extent says how to read the runs. */
+    public static final int KIND=16;
+    /** All quads in one run; runs, but none with holes; runs of both kinds; only {@link Packet#starts} has them. */
+    public static final int WHOLE=0,FULL=1,BOTH=2,LONG=3;
+    /**
+     * What the search needs of each section, with the sections of a column next to each other: its
+     * {@link Openings}, and above them bit 0: has any geometry; bit 1: openings!=ALL; bit 2: has solid; bit 3: has water.
+     */
+    private long[] cells=new long[0];
+    private static final int MASK=56;
+    /** Slot and position of those with geometry outside their cube, and where a slot is in there. */
+    private int[] loose=new int[0],loosePos=new int[0];
     private int looseCount;
 
     /** Slots to draw, nearest first. */
@@ -53,11 +69,16 @@ public final class TerrainView {
     private int xs,ys,zs,nx,ny,nz,firstX,firstZ;
     /** Slot of the lowest section of each grid column, in world order. */
     private int[] columns=new int[0];
-    /** Per node of the search: stamp&lt;&lt;7, rejected, and the faces it was entered through. */
-    private int[] marks=new int[0],queue=new int[0];
-    private int stamp;
+    /** The same in {@link #cells}. */
+    private int[] stacks=new int[0];
+    /** Per node of the search, with those of a column next to each other: the faces it was entered through, or OUTSIDE. */
+    private byte[] marks=new byte[0];
+    private static final int OUTSIDE=64;
+    private int[] queue=new int[0];
+    /** Lowest and highest layer of each grid column inside the frustum. */
+    private float[] lowest=new float[0],highest=new float[0];
     private final float[] planes=new float[24];
-    private float[] px0,px1,px2,px3,px4,px5,py0,py1,py2,py3,py4,py5,pz0,pz1,pz2,pz3,pz4,pz5;
+    private float[] alongX=new float[0];
     private final Matrix4f clip=new Matrix4f(),last=new Matrix4f(),inverse=new Matrix4f();
     private final Vector4f eye=new Vector4f();
     private double baseX,baseY,baseZ;
@@ -93,14 +114,11 @@ public final class TerrainView {
         atX=new int[slots];
         atY=new int[slots];
         atZ=new int[slots];
-        solidBox=new long[slots];
         waterBox=new long[slots];
-        solidQuads=new int[slots];
-        solidFlags=new int[slots];
-        openings=new long[slots];
-        Arrays.fill(openings,Openings.ALL);
-        cellMask=new byte[slots];
-        looseSlots=new int[slots];
+        rows=new int[FIRST+slots*ROW];
+        cells=new long[slots];
+        Arrays.fill(cells,Openings.ALL);
+        loose=new int[slots*4];
         loosePos=new int[slots];
         Arrays.fill(loosePos,-1);
         looseCount=0;
@@ -109,13 +127,13 @@ public final class TerrainView {
         visibleWater=new int[slots];
         count=solidCount=waterCount=0;
         columns=new int[xs*zs];
+        stacks=new int[xs*zs];
         if (store!=null) store.expect(xs*zs);
-        marks=new int[nx*ny*nz];
+        marks=new byte[nx*ny*nz];
         queue=new int[nx*ny*nz];
-        stamp=0;
-        px0=new float[nx]; px1=new float[nx]; px2=new float[nx]; px3=new float[nx]; px4=new float[nx]; px5=new float[nx];
-        py0=new float[ny]; py1=new float[ny]; py2=new float[ny]; py3=new float[ny]; py4=new float[ny]; py5=new float[ny];
-        pz0=new float[nz]; pz1=new float[nz]; pz2=new float[nz]; pz3=new float[nz]; pz4=new float[nz]; pz5=new float[nz];
+        lowest=new float[nx*nz];
+        highest=new float[nx*nz];
+        alongX=new float[nx];
         stale=true;
     }
 
@@ -129,9 +147,17 @@ public final class TerrainView {
         settle();
         this.firstX=firstX;
         this.firstZ=firstZ;
-        for (int z=0;z<zs;z++) for (int x=0;x<xs;x++)
-            columns[z*xs+x]=Math.floorMod(firstZ+z,zs)*ys*xs+Math.floorMod(firstX+x,xs);
+        for (int z=0;z<zs;z++) for (int x=0;x<xs;x++) {
+            int sx=Math.floorMod(firstX+x,xs),sz=Math.floorMod(firstZ+z,zs);
+            columns[z*xs+x]=sz*ys*xs+sx;
+            stacks[z*xs+x]=(sz*xs+sx)*ys;
+        }
         stale=true;
+    }
+
+    private int cell(int slot) {
+        int row=slot/xs;
+        return (row/ys*xs+slot%xs)*ys+row%ys;
     }
 
     /** Forget one slot, which then counts as see-through. */
@@ -146,23 +172,21 @@ public final class TerrainView {
     }
 
     private void clearFast(int slot) {
-        int i=slot*2;
-        if (address[i]<0 && address[i+1]<0 && cellMask[slot]==0 && loosePos[slot]<0) return;
+        int i=slot*2,cell=cell(slot);
+        if (address[i]<0 && address[i+1]<0 && cells[cell]>>>MASK==0 && loosePos[slot]<0) return;
         if (address[i]>=0) { store.free(address[i],words[i]); address[i]=-1; }
         parts[i]=null;
         if (address[i+1]>=0) { store.free(address[i+1],words[i+1]); address[i+1]=-1; }
         parts[i+1]=null;
         int lp=loosePos[slot];
         if (lp>=0) {
-            int lastSlot=looseSlots[--looseCount];
-            looseSlots[lp]=lastSlot;
-            loosePos[lastSlot]=lp;
+            int from=--looseCount*4;
+            loosePos[loose[from]]=lp;
+            System.arraycopy(loose,from,loose,lp*4,4);
             loosePos[slot]=-1;
         }
-        openings[slot]=Openings.ALL;
-        cellMask[slot]=0;
-        solidBox[slot]=waterBox[slot]=0;
-        solidQuads[slot]=solidFlags[slot]=0;
+        cells[cell]=Openings.ALL;
+        waterBox[slot]=0;
         stale=true;
     }
 
@@ -171,7 +195,6 @@ public final class TerrainView {
         atX[slot]=x;
         atY[slot]=y;
         atZ[slot]=z;
-        openings[slot]=mesh.openings;
         int mask=mesh.openings!=Openings.ALL?2:0;
         for (int pass=0;pass<2;pass++) {
             Packet packet=pass==0?mesh.solid:mesh.translucent;
@@ -186,20 +209,44 @@ public final class TerrainView {
             packet.release();
             if (pass==0) {
                 mask|=5;
-                solidBox[slot]=packBox(trimmed.box);
-                solidQuads[slot]=trimmed.quads;
-                solidFlags[slot]=trimmed.flags;
+                row(slot,address[i],trimmed);
             } else {
                 mask|=9;
                 waterBox[slot]=packBox(trimmed.box);
             }
             if (loosePos[slot]<0 && packet.loose()) {
                 loosePos[slot]=looseCount;
-                looseSlots[looseCount++]=slot;
+                int at=looseCount++*4;
+                loose[at]=slot;
+                loose[at+1]=x;
+                loose[at+2]=y;
+                loose[at+3]=z;
             }
         }
-        cellMask[slot]=(byte)mask;
+        cells[cell(slot)]=mesh.openings|(long)mask<<MASK;
         stale=true;
+    }
+
+    private void row(int slot,int address,Packet packet) {
+        int[] rows=this.rows,starts=packet.starts;
+        int o=FIRST+slot*ROW,kind=WHOLE;
+        if (starts!=null) {
+            kind=starts[Facing.COUNT]==starts[2*Facing.COUNT]?FULL:BOTH;
+            if (starts[0]!=0) kind=LONG;
+            for (int run=0;run<2*Facing.COUNT;run+=2) {
+                int a=starts[run+1]-starts[run],b=starts[run+2]-starts[run+1];
+                if ((a|b)>>>16!=0) kind=LONG;
+                rows[o+RUNS+(run>>1)]=a|b<<16;
+            }
+        }
+        long box=packBox(packet.box)|(long)kind<<32+KIND;
+        rows[o]=atX[slot];
+        rows[o+1]=atY[slot];
+        rows[o+2]=atZ[slot];
+        rows[o+AT]=address|packet.flags;
+        rows[o+BOX]=(int)box;
+        rows[o+BOX+1]=(int)(box>>>32);
+        rows[o+QUADS]=packet.quads;
     }
 
     // ---- Another thread may search and read this for the current frame.
@@ -273,10 +320,7 @@ public final class TerrainView {
         }
         frustum(x,y,z);
         count=solidCount=waterCount=0;
-        if (++stamp>=1<<24) {
-            Arrays.fill(marks,0);
-            stamp=1;
-        }
+        Arrays.fill(marks,(byte)0);
         int cx=(int)Math.floor(eyeX/16)-firstX,cz=(int)Math.floor(eyeZ/16)-firstZ;
         int cy=Math.max(0,Math.min(ny-1,(int)Math.floor(eyeY/16)+1));
         // BTA draws no faces towards the outside of the world, so from above the Nether's
@@ -291,7 +335,13 @@ public final class TerrainView {
     private void frustum(double x,double y,double z) {
         float[] p=planes;
         Matrix4f m=clip;
-        float[][] pxs={px0,px1,px2,px3,px4,px5},pys={py0,py1,py2,py3,py4,py5},pzs={pz0,pz1,pz2,pz3,pz4,pz5};
+        float[] ax=alongX,lowest=this.lowest,highest=this.highest;
+        int nx=this.nx,top=ny-1;
+        // The eye's height in layers of nodes, which have an open one below the world.
+        float level=(float)(y/16+1);
+        Arrays.fill(lowest,0);
+        Arrays.fill(highest,top);
+        int upright=0;
         for (int i=0;i<6;i++) {
             float s=(i&1)==0?1:-1;
             int row=i>>1;
@@ -299,59 +349,80 @@ public final class TerrainView {
             p[4*i+1]=m.m13()+s*(row==0?m.m10():row==1?m.m11():m.m12());
             p[4*i+2]=m.m23()+s*(row==0?m.m20():row==1?m.m21():m.m22());
             p[4*i+3]=m.m33()+s*(row==0?m.m30():row==1?m.m31():m.m32());
-            float a=p[4*i],b=p[4*i+1],c=p[4*i+2];
-            // The corner of a section that lies furthest along the normal, with some slack.
-            float reach=16*(Math.max(a,0)+Math.max(b,0)+Math.max(c,0))+0.05f*(Math.abs(a)+Math.abs(b)+Math.abs(c))+p[4*i+3];
-            float[] ax=pxs[i],ay=pys[i],az=pzs[i];
-            for (int k=0;k<nx;k++) ax[k]=a*(float)((firstX+k)*16-x)+reach;
-            for (int k=0;k<ny;k++) ay[k]=b*(float)((k-1)*16-y);
-            for (int k=0;k<nz;k++) az[k]=c*(float)((firstZ+k)*16-z);
-            // The open layers have no outer bound.
-            if (b<0) ay[0]=Float.POSITIVE_INFINITY;
-            if (b>0) ay[ny-1]=Float.POSITIVE_INFINITY;
+            float b=p[4*i+1],scale=-1/(16*b);
+            if (Math.abs(b)<=1e-4f*(Math.abs(p[4*i])+Math.abs(p[4*i+2]))) {
+                upright|=1<<i;
+                continue;
+            }
+            float reach=along(i,x);
+            for (int k=0;k<nz;k++) {
+                float az=p[4*i+2]*(float)((firstZ+k)*16-z)+reach;
+                int at=k*nx;
+                if (b>0) for (int n=0;n<nx;n++) lowest[at+n]=Math.max(lowest[at+n],(ax[n]+az)*scale+level-0.001f);
+                else for (int n=0;n<nx;n++) highest[at+n]=Math.min(highest[at+n],(ax[n]+az)*scale+level+0.001f);
+            }
+        }
+        // The open layers have no outer bound.
+        for (int n=0;n<nx*nz;n++) {
+            lowest[n]=Math.min(lowest[n],top);
+            highest[n]=Math.max(highest[n],0);
+        }
+        // Planes that hardly depend on the height take whole columns.
+        for (int i=0;i<6;i++) if ((upright>>i&1)!=0) {
+            float reach=along(i,x)+Math.abs(p[4*i+1])*(float)(Math.abs(y)+16*ny);
+            for (int k=0;k<nz;k++) {
+                float az=p[4*i+2]*(float)((firstZ+k)*16-z)+reach;
+                for (int n=0;n<nx;n++) if (ax[n]+az<0) highest[k*nx+n]=-1;
+            }
         }
     }
 
+    /** Fills {@link #alongX} for a plane, and gives how far a section reaches beyond its lowest corner, with some slack. */
+    private float along(int plane,double x) {
+        float a=planes[4*plane],b=planes[4*plane+1],c=planes[4*plane+2];
+        for (int k=0;k<nx;k++) alongX[k]=a*(float)((firstX+k)*16-x);
+        return 16*(Math.max(a,0)+Math.max(b,0)+Math.max(c,0))+0.05f*(Math.abs(a)+Math.abs(b)+Math.abs(c))+planes[4*plane+3];
+    }
+
     private boolean inside(int x,int y,int z) {
-        return px0[x]+py0[y]+pz0[z]>=0 && px1[x]+py1[y]+pz1[z]>=0
-                && px2[x]+py2[y]+pz2[z]>=0 && px3[x]+py3[y]+pz3[z]>=0
-                && px4[x]+py4[y]+pz4[z]>=0 && px5[x]+py5[y]+pz5[z]>=0;
+        int c=z*nx+x;
+        return y>=lowest[c] && y<=highest[c];
     }
 
     private void search(int cx,int cy,int cz,boolean walls) {
-        int[] marks=this.marks,queue=this.queue,cols=this.columns,vis=this.visible,vSol=this.visibleSolid,vWat=this.visibleWater;
-        byte[] cm=this.cellMask;
-        long[] openArr=this.openings;
-        int stamp=this.stamp<<7,nx=this.nx,ny=this.ny,nz=this.nz,xs=this.xs,layer=nx*ny,head=0,tail=0;
+        byte[] marks=this.marks;
+        int[] queue=this.queue,cols=this.columns,stacks=this.stacks,vis=this.visible,vSol=this.visibleSolid,vWat=this.visibleWater;
+        long[] cells=this.cells;
+        int nx=this.nx,ny=this.ny,nz=this.nz,xs=this.xs,layer=nx*ny,head=0,tail=0;
         int cnt=0,sCnt=0,wCnt=0;
-        marks[cz*layer+cy*nx+cx]=stamp|63;
+        marks[(cz*nx+cx)*ny+cy]=63;
         queue[tail++]=cx|cy<<10|cz<<20;
         while (head<tail) {
             int at=queue[head++],x=at&1023,y=at>>10&1023,z=at>>20;
-            int node=z*layer+y*nx+x,out=63;
+            int column=z*nx+x,node=column*ny+y,out=63;
             if (y!=0 && y!=ny-1) {
-                int slot=cols[z*xs+x]+(y-1)*xs;
-                int m=cm[slot];
+                long cell=cells[stacks[column]+y-1];
+                int m=(int)(cell>>>MASK);
                 if (m!=0) {
                     if ((m&1)!=0) {
+                        int slot=cols[column]+(y-1)*xs;
                         vis[cnt++]=slot;
                         if ((m&4)!=0) vSol[sCnt++]=slot;
                         if ((m&8)!=0) vWat[wCnt++]=slot;
                     }
                     if (walls && head!=1 && (m&2)!=0) {
-                        long open=openArr[slot];
                         out=0;
-                        for (int in=marks[node]&63;in!=0;in&=in-1) out|=(int)(open>>>6*Integer.numberOfTrailingZeros(in));
+                        for (int in=marks[node]&63;in!=0;in&=in-1) out|=(int)(cell>>>6*Integer.numberOfTrailingZeros(in));
                     }
                 }
             }
             // A straight line never turns back towards the eye.
-            if ((out&1)!=0 && x<=cx && x>0) tail=enter(node-1,x-1,y,z,2,stamp,tail);
-            if ((out&2)!=0 && x>=cx && x<nx-1) tail=enter(node+1,x+1,y,z,1,stamp,tail);
-            if ((out&4)!=0 && y<=cy && y>0) tail=enter(node-nx,x,y-1,z,8,stamp,tail);
-            if ((out&8)!=0 && y>=cy && y<ny-1) tail=enter(node+nx,x,y+1,z,4,stamp,tail);
-            if ((out&16)!=0 && z<=cz && z>0) tail=enter(node-layer,x,y,z-1,32,stamp,tail);
-            if ((out&32)!=0 && z>=cz && z<nz-1) tail=enter(node+layer,x,y,z+1,16,stamp,tail);
+            if ((out&1)!=0 && x<=cx && x>0) tail=enter(node-ny,column-1,at-1,y,2,tail);
+            if ((out&2)!=0 && x>=cx && x<nx-1) tail=enter(node+ny,column+1,at+1,y,1,tail);
+            if ((out&4)!=0 && y<=cy && y>0) tail=enter(node-1,column,at-(1<<10),y-1,8,tail);
+            if ((out&8)!=0 && y>=cy && y<ny-1) tail=enter(node+1,column,at+(1<<10),y+1,4,tail);
+            if ((out&16)!=0 && z<=cz && z>0) tail=enter(node-layer,column-nx,at-(1<<20),y,32,tail);
+            if ((out&32)!=0 && z>=cz && z<nz-1) tail=enter(node+layer,column+nx,at+(1<<20),y,16,tail);
         }
         count=cnt;
         solidCount=sCnt;
@@ -361,31 +432,29 @@ public final class TerrainView {
 
     // Everything one step closer to the eye has already been taken from the queue
     // when a node's turn comes, so its set of entrances is complete by then.
-    private int enter(int node,int x,int y,int z,int face,int stamp,int tail) {
+    private int enter(int node,int column,int at,int y,int face,int tail) {
         int mark=marks[node];
-        if ((mark&~127)==stamp) {
-            if ((mark&64)==0) marks[node]=mark|face;
+        if (mark!=0) {
+            if (mark!=OUTSIDE) marks[node]=(byte)(mark|face);
             return tail;
         }
         tested++;
-        if (px0[x]+py0[y]+pz0[z]<0 || px1[x]+py1[y]+pz1[z]<0
-                || px2[x]+py2[y]+pz2[z]<0 || px3[x]+py3[y]+pz3[z]<0
-                || px4[x]+py4[y]+pz4[z]<0 || px5[x]+py5[y]+pz5[z]<0) {
-            marks[node]=stamp|64;
+        if (y<lowest[column] || y>highest[column]) {
+            marks[node]=OUTSIDE;
             return tail;
         }
-        marks[node]=stamp|face;
-        queue[tail]=x|y<<10|z<<20;
+        marks[node]=(byte)face;
+        queue[tail]=at;
         return tail+1;
     }
 
     private void everything() {
-        int stamp=this.stamp<<7;
         for (int z=0;z<nz;z++) for (int x=0;x<nx;x++) for (int y=1;y<ny-1;y++) {
             if (!inside(x,y,z)) continue;
-            marks[(z*ny+y)*nx+x]=stamp|63;
-            int slot=columns[z*xs+x]+(y-1)*xs;
-            int m=cellMask[slot];
+            int column=z*nx+x;
+            marks[column*ny+y]=63;
+            int slot=columns[column]+(y-1)*xs;
+            int m=(int)(cells[stacks[column]+y-1]>>>MASK);
             if ((m&1)!=0) {
                 visible[count++]=slot;
                 if ((m&4)!=0) visibleSolid[solidCount++]=slot;
@@ -396,19 +465,17 @@ public final class TerrainView {
 
     /** Sections with geometry outside their own cube, which the search does not account for. */
     private void strays() {
-        int stamp=this.stamp<<7,layer=nx*ny;
-        for (int i=0;i<looseCount;i++) {
-            int slot=looseSlots[i];
-            int sx=atX[slot],sy=atY[slot],sz=atZ[slot];
+        for (int i=0;i<looseCount*4;i+=4) {
+            int slot=loose[i],sx=loose[i+1],sy=loose[i+2],sz=loose[i+3];
             int gx=(sx>>4)-firstX,gy=(sy>>4)+1,gz=(sz>>4)-firstZ;
             if (gx>=0 && gx<nx && gy>=1 && gy<ny-1 && gz>=0 && gz<nz) {
-                int mark=marks[gz*layer+gy*nx+gx];
-                if ((mark&~63)==stamp) continue;
+                int mark=marks[(gz*nx+gx)*ny+gy];
+                if (mark!=0 && mark!=OUTSIDE) continue;
             }
             // BTA allows for six blocks on every side.
             if (hits(sx-6,sy-6,sz-6,sx+22,sy+22,sz+22)) {
                 visible[count++]=slot;
-                int m=cellMask[slot];
+                int m=(int)(cells[cell(slot)]>>>MASK);
                 if ((m&4)!=0) visibleSolid[solidCount++]=slot;
                 if ((m&8)!=0) visibleWater[waterCount++]=slot;
             }
@@ -432,9 +499,10 @@ public final class TerrainView {
         if (ax<0 || az<0 || bx>=nx || bz>=nz) return true;
         int ay=Math.max(0,Math.min(ny-1,((int)Math.floor(y0)>>4)+1)),by=Math.max(0,Math.min(ny-1,((int)Math.floor(y1)>>4)+1));
         if ((bx-ax)*(by-ay)*(bz-az)>64) return true;
-        int stamp=this.stamp<<7;
-        for (int z=az;z<=bz;z++) for (int y=ay;y<=by;y++) for (int x=ax;x<=bx;x++)
-            if ((marks[(z*ny+y)*nx+x]&~63)==stamp) return true;
+        for (int z=az;z<=bz;z++) for (int x=ax;x<=bx;x++) for (int y=ay;y<=by;y++) {
+            int mark=marks[(z*nx+x)*ny+y];
+            if (mark!=0 && mark!=OUTSIDE) return true;
+        }
         return false;
     }
 
