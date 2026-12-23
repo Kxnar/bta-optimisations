@@ -38,6 +38,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     // Direct-mapped, and wider than any square BTA loads. After a teleport an old
     // column can share a slot with a new one, and then the newer one keeps it.
     private final Chunk[] nearby=new Chunk[128*128];
+    /** Exact count of non-null slots in {@link #nearby} and entries in loadedChunks. When equal, misses skip the map. */
+    private int nearbyCount,loadedCount;
     private ChunkPos[] positions;
     private final LongOpenHashSet deadlineSquares=new LongOpenHashSet(),surrounded=new LongOpenHashSet();
 
@@ -63,6 +65,10 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (lastQueriedChunkPos.equals(x,z)) return lastQueriedChunk;
         Chunk c=nearby[slot(x,z)];
         if (c==null || c.pos.x!=x || c.pos.z!=z) {
+            if (nearbyCount==loadedCount) {
+                if (AUDIT && loadedChunks.get(probe.set(x,z))!=null) throw new AssertionError("missing nearby chunk");
+                return null;
+            }
             synchronized (loadedChunks) { c=loadedChunks.get(probe.set(x,z)); }
             if (c==null) return null;
         } else if (AUDIT && loadedChunks.get(c.pos)!=c) throw new AssertionError("stale chunk slot");
@@ -70,6 +76,11 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         lastQueriedChunk=c;
         return c;
     }
+
+    /** Fast lookup on the owning thread that also updates BTA's last-query cursor, or null if absent. */
+    public Chunk loadless(int x,int z) { return owns()?find(x,z):null; }
+    /** Same as {@link #loadless} when the caller has already verified {@link #owns()}. */
+    public Chunk findOwned(int x,int z) { return find(x,z); }
 
     private Chunk foreign(ChunkPosc key) {
         synchronized (loadedChunks) { return loadedChunks.get(key); }
@@ -219,7 +230,10 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         synchronized (loadedChunks) {
             if (loadedChunks.putIfAbsent(chunk.pos,chunk)!=null) return;
         }
-        nearby[slot(chunk.pos.x,chunk.pos.z)]=chunk;
+        loadedCount++;
+        int s=slot(chunk.pos.x,chunk.pos.z);
+        if (nearby[s]==null) nearbyCount++;
+        nearby[s]=chunk;
         positions=null;
         chunk.lastSaveTime=world.getWorldTime();
         for (int i=0;i<16;i++) {
@@ -338,8 +352,12 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         save(c,true);
         c.onUnload();
         loadedChunks.remove(key);
+        loadedCount--;
         int slot=slot(key.x,key.z);
-        if (nearby[slot]==c) nearby[slot]=null;
+        if (nearby[slot]==c) {
+            nearby[slot]=null;
+            nearbyCount--;
+        }
         positions=null;
         surrounded.clear();
         deadlineSquares.clear();
@@ -382,6 +400,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         over=true;
         super.unloadAllChunks();
         Arrays.fill(nearby,null);
+        nearbyCount=loadedCount=0;
         positions=null;
         surrounded.clear();
         deadlineSquares.clear();

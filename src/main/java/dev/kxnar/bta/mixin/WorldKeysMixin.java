@@ -19,9 +19,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=World.class, remap=false)
 abstract class WorldKeysMixin {
     @Shadow @Final private ChunkProvider chunkProvider;
+    @Shadow public boolean findingSpawnPoint;
     @Unique private final Thread opt$reader=Thread.currentThread();
     @Unique private ChunkPos[] opt$keys;
     @Unique private Neighbourhood opt$area;
+    @Unique private dev.kxnar.bta.StreamProvider opt$stream;
 
     @Redirect(method="getChunk(Lnet/minecraft/core/world/pos/ChunkPosc;)Lnet/minecraft/core/world/chunk/Chunk;",
             at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;provideChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),allow=1)
@@ -36,6 +38,8 @@ abstract class WorldKeysMixin {
     @Redirect(method="isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z",
             at=@At(value="INVOKE",target="Lnet/minecraft/core/world/chunk/provider/ChunkProvider;isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"),allow=1)
     private boolean opt$test(ChunkProvider provider,ChunkPosc key) {
+        if (opt$area!=null && opt$stream!=null && !findingSpawnPoint && opt$stream.owns())
+            return opt$stream.findOwned(key.x(),key.z())!=null;
         return opt$area!=null && key instanceof ChunkPos p && opt$area.btaopt$hit(p)!=null
                 || provider.isChunkLoaded(key);
     }
@@ -47,10 +51,10 @@ abstract class WorldKeysMixin {
     private void opt$initKeys(CallbackInfo ci) {
         if (((Object)this).getClass() == WorldClient.class
                 && chunkProvider != null
-                && chunkProvider instanceof dev.kxnar.bta.StreamProvider) {
-            opt$keys = new ChunkPos[1024];
-            if (chunkProvider instanceof Neighbourhood area
-                    && !Boolean.getBoolean("btaopt.disable.directKeys")) opt$area=area;
+                && chunkProvider instanceof dev.kxnar.bta.StreamProvider stream) {
+            opt$keys = new ChunkPos[4096];
+            opt$stream = stream;
+            if (!Boolean.getBoolean("btaopt.disable.directKeys")) opt$area = stream;
         } else if ((Object)this instanceof dev.kxnar.bta.site.SiteWorld) {
             opt$keys = new ChunkPos[64];
         }
@@ -68,9 +72,9 @@ abstract class WorldKeysMixin {
 
     @Unique private ChunkPos opt$lookup(int x,int z) {
         ChunkPos[] table;
-        if ((table=opt$keys)==null || (chunkProvider instanceof dev.kxnar.bta.StreamProvider stream
-                ? !stream.owns() : Slices.self()!=opt$reader)) return new ChunkPos(x,z);
-        int mask=table.length==64?7:31,shift=table.length==64?3:5;
+        if ((table=opt$keys)==null || (opt$stream!=null ? !opt$stream.owns() : Slices.self()!=opt$reader))
+            return new ChunkPos(x,z);
+        int mask=table.length==64?7:63,shift=table.length==64?3:6;
         int slot=(x&mask)|((z&mask)<<shift);
         ChunkPos key=table[slot];
         if (key!=null && key.x==x && key.z==z) return key;
