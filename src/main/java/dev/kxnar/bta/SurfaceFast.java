@@ -20,6 +20,10 @@ public final class SurfaceFast {
 
     private SurfaceFast() {}
 
+    private static final ThreadLocal<double[][]> NOISE = ThreadLocal.withInitial(() -> new double[][]{
+            new double[256], new double[256], new double[256], new double[256], new double[256], new double[256]
+    });
+
     public static boolean generate(World world, Noise3D beachNoise, Noise3D soilNoise, Noise3D mainNoise,
                                    boolean generateStoneVariants, Chunk chunk, ChunkGeneratorResult result) {
         if (chunk.getClass() != Chunk.class || result.getClass() != ChunkGeneratorResult.class
@@ -62,14 +66,15 @@ public final class SurfaceFast {
         int chunkZ = chunk.pos.z;
         Dice rand = new Dice((long) chunkX * 341873128712L + (long) chunkZ * 132897987541L);
         double beachScale = 0.03125;
-        double[] sandBeachNoise = beachNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale, beachScale, 1.0);
-        double[] gravelBeachNoise = beachNoise.getRegion(null, chunkX * 16, 109.0134, chunkZ * 16, 16, 1, 16, beachScale, 1.0, beachScale);
-        double[] soilThicknessNoise = soilNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 2.0, beachScale * 2.0, beachScale * 2.0);
+        double[][] buf = NOISE.get();
+        double[] sandBeachNoise = beachNoise.getRegion(buf[0], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale, beachScale, 1.0);
+        double[] gravelBeachNoise = beachNoise.getRegion(buf[1], chunkX * 16, 109.0134, chunkZ * 16, 16, 1, 16, beachScale, 1.0, beachScale);
+        double[] soilThicknessNoise = soilNoise.getRegion(buf[2], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 2.0, beachScale * 2.0, beachScale * 2.0);
         double[] basaltNoise = null, graniteNoise = null, limestoneNoise = null;
         if (generateStoneVariants) {
-            basaltNoise = soilNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
-            graniteNoise = mainNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
-            limestoneNoise = beachNoise.getRegion(null, chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
+            basaltNoise = soilNoise.getRegion(buf[3], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
+            graniteNoise = mainNoise.getRegion(buf[4], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
+            limestoneNoise = beachNoise.getRegion(buf[5], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
         }
 
         int basaltId = Blocks.BASALT.id();

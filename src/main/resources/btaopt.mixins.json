@@ -6,7 +6,7 @@
   "compatibilityLevel": "JAVA_17",
   "injectors": {"defaultRequire": 1},
   "client": [
-    "EntryMixin$Session", "EntryMixin$Metadata", "LightStorageMixin", "LocalLightMixin", "ProviderMixin", "StaticsMixin$World", "StaticsMixin$Meshes", "SiteChunkMixin", "SiteSectionMixin", "StockMixin", "SiteWorldMixin", "CavesMixin", "OreMixin", "DiceMixin", "DensityMixin", "SessionMixin", "StartupMixin", "ViewerMixin", "WorldKeysMixin", "WorldAccessMixin", "LanguageMixin", "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "PackDefaultMixin", "MipmapMixin", "CustomAnimMixin", "TextureFileMixin", "TextureMixin", "GeneratorMixin",
+    "EntryMixin$Session", "EntryMixin$Metadata", "LightStorageMixin", "LocalLightMixin", "ProviderMixin", "StaticsMixin$World", "StaticsMixin$Meshes", "SiteChunkMixin", "SiteSectionMixin", "StockMixin", "SiteWorldMixin", "CavesMixin", "OreMixin", "DungeonMixin", "DiceMixin", "DensityMixin", "SessionMixin", "StartupMixin", "ViewerMixin", "WorldKeysMixin", "WorldAccessMixin", "LanguageMixin", "AtlasMixin", "AtlasReloadMixin", "AtlasBoxMixin", "PackDefaultMixin", "MipmapMixin", "CustomAnimMixin", "TextureFileMixin", "TextureMixin", "GeneratorMixin",
     "TickMixin", "PathMixin", "ScheduleMixin", "RegionMixin", "SaveMixin", "SaveWorkerMixin", "SaveAdmissionMixin", "CloseMixin",
     "FinalSaveMixin$Pause", "FinalSaveMixin$Frame", "FinalSaveMixin$Receipt", "FinalSaveMixin$Read",
     "FinalSaveMixin$Lock", "FinalSaveMixin$Delete", "FinalSaveMixin$Flush", "FinalSaveMixin$Client",
