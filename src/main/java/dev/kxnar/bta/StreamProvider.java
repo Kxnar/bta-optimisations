@@ -176,6 +176,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     // ---- Streaming.
 
     private void focus() {
+        if (over) return;
         if (!sketches.isEmpty()) {
             // Some world types build at the spawn point they found, like the house in Indev worlds.
             for (Chunk c:sketches.values())
@@ -377,6 +378,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     @Override public String getInfoString() { return "Loaded: "+loadedChunks.size()+", "+pipeline.summary(); }
 
     @Override public void unloadAllChunks() {
+        // BTA goes on to update the entities of the empty world, which would load it again.
+        over=true;
         super.unloadAllChunks();
         Arrays.fill(nearby,null);
         positions=null;
