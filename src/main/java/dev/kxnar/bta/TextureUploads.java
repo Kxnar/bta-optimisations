@@ -87,6 +87,31 @@ public final class TextureUploads {
 
     public static boolean lastUploaded() { return lastUploaded; }
 
+    /** Upload pixels the caller already verified changed, avoiding duplicate CPU copies and mismatch scans. */
+    public static void submitDirect(int id, int target, int level, int x, int y,
+                                    int width, int height, int format, int type, ByteBuffer pixels) {
+        if (id <= 0 || target != GL41.GL_TEXTURE_2D) {
+            reset();
+            GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+            lastUploaded = true;
+            return;
+        }
+        if (!atlas.isEmpty()) {
+            Key key = probe.set(id, level, x, y, width, height);
+            var entries = atlas.entrySet().iterator();
+            while (entries.hasNext()) {
+                var e = entries.next();
+                if (key.overlaps(e.getKey())) {
+                    bytes -= e.getValue().data.capacity();
+                    entries.remove();
+                }
+            }
+        }
+        atlasVersion++;
+        GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
+        lastUploaded = true;
+    }
+
     public static void submit(int id, boolean lightmap, int target, int level, int x, int y,
                               int width, int height, int format, int type, ByteBuffer pixels) {
         int length = pixels.remaining();

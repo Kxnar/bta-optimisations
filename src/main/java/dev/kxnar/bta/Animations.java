@@ -9,6 +9,10 @@ import java.util.*;
  */
 public final class Animations<T> {
     public interface Sliced { void btaopt$slice(float partialTicks); }
+    public interface Trackable {
+        void btaopt$clearDirty();
+        boolean btaopt$dirty();
+    }
 
     private List<T> all=List.of();
     private int done;
@@ -19,6 +23,11 @@ public final class Animations<T> {
         all=new ArrayList<>(textures);
         done=0;
         return late;
+    }
+
+    /** Whether any texture is due at this point in the tick. */
+    public boolean hasDue(float part) {
+        return Math.min(all.size(),(int)Math.ceil(all.size()*(part*1.25+0.1)))>done;
     }
 
     /** What is due when this much of the tick has passed. Ends a little early, for the frame that is not coming. */
