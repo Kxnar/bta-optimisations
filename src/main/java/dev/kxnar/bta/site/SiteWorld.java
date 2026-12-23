@@ -177,13 +177,18 @@ public final class SiteWorld extends World {
     }
 
     /** WorldFeatureOre.place. The random draws and the order of writes are BTA's. */
-    public void vein(Random random,TilePosc at,int ore,int length,it.unimi.dsi.fastutil.ints.Int2IntArrayMap variants) {
-        host=0;
+    public void vein(Random random,TilePosc at,int ore,int length,it.unimi.dsi.fastutil.ints.Int2IntArrayMap map) {
         float angle=random.nextFloat()*(float)Math.PI;
         int x=at.x(),y=at.y(),z=at.z();
         double ax=(float)(x+8)+MathHelper.sin(angle)*(float)length/8.0f,bx=(float)(x+8)-MathHelper.sin(angle)*(float)length/8.0f;
         double az=(float)(z+8)+MathHelper.cos(angle)*(float)length/8.0f,bz=(float)(z+8)-MathHelper.cos(angle)*(float)length/8.0f;
         double ay=y+random.nextInt(3)+2,by=y-random.nextInt(3)+2;
+        // BTA places as many above the ground as in it.
+        if (hollow(x+8,z+8,(int)Math.ceil(length*0.1875+0.5),(int)Math.min(ay,by)-length/16-2,(int)Math.max(ay,by)+length/16+2)) {
+            for (int l=0;l<=length;l++) random.nextDouble();
+            return;
+        }
+        short[] variants=map==null?null:veins.computeIfAbsent(map,pipeline::variants);
         for (int l=0;l<=length;l++) {
             double cx=ax+(bx-ax)*(double)l/(double)length,cy=ay+(by-ay)*(double)l/(double)length,cz=az+(bz-az)*(double)l/(double)length;
             double spread=random.nextDouble()*(double)length/16.0;
@@ -219,22 +224,29 @@ public final class SiteWorld extends World {
             }
         }
     }
-    private int host,hosted;
+
+    /** Whether no section that a vein could reach has any blocks. */
+    private boolean hollow(int x,int z,int reach,int low,int high) {
+        for (int cz=z-reach>>4;cz<=z+reach>>4;cz++) for (int cx=x-reach>>4;cx<=x+reach>>4;cx++) {
+            // Anything further away gets a copy when a vein touches it.
+            Chunk chunk=site.held(cx,cz);
+            if (chunk==null) return false;
+            for (int s=Math.max(0,low>>4);s<=Math.min(15,high>>4);s++) if (chunk.getSection(s).blocks!=null) return false;
+        }
+        return true;
+    }
+
     private double[] squares=new double[32];
+    private final java.util.Map<it.unimi.dsi.fastutil.ints.Int2IntArrayMap,short[]> veins=new java.util.IdentityHashMap<>();
 
     private static final int STONE=Blocks.STONE.id(),NETHER=Blocks.COBBLE_NETHERRACK.id(),BASALT=Blocks.BASALT.id(),
             LIMESTONE=Blocks.LIMESTONE.id(),GRANITE=Blocks.GRANITE.id();
 
-    private void replace(Chunk chunk,ChunkSection section,int x,int y,int z,int ore,it.unimi.dsi.fastutil.ints.Int2IntArrayMap variants) {
+    private void replace(Chunk chunk,ChunkSection section,int x,int y,int z,int ore,short[] variants) {
         int cell=(y&15)<<8|(z&15)<<4|x&15,id=section.blocks[cell]&0x3fff;
         if (id==0) return;
         if (variants!=null) {
-            // The map is a list, and the cells of a vein mostly hold the same stone.
-            if (id!=host) {
-                host=id;
-                hosted=variants.containsKey(id)?variants.get(id):-1;
-            }
-            ore=hosted;
+            ore=variants[id];
             if (ore<0) return;
         } else if (id!=STONE && id!=NETHER && id!=BASALT && id!=LIMESTONE && id!=GRANITE) return;
         if (!Traits.PLAIN[id] || !Traits.PLAIN[ore] || !site.exclusive(chunk)) {

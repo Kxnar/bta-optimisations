@@ -622,6 +622,21 @@ public final class Pipeline implements Crew.Source {
         finally { lock.unlock(); }
     }
 
+    private final Map<it.unimi.dsi.fastutil.ints.Int2IntArrayMap,short[]> variants=new IdentityHashMap<>();
+    /**
+     * What an ore becomes in each stone, or -1. The map is a list that BTA goes through for every
+     * block of a vein, and that was half of the time for a decoration.
+     */
+    short[] variants(it.unimi.dsi.fastutil.ints.Int2IntArrayMap map) {
+        synchronized (variants) {
+            return variants.computeIfAbsent(map,m->{
+                var table=new short[0x4000];
+                for (int id=0;id<table.length;id++) table[id]=(short)(m.containsKey(id)?m.get(id):-1);
+                return table;
+            });
+        }
+    }
+
     /** Terrain for a private copy. Called on a worker in the middle of a decoration. */
     Chunk peek(SiteWorld site,int x,int z) {
         lock.lock();

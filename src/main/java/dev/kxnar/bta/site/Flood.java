@@ -22,6 +22,10 @@ final class Flood {
     private byte[] loss;
     private byte[] glow;
     private final byte[] level=new byte[LAYER*256];
+    /** Everything in {@link #level} outside these cells is zero. */
+    private int lowest=Integer.MAX_VALUE,highest=-1;
+    private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
+    private static final java.lang.invoke.VarHandle EIGHT=java.lang.invoke.MethodHandles.byteArrayViewVarHandle(long[].class,java.nio.ByteOrder.nativeOrder());
     private final int[] height=new int[LAYER];
     /** Distance in blocks from the centre column. */
     private static final byte[] AWAY=new byte[LAYER];
@@ -70,11 +74,24 @@ final class Flood {
 
     private void push(int cell,int value) {
         level[cell]=(byte)value;
+        if (cell<lowest) lowest=cell;
+        if (cell>highest) highest=cell;
         int n=size[value];
         int[] list=queue[value];
         if (n==list.length) queue[value]=list=Arrays.copyOf(list,n*2);
         list[n]=cell;
         size[value]=n+1;
+    }
+
+    /** Whether a section may have a level other than zero. */
+    private boolean touched(int section) { return highest>=section*16*LAYER && lowest<(section+1)*16*LAYER; }
+
+    /** The whole array does not fit in the cache of a core, and light seldom gets far from the surface. */
+    private void clear() {
+        if (highest>=0) Arrays.fill(level,lowest,highest+1,(byte)0);
+        lowest=Integer.MAX_VALUE;
+        highest=-1;
+        if (AUDIT) for (byte value:level) if (value!=0) throw new AssertionError("light left over from another column");
     }
 
     /**
@@ -93,11 +110,11 @@ final class Flood {
         if (sky) {
             daylight(near);
             for (int s=0;s<16;s++) pages[s]=skyPage(s,sun);
-            Arrays.fill(level,(byte)0);
+            clear();
         }
         if (glows(near,lamps)) {
-            for (int s=0;s<16;s++) addBlockLight(pages,s,sun);
-            Arrays.fill(level,(byte)0);
+            for (int s=0;s<16;s++) if (touched(s)) addBlockLight(pages,s,sun);
+            clear();
         }
         Arrays.fill(blocks,null);
         return pages;
@@ -192,6 +209,7 @@ final class Flood {
             if (h>highest) highest=h;
         }
         if (highest<=base && sun!=null) return sun;
+        if (lowest>=base+16 && !touched(section)) return null;
         byte[] page=Stock.page(false);
         int any=0;
         for (int y=0;y<16;y++) {
@@ -214,6 +232,7 @@ final class Flood {
         byte[] page=pages[section];
         for (int y=0;y<16;y++) for (int z=0;z<16;z++) {
             int cell=(section*16+y)*LAYER+(z+16)*SIDE+16,out=y<<8|z<<4;
+            if (((long)EIGHT.get(level,cell)|(long)EIGHT.get(level,cell+8))==0) continue;
             for (int x=0;x<16;x++) {
                 int value=level[cell+x];
                 if (value==0) continue;
