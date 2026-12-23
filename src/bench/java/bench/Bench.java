@@ -95,6 +95,8 @@ public final class Bench {
 
     private static void begin(int next) {
         if (Boolean.getBoolean("bench.heap") && next>=2 && next<=5) heap(state);
+        if (Parts.ON) try { System.out.println("BENCH stock after="+state+" "+Class.forName("dev.kxnar.bta.site.Stock").getMethod("stats").invoke(null)); }
+        catch (Throwable absent) { /* another version */ }
         state=next; phase=last=System.nanoTime(); n=0; Sampler.clear(); usage=Sampler.usage(); sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
         profile(next==3?2:0);
     }
@@ -241,6 +243,9 @@ public final class Bench {
         if (quiet==0 && now-looked<LOOK) return false;
         looked=now;
         int miss=missing(mc),all=total();
+        // After a teleport some sections count as finished until the renderer has moved them.
+        if (miss>all/2) half=0;
+        if (miss>all/10) ninety=0;
         if (half==0 && miss<=all/2) half=now-phase;
         if (ninety==0 && miss<=all/10) ninety=now-phase;
         int columns=loaded(mc);

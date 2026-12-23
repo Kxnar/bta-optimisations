@@ -95,13 +95,13 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 
 **Smooth frames.** While you play, the number of workers follows the time that the game thread needs per frame. With graphics on the same chip that includes waiting for them, because busy cores take their power. Above 5.5 ms some workers rest, down to one, and with short frames they come back. Loading screens use all of them. Animated textures are redrawn over the frames of a tick instead of all in one. The buffer for terrain on the graphics card gets its size from the render distance, and another thread allocates it.
 
-**Ticks.** The original does a whole tick, 20 times per second, within one frame. In single player only the start of a tick does here, up to where you have moved. The rest is done in pieces between the frames that follow. It is the same code in the same order, one step at a time, and it is always finished before the next tick or a save. After a long frame the original does every tick that it missed in the next one. Here one begins per frame until the world has caught up. If a tick needs a column that is not finished, frames go on while it waits, and what only draws does without. Creatures and particles that a tick has not come to yet go on moving as they did in the last one, until it does.
+**Ticks.** The original does a whole tick, 20 times per second, within one frame. In single player only the start of a tick does here, up to where you have moved. The rest is done in pieces between the frames that follow. It is the same code in the same order, one step at a time, and it is always finished before the next tick or a save. After a long frame the original does every tick that it missed in the next one. Here one begins per frame until the world has caught up. If a tick needs a column that is not finished, frames go on while it waits, and what only draws does without. After a teleport none begins before the columns around you are there. Creatures and particles that a tick has not come to yet go on moving as they did in the last one, until it does.
 
 **Garbage collection.** Java copies new objects that are still in use whenever it collects garbage, and the game stands still for that. Nearly all of what it copied were the blocks, light and biomes of new columns. These arrays are now used again once a column has left memory, been saved, and nobody can know it any more. The first ones are made on the title screen, up to 30 % of the heap.
 
 **The first frames.** Java loads and compiles the code for a frame when it first needs it, so the first frames of a world take many times as long as the others. They are drawn while the loading screen is still up. It goes once no frame has taken longer than 16 ms for a quarter of a second, and after 1.5 s at the latest. The world already runs meanwhile.
 
-**Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world.
+**Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world. It also reads the classes that a world uses there, or the first drop of lava or creature of a kind would hold up a tick.
 
 **What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. The graphics card then tests the boxes of those that remain against the finished foreground, hidden ones in groups of up to eight. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
 
@@ -119,8 +119,8 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 ## Limits
 
 - The title screen uses half of the workers for several seconds after the start. The longer you stay there, the smoother the first world loads.
-- While a new view fills up, frames are longer. In the first second or two of a world single frames take up to about 0.4 s, while Java compiles the code it needs.
-- When Java collects garbage, every 6 to 18 seconds in the measurements, a single frame takes 20 to 30 ms.
+- While a new view fills up, frames are longer. In the last run at render distance 24 the longest took 25 ms in a new world and 45 ms after a teleport. The cause of the latter has been removed since, but not timed again.
+- When Java collects garbage, every 3 to 13 seconds in the measurements, the game stands still for 7 to 17 ms.
 - On a server, a tick is still done within one frame.
 - With a gamma other than 100 %, menus, rain, auroras and rainbows need one more pass over the image. That costs a tenth to a fifth of the frame rate.
 - Bloom, FXAA, a render scale other than 100 % and strong heat haze go through the game's own shaders, at their usual cost.
