@@ -40,7 +40,7 @@ public final class Columns {
                     level -= opacity[id];
                     // Dark cells retain their previous bytes, including block light.
                     if (level <= 0) break;
-                    if (section.lightData == null) section.lightData = new byte[4096];
+                    if (section.lightData == null) section.lightData = dev.kxnar.bta.site.Stock.page(true);
                     else if (SharedLight.unchanged(section,net.minecraft.core.enums.LightLayer.Sky,level)) continue;
                     section.lightData[index] = LightIndexHelper.setSkyLight(section.lightData[index], level);
                 }

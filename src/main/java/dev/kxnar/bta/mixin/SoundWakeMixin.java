@@ -70,6 +70,33 @@ abstract class SoundWakeMixin {
         }
     }
 
+    // The command thread holds one lock for as long as it works off its queue, which includes
+    // decoding a sound. Whoever wanted to add to the queue, the listener in every frame, had to
+    // wait for that. Now they leave their command in front of it, in the same order.
+    @Mixin(value=SoundSystem.class,remap=false)
+    static abstract class Inbox {
+        @Shadow protected java.util.List<CommandObject> commandQueue;
+        @Unique private static final boolean opt$AUDIT=Boolean.getBoolean("btaopt.audit");
+        @Unique private int opt$moved;
+        @Unique private final java.util.Queue<CommandObject> opt$inbox=new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        @Inject(method="CommandQueue",at=@At("HEAD"),cancellable=true,allow=1)
+        private void opt$queue(CommandObject command,CallbackInfoReturnable<Boolean> cir) {
+            if (commandQueue==null) return;
+            if (command!=null) {
+                opt$inbox.add(command);
+                cir.setReturnValue(true);
+                return;
+            }
+            synchronized (SoundSystemConfig.THREAD_SYNC) {
+                if (commandQueue!=null) for (CommandObject next;(next=opt$inbox.poll())!=null;) {
+                    commandQueue.add(next);
+                    if (opt$AUDIT && ++opt$moved==1024) java.lang.System.out.println("AUDIT sound commands=1024");
+                }
+            }
+        }
+    }
+
     // The listener queues two commands per frame. An interrupt still wakes
     // the queue immediately, but need not allocate an exception and backtrace.
     @Mixin(value=CommandThread.class,remap=false)

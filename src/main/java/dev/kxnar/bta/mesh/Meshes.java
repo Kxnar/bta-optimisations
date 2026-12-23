@@ -40,6 +40,8 @@ public final class Meshes implements Crew.Source {
         int dirty,stale,shown;
         Job job;
         boolean waiting,ripe,edited;
+        /** Whether only the lowest section has moved here so far. */
+        boolean lags=Backend.DIRECT;
         /** Its place in the list of waiting columns. */
         int at;
     }
@@ -93,7 +95,7 @@ public final class Meshes implements Crew.Source {
     // ---- Dirty tracking. Game thread.
 
     /** BTA replaced its renderer grid. */
-    private void adopt(World world,ChunkRenderer[] slots,int xs,int ys,int zs) {
+    public void adopt(World world,ChunkRenderer[] slots,int xs,int ys,int zs) {
         cancel();
         Holes.refresh();
         this.world=world;
@@ -106,6 +108,7 @@ public final class Meshes implements Crew.Source {
         edited.clear();
         pending=0;
         columns=new Column[xs*zs];
+        late=0;
         for (int z=0;z<zs;z++) for (int x=0;x<xs;x++) {
             var column=columns[z*xs+x]=new Column();
             place(column,x,z);
@@ -156,6 +159,33 @@ public final class Meshes implements Crew.Source {
         centre();
     }
 
+    /** All but the lowest section of this column of the grid stay where they were for now. */
+    public void lag(int column) {
+        // BTA also sorts a new grid, before this knows it. All columns of that one count as late.
+        if (column<columns.length) columns[column].lags=true;
+        late=0;
+    }
+    /** Up to where every column of the grid has all its sections in place. */
+    private int late;
+
+    /** Moving all of them at once takes 20 ms at render distance 24. */
+    private void catchUp() {
+        for (int left=48;late<columns.length && left>0;late++) if (columns[late].lags) {
+            raise(columns[late],late%xs,late/xs);
+            left--;
+        }
+    }
+
+    private void raise(Column column,int x,int z) {
+        column.lags=false;
+        for (int y=1;y<ys;y++) {
+            var slot=slots[(z*ys+y)*xs+x];
+            slot.reset();
+            slot.setPos(column.x<<4,y<<4,column.z<<4);
+            slot.setDirty(true);
+        }
+    }
+
     private void drop(Column column) {
         Job job=column.job;
         if (job==null) return;
@@ -194,21 +224,37 @@ public final class Meshes implements Crew.Source {
         y1=Math.min(ys-1,y1);
         if (y0>y1) return;
         int mask=(2<<y1)-(1<<y0);
+        boolean hands=!dev.kxnar.bta.Slices.away();
         for (int z=z0;z<=z1;z++) for (int x=x0;x<=x1;x++) {
             int sx=Math.floorMod(x,xs),sz=Math.floorMod(z,zs);
             var column=columns[sz*xs+sx];
             if (column.x!=x || column.z!=z) continue;
             for (int m=mask;m!=0;m&=m-1) slots[(sz*ys+Integer.numberOfTrailingZeros(m))*xs+sx].setDirty(true);
             mark(column,mask);
-            if ((column.shown&mask)!=0 && !column.edited && near(column)) {
+            // What the player does shows in this frame. Water that flows may take one more.
+            if (hands && (column.shown&mask)!=0 && !column.edited && near(column)) {
                 column.edited=true;
                 edited.add(column);
             }
         }
     }
 
+    private static void releaseJob(Job job) {
+        for (int y=0;y<16;y++) {
+            var mesh=job.built[y];
+            if (mesh!=null) {
+                if (mesh.solid!=null) mesh.solid.release();
+                if (mesh.translucent!=null) mesh.translucent.release();
+                job.built[y]=null;
+            }
+        }
+    }
+
+    private boolean resorting;
+    public void resorting(boolean active) { resorting=active; }
+
     public void touch(ChunkRenderer renderer) {
-        if (slots==null || !(renderer instanceof Slot slot)) return;
+        if (resorting || slots==null || !(renderer instanceof Slot slot)) return;
         var at=slot.btaopt$position();
         touch(at.x()>>4,at.y()>>4,at.z()>>4,at.x()>>4,at.y()>>4,at.z()>>4);
     }
@@ -339,10 +385,14 @@ public final class Meshes implements Crew.Source {
 
     private void show(Job job,StreamProvider stream) {
         var column=job.column;
-        if (column.job!=job) return;
+        if (column.job!=job) {
+            releaseJob(job);
+            return;
+        }
         column.job=null;
         inFlight--;
         int sx=Math.floorMod(job.x,xs),sz=Math.floorMod(job.z,zs);
+        if (column.lags) raise(column,sx,sz);
         for (int m=job.mask;m!=0;m&=m-1) {
             int y=Integer.numberOfTrailingZeros(m);
             var mesh=job.built[y];
@@ -442,6 +492,7 @@ public final class Meshes implements Crew.Source {
         lookZ=(float)Math.cos(yaw);
         if (this.slots!=slots || this.world!=world) adopt(world,slots,xs,ys,zs);
         else if (moved) follow();
+        catchUp();
         if (!joined) {
             joined=true;
             Crew.lead(this);
@@ -505,6 +556,7 @@ public final class Meshes implements Crew.Source {
             }
         } finally {
             if (!job.cancelled) done.add(job);
+            else releaseJob(job);
             synchronized (lock) {
                 active--;
                 jobs++;
@@ -550,13 +602,13 @@ public final class Meshes implements Crew.Source {
             column.dirty|=job.mask;
             await(column);
         }
-        done.clear();
+        for (Job j;(j=done.poll())!=null;) releaseJob(j);
         changed=true;
         boolean interrupted=false;
         synchronized (lock) {
             while (active!=0) try { lock.wait(); } catch (InterruptedException e) { interrupted=true; }
         }
-        done.clear();
+        for (Job j;(j=done.poll())!=null;) releaseJob(j);
         if (interrupted) Thread.currentThread().interrupt();
     }
 

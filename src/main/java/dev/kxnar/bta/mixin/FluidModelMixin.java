@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.FluidCorners;
 import net.minecraft.client.render.block.model.BlockModelFluid;
 import net.minecraft.client.render.tessellator.TessellatorGeneral;
@@ -10,7 +12,6 @@ import net.minecraft.core.world.pos.*;
 import org.joml.primitives.AABBdc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value=BlockModelFluid.class,remap=false)
 abstract class FluidModelMixin {
@@ -44,11 +45,14 @@ abstract class FluidModelMixin {
         return corners==null ? block.getLightIndex(source,pos) : corners.light(block,source,pos);
     }
 
-    @Inject(method="render",at=@At("RETURN"),require=2,allow=2)
-    private void opt$clear(TessellatorGeneral t,WorldSource source,TilePosc pos,CallbackInfoReturnable<Boolean> ci) {
-        if (source instanceof FluidCorners.Source cache) {
-            var corners=cache.btaopt$corners(false);
-            if (corners!=null) corners.clear();
+    @WrapMethod(method="render")
+    private boolean opt$clear(TessellatorGeneral t,WorldSource source,TilePosc pos,Operation<Boolean> original) {
+        try { return original.call(t,source,pos); }
+        finally {
+            if (source instanceof FluidCorners.Source cache) {
+                var corners=cache.btaopt$corners(false);
+                if (corners!=null) corners.clear();
+            }
         }
     }
 }

@@ -162,11 +162,16 @@ public final class SiteWorld extends World {
     }
 
     @Override public net.minecraft.core.world.biome.Biome getBlockBiome(TilePosc p) {
-        Chunk chunk=shaping;
-        if (chunk!=null && chunk.pos.x==p.x()>>4 && chunk.pos.z==p.z()>>4 && (p.y()&~255)==0) {
-            int id=chunk.getSection(p.y()>>4).biome[(p.y()&8)<<5|(p.z()&15)<<4|p.x()&15];
-            var biome=id<0?null:net.minecraft.core.data.registry.Registries.BIOMES.getItemByNumericId(id);
-            if (biome!=null) return biome;
+        int y=p.y();
+        if ((y&~255)==0) {
+            int cx=p.x()>>4,cz=p.z()>>4;
+            Chunk chunk=shaping;
+            if (chunk==null || chunk.pos.x!=cx || chunk.pos.z!=cz) chunk=site.held(cx,cz);
+            if (chunk!=null) {
+                int id=chunk.getSection(y>>4).biome[(y&8)<<5|(p.z()&15)<<4|p.x()&15];
+                var biome=id<0?null:net.minecraft.core.data.registry.Registries.BIOMES.getItemByNumericId(id);
+                if (biome!=null) return biome;
+            }
         }
         return super.getBlockBiome(p);
     }

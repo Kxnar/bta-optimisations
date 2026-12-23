@@ -17,6 +17,7 @@ public final class Crew {
 
     public static final int SIZE=size();
     private static final CopyOnWriteArrayList<Source> SOURCES=new CopyOnWriteArrayList<>();
+    private static volatile Source[] sources=new Source[0];
     private static final AtomicInteger EPOCH=new AtomicInteger(),ALARMS=new AtomicInteger();
     private static final Object REST=new Object(),RESERVE=new Object();
     private static volatile int resting;
@@ -36,15 +37,20 @@ public final class Crew {
     public static void lead(Source source) { join(source,0); }
 
     private static synchronized void join(Source source,int at) {
-        if (!SOURCES.contains(source)) SOURCES.add(at,source);
+        if (!SOURCES.contains(source)) {
+            SOURCES.add(at,source);
+            sources=SOURCES.toArray(new Source[0]);
+        }
         if (!started) {
             started=true;
-            for (int i=0;i<SIZE;i++) new Worker(i).start();
+            for (int i=0;i<SIZE;i++) (crew[i]=new Worker(i)).start();
         }
         wake();
     }
 
-    public static void leave(Source source) { SOURCES.remove(source); }
+    public static synchronized void leave(Source source) {
+        if (SOURCES.remove(source)) sources=SOURCES.toArray(new Source[0]);
+    }
 
     /** Call after making jobs available. Cheap when every worker is busy. */
     public static void wake() {
@@ -71,9 +77,9 @@ public final class Crew {
      * includes waiting for a processor, and for graphics that share their power and memory with the
      * workers. It leaves out a graphics card, vsync and a frame limit, which fewer workers would not shorten.
      */
-    private static final long LONG=Long.getLong("btaopt.frameMicros",7000)*1000,SHORT=LONG*3/4;
+    private static final long LONG=Long.getLong("btaopt.frameMicros",5500)*1000,SHORT=LONG*3/4;
     private static final boolean TRACE=Boolean.getBoolean("btaopt.trace");
-    private static final long WINDOW=150_000_000;
+    private static final long WINDOW=75_000_000;
     private static volatile int limit=SIZE;
     private static long last,began,spent,waited;
     private static int frames;
@@ -95,7 +101,7 @@ public final class Crew {
             sum+=limit;
             windows++;
             if (TRACE) System.out.println("STREAM_CREW limit="+limit+" frames="+frames+" used="+(used-spent)/frames/1000+" waited="+waited/frames/1000);
-            if (mean>LONG) limit(Math.max(LEAST,limit-(mean>2*LONG?2:1)));
+            if (mean>LONG) limit(Math.max(LEAST,mean>2*LONG?limit/2:limit-1));
             else if (mean<SHORT) limit(Math.min(SIZE,limit+1));
         }
         began=now;
@@ -118,18 +124,31 @@ public final class Crew {
 
     public static String stats() { return "CREW size="+SIZE+" limit="+limit+" mean="+(windows==0?SIZE:sum/windows); }
 
+    private static final Worker[] crew=new Worker[SIZE];
+    /** When the job that has been running for the longest began, or now. */
+    static long oldest() {
+        long now=System.nanoTime(),oldest=now;
+        for (Worker worker:crew) {
+            long since=worker==null?0:worker.since;
+            if (since!=0 && since-oldest<0) oldest=since;
+        }
+        return oldest;
+    }
+
     static void work(Worker worker) {
         for (;;) {
             int seen=EPOCH.get(),heard=ALARMS.get();
             boolean busy=false,reserve=worker.index>=limit;
+            Source[] list=sources;
             search:
-            for (int band=URGENT;band<=(reserve?URGENT:IDLE);band++) for (Source source:SOURCES) {
-                try { busy=source.work(worker,band); }
+            for (int band=URGENT;band<=(reserve?URGENT:IDLE);band++) for (int i=0;i<list.length;i++) {
+                worker.since=System.nanoTime();
+                try { busy=list[i].work(worker,band); }
                 catch (Throwable failure) {
                     // Sources report their own failures. Nothing may end a worker.
                     System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR,"Background job failed",failure);
                     busy=true;
-                }
+                } finally { worker.since=0; }
                 if (busy) break search;
             }
             if (busy) continue;

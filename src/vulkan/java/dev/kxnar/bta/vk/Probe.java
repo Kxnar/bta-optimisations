@@ -16,7 +16,15 @@ final class Probe {
         var p=new Program();
         p.name="probe";
         p.modules[0]=ShaderCache.module(s,"#version 450\n"+Ground.BLOCK+VERTEX,shaderc_vertex_shader,"probe");
-        p.modules[1]=ShaderCache.module(s,PIXEL,shaderc_fragment_shader,"probe");
+        String fragHead="#version 450\n";
+        String fragBody=PIXEL;
+        if (Device.gpu.subgroupVote) {
+            fragHead+="#extension GL_KHR_shader_subgroup_basic : enable\n"
+                    +"#extension GL_KHR_shader_subgroup_vote : enable\n";
+            fragBody=fragBody.replace("void main() {\n",
+                    "void main() {\n            if (subgroupAllEqual(what.z) && !subgroupElect()) return;\n");
+        }
+        p.modules[1]=ShaderCache.module(s,fragHead+Ground.BLOCK+fragBody,shaderc_fragment_shader,"probe");
         return p;
     }
 
@@ -39,13 +47,33 @@ final class Probe {
         }
         """;
     private static final String PIXEL="""
-        #version 450
         layout(early_fragment_tests) in;
         layout(std430,binding=13) buffer Lists { uint words[]; };
         layout(location=0) flat in uvec4 what;
         void main() {
-            for (uint i=0u;i<what.y;i++) words[what.x+5u*i]=1u;
-            if (what.w!=0u) words[what.w]=1u;
+            if ((what.y&0xc0000000u)!=0u) {
+                uint at=what.z>>5u,bit=1u<<(what.z&31u);
+                if ((words[at]&bit)==0u && (atomicOr(words[at],bit)&bit)==0u) {
+                    bool isWater=(what.y&0x40000000u)!=0u;
+                    uint cnt=what.y&0x3fffffffu;
+                    uint dst=atomicAdd(words[isWater?waterCompact.y:countAt],cnt);
+                    uint to=(isWater?waterCompact.x:compactAt)+dst*5u,from=what.x;
+                    for (uint i=0u;i<cnt;i++) {
+                        words[to]=words[from];
+                        words[to+1u]=1u;
+                        words[to+2u]=words[from+2u];
+                        words[to+3u]=words[from+3u];
+                        words[to+4u]=words[from+4u];
+                        to+=5u; from+=5u;
+                    }
+                    if (what.w!=0u) words[what.w]=1u;
+                }
+                return;
+            }
+            if (what.y!=0u && words[what.x]==0u) {
+                for (uint i=0u;i<what.y;i++) words[what.x+5u*i]=1u;
+            }
+            if (what.w!=0u && words[what.w]==0u) words[what.w]=1u;
             if (what.z==~0u) return;
             uint at=what.z>>5u,bit=1u<<(what.z&31u);
             if ((words[at]&bit)==0u) atomicOr(words[at],bit);

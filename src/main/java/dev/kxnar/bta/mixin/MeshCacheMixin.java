@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.Scratch;
 import dev.kxnar.bta.site.Worker;
 import net.minecraft.core.block.entity.TileEntity;
@@ -9,7 +11,6 @@ import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Lets a worker look at the columns it was given without going through the live world. */
 @Mixin(value=ChunkCache.class,remap=false)
@@ -28,32 +29,39 @@ abstract class MeshCacheMixin {
         return value;
     }
 
-    @Inject(method="getBlockTemperature",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$temperature(TilePosc p,CallbackInfoReturnable<Double> cir) {
-        if (Worker.current()!=null) cir.setReturnValue(opt$climate(getChunk(p).temperature[(p.x()&15)*16+(p.z()&15)]));
+    @WrapMethod(method="getBlockTemperature")
+    private double opt$temperature(TilePosc p,Operation<Double> original) {
+        if (Worker.current()!=null) return opt$climate(getChunk(p).temperature[(p.x()&15)*16+(p.z()&15)]);
+        return original.call(p);
     }
-    @Inject(method="getBlockHumidity",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$humidity(TilePosc p,CallbackInfoReturnable<Double> cir) {
-        if (Worker.current()!=null) cir.setReturnValue(opt$climate(getChunk(p).humidity[(p.x()&15)*16+(p.z()&15)]));
+    @WrapMethod(method="getBlockHumidity")
+    private double opt$humidity(TilePosc p,Operation<Double> original) {
+        if (Worker.current()!=null) return opt$climate(getChunk(p).humidity[(p.x()&15)*16+(p.z()&15)]);
+        return original.call(p);
     }
-    @Inject(method="getBlockVariety",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$variety(TilePosc p,CallbackInfoReturnable<Double> cir) {
-        if (Worker.current()!=null) cir.setReturnValue(opt$climate(getChunk(p).variety[(p.x()&15)*16+(p.z()&15)]));
+    @WrapMethod(method="getBlockVariety")
+    private double opt$variety(TilePosc p,Operation<Double> original) {
+        if (Worker.current()!=null) return opt$climate(getChunk(p).variety[(p.x()&15)*16+(p.z()&15)]);
+        return original.call(p);
     }
-    @Inject(method="getBlockBiome",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$biome(TilePosc p,CallbackInfoReturnable<Biome> cir) {
-        if (Worker.current()==null || p.y()<0 || p.y()>255) return;
-        Biome biome=getChunk(p).getBlockBiome(p.x()&15,p.y(),p.z()&15);
-        if (biome==null) throw Scratch.defer();
-        cir.setReturnValue(biome);
+    @WrapMethod(method="getBlockBiome")
+    private Biome opt$biome(TilePosc p,Operation<Biome> original) {
+        if (Worker.current()!=null && p.y()>=0 && p.y()<=255) {
+            Biome biome=getChunk(p).getBlockBiome(p.x()&15,p.y(),p.z()&15);
+            if (biome==null) throw Scratch.defer();
+            return biome;
+        }
+        return original.call(p);
     }
 
     // The original creates a missing tile entity.
-    @Inject(method="getTileEntity",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$tile(TilePosc p,CallbackInfoReturnable<TileEntity> cir) {
-        if (Worker.current()==null) return;
-        TileEntity tile=getChunk(p).tileEntityMap.get(new ChunkTilePos(p.x()&15,p.y(),p.z()&15));
-        if (tile==null || tile.isInvalid()) throw Scratch.defer();
-        cir.setReturnValue(tile);
+    @WrapMethod(method="getTileEntity")
+    private TileEntity opt$tile(TilePosc p,Operation<TileEntity> original) {
+        if (Worker.current()!=null) {
+            TileEntity tile=getChunk(p).tileEntityMap.get(new ChunkTilePos(p.x()&15,p.y(),p.z()&15));
+            if (tile==null || tile.isInvalid()) throw Scratch.defer();
+            return tile;
+        }
+        return original.call(p);
     }
 }

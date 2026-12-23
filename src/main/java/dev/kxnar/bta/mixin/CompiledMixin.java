@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.*;
 import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
 import net.minecraft.client.render.tessellator.TessellatorGeneral;
@@ -8,8 +10,6 @@ import net.minecraft.client.render.texture.stitcher.IconCoordinate;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.pos.TilePosc;
 import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData;
 import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 
@@ -42,21 +42,24 @@ abstract class CompiledMixin implements CompiledView {
         return known.value();
     }
 
-    @Inject(method="renderAttached", at=@At("HEAD"), cancellable=true, allow=1)
-    private void opt$fastAttached(BlockModelGeneric<?> source, TessellatorGeneral out, WorldSource world,
-                                  TilePosc pos, int rx, int ry, int rz, double x, double y, double z,
-                                  boolean lock, boolean cull, IconCoordinate override,
-                                  CallbackInfoReturnable<Boolean> cir) {
-        if (override != null || !(out instanceof TessellatorTerrainImpl terrain)) return;
-        MixedEmitter m = MixedEmitter.current();
-        if (m == null || !m.draws(world, pos)) return;
-        long epoch = Cubes.epoch();
-        var known = opt$models;
-        if (known == null || known.epoch != epoch) {
-            var self = (StaticBlockModelMojang)(Object)this;
-            opt$models = known = new Models(epoch, self.getClass() == StaticBlockModelMojang.class ? self : null, compiled);
+    @WrapMethod(method="renderAttached")
+    private boolean opt$fastAttached(BlockModelGeneric<?> source, TessellatorGeneral out, WorldSource world,
+                                     TilePosc pos, int rx, int ry, int rz, double x, double y, double z,
+                                     boolean lock, boolean cull, IconCoordinate override,
+                                     Operation<Boolean> original) {
+        if (override == null && out instanceof TessellatorTerrainImpl terrain) {
+            MixedEmitter m = MixedEmitter.current();
+            if (m != null && m.draws(world, pos)) {
+                long epoch = Cubes.epoch();
+                var known = opt$models;
+                if (known == null || known.epoch != epoch) {
+                    var self = (StaticBlockModelMojang)(Object)this;
+                    opt$models = known = new Models(epoch, self.getClass() == StaticBlockModelMojang.class ? self : null, compiled);
+                }
+                int r = known.draw(m, source, terrain, world, pos, rx, ry, rz, x, y, z, lock, cull);
+                if (r >= 0) return r != 0;
+            }
         }
-        int r = known.draw(m, source, terrain, world, pos, rx, ry, rz, x, y, z, lock, cull);
-        if (r >= 0) cir.setReturnValue(r != 0);
+        return original.call(source, out, world, pos, rx, ry, rz, x, y, z, lock, cull, override);
     }
 }

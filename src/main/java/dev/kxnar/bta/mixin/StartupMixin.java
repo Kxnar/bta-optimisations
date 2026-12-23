@@ -21,5 +21,6 @@ abstract class StartupMixin {
     private void opt$startEnd(CallbackInfo ci) {
         StartupParallel.end();
         dev.kxnar.bta.mesh.Rehearsal.begin();
+        dev.kxnar.bta.Classes.begin();
     }
 }

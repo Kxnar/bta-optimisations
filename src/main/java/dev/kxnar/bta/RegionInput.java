@@ -1,16 +1,20 @@
 package dev.kxnar.bta;
 
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.*;
 
-/** Bulk decode private zlib sectors for the one-shot chunk reader only. */
+/** Bulk decode private zlib sectors for the one-shot chunk reader only.
+ * Uses direct ByteBuffers with Inflater to avoid JNI GetPrimitiveArrayCritical (GCLocker). */
 public final class RegionInput extends InflaterInputStream {
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     private static final AtomicBoolean REPORTED = new AtomicBoolean();
     private static final ThreadLocal<Scratch> SPARE = new ThreadLocal<>();
     private static final class Scratch {
         final byte[] page = new byte[8192], plain = new byte[256 * 1024];
+        final ByteBuffer directIn = ByteBuffer.allocateDirect(8192);
+        final ByteBuffer directOut = ByteBuffer.allocateDirect(256 * 1024);
     }
     private Scratch lease;
 
@@ -43,18 +47,24 @@ public final class RegionInput extends InflaterInputStream {
         // Reset on a bad trailer too, since stock may finish the NBT before reaching it.
         in.mark(0);
         try {
-            int size = 0;
+            ByteBuffer dIn = scratch.directIn;
+            ByteBuffer dOut = scratch.directOut;
+            dOut.clear();
             while (!inf.finished()) {
-                if (size == scratch.plain.length || inf.needsDictionary()) return null;
+                if (!dOut.hasRemaining() || inf.needsDictionary()) return null;
                 if (inf.needsInput()) {
                     int count = in.read(scratch.page);
                     if (count <= 0) return null;
-                    inf.setInput(scratch.page, 0, count);
+                    dIn.clear();
+                    dIn.put(scratch.page, 0, count).flip();
+                    inf.setInput(dIn);
                 }
-                int n = inf.inflate(scratch.plain, size, scratch.plain.length - size);
+                int n = inf.inflate(dOut);
                 if (n == 0 && !inf.finished() && !inf.needsInput()) return null;
-                size += n;
             }
+            int size = dOut.position();
+            dOut.flip();
+            dOut.get(scratch.plain, 0, size);
             if (AUDIT && REPORTED.compareAndSet(false, true))
                 System.out.println("AUDIT bulk region decode verified");
             lease = scratch;

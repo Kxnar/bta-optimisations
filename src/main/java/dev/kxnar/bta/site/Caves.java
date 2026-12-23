@@ -47,14 +47,20 @@ public final class Caves {
         }
     }
 
+    private static final ThreadLocal<double[]> WALK_SCRATCH=ThreadLocal.withInitial(()->new double[256*4]);
+    private static final ThreadLocal<int[]> LEFT_SCRATCH=ThreadLocal.withInitial(()->new int[256]);
+    private static final double[] EMPTY_D=new double[0];
+    private static final int[] EMPTY_I=new int[0];
+
     /** One tunnel. Only steps on which BTA could carve are kept. */
     private static final class Walk {
         final double maxRadius;
         final boolean room;
-        double[] x=new double[96],y=new double[96],z=new double[96],width=new double[96];
-        int[] left=new int[96];
+        /** Interleaved [x, y, z, width] per step, sized exactly to steps. */
+        final double[] coords;
+        final int[] left;
         final double flatten;
-        int steps;
+        final int steps;
         Walk first,second;
         // Column centres that any step of this tunnel or its branches can touch.
         double lowX=1e30,highX=-1e30,lowZ=1e30,highZ=-1e30;
@@ -76,6 +82,10 @@ public final class Caves {
             this.room=room;
             int branch=r.nextInt(end/2)+end/4;
             boolean steep=r.nextInt(6)==0;
+            double[] tmpD=WALK_SCRATCH.get();
+            int[] tmpL=LEFT_SCRATCH.get();
+            int n=0;
+            Walk f=null,s=null;
             for (;at<end;at++) {
                 double w=1.5+(double)(MathHelper.sin((float)at*(float)Math.PI/(float)end)*radius*1.0f);
                 float flat=MathHelper.cos(pitch),rise=MathHelper.sin(pitch);
@@ -90,32 +100,45 @@ public final class Caves {
                 tilt+=(r.nextFloat()-r.nextFloat())*r.nextFloat()*2.0f;
                 turn+=(r.nextFloat()-r.nextFloat())*r.nextFloat()*4.0f;
                 if (!room && at==branch && radius>1.0f) {
-                    first=new Walk(r.nextLong(),bx,by,bz,r.nextFloat()*0.5f+0.5f,yaw-1.5707964f,pitch/3.0f,at,end,1.0);
-                    second=new Walk(r.nextLong(),bx,by,bz,r.nextFloat()*0.5f+0.5f,yaw+1.5707964f,pitch/3.0f,at,end,1.0);
-                    include(first);
-                    include(second);
-                    break;
+                    // Persist our steps before recursing, since children reuse the thread-local scratch.
+                    long s1=r.nextLong();
+                    float r1=r.nextFloat()*0.5f+0.5f;
+                    long s2=r.nextLong();
+                    float r2=r.nextFloat()*0.5f+0.5f;
+                    this.steps=n;
+                    this.coords=n==0?EMPTY_D:Arrays.copyOf(tmpD,n*4);
+                    this.left=n==0?EMPTY_I:Arrays.copyOf(tmpL,n);
+                    f=new Walk(s1,bx,by,bz,r1,yaw-1.5707964f,pitch/3.0f,at,end,1.0);
+                    s=new Walk(s2,bx,by,bz,r2,yaw+1.5707964f,pitch/3.0f,at,end,1.0);
+                    this.first=f;
+                    this.second=s;
+                    include(f);
+                    include(s);
+                    return;
                 }
                 if (!room && r.nextInt(4)==0) continue;
-                if (steps==x.length) {
-                    int n=steps*2;
-                    x=Arrays.copyOf(x,n);
-                    y=Arrays.copyOf(y,n);
-                    z=Arrays.copyOf(z,n);
-                    width=Arrays.copyOf(width,n);
-                    left=Arrays.copyOf(left,n);
+                if (n==tmpL.length) {
+                    int cap=n*2;
+                    tmpD=Arrays.copyOf(tmpD,cap*4);
+                    tmpL=Arrays.copyOf(tmpL,cap);
+                    WALK_SCRATCH.set(tmpD);
+                    LEFT_SCRATCH.set(tmpL);
                 }
-                x[steps]=bx;
-                y[steps]=by;
-                z[steps]=bz;
-                width[steps]=w;
-                left[steps++]=end-at;
+                int base=n*4;
+                tmpD[base]=bx;
+                tmpD[base+1]=by;
+                tmpD[base+2]=bz;
+                tmpD[base+3]=w;
+                tmpL[n++]=end-at;
                 double reach=16.0+w*2.0;
                 lowX=Math.min(lowX,bx-reach-1);
                 highX=Math.max(highX,bx+reach+1);
                 lowZ=Math.min(lowZ,bz-reach-1);
                 highZ=Math.max(highZ,bz+reach+1);
             }
+            this.steps=n;
+            this.coords=n==0?EMPTY_D:Arrays.copyOf(tmpD,n*4);
+            this.left=n==0?EMPTY_I:Arrays.copyOf(tmpL,n);
         }
 
         private void include(Walk w) {
@@ -209,12 +232,14 @@ public final class Caves {
         private void follow(Walk w) {
             if (midX<w.lowX || midX>w.highX || midZ<w.lowZ || midZ>w.highZ) return;
             double far=w.maxRadius*w.maxRadius;
-            for (int i=0;i<w.steps;i++) {
-                double x=w.x[i],z=w.z[i],dx=x-midX,dz=z-midZ,length=w.left[i],width=w.width[i];
+            double[] c=w.coords;
+            int[] rem=w.left;
+            for (int i=0,b=0;i<w.steps;i++,b+=4) {
+                double x=c[b],z=c[b+2],dx=x-midX,dz=z-midZ,length=rem[i],width=c[b+3];
                 if (dx*dx+dz*dz-length*length>far) return;
                 if (x<midX-16.0-width*2.0 || z<midZ-16.0-width*2.0 || x>midX+16.0+width*2.0 || z>midZ+16.0+width*2.0)
                     continue;
-                if (carve(x,w.y[i],z,width,width*w.flatten) && w.room) return;
+                if (carve(x,c[b+1],z,width,width*w.flatten) && w.room) return;
             }
             if (w.first!=null) {
                 follow(w.first);
@@ -234,7 +259,7 @@ public final class Caves {
             short[] ids=blocks[section];
             if (ids==null) {
                 if (id==0) return;
-                ids=blocks[section]=new short[4096];
+                ids=blocks[section]=Stock.blocks(true);
             }
             if (id==0 && ids[cell]!=0) counts[section]--;
             else if (id!=0 && ids[cell]==0) counts[section]++;

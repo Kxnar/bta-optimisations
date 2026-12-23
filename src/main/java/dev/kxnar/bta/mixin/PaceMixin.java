@@ -26,6 +26,19 @@ abstract class PaceMixin {
     @Shadow public abstract void changeWorld(WorldClient world);
     @Shadow public abstract void displayScreen(Screen screen);
 
+    @Shadow public net.minecraft.client.entity.player.PlayerLocal thePlayer;
+
+    /** Runs once the clock knows how many ticks to do. */
+    @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/input/MouseInput;update()V"),allow=1)
+    private void opt$due(CallbackInfo ci) {
+        boolean ours=currentWorld!=null && !currentWorld.isClientSide && thePlayer!=null && !isGamePaused;
+        // After a teleport there may be nothing around the player yet.
+        boolean ready=!ours || Slices.busy() || !(currentWorld.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider stream)
+                || stream.settled(thePlayer.x,thePlayer.z);
+        timer.frames=Slices.due(timer.frames,ours,ready);
+        if (Slices.behind()) timer.partialTicks=1;
+    }
+
     @Inject(method="run",at=@At(value="INVOKE",target=
             "Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
     private void opt$pace(CallbackInfo ci) {
@@ -39,6 +52,7 @@ abstract class PaceMixin {
             return;
         }
         if (textureManager instanceof Animations.Sliced some) some.btaopt$slice(timer.partialTicks);
+        dev.kxnar.bta.Veil.frame();
         if (!isGamePaused) Crew.frame();
     }
 }

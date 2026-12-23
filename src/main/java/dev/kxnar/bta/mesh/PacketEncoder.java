@@ -14,7 +14,7 @@ import java.util.Arrays;
  * them again returns the same float.
  */
 final class PacketEncoder {
-    private static final int BIAS=16,TEMPLATE=128;
+    private static final int BIAS=16,TEMPLATE=128,TINTS=32;
     /** Words in BTA's six vertices: position, colour and normal, UV across two halves, shade and light. */
     private static final int QUAD=42;
     private ByteBuffer words=ByteBuffer.allocateDirect(1<<18).order(ByteOrder.nativeOrder());
@@ -23,8 +23,9 @@ final class PacketEncoder {
     /** Each quad's words in their final order. */
     private int[] ordered=new int[4*1024];
     private int[] source=new int[QUAD*1024];
-    private int[] table=new int[32*256];
+    private int[] table=new int[TINTS*256];
     private byte[] ranks=new byte[256];
+    private int[] tflags=new int[256],tGreedy=new int[256];
     private int known;
     private final float[] low=new float[3],high=new float[3];
     /** One per facing for quads without holes, and one for all others. */
@@ -35,6 +36,10 @@ final class PacketEncoder {
      */
     private static final int LAYERS=18;
     private final int[] next=new int[RUNS*LAYERS];
+    private final int[] bHead=new int[RUNS*LAYERS],cHead=new int[256],cStamp=new int[256];
+    private int[] bNext=new int[1024],cNext=new int[1024],qPlane=new int[1024];
+    private boolean[] consumed=new boolean[1024];
+    private int cTick;
     private Holes holes;
     private final int[] slots=new int[2048],stamps=new int[2048];
     private int stamp;
@@ -55,12 +60,21 @@ final class PacketEncoder {
         place=new short[size];
         ordered=new int[size*4];
         source=new int[size*QUAD];
+        bNext=new int[size];
+        cNext=new int[size];
+        qPlane=new int[size];
+        consumed=new boolean[size];
     }
 
     private Packet finish(int size,int n,int flags,int[] starts,byte[] box,boolean flat) {
+        ByteBuffer direct=PacketPool.take(size);
+        if (direct!=null) {
+            direct.put(0,words,0,size);
+            return new Packet(null,direct,size,n,flags,starts,box,false,flat,false);
+        }
         byte[] data=new byte[size];
         words.get(0,data);
-        return new Packet(data,size,n,flags,starts,box,false,flat);
+        return new Packet(data,null,size,n,flags,starts,box,false,flat,false);
     }
 
     /** Index into {@link #next} for a quad at this height above the section's side in its own direction. */
@@ -118,7 +132,11 @@ final class PacketEncoder {
                     v0=Math.min(v0,v.v()); v1=Math.max(v1,v.v());
                 }
                 faces[s<<3|f]=(byte)(Facing.RANK[Facing.of(this.shape)]+behind(u0,v0,u1,v1));
-                int normal=(face.nx()&255) | (face.ny()&255)<<8 | (face.nz()&255)<<16;
+                int cell=tileCell(u0,v0,u1,v1);
+                if (cell!=0) bits|=4096|(cell>>>8)<<16;
+                int glow=holes==null || holes.hasEmissive(u0,v0,u1,v1)?1<<24:0;
+                int nf=normalFace(face.nx(),face.ny(),face.nz());
+                int normal=(face.nx()&255) | (face.ny()&255)<<8 | (face.nz()&255)<<16 | glow | nf<<25;
                 for (int i=0;i<4;i++) {
                     var v=face.corners().get(i);
                     out.putFloat(v.u()).putFloat(v.v()).putInt(bits).putInt(normal);
@@ -195,22 +213,136 @@ final class PacketEncoder {
             place[q]=(short)spot;
             next[spot]++;
             quads[4*q]=bx+BIAS | by+BIAS<<10 | bz+BIAS<<20;
-            quads[4*q+1]=n+at*(TEMPLATE>>4);
+            quads[4*q+1]=at;
             quads[4*q+2]=shades;
             quads[4*q+3]=lights;
         }
+        boolean flat=!sort && low[1]==high[1] && low[1]>=originY && low[1]<=originY+16 && spread(n,originX,originZ);
+        var store=TerrainView.MAIN.store();
+        boolean doGreedy=n>1 && (sort || flat) && store!=null && store.greedy();
+        int outN=doGreedy?greedyMerge(n,originX,originY,originZ,sort):n;
+        boolean anyMerged=outN<n;
         int[] starts=null;
-        if (sort) starts=runs(n);
+        if (sort) starts=runs(outN);
         else next[0]=0;
-        for (int q=0;q<n;q++) System.arraycopy(quads,4*q,ordered,next[place[q]]++*4,4);
-        for (int t=0;t<known;t++) table[t*32+7]=ranks[t];
-        byte[] data=new byte[n*16+known*TEMPLATE];
-        ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,n*4).put(table,0,known*32);
+        for (int q=0;q<n;q++) {
+            if (doGreedy && consumed[q]) continue;
+            int word1=quads[4*q+1],tpl=word1&0xfffff;
+            int dst=next[place[q]]++*4;
+            ordered[dst]=quads[4*q];
+            ordered[dst+1]=(outN+tpl*(TEMPLATE>>4))|(word1&0xfff00000);
+            ordered[dst+2]=quads[4*q+2];
+            ordered[dst+3]=quads[4*q+3];
+        }
+        for (int t=0;t<known;t++) {
+            int f=tflags[t],base=t*TINTS;
+            table[base+7]=table[base+15]=table[base+23]=table[base+31]=f;
+        }
+        int totalBytes=outN*16+known*TEMPLATE;
+        ByteBuffer direct=PacketPool.take(totalBytes);
+        byte[] data=null;
+        if (direct!=null) {
+            IntBuffer ib=direct.asIntBuffer();
+            ib.put(ordered,0,outN*4).put(table,0,known*TINTS);
+        } else {
+            data=new byte[totalBytes];
+            ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,outN*4).put(table,0,known*TINTS);
+        }
         byte[] box={low(low[0]-originX),low(low[1]-originY),low(low[2]-originZ),
                 high(high[0]-originX),high(high[1]-originY),high(high[2]-originZ)};
         for (byte b:box) if (b==Byte.MIN_VALUE) box=null;
-        boolean flat=!sort && low[1]==high[1] && low[1]>=originY && low[1]<=originY+16 && spread(n,originX,originZ);
-        return new Packet(data,data.length,n,Packet.TABLE,starts,box,false,flat);
+        return new Packet(data,direct,totalBytes,outN,Packet.TABLE,starts,box,false,flat,anyMerged);
+    }
+
+    private static int byteAt(int word,int k) { return word>>>(8*k)&255; }
+
+    private int findMatch(int cell,int tpl,int plane,int sh,int li,int g) {
+        if (cStamp[cell]!=cTick) return -1;
+        for (int q=cHead[cell];q>=0;q=cNext[q]) {
+            if (!consumed[q] && quads[4*q+1]==tpl && qPlane[q]==plane && quads[4*q+2]==sh && quads[4*q+3]==li) return q;
+        }
+        return -1;
+    }
+
+    /** Exact 2D/1D greedy merging of coplanar, same-template, lighting-compatible unit quads. */
+    private int greedyMerge(int n,int originX,int originY,int originZ,boolean sort) {
+        // Merge solid opaque runs (0..Facing.COUNT-1) and flat water (!sort). Cutout runs stay unmerged.
+        int buckets=sort?Facing.COUNT*LAYERS:1;
+        Arrays.fill(bHead,0,buckets,-1);
+        Arrays.fill(consumed,0,n,false);
+        for (int q=0;q<n;q++) {
+            int spot=place[q];
+            if (spot>=buckets) continue;
+            bNext[q]=bHead[spot];
+            bHead[spot]=q;
+        }
+        int outN=n;
+        for (int spot=0;spot<buckets;spot++) {
+            int first=bHead[spot];
+            if (first<0 || bNext[first]<0) continue;
+            if (++cTick==0) {
+                Arrays.fill(cStamp,0);
+                cTick=1;
+            }
+            int placed=0;
+            for (int q=first;q>=0;q=bNext[q]) {
+                int tpl=quads[4*q+1],g=tGreedy[tpl];
+                if (g==0) continue;
+                int blk=quads[4*q],bx=(blk&1023)-BIAS,by=(blk>>10&1023)-BIAS,bz=(blk>>20&1023)-BIAS;
+                int axis=(g&3)-1;
+                int cu=axis==0?by-originY:bx-originX;
+                int cv=axis==2?by-originY:bz-originZ;
+                if ((cu|cv)<0 || cu>=16 || cv>=16) continue;
+                qPlane[q]=axis==0?bx:axis==1?by:bz;
+                int cell=cv<<4|cu;
+                if (cStamp[cell]!=cTick) {
+                    cStamp[cell]=cTick;
+                    cHead[cell]=-1;
+                }
+                cNext[q]=cHead[cell];
+                cHead[cell]=q;
+                placed++;
+            }
+            if (placed<2) continue;
+            for (int cv=0;cv<16;cv++) for (int cu=0;cu<16;cu++) {
+                int cell=cv<<4|cu;
+                if (cStamp[cell]!=cTick) continue;
+                for (int q=cHead[cell];q>=0;q=cNext[q]) {
+                    if (consumed[q]) continue;
+                    int tpl=quads[4*q+1],g=tGreedy[tpl];
+                    int plane=qPlane[q],sh=quads[4*q+2],li=quads[4*q+3];
+                    int k00=g>>4&3,k10=g>>6&3,k01=g>>8&3,k11=g>>10&3;
+                    boolean flatU=byteAt(sh,k00)==byteAt(sh,k10) && byteAt(sh,k01)==byteAt(sh,k11)
+                            && byteAt(li,k00)==byteAt(li,k10) && byteAt(li,k01)==byteAt(li,k11);
+                    boolean flatV=byteAt(sh,k00)==byteAt(sh,k01) && byteAt(sh,k10)==byteAt(sh,k11)
+                            && byteAt(li,k00)==byteAt(li,k01) && byteAt(li,k10)==byteAt(li,k11);
+                    if (!flatU && !flatV) continue;
+                    int w=1;
+                    if (flatU) {
+                        while (cu+w<16 && findMatch(cv<<4|(cu+w),tpl,plane,sh,li,g)>=0) w++;
+                    }
+                    int h=1;
+                    if (flatV) {
+                        outer:
+                        while (cv+h<16) {
+                            for (int x=0;x<w;x++) if (findMatch((cv+h)<<4|(cu+x),tpl,plane,sh,li,g)<0) break outer;
+                            h++;
+                        }
+                    }
+                    if (w==1 && h==1) continue;
+                    for (int dy=0;dy<h;dy++) for (int dx=0;dx<w;dx++) {
+                        if (dx==0 && dy==0) continue;
+                        int m=findMatch((cv+dy)<<4|(cu+dx),tpl,plane,sh,li,g);
+                        consumed[m]=true;
+                    }
+                    int saved=w*h-1;
+                    outN-=saved;
+                    next[spot]-=saved;
+                    quads[4*q+1]=tpl | (w-1)<<20 | (h-1)<<24 | (g&7)<<28;
+                }
+            }
+        }
+        return outN;
     }
 
     private boolean same(int a,int b) {
@@ -265,27 +397,86 @@ final class PacketEncoder {
                 slots[slot]=known;
                 break;
             }
-            int k=slots[slot]*32;
+            int k=slots[slot]*TINTS;
             if (Arrays.equals(table,k,k+32,c,0,32)) return slots[slot];
         }
         int at=known++;
         if (ranks.length<known) {
             ranks=Arrays.copyOf(ranks,known*2);
-            table=Arrays.copyOf(table,known*64);
+            tflags=Arrays.copyOf(tflags,known*2);
+            tGreedy=Arrays.copyOf(tGreedy,known*2);
+            table=Arrays.copyOf(table,known*2*TINTS);
         }
-        // Its facing follows from the rest, and only goes into the packet.
-        ranks[at]=0;
-        if (sort) {
-            float u0=2,v0=2,u1=-1,v1=-1;
-            for (int o=0;o<32;o+=8) {
-                float u=Float.intBitsToFloat(c[o+5]),v=Float.intBitsToFloat(c[o+6]);
-                u0=Math.min(u0,u); u1=Math.max(u1,u);
-                v0=Math.min(v0,v); v1=Math.max(v1,v);
-            }
-            ranks[at]=(byte)(Facing.RANK[Facing.of(shape)]+behind(u0,v0,u1,v1));
+        // Its facing and precomputed bounds follow from the corners.
+        float u0=Float.POSITIVE_INFINITY,v0=Float.POSITIVE_INFINITY,u1=Float.NEGATIVE_INFINITY,v1=Float.NEGATIVE_INFINITY;
+        boolean tinted=false;
+        for (int o=0;o<32;o+=8) {
+            float u=Float.intBitsToFloat(c[o+5]),v=Float.intBitsToFloat(c[o+6]);
+            if (u<u0) u0=u; if (u>u1) u1=u;
+            if (v<v0) v0=v; if (v>v1) v1=v;
+            if ((c[o+3]&0xffffff)!=0xffffff) tinted=true;
         }
-        System.arraycopy(c,0,table,at*32,32);
+        int facing=Facing.of(shape);
+        ranks[at]=sort?(byte)(Facing.RANK[facing]+behind(u0,v0,u1,v1)):0;
+        int cell=tileCell(u0,v0,u1,v1);
+        tGreedy[at]=cell!=0?greedyInfo(c,facing,u0,v0,u1,v1,cell):0;
+        int f=(holes==null || holes.hasEmissive(u0,v0,u1,v1)?1:0)
+                |(tinted && (holes==null || holes.hasMask(u0,v0,u1,v1))?2:0)
+                |(normalFace((byte)(c[3]>>24),(byte)c[4],(byte)(c[4]>>8))<<4)
+                |cell;
+        tflags[at]=f;
+        System.arraycopy(c,0,table,at*TINTS,32);
         return at;
+    }
+
+    /** Returns 128 | tx<<8 | ty<<16 if UVs lie strictly within one atlas tile cell (tx<64, ty<32), else 0. */
+    private int tileCell(float u0,float v0,float u1,float v1) {
+        if (holes==null || holes.cols<=0 || holes.rows<=0 || !(u1>u0 && v1>v0)) return 0;
+        int cols=holes.cols,rows=holes.rows;
+        int tx0=(int)Math.floor(u0*cols+1e-4f),tx1=(int)Math.floor(u1*cols-1e-4f);
+        int ty0=(int)Math.floor(v0*rows+1e-4f),ty1=(int)Math.floor(v1*rows-1e-4f);
+        if (tx0==tx1 && ty0==ty1 && tx0>=0 && tx0<cols && ty0>=0 && ty0<rows && tx0<64 && ty0<32)
+            return 128|tx0<<8|ty0<<16;
+        return 0;
+    }
+
+    private static int normalFace(byte nx,byte ny,byte nz) {
+        if (ny==0 && nz==0) return nx<0?0:nx>0?1:7;
+        if (nx==0 && nz==0) return ny<0?2:ny>0?3:7;
+        if (nx==0 && ny==0) return nz<0?4:nz>0?5:7;
+        return 7;
+    }
+
+    private int greedyInfo(int[] c,int facing,float u0,float v0,float u1,float v1,int cell) {
+        if (facing==Facing.OTHER || !(u1>u0 && v1>v0)) return 0;
+        int tx=cell>>>8&255,ty=cell>>>16&255;
+        // Merged quads repeat across a full array layer; require full-tile UVs.
+        if (Math.abs(u0*holes.cols-tx)>1e-3f || Math.abs(u1*holes.cols-(tx+1))>1e-3f
+                || Math.abs(v0*holes.rows-ty)>1e-3f || Math.abs(v1*holes.rows-(ty+1))>1e-3f) return 0;
+        int axis=facing>>1,uAxis=axis==0?1:0,vAxis=axis==2?1:2;
+        int k00=-1,k10=-1,k01=-1,k11=-1;
+        int plane=c[axis];
+        for (int k=0;k<4;k++) {
+            int o=8*k;
+            if (c[o+axis]!=plane) return 0;
+            float fu=Float.intBitsToFloat(c[o+uAxis]),fv=Float.intBitsToFloat(c[o+vAxis]);
+            int cu=fu==0f?0:fu==1f?1:-1,cv=fv==0f?0:fv==1f?1:-1;
+            if ((cu|cv)<0) return 0;
+            int idx=cu|cv<<1;
+            if (idx==0) k00=k; else if (idx==1) k10=k; else if (idx==2) k01=k; else k11=k;
+        }
+        if ((k00|k10|k01|k11)<0) return 0;
+        int u00=c[8*k00+5],u10=c[8*k10+5],u01=c[8*k01+5],u11=c[8*k11+5];
+        int v00=c[8*k00+6],v10=c[8*k10+6],v01=c[8*k01+6],v11=c[8*k11+6];
+        int uLo=Float.floatToRawIntBits(u0),uHi=Float.floatToRawIntBits(u1);
+        int vLo=Float.floatToRawIntBits(v0),vHi=Float.floatToRawIntBits(v1);
+        if ((u00!=uLo && u00!=uHi) || (u10!=uLo && u10!=uHi) || (u01!=uLo && u01!=uHi) || (u11!=uLo && u11!=uHi)) return 0;
+        if ((v00!=vLo && v00!=vHi) || (v10!=vLo && v10!=vHi) || (v01!=vLo && v01!=vHi) || (v11!=vLo && v11!=vHi)) return 0;
+        boolean uW;
+        if (u00==u01 && u10==u11 && u00!=u10 && v00==v10 && v01==v11 && v00!=v01) uW=true;
+        else if (u00==u10 && u01==u11 && u00!=u01 && v00==v01 && v10==v11 && v00!=v10) uW=false;
+        else return 0;
+        return (axis+1)|(uW?4:0)|k00<<4|k10<<6|k01<<8|k11<<10;
     }
 
     /** Whether each quad has one of the section's 16 by 16 columns for itself. */
@@ -313,19 +504,31 @@ final class PacketEncoder {
 
     /** The vertices a packet draws, for comparison with BTA's own. */
     static void restore(Packet packet,ByteBuffer out) {
-        var in=ByteBuffer.wrap(packet.data).order(ByteOrder.nativeOrder());
-        for (int q=0;q<packet.quads;q++) for (int i=0;i<6;i++) {
-            int k=i<3?i:i==3?0:i-2;
+        var in=packet.direct!=null?packet.direct:ByteBuffer.wrap(packet.data).order(ByteOrder.nativeOrder());
+        for (int q=0;q<packet.quads;q++) {
             if ((packet.flags&Packet.TABLE)!=0) {
-                int block=in.getInt(q*16),at=in.getInt(q*16+4)*16+k*32;
-                out.putFloat((block&1023)-BIAS+in.getFloat(at)).putFloat((block>>10&1023)-BIAS+in.getFloat(at+4))
-                        .putFloat((block>>20&1023)-BIAS+in.getFloat(at+8)).putInt(in.getInt(at+12))
-                        .putShort((short)in.getInt(at+16)).putInt(in.getInt(at+20)).putInt(in.getInt(at+24))
-                        .put((byte)(in.getInt(q*16+8)>>>8*k)).put((byte)(in.getInt(q*16+12)>>>8*k));
-            } else {
+                int block=in.getInt(q*16),word1=in.getInt(q*16+4);
+                int mAxis=word1>>>28&3;
+                int off=(word1&0xfffff)*16;
+                int mw=mAxis==0?1:(word1>>>20&15)+1,mh=mAxis==0?1:(word1>>>24&15)+1;
+                int bx=(block&1023)-BIAS,by=(block>>10&1023)-BIAS,bz=(block>>20&1023)-BIAS;
+                int sh=in.getInt(q*16+8),li=in.getInt(q*16+12);
+                for (int dv=0;dv<mh;dv++) for (int du=0;du<mw;du++) {
+                    int dx=mAxis==1?0:du,dy=mAxis==1?du:mAxis==3?dv:0,dz=mAxis==3?0:dv;
+                    for (int i=0;i<6;i++) {
+                        int k=i<3?i:i==3?0:i-2;
+                        int at=off+k*32;
+                        out.putFloat(bx+dx+in.getFloat(at)).putFloat(by+dy+in.getFloat(at+4))
+                                .putFloat(bz+dz+in.getFloat(at+8)).putInt(in.getInt(at+12))
+                                .putShort((short)in.getInt(at+16)).putInt(in.getInt(at+20)).putInt(in.getInt(at+24))
+                                .put((byte)(sh>>>8*k)).put((byte)(li>>>8*k));
+                    }
+                }
+            } else for (int i=0;i<6;i++) {
+                int k=i<3?i:i==3?0:i-2;
                 int at=in.getInt(12)*16+q*8,key=in.getInt(at);
                 int face=16+((key>>12&255)-1)*384+(key>>20&7)*64+k*16;
-                int corner=in.getInt(face+8)>>>3*k,normal=in.getInt(face+12);
+                int corner=in.getInt(face+8)>>>3*k,normal=in.getInt(face+12)&0xffffff;
                 out.putFloat(in.getInt(0)+(key&15)+(corner&1)).putFloat(in.getInt(4)+(key>>8&15)+(corner>>1&1))
                         .putFloat(in.getInt(8)+(key>>4&15)+(corner>>2&1)).putInt(0xffffff | normal<<24)
                         .putShort((short)(normal>>>8)).putInt(in.getInt(face)).putInt(in.getInt(face+4))

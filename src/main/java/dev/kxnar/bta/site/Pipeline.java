@@ -60,7 +60,7 @@ public final class Pipeline implements Crew.Source {
     private final byte[] sun;
     private final ReentrantLock lock=new ReentrantLock();
     private final Condition changed=lock.newCondition();
-    private final Long2ObjectOpenHashMap<Cell> cells=new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Cell> cells=new Long2ObjectOpenHashMap<>(8192);
     /** Everything below LIT that has terrain. */
     private final ArrayList<Cell> open=new ArrayList<>();
     /**
@@ -425,7 +425,10 @@ public final class Pipeline implements Crew.Source {
             }
             while (dev.kxnar.bta.SaveBatch.pending(world,x,z)) LockSupport.parkNanos(200_000);
             Chunk saved=storage.loadChunk(world,x,z);
-            if (saved!=null) return saved;
+            if (saved!=null) {
+                Stock.settleLoaded(saved);
+                return saved;
+            }
         } catch (java.io.IOException broken) {
             System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR,"Error loading chunk at "+x+", "+z,broken);
         }
@@ -434,9 +437,11 @@ public final class Pipeline implements Crew.Source {
 
     private void raw(Worker worker,Cell cell) {
         SiteWorld site=worker.site(this);
+        reuse();
         Chunk chunk=load(cell.x,cell.z);
         if (chunk==null) {
             chunk=site.generate(cell.x,cell.z);
+            Stock.settle(chunk);
             // Identical terrain can be generated again at any time.
             chunk.isModified=false;
         }
@@ -446,6 +451,32 @@ public final class Pipeline implements Crew.Source {
             cell.busy=false;
             stage(cell,chunk.isTerrainPopulated?DECORATED:RAW);
         } finally { lock.unlock(); }
+    }
+
+    /** Columns that have left, first the one that did so first. Lock held. */
+    private final ArrayDeque<Stock.Left> left=new ArrayDeque<>();
+
+    /** Takes back the arrays of a few columns, as many as this one needs and some more. */
+    private void reuse() {
+        Stock.Left[] ripe=null;
+        long quiet=Stock.quiet();
+        Stock.reuse(quiet);
+        lock.lock();
+        try {
+            for (int i=0,n=0;i<16 && n<4;i++) {
+                var first=left.peek();
+                if (first==null || !first.ripe(quiet)) break;
+                left.poll();
+                // The save thread reads the arrays themselves.
+                if (!written(first.x,first.z)) {
+                    left.add(new Stock.Left(first));
+                    continue;
+                }
+                if (ripe==null) ripe=new Stock.Left[4];
+                ripe[n++]=first;
+            }
+        } finally { lock.unlock(); }
+        if (ripe!=null) for (var column:ripe) if (column!=null) column.collect();
     }
 
     private static void own(Chunk chunk,World world,boolean loaded) {
@@ -547,11 +578,13 @@ public final class Pipeline implements Crew.Source {
         byte[][] pages=worker.flood.solve(near,lamps,!world.getWorldType().hasCeiling(),sun);
         Chunk chunk=cell.chunk;
         boolean quiet=true,differs=false;
+        var old=new byte[16][];
         for (int i=0;i<16;i++) {
             var section=chunk.getSection(i);
             byte[] page=pages[i];
             if (!differs) differs=page==null?section.lightData!=null && !dark(section.lightData)
                     :!Arrays.equals(page,section.lightData);
+            if (section.lightData!=null && section.lightData.length==4096 && !dev.kxnar.bta.SharedLight.shared(section.lightData)) old[i]=section.lightData;
             section.lightData=page;
             if (quiet && section.blocks!=null) for (short id:section.blocks) if (Traits.REACTS[id&0x3fff]) { quiet=false; break; }
         }
@@ -563,6 +596,7 @@ public final class Pipeline implements Crew.Source {
         lock.lock();
         try {
             cell.busy=false;
+            if (Stock.on()) left.add(new Stock.Left(cell.x,cell.z,null,old));
             boolean clean=true;
             for (Cell n:cell.near) {
                 n.readers--;
@@ -611,8 +645,11 @@ public final class Pipeline implements Crew.Source {
         // Only the game thread writes these, and it calls this in every frame.
         boolean moved=player!=focused || x!=cx || z!=cz || gx!=this.gx || gz!=this.gz || reach!=this.reach || origin!=this.origin
                 || ox!=this.ox || oz!=this.oz;
-        if (!moved && !stale && joined) return;
-        lock.lock();
+        boolean due=stale && (moved || System.nanoTime()-lastPrune>=50_000_000L);
+        if (!moved && !due && joined) return;
+        if (!joined) lock.lock();
+        // The next frame tries again.
+        else if (!soon()) return;
         try {
             focused=player;
             cx=x;
@@ -624,6 +661,7 @@ public final class Pipeline implements Crew.Source {
             this.ox=ox;
             this.oz=oz;
             if (moved) {
+                Stock.expect(reach-1);
                 if (player) {
                     square(x,z,reach+RAW_RING);
                     if (gx!=x || gz!=z) square(gx,gz,reach+RAW_RING);
@@ -632,7 +670,7 @@ public final class Pipeline implements Crew.Source {
                 stale=true;
                 sorted=none=false;
             }
-            if (stale) prune();
+            if (moved || due) prune();
         } finally { lock.unlock(); }
         if (!joined) {
             // Not from the constructor, because the world is still being built then.
@@ -642,20 +680,41 @@ public final class Pipeline implements Crew.Source {
         } else if (moved) Crew.wake();
     }
     private boolean stale,joined;
+    private long lastPrune;
+    private final ArrayList<Cell> pruneBuf=new ArrayList<>();
+
+    /**
+     * Takes the lock unless that takes longer than a frame can spare. A worker holds it for a few
+     * microseconds, but for much longer if its core is taken away from it in the meantime.
+     */
+    private boolean soon() {
+        try { return lock.tryLock(300,TimeUnit.MICROSECONDS); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return lock.tryLock();
+        }
+    }
 
     private void square(int x,int z,int radius) {
         for (int dz=-radius;dz<=radius;dz++) for (int dx=-radius;dx<=radius;dx++) ensure(x+dx,z+dz);
     }
 
     private void prune() {
+        lastPrune=System.nanoTime();
         stale=false;
         int limit=Math.max(reach,2)+RAW_RING+KEEP;
-        for (Cell cell:cells.values().toArray(new Cell[0])) {
+        pruneBuf.clear();
+        for (Cell cell:cells.values()) {
             if (distance(cell)<=limit) continue;
             if (cell.busy || cell.readers!=0 || cell.stage==LIVE || cell==urgent) {
                 stale=true;
                 continue;
             }
+            pruneBuf.add(cell);
+        }
+        if (pruneBuf.isEmpty()) return;
+        for (int i=0,n=pruneBuf.size();i<n;i++) {
+            Cell cell=pruneBuf.get(i);
             Chunk chunk=cell.chunk;
             int stage=cell.stage;
             remove(cell);
@@ -663,7 +722,9 @@ public final class Pipeline implements Crew.Source {
                 own(chunk,world,false);
                 post(chunk);
             }
+            if (stage>=RAW && Stock.on()) left.add(new Stock.Left(cell.x,cell.z,chunk,null));
         }
+        pruneBuf.clear();
         lit.removeIf(c->{
             if (c.stage==LIT) return false;
             c.listed=false;
@@ -704,7 +765,7 @@ public final class Pipeline implements Crew.Source {
             check();
             return null;
         }
-        lock.lock();
+        if (!soon()) return null;
         try {
             check();
             Cell best=null;
@@ -726,8 +787,15 @@ public final class Pipeline implements Crew.Source {
                     at=i;
                 }
             }
-            if (best==null) none=true;
-            return best==null?null:claim(best);
+            if (best==null) {
+                none=true;
+                return null;
+            }
+            best.listed=false;
+            Cell last=lit.remove(lit.size()-1);
+            if (at<lit.size()) lit.set(at,last);
+            stage(best,LIVE);
+            return best;
         } finally { lock.unlock(); }
     }
     /** Nothing in {@link #lit} is wanted. Until that changes the game thread need not ask for the lock. */
@@ -740,18 +808,55 @@ public final class Pipeline implements Crew.Source {
         return cell;
     }
 
-    /** Block until this column is finished. Every worker helps. */
+    /** Lock held. */
+    private Cell need(int x,int z) {
+        for (int dz=-RAW_RING;dz<=RAW_RING;dz++) for (int dx=-RAW_RING;dx<=RAW_RING;dx++) ensure(x+dx,z+dz);
+        Cell cell=ensure(x,z);
+        urgent=cell;
+        Crew.alarm();
+        return cell;
+    }
+
+    /** Has every worker help with this column, but does not wait for it. */
+    public void ask(int x,int z) {
+        if (!soon()) return;
+        try {
+            asked=true;
+            Cell cell=cells.get(key(x,z));
+            if (cell!=null && cell.stage>=LIT) urgent=null;
+            else if (cell==null || cell!=urgent) need(x,z);
+        } finally { lock.unlock(); }
+    }
+    private boolean asked;
+
+    /** Nobody waits for what {@link #ask} asked for any more. */
+    public void calm() {
+        if (!asked || !soon()) return;
+        asked=false;
+        urgent=null;
+        lock.unlock();
+    }
+
+    /**
+     * Return this column once it is finished. Every worker helps. A tick lets
+     * the game draw frames meanwhile, and anybody else waits right here.
+     */
     public Cell demand(int x,int z) {
         long start=System.nanoTime();
         lock.lock();
         try {
-            for (int dz=-RAW_RING;dz<=RAW_RING;dz++) for (int dx=-RAW_RING;dx<=RAW_RING;dx++) ensure(x+dx,z+dz);
-            Cell cell=ensure(x,z);
-            urgent=cell;
-            Crew.alarm();
+            Cell cell=need(x,z);
             while (cell.stage<LIT) {
                 check();
                 if (closed) throw new IllegalStateException("Column requested after close");
+                if (dev.kxnar.bta.Slices.patient()) {
+                    lock.unlock();
+                    try { dev.kxnar.bta.Slices.starve(); }
+                    finally { lock.lock(); }
+                    // The game thread may have asked for another one, or moved the focus.
+                    if (urgent!=cell || cell.dropped) cell=need(x,z);
+                    continue;
+                }
                 try { changed.await(100,TimeUnit.MILLISECONDS); }
                 catch (InterruptedException ignored) { /* the caller needs this column */ }
             }
@@ -849,8 +954,8 @@ public final class Pipeline implements Crew.Source {
         finally { lock.unlock(); }
     }
 
-    /** Place structure writes that arrived for live columns. */
-    public void settleSpills() {
+    /** Place structure writes that arrived for live columns within the time deadline. */
+    public void settleSpills(long deadline) {
         while (!liveSpills.isEmpty()) {
             Spill spill=nextLiveSpill();
             if (spill==null) return;
@@ -864,8 +969,11 @@ public final class Pipeline implements Crew.Source {
                 }
             } finally { lock.unlock(); }
             spill.place(world,cell.chunk);
+            if (deadline!=0 && System.nanoTime()>=deadline) return;
         }
     }
+
+    public void settleSpills() { settleSpills(0); }
 
     /**
      * Write every column that only exists here. Used before BTA's own full save,
@@ -968,11 +1076,13 @@ public final class Pipeline implements Crew.Source {
             boolean before=paused;
             paused=true;
             while (active!=0) changed.awaitUninterruptibly();
+            Stock.leave(cells.values());
             cells.clear();
             open.clear();
             bare.clear();
             bared=0;
             lit.clear();
+            left.clear();
             // The next focus starts over.
             reach=-1;
             paused=before;

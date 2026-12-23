@@ -21,6 +21,8 @@ import net.minecraft.core.world.pos.*;
  */
 public final class StreamProvider extends ChunkProviderThreadedClient implements Neighbourhood {
     private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
+    /** True during render-only queries that must never block waiting for ungenerated chunks. */
+    public static boolean noDemand;
     private static final long FRAME_NS=Long.getLong("btaopt.publishMicros",2000)*1000;
     private final Thread owner=Thread.currentThread();
     private final Pipeline pipeline;
@@ -42,6 +44,8 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     public StreamProvider(World world,ChunkLoader storage,ChunkGenerator generator) {
         super(world,storage,generator);
         dev.kxnar.bta.mesh.Rehearsal.end();
+        Classes.end();
+        dev.kxnar.bta.site.Stock.open();
         pipeline=new Pipeline(world,storage,SharedLight.sunlight());
         dev.kxnar.bta.site.Crew.rally();
     }
@@ -103,7 +107,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (c!=null) return c;
         if (world.findingSpawnPoint) return sketch(key);
         // BTA still detaches block entities from their columns after it has saved the world.
-        if (!priority || over || !isChunkValid(key)) return empty;
+        if (!priority || over || noDemand || !isChunkValid(key)) return empty;
         // Something needs this column now. BTA would build it right here.
         focus();
         letGo();
@@ -151,6 +155,21 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (complete.contains(key)) return true;
         for (int cx=x;cx<=maxX;cx++) for (int cz=z;cz<=maxZ;cz++) if (find(cx,cz)==null) return false;
         complete.add(key);
+        return true;
+    }
+
+    /**
+     * Whether a tick can go on without waiting for a column around the player. If not, the
+     * nearest one that is missing comes before all others. Between two ticks only.
+     */
+    public boolean settled(double x,double z) {
+        int px=(int)Math.floor(x/16),pz=(int)Math.floor(z/16);
+        for (int r=0;r<=1;r++) for (int dz=-r;dz<=r;dz++) for (int dx=-r;dx<=r;dx++) {
+            if (resident(px+dx,pz+dz)!=null || !isChunkValid(probe.set(px+dx,pz+dz))) continue;
+            pipeline.ask(px+dx,pz+dz);
+            return false;
+        }
+        pipeline.calm();
         return true;
     }
 
@@ -226,16 +245,23 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     private void letGo() {
         if (unlinked.isEmpty()) return;
         var departing=((dev.kxnar.bta.site.SiteHooks)world).btaopt$departing();
+        // Each look through these lists is a long one, so there is one for all columns.
+        var tiles=new HashSet<net.minecraft.core.block.entity.TileEntity>();
+        var gone=new HashSet<net.minecraft.core.entity.Entity>();
         for (Chunk c:unlinked) {
-            if (!c.tileEntityMap.isEmpty()) world.tileEntityList.removeAll(c.tileEntityMap.values());
+            tiles.addAll(c.tileEntityMap.values());
             for (int i=0;i<16;i++) {
                 var entities=c.getSection(i).entities;
                 if (entities.isEmpty()) continue;
                 // BTA never takes the player off its list. They have only moved elsewhere.
                 entities.removeIf(entity->entity instanceof net.minecraft.core.entity.player.Player);
-                world.entities.removeAll(entities);
-                departing.removeAll(entities);
+                gone.addAll(entities);
             }
+        }
+        if (!tiles.isEmpty()) world.tileEntityList.removeAll(tiles);
+        if (!gone.isEmpty()) {
+            world.entities.removeAll(gone);
+            departing.removeAll(gone);
         }
         unlinked.clear();
         pipeline.release();
@@ -256,18 +282,19 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
     }
 
     private void publish(long budget) {
-        long start=System.nanoTime();
+        long deadline=System.nanoTime()+budget;
         do {
             var cell=pipeline.next();
             if (cell==null) break;
             insert(cell);
-        } while (System.nanoTime()-start<budget);
-        pipeline.settleSpills();
+        } while (System.nanoTime()<deadline);
+        pipeline.settleSpills(deadline);
     }
 
     /** Once per rendered frame, so new terrain does not wait for the next tick. */
     public void frame() {
         if (!owns() || world.findingSpawnPoint) return;
+        dev.kxnar.bta.site.Stock.frame();
         focus();
         publish(FRAME_NS);
     }
@@ -369,6 +396,9 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
         System.out.println(dev.kxnar.bta.site.Crew.stats());
         System.out.println(Slices.stats());
+        System.out.println(dev.kxnar.bta.site.Stock.stats());
+        System.out.println(Classes.stats());
+        dev.kxnar.bta.site.Stock.close();
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" published="+published+" evictions="+evictions);
     }
 }

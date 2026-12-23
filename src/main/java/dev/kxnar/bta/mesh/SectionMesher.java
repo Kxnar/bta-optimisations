@@ -45,8 +45,9 @@ final class SectionMesher {
     private Packet cubes(int x,int y,int z) {
         int size=lane.size();
         if (encoder!=null) {
-            // The shared templates only pay off when enough quads use them.
-            Packet packet=size/168>8*lane.section().shapes().length?encoder.cubes(lane):null;
+            var store=TerrainView.MAIN.store();
+            // When greedy meshing is active, route cubes through vertices() so 2D merging collapses flat faces.
+            Packet packet=(store==null || !store.greedy()) && size/168>8*lane.section().shapes().length?encoder.cubes(lane):null;
             if (packet!=null) {
                 if (Backend.AUDIT) audit(packet,expand(size));
                 return packet;
@@ -91,21 +92,16 @@ final class SectionMesher {
 
     /** The packet has to hold exactly BTA's quads, each of them once. */
     private static void audit(Packet packet,ByteBuffer vertices) {
-        var made=ByteBuffer.allocate(packet.quads*168).order(ByteOrder.nativeOrder());
+        int rawQuads=vertices.remaining()/168;
+        var made=ByteBuffer.allocate(rawQuads*168).order(ByteOrder.nativeOrder());
         PacketEncoder.restore(packet,made);
+        if (made.position()!=rawQuads*168) throw new AssertionError("terrain packet size "+made.position()+" vs "+rawQuads*168);
         var used=new java.util.BitSet();
-        int from=0;
-        for (int run=0;run<(packet.starts==null?1:PacketEncoder.RUNS);run++) {
-            int end=packet.starts==null?packet.quads:packet.starts[run+1];
-            for (int q=packet.starts==null?0:packet.starts[run];q<end;q++) {
-                // Quads in one plane keep their order, so the first of the same is always the right one.
-                int scan=packet.starts==null?q:0;
-                while (scan<packet.quads && (used.get(scan) || !vertices.slice(scan*168,168).equals(made.slice(q*168,168)))) scan++;
-                if (scan==packet.quads || packet.starts==null && scan!=q) throw new AssertionError("terrain packet differs in run "+run);
-                used.set(scan);
-                from++;
-            }
+        for (int q=0;q<rawQuads;q++) {
+            int scan=packet.starts==null && packet.quads==rawQuads?q:0;
+            while (scan<rawQuads && (used.get(scan) || !vertices.slice(scan*168,168).equals(made.slice(q*168,168)))) scan++;
+            if (scan==rawQuads || packet.starts==null && packet.quads==rawQuads && scan!=q) throw new AssertionError("terrain packet differs at "+q);
+            used.set(scan);
         }
-        if (from!=packet.quads || vertices.remaining()!=packet.quads*168) throw new AssertionError("terrain packet size");
     }
 }

@@ -151,6 +151,11 @@ final class Swapchain {
     }
 
     Texture target(int w,int h) {
+        // The last frame was not shown, so this one may have its image.
+        if (acquired>=0) {
+            if (w==width && h==height && !outdated && Commands.sync==vsync && Curve.readable==(Curve.able && Curve.wanted)) return targets[acquired];
+            close();
+        }
         try (var s=MemoryStack.stackPush()) {
             if (acquire(s,w,h)) {
                 Texture t=targets[acquired];
@@ -183,11 +188,17 @@ final class Swapchain {
 
     boolean present(MemoryStack s,Texture target,int w,int h,boolean parallel) {
         if (DIRECT) {
-            if (acquired<0) {
+            // A frame that nothing was drawn in has no target, but the image of a hidden one may be left.
+            if (acquired<0 || target==null) {
                 if (target!=null) target.release();
                 return false;
             }
             need(target==targets[acquired],"present target changed");
+            if (dev.kxnar.bta.Veil.down()) {
+                v.send(0);
+                v.begin();
+                return true;
+            }
             target.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         } else {
             if (!acquire(s,w,h)) return false;

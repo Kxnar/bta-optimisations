@@ -34,6 +34,14 @@ public final class Space {
     public long top() { return top; }
     public long used() { return used; }
 
+    /** O(1) reset when all live allocations are gone. */
+    public void clear() {
+        starts.clear();
+        ends.clear();
+        sizes.clear();
+        top=used=0;
+    }
+
     public long take(long size) {
         if (size<=0 || size%unit!=0) throw new IllegalArgumentException("size "+size);
         used+=size;

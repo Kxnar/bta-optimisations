@@ -34,6 +34,7 @@ public final class Rehearsal implements Crew.Source {
         // Without our chunk pipeline there is nothing to rehearse.
         if (REACH<2 || running!=null || !SiteHooks.class.isAssignableFrom(World.class)) return;
         running=new Rehearsal();
+        Stock.fill();
         Crew.join(running);
     }
 

@@ -42,12 +42,68 @@ abstract class AnimationMixin implements Animations.Sliced {
 
     @Unique private int opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip;
     @Unique private boolean opt$baseUnchanged;
+    @Unique private final IdentityHashMap<DynamicTexture, byte[][]> opt$lastPixels = new IdentityHashMap<>();
 
     @Inject(method={"refreshTextures", "updateTextureData", "initDynamicTextures"},
             at=@At("HEAD"), require=3, allow=3)
     private void opt$reset(CallbackInfo ci) {
         TextureUploads.reset();
         opt$animations.clear();
+        opt$lastPixels.clear();
+    }
+
+    /** Fast bit-exact dynamic texture upload: skips unchanged layers via Arrays.equals and avoids Math.pow/byte-by-byte mips. */
+    @Inject(method="updateDynamicTexture", at=@At("HEAD"), cancellable=true, allow=1)
+    private void opt$fastDynamic(DynamicTexture dt, CallbackInfo ci) {
+        var icon = dt.targetTexture;
+        var atlas = icon.parentAtlas;
+        if (atlas.getClass() != AtlasStitcher.class) return;
+        dt.update();
+        int layers = atlas.layerCount;
+        byte[][] prev = opt$lastPixels.get(dt);
+        if (prev == null || prev.length != layers) {
+            prev = new byte[layers][];
+            opt$lastPixels.put(dt, prev);
+        }
+        int w = icon.width, h = icon.height, ix = icon.iconX, iy = icon.iconY;
+        boolean doMips = net.minecraft.client.option.GameSettings.MIPMAP_LEVELS.value > 0 && atlas.hasMipmaps();
+        for (int i = 0; i < layers; i++) {
+            byte[] src = dt.getImageData(i);
+            byte[] old = prev[i];
+            if (old != null && old.length == src.length && Arrays.equals(src, old)) continue;
+            if (old == null || old.length != src.length) prev[i] = src.clone();
+            else System.arraycopy(src, 0, old, 0, src.length);
+            String layerName = atlas.idToLayerMap.get(i);
+            atlas.bind(layerName);
+            Texture texture = atlas.layerTextureMap.get(layerName);
+            int layerId = texture != null && texture.getClass() == Texture.class ? texture.id() : 0;
+            net.minecraft.client.util.helper.Buffer.checkBufferSize(src.length);
+            ByteBuffer buf = net.minecraft.client.util.helper.Buffer.buffer;
+            buf.clear();
+            buf.put(src);
+            buf.flip();
+            TextureUploads.submit(layerId, false, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
+            if (!doMips) continue;
+            int maxLevel = TextureUploads.maxLevel(layerId, 3553, 33085);
+            if (!TextureUploads.lastUploaded() && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
+            for (int level = 1; level <= maxLevel; level++) {
+                int step = 1 << level;
+                int mw = w / step, mh = h / step;
+                if (mw <= 0 || mh <= 0) break;
+                buf.clear();
+                for (int my = 0; my < mh; my++) {
+                    int row = (my * step) * w;
+                    for (int mx = 0; mx < mw; mx++) {
+                        int si = (row + mx * step) << 2;
+                        buf.put(src[si]).put(src[si + 1]).put(src[si + 2]).put(src[si + 3]);
+                    }
+                }
+                buf.flip();
+                TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
+            }
+            if (maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, w, h, maxLevel);
+        }
+        ci.cancel();
     }
 
     @Redirect(method="updateDynamicTexture", at=@At(value="INVOKE",

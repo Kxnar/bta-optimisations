@@ -41,16 +41,21 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.disable.curve=true` | Apply gamma in BTA's separate pass at the end instead of in every shader. |
 | `-Dbtaopt.disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. In single player that is so anyway, unless `slices` is disabled. |
 | `-Dbtaopt.disable.slices=true` | Do each tick within one frame, as the original does. |
-| `-Dbtaopt.slices.done=0.6` | How far into the time of a tick its work should be done. |
+| `-Dbtaopt.slices.done=0.85` | How far into the time of a tick its work should be done. |
 | `-Dbtaopt.disable.recorder=true` | Record all Vulkan commands on the game thread. |
 | `-Dbtaopt.disable.shaderCache=true` | Compile Vulkan shaders at every start. |
 | `-Dbtaopt.disable.sharedLight=true` | Give every section its own page of light. |
 | `-Dbtaopt.disable.detach=true` | Wait for all chunks to be written when you quit to the title. |
 | `-Dbtaopt.workers=N` | Largest number of worker threads. |
-| `-Dbtaopt.frameMicros=7000` | Time that the game thread works per frame, or waits for integrated graphics, above which fewer workers run. A higher value loads faster and less smoothly. |
+| `-Dbtaopt.frameMicros=5500` | Time that the game thread works per frame, or waits for integrated graphics, above which fewer workers run. A higher value loads faster and less smoothly. |
 | `-Dbtaopt.leastWorkers=N` | Workers that always run. The default is 1. A higher value loads faster and less smoothly. |
 | `-Dbtaopt.nice=N` | How far the workers stand back behind the game thread on Linux, from 0 to 19. The default is 10. |
 | `-Dbtaopt.rehearsal=0` | Do not warm up on the title screen. |
+| `-Dbtaopt.disable.classes=true` | Do not read the classes that a world uses while the title screen is up. |
+| `-Dbtaopt.disable.stock=true` | Let Java collect the block and light arrays of old columns instead of using them again. |
+| `-Dbtaopt.veilMillis=1500` | Longest time that the loading screen stays up while the first frames of a world are drawn. 0 shows them. |
+| `-Dbtaopt.columnBytes=66000` | Memory for terrain on the graphics card to start with, per column in view. |
+| `-Dbtaopt.disable.apart=true` | On AMD graphics that share the main memory, do not allocate large buffers in a way that keeps them from holding up the driver. |
 | `-Dbtaopt.meshMicros=1500`, `-Dbtaopt.editMicros=4000`, `-Dbtaopt.publishMicros=2000` | Time per frame for showing new meshes, for edits near you, and for adding new columns. |
 | `-Dbtaopt.trace=true` | Print the state of the chunk pipeline every second, and the patches that are not applied. |
 | `-Dbtaopt.audit=true` | Check nearly everything against BTA's own code while playing. Very slow. |

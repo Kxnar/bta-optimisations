@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.*;
 import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
 import net.minecraft.client.render.tessellator.TessellatorGeneral;
@@ -20,24 +22,26 @@ abstract class BuriedMixin {
     @Unique private static final boolean opt$checkHidden=Boolean.getBoolean("btaopt.audit");
     @Unique private static int opt$hidden;
 
-    @Inject(method="cullSide",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$cullSide(WorldSource world,TilePosc pos,Direction dir,
-                              org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
+    @WrapMethod(method="cullSide")
+    private boolean opt$cullSide(WorldSource world,TilePosc pos,Direction dir,Operation<Boolean> original) {
         MixedEmitter m=MixedEmitter.current();
-        if (m==null) return;
-        Block<?> b=((BlockModelGeneric<?>)(Object)this).block;
-        int selfId=b!=null && b.getClass()==Block.class ? b.id() : -1;
-        if (forceCullSelf && selfId<0) return;
-        int r=m.cullSide(world,pos,dir,forceCullSelf,selfId);
-        if (r>=0) {
-            boolean res=r!=0;
-            if (opt$checkHidden) {
-                TilePos q=pos.add(dir,new TilePos());
-                boolean expected=(forceCullSelf && world.getBlockType(q)==b) || world.isBlockOpaqueCube(q);
-                if (res!=expected) throw new AssertionError("mixed cullSide");
+        if (m!=null) {
+            Block<?> b=((BlockModelGeneric<?>)(Object)this).block;
+            int selfId=b!=null && b.getClass()==Block.class ? b.id() : -1;
+            if (!forceCullSelf || selfId>=0) {
+                int r=m.cullSide(world,pos,dir,forceCullSelf,selfId);
+                if (r>=0) {
+                    boolean res=r!=0;
+                    if (opt$checkHidden) {
+                        TilePos q=pos.add(dir,new TilePos());
+                        boolean expected=(forceCullSelf && world.getBlockType(q)==b) || world.isBlockOpaqueCube(q);
+                        if (res!=expected) throw new AssertionError("mixed cullSide");
+                    }
+                    return res;
+                }
             }
-            cir.setReturnValue(res);
         }
+        return original.call(world,pos,dir);
     }
 
     // Rendering is already in BTA's live loop, after model resolution, metadata,

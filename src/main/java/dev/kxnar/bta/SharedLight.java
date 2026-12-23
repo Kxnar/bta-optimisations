@@ -19,6 +19,7 @@ public final class SharedLight {
                 && c.getClass()==Chunk.class && c.getSection(0) instanceof Writable;
     }
 
+    public static boolean shared(byte[] page) { return page==SUN || page==BLACK; }
     public static byte[] sunlight() { return SUN; }
 
     public static void accept(Chunk c) {
@@ -46,7 +47,7 @@ public final class SharedLight {
 
     public static void write(ChunkSection s) {
         if (s.lightData==SUN || s.lightData==BLACK) {
-            s.lightData=s.lightData.clone();
+            s.lightData=dev.kxnar.bta.site.Stock.copy(s.lightData);
             copies++;
         }
     }
