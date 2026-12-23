@@ -87,6 +87,21 @@ public final class Bench {
         for (ChunkRenderer r:(ChunkRenderer[])slots.get(mc.renderGlobal)) if (!((bench.mixin.Compiled)r).bench$compiled()) k++;
         return k;
     }
+    private static int cursor,counted;
+    /**
+     * The same a part at a time, one per frame, or it would make every twentieth frame longer.
+     * Returns -1 until it has seen all of them.
+     */
+    private static int glance(Minecraft mc) throws Exception {
+        if (slots==null) slots=find(mc.renderGlobal.getClass(),"chunkRenderers");
+        var all=(ChunkRenderer[])slots.get(mc.renderGlobal);
+        int end=Math.min(all.length,cursor+1024);
+        for (;cursor<end;cursor++) if (!((bench.mixin.Compiled)all[cursor]).bench$compiled()) counted++;
+        if (cursor<all.length) return -1;
+        int found=counted;
+        cursor=counted=0;
+        return found;
+    }
     private static int dirty(Minecraft mc) throws Exception {
         if (dirtyField==null) dirtyField=find(mc.renderGlobal.getClass(),"dirtyChunks");
         return ((List<?>)dirtyField.get(mc.renderGlobal)).size();
@@ -97,7 +112,7 @@ public final class Bench {
         if (Boolean.getBoolean("bench.heap") && next>=2 && next<=5) heap(state);
         if (Parts.ON) try { System.out.println("BENCH stock after="+state+" "+Class.forName("dev.kxnar.bta.site.Stock").getMethod("stats").invoke(null)); }
         catch (Throwable absent) { /* another version */ }
-        state=next; phase=last=System.nanoTime(); n=0; Sampler.clear(); usage=Sampler.usage(); sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
+        state=next; phase=last=System.nanoTime(); n=0; Sampler.clear(); usage=Sampler.usage(); sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0; cursor=counted=0;
         profile(next==3?2:0);
     }
     private static long first,latest;
@@ -240,9 +255,12 @@ public final class Bench {
     private static long looked;
 
     private static boolean settled(Minecraft mc,long now,String name) throws Exception {
-        if (quiet==0 && now-looked<LOOK) return false;
+        if (quiet==0 && cursor==0 && now-looked<LOOK) return false;
+        int miss=quiet==0?glance(mc):missing(mc),all=total();
+        if (miss<0) return false;
         looked=now;
-        int miss=missing(mc),all=total();
+        // The parts are from different frames.
+        if (miss==0) miss=missing(mc);
         // After a teleport some sections count as finished until the renderer has moved them.
         if (miss>all/2) half=0;
         if (miss>all/10) ninety=0;
@@ -463,7 +481,8 @@ public final class Bench {
                 // Turning around every second unloads and reloads the same columns.
                 double x=SWING?SPEED*Math.abs((t+1)%2-1):SPEED*t;
                 put(mc,px+x,py+12,pz,270+20*Math.sin(t),18);
-                if (now>=sampleAt) { sampleAt=now+100_000_000L; holes+=missing(mc)/(double)total(); samples++; }
+                int miss=glance(mc);
+                if (miss>=0) { holes+=miss/(double)total(); samples++; }
                 if (now-phase>=FLY) { frames("fly",now); if (!SWING) px+=SPEED*t; begin(JUMPS>0?4:5); jump=0; }
             }
             case 4 -> {
