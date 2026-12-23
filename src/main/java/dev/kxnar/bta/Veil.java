@@ -31,7 +31,8 @@ public final class Veil {
         long now=System.nanoTime();
         if (now-last>SHORT) calm=now;
         last=now;
-        if (now-calm>CALM || now-since>MOST) lift();
+        // What the world missed while it was loading it catches up on before anybody looks.
+        if (now-calm>CALM && !Slices.behind() || now-since>MOST) lift();
     }
 
     public static void lift() { down=false; }

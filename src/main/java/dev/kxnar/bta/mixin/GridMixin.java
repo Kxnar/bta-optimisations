@@ -33,7 +33,12 @@ abstract class GridMixin {
     @ModifyExpressionValue(method="resortChunks",at=@At(value="FIELD",ordinal=0,opcode=Opcodes.GETFIELD,
             target="Lnet/minecraft/client/render/RenderGlobal;yChunks:I"),allow=1)
     private int opt$height(int height,@Local(index=6) int x,@Local(index=7) int xx,@Local(index=9) int z,@Local(index=10) int zz,@Local(index=12) int y) {
-        if (y!=0) return height;
+        if (y!=0) {
+            // Nothing asks the others where they are before they show something.
+            if (!Backend.DIRECT) return height;
+            opt$meshes.lag(z*xChunks+x);
+            return 0;
+        }
         var at=((Meshes.Slot)chunkRenderers[z*height*xChunks+x]).btaopt$position();
         return at.x()==xx && at.z()==zz?0:height;
     }

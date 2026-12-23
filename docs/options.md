@@ -51,6 +51,7 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.leastWorkers=N` | Workers that always run. The default is 1. A higher value loads faster and less smoothly. |
 | `-Dbtaopt.nice=N` | How far the workers stand back behind the game thread on Linux, from 0 to 19. The default is 10. |
 | `-Dbtaopt.rehearsal=0` | Do not warm up on the title screen. |
+| `-Dbtaopt.disable.classes=true` | Do not read the classes that a world uses while the title screen is up. |
 | `-Dbtaopt.disable.stock=true` | Let Java collect the block and light arrays of old columns instead of using them again. |
 | `-Dbtaopt.veilMillis=1500` | Longest time that the loading screen stays up while the first frames of a world are drawn. 0 shows them. |
 | `-Dbtaopt.columnBytes=66000` | Memory for terrain on the graphics card to start with, per column in view. |

@@ -29,6 +29,8 @@ public final class Slices {
     private static final long LEAST=150_000;
     /** Cap per-frame slice budget so heavy ticks spread across frames instead of hitching one frame. */
     private static final long MAX_SLICE=2_500_000,TAIL_SLICE=4_000_000;
+    /** While another tick waits, and for each that does. */
+    private static final long NEXT_SLICE=3_000_000,LATE_SLICE=1_000_000;
     private static final int GAME=0,TICK=1;
 
     private static Thread game,other;
@@ -101,36 +103,52 @@ public final class Slices {
     /** Ticks whose time has come, but which have not begun. The original does no more than ten at once either. */
     private static int owed;
     private static long held;
+    /** New ones in the last frame, and when nothing was owed last. */
+    private static int before;
+    private static long since;
+    /** After this long it is not one long frame that the world has to make up for: the machine is too slow. */
+    private static final long CATCH_UP=1_500_000_000;
 
     /**
      * How many ticks to begin in this frame, of which {@code due} are new. After a long frame the
      * original does all that it missed in the next one, which then takes long as well. This
-     * begins one per frame, and none before the last one is done, unless the game would fall
-     * further behind than anybody would miss.
+     * begins one per frame, and none before the last one is done, unless the world stays behind.
+     * None begin either while the player's surroundings are not {@code ready}.
      */
-    public static int due(int due,boolean ours) {
+    public static int due(int due,boolean ours,boolean ready) {
         if (OFF || !ours) {
             due+=owed;
-            owed=0;
+            owed=before=0;
             return Math.min(due,10);
         }
         owed=Math.min(owed+due,10);
-        if (owed==0) return 0;
-        if (rest!=null && (starved || owed<4)) {
+        int usual=Math.min(due,before);
+        before=due;
+        if (owed==0) {
+            since=System.nanoTime();
+            return 0;
+        }
+        boolean slow=System.nanoTime()-since>CATCH_UP;
+        // The clock drops what it owes beyond ten, so by then a tick begins in any case and waits for what it needs.
+        if (rest!=null && (starved || owed<(slow?4:10)) || !ready && owed<10) {
             held++;
             return 0;
         }
-        int now=Math.max(1,owed-3);
+        // If there are several in every frame then there have to be.
+        int now=Math.max(Math.max(1,usual),slow?owed-3:0);
         owed-=now;
         return now;
     }
+
+    /** Whether the last tick has not ended yet. */
+    public static boolean busy() { return rest!=null; }
 
     /** Whether the world is behind the clock. Nothing moves on until it has caught up. */
     public static boolean behind() { return owed>0 || rest!=null && !free; }
 
     private static long budget(float done) {
         // The next tick is waiting for this one.
-        if (owed>0) return TAIL_SLICE*(1+owed);
+        if (owed>0) return Veil.down() || System.nanoTime()-since>CATCH_UP?TAIL_SLICE*(1+owed):NEXT_SLICE+LATE_SLICE*owed;
         double frames=(DONE-done)*length/Math.max(pace,500_000);
         if (frames<=1) return TAIL_SLICE;
         // More to do than last time: do not leave it all to the end.

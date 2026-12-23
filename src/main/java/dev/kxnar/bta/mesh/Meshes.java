@@ -40,6 +40,8 @@ public final class Meshes implements Crew.Source {
         int dirty,stale,shown;
         Job job;
         boolean waiting,ripe,edited;
+        /** Whether only the lowest section has moved here so far. */
+        boolean lags=Backend.DIRECT;
         /** Its place in the list of waiting columns. */
         int at;
     }
@@ -106,6 +108,7 @@ public final class Meshes implements Crew.Source {
         edited.clear();
         pending=0;
         columns=new Column[xs*zs];
+        late=0;
         for (int z=0;z<zs;z++) for (int x=0;x<xs;x++) {
             var column=columns[z*xs+x]=new Column();
             place(column,x,z);
@@ -154,6 +157,33 @@ public final class Meshes implements Crew.Source {
             place(column,x,z);
         }
         centre();
+    }
+
+    /** All but the lowest section of this column of the grid stay where they were for now. */
+    public void lag(int column) {
+        // BTA also sorts a new grid, before this knows it. All columns of that one count as late.
+        if (column<columns.length) columns[column].lags=true;
+        late=0;
+    }
+    /** Up to where every column of the grid has all its sections in place. */
+    private int late;
+
+    /** Moving all of them at once takes 20 ms at render distance 24. */
+    private void catchUp() {
+        for (int left=48;late<columns.length && left>0;late++) if (columns[late].lags) {
+            raise(columns[late],late%xs,late/xs);
+            left--;
+        }
+    }
+
+    private void raise(Column column,int x,int z) {
+        column.lags=false;
+        for (int y=1;y<ys;y++) {
+            var slot=slots[(z*ys+y)*xs+x];
+            slot.reset();
+            slot.setPos(column.x<<4,y<<4,column.z<<4);
+            slot.setDirty(true);
+        }
     }
 
     private void drop(Column column) {
@@ -362,6 +392,7 @@ public final class Meshes implements Crew.Source {
         column.job=null;
         inFlight--;
         int sx=Math.floorMod(job.x,xs),sz=Math.floorMod(job.z,zs);
+        if (column.lags) raise(column,sx,sz);
         for (int m=job.mask;m!=0;m&=m-1) {
             int y=Integer.numberOfTrailingZeros(m);
             var mesh=job.built[y];
@@ -461,6 +492,7 @@ public final class Meshes implements Crew.Source {
         lookZ=(float)Math.cos(yaw);
         if (this.slots!=slots || this.world!=world) adopt(world,slots,xs,ys,zs);
         else if (moved) follow();
+        catchUp();
         if (!joined) {
             joined=true;
             Crew.lead(this);

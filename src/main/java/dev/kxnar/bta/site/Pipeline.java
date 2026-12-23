@@ -60,7 +60,7 @@ public final class Pipeline implements Crew.Source {
     private final byte[] sun;
     private final ReentrantLock lock=new ReentrantLock();
     private final Condition changed=lock.newCondition();
-    private final Long2ObjectOpenHashMap<Cell> cells=new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<Cell> cells=new Long2ObjectOpenHashMap<>(8192);
     /** Everything below LIT that has terrain. */
     private final ArrayList<Cell> open=new ArrayList<>();
     /**
@@ -815,6 +815,26 @@ public final class Pipeline implements Crew.Source {
         urgent=cell;
         Crew.alarm();
         return cell;
+    }
+
+    /** Has every worker help with this column, but does not wait for it. */
+    public void ask(int x,int z) {
+        if (!soon()) return;
+        try {
+            asked=true;
+            Cell cell=cells.get(key(x,z));
+            if (cell!=null && cell.stage>=LIT) urgent=null;
+            else if (cell==null || cell!=urgent) need(x,z);
+        } finally { lock.unlock(); }
+    }
+    private boolean asked;
+
+    /** Nobody waits for what {@link #ask} asked for any more. */
+    public void calm() {
+        if (!asked || !soon()) return;
+        asked=false;
+        urgent=null;
+        lock.unlock();
     }
 
     /**

@@ -31,7 +31,11 @@ abstract class PaceMixin {
     /** Runs once the clock knows how many ticks to do. */
     @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/input/MouseInput;update()V"),allow=1)
     private void opt$due(CallbackInfo ci) {
-        timer.frames=Slices.due(timer.frames,currentWorld!=null && !currentWorld.isClientSide && thePlayer!=null && !isGamePaused);
+        boolean ours=currentWorld!=null && !currentWorld.isClientSide && thePlayer!=null && !isGamePaused;
+        // After a teleport there may be nothing around the player yet.
+        boolean ready=!ours || Slices.busy() || !(currentWorld.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider stream)
+                || stream.settled(thePlayer.x,thePlayer.z);
+        timer.frames=Slices.due(timer.frames,ours,ready);
         if (Slices.behind()) timer.partialTicks=1;
     }
 

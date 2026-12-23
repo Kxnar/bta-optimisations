@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.*;
 import dev.kxnar.bta.StreamProvider;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.player.PlayerLocal;
@@ -78,6 +78,15 @@ final class QuietMixin {
 
     @Mixin(value=Minecraft.class,remap=false)
     static abstract class Head {
+        // Has the columns around the player loaded every 30 ticks. They always are, or on their way.
+        @WrapOperation(method="runTick",at=@At(value="INVOKE",target=
+                "Lnet/minecraft/client/world/WorldClient;joinEntityInSurroundings(Lnet/minecraft/core/entity/Entity;)V"),allow=1)
+        private void opt$join(net.minecraft.client.world.WorldClient world,net.minecraft.core.entity.Entity player,Operation<Void> run) {
+            boolean before=StreamProvider.noDemand;
+            StreamProvider.noDemand=true;
+            try { run.call(world,player); } finally { StreamProvider.noDemand=before; }
+        }
+
         @Redirect(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/entity/player/PlayerLocal;isInWall()Z"),allow=1)
         private boolean opt$inside(PlayerLocal player) {
             boolean before=StreamProvider.noDemand;
