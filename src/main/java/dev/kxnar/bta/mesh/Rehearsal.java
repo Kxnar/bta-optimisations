@@ -31,6 +31,8 @@ public final class Rehearsal implements Crew.Source {
 
     /** Called when the game has finished starting. */
     public static void begin() {
+        // Links a hundred lambdas, otherwise in the tick that has the first particle.
+        net.minecraft.client.render.particle.ParticleDispatcher.getInstance();
         // Without our chunk pipeline there is nothing to rehearse.
         if (REACH<2 || running!=null || !SiteHooks.class.isAssignableFrom(World.class)) return;
         running=new Rehearsal();
