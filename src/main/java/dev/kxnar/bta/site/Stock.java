@@ -1,22 +1,25 @@
 package dev.kxnar.bta.site;
 
 import dev.kxnar.bta.*;
+import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
 import java.util.*;
 import net.minecraft.client.option.GameSettings;
+import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 
 /**
- * Keeps the arrays of columns that have left memory for those that come next.
+ * Keeps the arrays and shells of columns that have left memory for those that come next.
  *
- * Blocks, data, light and biomes are most of what a world has on the heap. Java
- * copies every new object that is still in use when it collects garbage, twice
- * or more, and the game stands still for that long. An array that is used again
- * has been copied long ago. The first ones are made on the title screen.
+ * Blocks, data, light, biomes, climates, Chunk and ChunkSection objects are most of what a world
+ * has on the heap. Java copies every new object that is still in use when it collects garbage,
+ * twice or more, and the game stands still for that long. A column that is used again has been
+ * copied long ago. The first ones are made on the title screen.
  *
- * A column only gives its arrays away once nobody can hold them any more: it is
- * out of the pipeline, its save has been written, and every worker, frame and
- * tick that began before all that has ended. See {@link #ripe}.
+ * A column only gives its shell and arrays away once nobody can hold them any more: it is out of
+ * the pipeline, its save has been written, and every worker, frame and tick that began before all
+ * that has ended. See {@link #ripe}.
  */
 public final class Stock {
     private Stock() {}
@@ -26,10 +29,12 @@ public final class Stock {
     private static final short POISON=0x2aaa;
     private static final byte VENOM=0x5a;
 
-    private static final int SHORTS=0,PAGES=1,BIOMES=2,CLIMATES=3;
-    private static final int[] SIZE={8208,4112,528,2064};
-    /** How many a column has. The number of filled sections depends on the terrain, this is typical. */
-    private static final int[] PER_COLUMN={9,8,16,3};
+    private static final int SHORTS=0,PAGES=1,CHUNKS=2,CAVES=3;
+    private static final int CAVE_SLAB=8192;
+    /** Approximate retained bytes per item (CHUNKS includes 16 ChunkSections, 32 ArrayLists, heightMap, 16 biomes, 3 climates). */
+    private static final int[] SIZE={8208,4112,17680,CAVE_SLAB*8+16};
+    /** How many a column has. Filled sections average ~8.8; pages average ~4.6 because shared sunlight and dark sections need none. */
+    private static final int[] PER_COLUMN={9,5,1,0};
     private static final class Shelf {
         final int kind;
         final ArrayList<Object> free=new ArrayList<>();
@@ -38,21 +43,25 @@ public final class Stock {
         long taken,made,surplus;
         Shelf(int kind) { this.kind=kind; }
     }
-    private static final Shelf[] shelves={new Shelf(SHORTS),new Shelf(PAGES),new Shelf(BIOMES),new Shelf(CLIMATES)};
+    private static final Shelf[] shelves={new Shelf(SHORTS),new Shelf(PAGES),new Shelf(CHUNKS),new Shelf(CAVES)};
 
     /** How many columns the heap has room for. A part of it, because the rest of the game needs some too. */
     private static final int MOST=(int)Math.min(1<<20,Runtime.getRuntime().maxMemory()*3/10/bytes());
     private static int bytes() {
         int sum=0;
-        for (int i=0;i<4;i++) sum+=SIZE[i]*PER_COLUMN[i];
+        for (int i=0;i<3;i++) sum+=SIZE[i]*PER_COLUMN[i];
         return sum;
     }
     private static volatile int columns=wanted(12);
 
-    /** Columns with terrain at this render distance, and some more for those that leave late. */
+    /** Columns with terrain at this render distance, plus headroom for teleport turnover while staying below G1's 45% IHOP. */
     private static int wanted(int distance) {
         int side=2*(distance+1+Pipeline.RAW_RING)+1;
-        return OFF?0:Math.min(MOST,side*side*5/4);
+        return OFF?0:Math.min(MOST,side*side*11/8);
+    }
+
+    private static int cap(int kind) {
+        return kind==CAVES?(OFF?0:Math.min(320,Math.max(64,columns/14))):columns*PER_COLUMN[kind];
     }
 
     // ---- Taking.
@@ -91,33 +100,43 @@ public final class Stock {
     }
     public static ChunkUnsignedByteArray data() { return new ChunkUnsignedByteArray(16,16,16,page(true)); }
 
-    /** Moves what a new column holds into arrays from here. It has to belong to the calling thread alone. */
-    static void settle(Chunk chunk) {
-        if (OFF || chunk.getClass()!=Chunk.class) return;
-        for (int i=0;i<16;i++) {
-            var section=chunk.getSection(i);
-            if (section.getClass()!=ChunkSection.class || section.biome.length!=512) continue;
-            var biome=(byte[])take(BIOMES);
-            if (biome==null) continue;
-            System.arraycopy(section.biome,0,biome,0,512);
-            section.biome=biome;
-        }
-        chunk.temperature=climate(chunk.temperature);
-        chunk.humidity=climate(chunk.humidity);
-        chunk.variety=climate(chunk.variety);
-    }
-    private static double[] climate(double[] from) {
-        if (from==null || from.length!=256) return from;
-        var a=(double[])take(CLIMATES);
-        if (a==null) return from;
-        System.arraycopy(from,0,a,0,256);
-        return a;
+    /** An old-gen double slab for cached cave walks. Caller overwrites every used slot. */
+    static double[] caveSlab() {
+        if (OFF) return new double[CAVE_SLAB];
+        var a=(double[])take(CAVES);
+        return a!=null?a:new double[CAVE_SLAB];
     }
 
-    /** The same for one that was read from a file, whose blocks are new as well. */
+    /** A clean Chunk shell from the pool, or a new one if disabled or empty. */
+    public static Chunk chunk(World world,int x,int z) {
+        if (OFF || !(world instanceof SiteWorld) && (world==null || world.getClass()!=WorldClient.class))
+            return new Chunk(world,x,z);
+        var c=(Chunk)take(CHUNKS);
+        if (c==null) return new Chunk(world,x,z);
+        ((SiteChunk)(Object)c).btaopt$world(world);
+        ((SiteChunk)(Object)c).btaopt$reset();
+        ((TickBands)(Object)c).btaopt$resetBands();
+        c.pos.set(x,z);
+        c.isLoaded=false;
+        c.ticksOnUnload=-1L;
+        c.averageBlockHeight=0;
+        c.isTerrainPopulated=false;
+        c.isModified=false;
+        c.sentToClients=false;
+        c.neverSave=false;
+        c.hasEntities=false;
+        c.lastSaveTime=0L;
+        Arrays.fill(c.heightMap,(short)0);
+        Arrays.fill(c.temperature,0.0);
+        Arrays.fill(c.humidity,0.0);
+        Arrays.fill(c.variety,0.0);
+        for (int i=0;i<16;i++) Arrays.fill(c.getSection(i).biome,(byte)0);
+        return c;
+    }
+
+    /** Moves blocks, data and light of a column read from a file into pooled arrays. */
     static void settleLoaded(Chunk chunk) {
         if (OFF || chunk.getClass()!=Chunk.class) return;
-        settle(chunk);
         for (int i=0;i<16;i++) {
             var section=chunk.getSection(i);
             if (section.getClass()!=ChunkSection.class) continue;
@@ -139,47 +158,51 @@ public final class Stock {
     /** Only for what nobody else has seen yet. */
     static void give(byte[] page) { put(PAGES,page); }
 
-    private static void put(int kind,Object array) {
+    private static void put(int kind,Object item) {
         if (OFF) return;
-        if (AUDIT) spoil(array);
+        if (AUDIT) spoil(item);
         var shelf=shelves[kind];
         synchronized (shelf) {
             // There may be more than were taken, because other code also makes some.
             shelf.out=Math.max(0,shelf.out-1);
-            if (shelf.out+shelf.free.size()<columns*PER_COLUMN[kind]) shelf.free.add(array);
+            if (shelf.out+shelf.free.size()<cap(kind)) shelf.free.add(item);
             else shelf.surplus++;
         }
     }
 
-    private static final byte[] NOWHERE=new byte[512];
-    private static final double[] NEVER=new double[256];
-    static {
-        Arrays.fill(NOWHERE,(byte)-1);
-        Arrays.fill(NEVER,Double.NEGATIVE_INFINITY);
-    }
-
-    /** Leaves an empty column. */
+    /** Strips a retired column of its blocks/data/light and returns its shell for reuse. */
     private static void strip(Chunk chunk) {
         if (chunk.getClass()!=Chunk.class) return;
+        boolean whole=chunk.heightMap!=null && chunk.heightMap.length==256
+                && chunk.temperature!=null && chunk.temperature.length==256
+                && chunk.humidity!=null && chunk.humidity.length==256
+                && chunk.variety!=null && chunk.variety.length==256
+                && chunk.tileEntityMap.getClass()==HashMap.class
+                && chunk.tickList!=null && chunk.tickList.getClass()==Int2ObjectArrayMap.class;
         for (int i=0;i<16;i++) {
             var section=chunk.getSection(i);
-            if (section.getClass()!=ChunkSection.class) continue;
+            if (section.getClass()!=ChunkSection.class) { whole=false; continue; }
             var blocks=section.blocks;
             var data=section.data;
             var light=section.lightData;
-            var biome=section.biome;
             section.blocks=null;
             section.data=null;
             section.lightData=null;
-            section.biome=NOWHERE;
+            if (!section.entities.isEmpty()) section.entities.clear();
+            if (!section.collidableEntities.isEmpty()) section.collidableEntities.clear();
+            // Triggers ItemGridMixin's @Inject(method="removeEntity") to release any spatial grid.
+            section.removeEntity(null);
             if (blocks!=null && blocks.length==4096) put(SHORTS,blocks);
             if (data!=null && data.getClass()==ChunkUnsignedByteArray.class && data.data!=null && data.data.length==4096) put(PAGES,data.data);
             if (light!=null && light.length==4096 && !SharedLight.shared(light)) put(PAGES,light);
-            if (biome!=null && biome.length==512 && biome!=NOWHERE) put(BIOMES,biome);
+            if (section.biome==null || section.biome.length!=512
+                    || section.entities.getClass()!=ArrayList.class || section.collidableEntities.getClass()!=ArrayList.class)
+                whole=false;
         }
-        double[] a=chunk.temperature,b=chunk.humidity,c=chunk.variety;
-        chunk.temperature=chunk.humidity=chunk.variety=NEVER;
-        for (var climate:new double[][]{a,b,c}) if (climate!=null && climate.length==256 && climate!=NEVER) put(CLIMATES,climate);
+        if (!chunk.tileEntityMap.isEmpty()) chunk.tileEntityMap.clear();
+        if (chunk.tickList!=null && !chunk.tickList.isEmpty()) chunk.tickList.clear();
+        ((SiteChunk)(Object)chunk).btaopt$world(null);
+        if (whole) put(CHUNKS,chunk);
     }
 
     /** What a column gave up and when, in the order of time. */
@@ -187,23 +210,33 @@ public final class Stock {
         final int x,z;
         private final Chunk chunk;
         private final byte[][] pages;
+        private final double[][] slabs;
         private final long since=System.nanoTime();
         Left(int x,int z,Chunk chunk,byte[][] pages) {
+            this(x,z,chunk,pages,null);
+        }
+        Left(double[][] slabs) {
+            this(0,0,null,null,slabs);
+        }
+        private Left(int x,int z,Chunk chunk,byte[][] pages,double[][] slabs) {
             this.x=x;
             this.z=z;
             this.chunk=chunk;
             this.pages=pages;
+            this.slabs=slabs;
         }
         /** Again, for one that is still being saved. */
-        Left(Left other) { this(other.x,other.z,other.chunk,other.pages); }
+        Left(Left other) { this(other.x,other.z,other.chunk,other.pages,other.slabs); }
         /** Whether everybody who may have come across it has finished what they were doing. */
         boolean ripe(long quiet) { return quiet-since>0; }
         void collect() {
             if (chunk!=null) strip(chunk);
             if (pages!=null) for (byte[] page:pages) if (page!=null) put(PAGES,page);
+            if (slabs!=null) for (double[] slab:slabs) if (slab!=null && slab.length==CAVE_SLAB) put(CAVES,slab);
         }
     }
-    static boolean on() { return !OFF; }
+    public static boolean on() { return !OFF; }
+    static boolean low() { return shelves[SHORTS].free.size()<2048 || shelves[CHUNKS].free.size()<256; }
 
     /** Columns of a world that has been left. Another one may use their arrays. */
     private static final ArrayDeque<Left> strays=new ArrayDeque<>();
@@ -212,6 +245,11 @@ public final class Stock {
         synchronized (strays) {
             for (var cell:cells) if (cell.chunk!=null) strays.add(new Left(cell.x,cell.z,cell.chunk,null));
         }
+    }
+    static void leaveCaves(List<double[]> slabs) {
+        if (OFF || slabs.isEmpty()) return;
+        var copy=slabs.toArray(new double[0][]);
+        synchronized (strays) { strays.add(new Left(copy)); }
     }
     /** Takes back the arrays of a few of them. */
     static void reuse(long quiet) {
@@ -252,13 +290,13 @@ public final class Stock {
     /** Begins to {@link #prepare} if no world is open. */
     public static synchronized void fill() { if (!OFF && closed) Crew.join(FILLER); }
 
-    /** Makes some of the arrays that a world is going to need. Returns false once there are enough. */
+    /** Makes some of the arrays and shells that a world is going to need. Returns false once there are enough. */
     private static synchronized boolean prepare() {
         if (!closed) return false;
         columns=wanted(GameSettings.RENDER_DISTANCE.value);
         boolean more=false;
         for (var shelf:shelves) {
-            int want=columns*PER_COLUMN[shelf.kind],n;
+            int want=cap(shelf.kind),n;
             synchronized (shelf) { n=Math.min(want-shelf.free.size(),(1<<20)/SIZE[shelf.kind]); }
             if (n<=0) continue;
             more=fresh=true;
@@ -267,8 +305,8 @@ public final class Stock {
                 made[i]=switch (shelf.kind) {
                     case SHORTS -> new short[4096];
                     case PAGES -> new byte[4096];
-                    case BIOMES -> new byte[512];
-                    default -> new double[256];
+                    case CHUNKS -> new Chunk(null,0,0);
+                    default -> new double[CAVE_SLAB];
                 };
                 if (AUDIT) spoil(made[i]);
             }
@@ -294,22 +332,45 @@ public final class Stock {
 
     // ---- Checks.
 
-    private static void spoil(Object array) {
-        if (array instanceof short[] a) Arrays.fill(a,POISON);
-        else if (array instanceof byte[] a) Arrays.fill(a,VENOM);
-        else Arrays.fill((double[])array,Double.NaN);
+    private static void spoil(Object item) {
+        if (item instanceof short[] a) Arrays.fill(a,POISON);
+        else if (item instanceof byte[] a) Arrays.fill(a,VENOM);
+        else if (item instanceof double[] a) Arrays.fill(a,Double.NaN);
+        else if (item instanceof Chunk c) {
+            ((SiteChunk)(Object)c).btaopt$world(null);
+            c.pos.set(Integer.MIN_VALUE,Integer.MIN_VALUE);
+            Arrays.fill(c.heightMap,POISON);
+            Arrays.fill(c.temperature,Double.NaN);
+            Arrays.fill(c.humidity,Double.NaN);
+            Arrays.fill(c.variety,Double.NaN);
+            for (int i=0;i<16;i++) Arrays.fill(c.getSection(i).biome,VENOM);
+        }
     }
-    private static void check(Object array) {
+    private static void check(Object item) {
         boolean good=true;
-        if (array instanceof short[] a) for (short v:a) good&=v==POISON;
-        else if (array instanceof byte[] a) for (byte v:a) good&=v==VENOM;
-        else for (double v:(double[])array) good&=v!=v;
+        if (item instanceof short[] a) { for (short v:a) good&=v==POISON; }
+        else if (item instanceof byte[] a) { for (byte v:a) good&=v==VENOM; }
+        else if (item instanceof double[] a) { for (double v:a) good&=v!=v; }
+        else if (item instanceof Chunk c) {
+            good&=c.world==null && c.pos.x==Integer.MIN_VALUE && c.pos.z==Integer.MIN_VALUE
+                    && c.tileEntityMap.isEmpty() && c.tickList.isEmpty();
+            for (short v:c.heightMap) good&=v==POISON;
+            for (double v:c.temperature) good&=v!=v;
+            for (double v:c.humidity) good&=v!=v;
+            for (double v:c.variety) good&=v!=v;
+            for (int i=0;i<16;i++) {
+                var s=c.getSection(i);
+                good&=s.blocks==null && s.data==null && s.lightData==null
+                        && s.entities.isEmpty() && s.collidableEntities.isEmpty();
+                for (byte v:s.biome) good&=v==VENOM;
+            }
+        }
         if (!good) throw new AssertionError("A column that has left memory was written to");
     }
 
     public static String stats() {
         var line=new StringBuilder("STOCK columns="+columns);
-        String[] names={"blocks","pages","biomes","climates"};
+        String[] names={"blocks","pages","chunks","caves"};
         for (var shelf:shelves) synchronized (shelf) {
             line.append(' ').append(names[shelf.kind]).append("=free:").append(shelf.free.size()).append(",out:").append(shelf.out)
                     .append(",taken:").append(shelf.taken).append(",made:").append(shelf.made).append(",surplus:").append(shelf.surplus);

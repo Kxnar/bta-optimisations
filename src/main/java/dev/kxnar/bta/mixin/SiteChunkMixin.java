@@ -19,6 +19,7 @@ abstract class SiteChunkMixin implements SiteChunk {
     @Override public void btaopt$edited() { opt$edits++; }
     @Override public boolean btaopt$quiet() { return opt$quiet; }
     @Override public void btaopt$quiet(boolean value) { opt$quiet=value; }
+    @Override public void btaopt$reset() { opt$edits=0; opt$quiet=false; }
 
     @Inject(method="setBlockIdData(Lnet/minecraft/core/world/pos/ChunkTilePosc;IIZ)Z",at=@At(value="INVOKE",target=
             "Lnet/minecraft/core/world/chunk/ChunkSection;setBlockId(Lnet/minecraft/core/world/pos/ChunkSectionTilePosc;I)V"),allow=1)
