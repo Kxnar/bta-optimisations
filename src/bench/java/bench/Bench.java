@@ -62,7 +62,8 @@ public final class Bench {
     private static double holes; private static int samples;
     private static long sampleAt;
     private static int updates;
-    private static boolean settledDown,moved;
+    private static boolean settledDown,moved,filled;
+    private static final long WARM=Long.getLong("bench.warm",0)*1_000_000_000L;
 
     private static Field find(Class<?> c,String name) throws Exception {
         for (;c!=null;c=c.getSuperclass()) try {
@@ -128,11 +129,14 @@ public final class Bench {
         for (long t:dt) if (t>16_666_667L) { soon++; late+=t; }
         int worst=Math.max(1,n/100);
         for (int i=n-worst;i<n;i++) sum+=dt[i];
+        int twentieth=Math.max(1,n/20); long sum5=0;
+        for (int i=n-twentieth;i<n;i++) sum5+=dt[i];
         for (long t:dt) if (t>33_333_333L) over++;
-        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over16=%d over33=%d late=%.1f%% cpu=%.0f%% queued=%.0f%% n=%d s=%.2f holes=%.4f%n",
-                name,n/s,1e9*worst/sum,dt[n/2]/1e6,dt[(int)(n*.95)]/1e6,dt[(int)(n*.99)]/1e6,dt[n-1]/1e6,soon,over,late/(now-phase)*100,
+        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f low5=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over16=%d over33=%d late=%.1f%% cpu=%.0f%% queued=%.0f%% n=%d s=%.2f holes=%.4f%n",
+                name,n/s,1e9*worst/sum,1e9*twentieth/sum5,dt[n/2]/1e6,dt[(int)(n*.95)]/1e6,dt[(int)(n*.99)]/1e6,dt[n-1]/1e6,soon,over,late/(now-phase)*100,
                 (ran[0]-sched[0])/(s*1e7),(ran[1]-sched[1])/(s*1e7),n,s,
                 samples==0?0:holes/samples);
+        Parts.report(name,times,n);
     }
 
     private static void put(Minecraft mc,double x,double y,double z,double yaw,double pitch) {
@@ -387,6 +391,7 @@ public final class Bench {
             last=System.nanoTime();
             return;
         }
+        Parts.frame(n);
         times[n++]=now-last;
         last=now;
         double t=(now-phase)/1e9;
@@ -394,7 +399,8 @@ public final class Bench {
         switch (state) {
             case 1 -> {
                 put(mc,px,py,pz,t*36%360,20);
-                if (settled(mc,now,"fill")) { if (KIT) kit(mc); begin(TOUR?7:PAIRS>0?6:2); }
+                // Java goes on compiling for a while, which whoever loads faster should not pay for.
+                if ((filled || (filled=settled(mc,now,"fill"))) && now-phase>=WARM) { if (KIT) kit(mc); begin(TOUR?7:PAIRS>0?6:2); }
             }
             case 2 -> {
                 put(mc,px,py,pz,t*360e9/STILL,20);

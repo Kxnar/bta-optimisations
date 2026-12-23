@@ -14,7 +14,7 @@
     "FluidCacheMixin", "FluidBoundsMixin", "FluidModelMixin", "SectionWireMixin", "SlotMixin","GridMixin","MeshCacheMixin", "CullMixin", "CullMixin$Lists", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
     "BiomeMixin", "SoundMixin", "SoundWakeMixin$System", "SoundWakeMixin$Lib", "SoundWakeMixin$Commands", "PreloadMixin", "BackgroundMixin", "MenuBgMixin", "ColorizerMixin$Table", "ColorizerMixin$Single", "CodecMixin", "GlyphIndexMixin", "FontInitMixin", "TextWidthsMixin",
     "WorldMixin", "PortalMixin", "BiomeReaderMixin", "ChunkSectionIndexMixin$Writer", "ChunkSectionIndexMixin$Reader", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "LightPagesMixin", "PayloadMixin", "BlockReadMixin",
-    "AnimationMixin", "PaceMixin", "FrameMixin", "LightmapMixin", "TextureLifetimeMixin",
+    "AnimationMixin", "PaceMixin", "SlicesMixin", "PausesMixin$Worlds", "PausesMixin$Entities", "PausesMixin$Actors", "PausesMixin$Tiles", "PausesMixin$Particles", "PausesMixin$Spawns", "PausesMixin$Pickups", "FrameMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
     "ParticleMixin", "WeatherMixin", "ModelMixin", "Lights$Recycle", "Lights$Cursor", "Lights$Neighbours", "HeaderMixin",
     "ClimateMixin", "BaseTerrainMixin", "SurfaceMixin", "PerlinMixin", "GuideMixin", "PageMixin", "CompiledMixin", "UvMixin",

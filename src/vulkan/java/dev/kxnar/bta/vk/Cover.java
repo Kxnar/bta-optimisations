@@ -7,6 +7,10 @@ final class Cover {
     private final int w,h;
     // A bit per texel that is neither empty nor solid.
     private long[] partial;
+    // And per texel that is not solid.
+    private long[] holes;
+    /** Who relies on what this looked like at some time. */
+    private dev.kxnar.bta.mesh.Holes known;
     /** Whether every alpha is 0 or 1, and whether all of them are 1. */
     boolean binary=true,solid=true;
 
@@ -21,6 +25,11 @@ final class Cover {
             int at=(y+row)*w+x;
             for (int i=at;i<at+width;i++,j+=4) {
                 byte a=data.get(j);
+                if (a!=-1) {
+                    if (holes==null) holes=new long[w*h+63>>6];
+                    holes[i>>6]|=1L<<i;
+                    if (known!=null && !known.at(i%w,y+row)) known.stale=true;
+                } else if (holes!=null) holes[i>>6]&=~(1L<<i);
                 if (a==0 || a==-1) {
                     solid&=a!=0;
                     if (partial!=null) partial[i>>6]&=~(1L<<i);
@@ -31,6 +40,16 @@ final class Cover {
                 partial[i>>6]|=1L<<i;
             }
         }
+    }
+
+    /** Where the holes are now. */
+    dev.kxnar.bta.mesh.Holes holes() {
+        var result=new dev.kxnar.bta.mesh.Holes(w,h);
+        if (holes!=null) for (int k=0;k<holes.length;k++) for (long some=holes[k];some!=0;some&=some-1) {
+            int i=(k<<6)+Long.numberOfTrailingZeros(some);
+            result.add(i%w,i/w);
+        }
+        return known=result;
     }
 
     /** Whether every alpha in this part is 0 or 1. */

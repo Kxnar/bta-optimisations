@@ -79,6 +79,9 @@ public final class Crew {
     private static int frames;
     private static long sum,windows;
 
+    /** The game thread stands still while a slice of a tick runs on another one. */
+    private static long used() { return Load.used()+dev.kxnar.bta.Slices.total; }
+
     /** The game thread is about to show a frame. */
     public static void frame() {
         long now=System.nanoTime(),gap=now-last;
@@ -88,7 +91,7 @@ public final class Crew {
         if (gap>1_000_000_000L) limit(Math.max(LEAST,SIZE/2));
         else if (now-began<WINDOW) return;
         else {
-            long used=Load.used(),mean=(used-spent+waited)/frames;
+            long used=used(),mean=(used-spent+waited)/frames;
             sum+=limit;
             windows++;
             if (TRACE) System.out.println("STREAM_CREW limit="+limit+" frames="+frames+" used="+(used-spent)/frames/1000+" waited="+waited/frames/1000);
@@ -96,7 +99,7 @@ public final class Crew {
             else if (mean<SHORT) limit(Math.min(SIZE,limit+1));
         }
         began=now;
-        spent=Load.used();
+        spent=used();
         waited=0;
         frames=0;
     }

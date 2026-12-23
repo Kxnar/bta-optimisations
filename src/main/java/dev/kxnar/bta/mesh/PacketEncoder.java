@@ -19,7 +19,7 @@ final class PacketEncoder {
     private static final int QUAD=42;
     private ByteBuffer words=ByteBuffer.allocateDirect(1<<18).order(ByteOrder.nativeOrder());
     private int[] quads=new int[4*1024];
-    private byte[] facing=new byte[1024];
+    private short[] place=new short[1024];
     /** Each quad's words in their final order. */
     private int[] ordered=new int[4*1024];
     private int[] source=new int[QUAD*1024];
@@ -27,7 +27,15 @@ final class PacketEncoder {
     private byte[] ranks=new byte[256];
     private int known;
     private final float[] low=new float[3],high=new float[3];
-    private final int[] next=new int[Facing.COUNT];
+    /** One per facing for quads without holes, and one for all others. */
+    static final int RUNS=2*Facing.COUNT;
+    /**
+     * Quads of one facing are only seen from that side. With the outermost of a
+     * section first, those in front come before those they hide.
+     */
+    private static final int LAYERS=18;
+    private final int[] next=new int[RUNS*LAYERS];
+    private Holes holes;
     private final int[] slots=new int[2048],stamps=new int[2048];
     private int stamp;
     private byte[] faces=new byte[1024];
@@ -44,7 +52,7 @@ final class PacketEncoder {
         if (quads.length>=n*4) return;
         int size=Math.max(n,quads.length/2);
         quads=new int[size*4];
-        facing=new byte[size];
+        place=new short[size];
         ordered=new int[size*4];
         source=new int[size*QUAD];
     }
@@ -55,17 +63,29 @@ final class PacketEncoder {
         return new Packet(data,size,n,flags,starts,box,false,flat);
     }
 
+    /** Index into {@link #next} for a quad at this height above the section's side in its own direction. */
+    private static int place(int run,int height) {
+        int facing=Facing.ORDER[run%Facing.COUNT];
+        if (facing==Facing.OTHER) return run*LAYERS;
+        height=Math.max(-1,Math.min(16,height))+1;
+        return run*LAYERS+((facing&1)==0?height:LAYERS-1-height);
+    }
+
+    /** 0 for a quad that hides everything behind it. */
+    private int behind(float u0,float v0,float u1,float v1) { return holes!=null && holes.none(u0,v0,u1,v1)?0:Facing.COUNT; }
+
     /** Turns counts per facing in {@link #next} into starts, and leaves next pointing at each run. */
     private int[] runs(int n) {
-        int[] starts=new int[Facing.COUNT+1];
+        int[] starts=new int[RUNS+1];
         int at=0;
-        for (int i=0;i<Facing.COUNT;i++) {
+        for (int i=0;i<next.length;i++) {
+            if (i%LAYERS==0) starts[i/LAYERS]=at;
             int size=next[i];
-            starts[i]=next[i]=at;
+            next[i]=at;
             at+=size;
         }
         if (at!=n) throw new IllegalStateException("incomplete face stream");
-        starts[Facing.COUNT]=n;
+        starts[RUNS]=n;
         return starts;
     }
 
@@ -74,6 +94,7 @@ final class PacketEncoder {
         int n=lane.size()/168;
         Section section=lane.section();
         Section.Shape[] shapes=section.shapes();
+        holes=Holes.current;
         int header=16+(shapes.length-1)*6*64;
         room(header+n*8+8);
         ByteBuffer out=words;
@@ -85,6 +106,7 @@ final class PacketEncoder {
             for (int f=0;f<6;f++) {
                 var face=shape.faces().get(f);
                 int bits=0;
+                float u0=2,v0=2,u1=-1,v1=-1;
                 for (int i=0;i<4;i++) {
                     var v=face.corners().get(i);
                     if ((v.x()!=0 && v.x()!=1) || (v.y()!=0 && v.y()!=1) || (v.z()!=0 && v.z()!=1)) return null;
@@ -92,8 +114,10 @@ final class PacketEncoder {
                     this.shape[3*i]=v.x();
                     this.shape[3*i+1]=v.y();
                     this.shape[3*i+2]=v.z();
+                    u0=Math.min(u0,v.u()); u1=Math.max(u1,v.u());
+                    v0=Math.min(v0,v.v()); v1=Math.max(v1,v.v());
                 }
-                faces[s<<3|f]=(byte)Facing.RANK[Facing.of(this.shape)];
+                faces[s<<3|f]=(byte)(Facing.RANK[Facing.of(this.shape)]+behind(u0,v0,u1,v1));
                 int normal=(face.nx()&255) | (face.ny()&255)<<8 | (face.nz()&255)<<16;
                 for (int i=0;i<4;i++) {
                     var v=face.corners().get(i);
@@ -104,7 +128,10 @@ final class PacketEncoder {
         Arrays.fill(next,0);
         int[] box={16,16,16,0,0,0};
         lane.each((x,y,z,palette,face,length,shades,lights)->{
-            next[faces[palette<<3|face]]+=length;
+            int run=faces[palette<<3|face],axis=Facing.ORDER[run%Facing.COUNT]>>1;
+            // The corner of the block will do for either side of it.
+            if (axis==0) for (int i=0;i<length;i++) next[place(run,x+i)]++;
+            else next[place(run,axis==1?y:z)]+=length;
             box[0]=Math.min(box[0],x);
             box[1]=Math.min(box[1],y);
             box[2]=Math.min(box[2],z);
@@ -114,10 +141,12 @@ final class PacketEncoder {
         });
         int[] starts=runs(n);
         lane.each((x,y,z,palette,face,length,shades,lights)->{
-            int run=faces[palette<<3|face],at=header+next[run]*8;
-            next[run]+=length;
-            int key=x | z<<4 | y<<8 | palette<<12 | face<<20 | shades<<23;
-            for (int i=0;i<length;i++,at+=8) words.putInt(at,key+i).putInt(at+4,lights);
+            int run=faces[palette<<3|face],axis=Facing.ORDER[run%Facing.COUNT]>>1;
+            int key=x | z<<4 | y<<8 | palette<<12 | face<<20 | shades<<23,spot=place(run,axis==1?y:z);
+            for (int i=0;i<length;i++) {
+                int at=header+next[axis==0?place(run,x+i):spot]++*8;
+                words.putInt(at,key+i).putInt(at+4,lights);
+            }
         });
         int size=header+n*8;
         if ((n&1)!=0) {
@@ -137,6 +166,7 @@ final class PacketEncoder {
         int n=in.remaining()/168;
         if (in.remaining()%168!=0 || in.position()!=0) throw new IllegalArgumentException("not a list of quads");
         count(n);
+        holes=Holes.current;
         in.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(source,0,n*QUAD);
         if (++stamp==0) {
             Arrays.fill(stamps,0);
@@ -157,8 +187,13 @@ final class PacketEncoder {
                 lights|=(tail>>>24)<<8*k;
             }
             int at=template(sort),run=ranks[at];
-            facing[q]=(byte)run;
-            next[run]++;
+            int spot=0;
+            if (sort) {
+                int axis=Facing.ORDER[run%Facing.COUNT]>>1;
+                spot=place(run,axis==3?0:(int)Math.floor(shape[axis]-(axis==0?originX:axis==1?originY:originZ)));
+            }
+            place[q]=(short)spot;
+            next[spot]++;
             quads[4*q]=bx+BIAS | by+BIAS<<10 | bz+BIAS<<20;
             quads[4*q+1]=n+at*(TEMPLATE>>4);
             quads[4*q+2]=shades;
@@ -167,7 +202,7 @@ final class PacketEncoder {
         int[] starts=null;
         if (sort) starts=runs(n);
         else next[0]=0;
-        for (int q=0;q<n;q++) System.arraycopy(quads,4*q,ordered,next[facing[q]]++*4,4);
+        for (int q=0;q<n;q++) System.arraycopy(quads,4*q,ordered,next[place[q]]++*4,4);
         for (int t=0;t<known;t++) table[t*32+7]=ranks[t];
         byte[] data=new byte[n*16+known*TEMPLATE];
         ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,n*4).put(table,0,known*32);
@@ -239,7 +274,16 @@ final class PacketEncoder {
             table=Arrays.copyOf(table,known*64);
         }
         // Its facing follows from the rest, and only goes into the packet.
-        ranks[at]=sort?(byte)Facing.RANK[Facing.of(shape)]:0;
+        ranks[at]=0;
+        if (sort) {
+            float u0=2,v0=2,u1=-1,v1=-1;
+            for (int o=0;o<32;o+=8) {
+                float u=Float.intBitsToFloat(c[o+5]),v=Float.intBitsToFloat(c[o+6]);
+                u0=Math.min(u0,u); u1=Math.max(u1,u);
+                v0=Math.min(v0,v); v1=Math.max(v1,v);
+            }
+            ranks[at]=(byte)(Facing.RANK[Facing.of(shape)]+behind(u0,v0,u1,v1));
+        }
         System.arraycopy(c,0,table,at*32,32);
         return at;
     }

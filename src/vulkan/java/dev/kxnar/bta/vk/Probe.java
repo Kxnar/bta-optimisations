@@ -9,7 +9,7 @@ import static org.lwjgl.util.shaderc.Shaderc.*;
  */
 final class Probe {
     private Probe() {}
-    /** Words per box: corner, size and sides, first command, number of commands, bit. */
+    /** Words per box: corner, size and sides, first command, number of commands, bit or -1, another command or 0. */
     static final int WORDS=8;
 
     static Program link(MemoryStack s) {
@@ -22,13 +22,13 @@ final class Probe {
 
     private static final String VERTEX="""
         layout(std430,binding=13) readonly buffer Lists { uint words[]; };
-        layout(location=0) flat out uvec3 what;
+        layout(location=0) flat out uvec4 what;
         void main() {
             uint quad=uint(gl_VertexIndex)>>2u,side=quad%3u,k=uint(gl_VertexIndex)&3u;
             uint at=uint(gl_InstanceIndex)+8u*(quad/3u),size=words[at+3u],face=size>>(24u+2u*side)&3u;
             vec3 low=uintBitsToFloat(uvec3(words[at],words[at+1u],words[at+2u]))-1.0/64.0;
             vec3 high=low+vec3(uvec3(size,size>>8u,size>>16u)&255u)+1.0/32.0;
-            what=uvec3(words[at+4u],words[at+5u],words[at+6u]);
+            what=uvec4(words[at+4u],words[at+5u],words[at+6u],words[at+7u]);
             // The side that faces the eye, if one does.
             uint u=(side+1u)%3u,v=(side+2u)%3u;
             vec3 pos;
@@ -42,9 +42,11 @@ final class Probe {
         #version 450
         layout(early_fragment_tests) in;
         layout(std430,binding=13) buffer Lists { uint words[]; };
-        layout(location=0) flat in uvec3 what;
+        layout(location=0) flat in uvec4 what;
         void main() {
             for (uint i=0u;i<what.y;i++) words[what.x+5u*i]=1u;
+            if (what.w!=0u) words[what.w]=1u;
+            if (what.z==~0u) return;
             uint at=what.z>>5u,bit=1u<<(what.z&31u);
             if ((words[at]&bit)==0u) atomicOr(words[at],bit);
         }

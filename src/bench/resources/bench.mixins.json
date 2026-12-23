@@ -1,4 +1,5 @@
 {
   "required": true, "package": "bench.mixin", "compatibilityLevel": "JAVA_17", "plugin": "bench.Hooks",
-  "injectors": {"defaultRequire": 1}, "client": ["Window", "Compiled", "Shot", "Sections", "Column", "Storage", "Device"]
+  "injectors": {"defaultRequire": 1}, "client": ["Window", "Compiled", "Shot", "Sections", "Column", "Storage", "Device",
+    "Timed$Game", "Timed$Tiles", "Timed$Worlds", "Timed$Spawns", "Timed$Particles", "Timed$Pictures", "Timed$Windows", "Timed$Scenes", "Timed$Draws", "Timed$Publish", "Timed$Terrain", "Timed$Entry", "Timed$Glows", "Timed$Toasts", "Timed$Meshes", "Timed$Huds", "Timed$Sounds"]
 }

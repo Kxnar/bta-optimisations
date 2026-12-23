@@ -1,5 +1,7 @@
 package dev.kxnar.bta.vk;
 
+import dev.kxnar.bta.Slices;
+import dev.kxnar.bta.mesh.Backend;
 import dev.kxnar.bta.site.Crew;
 import java.nio.*;
 import java.util.*;
@@ -285,6 +287,7 @@ final class Device {
     void ensure(int bytes) { if (slot.used+bytes>slot.arena.mapped.capacity()) flushUploads(); }
 
     int reserve(int bytes,int align) {
+        if (Backend.AUDIT && Slices.away()) throw new AssertionError("drawing from a tick");
         int start=(slot.used+align-1)&-align;
         if (start+bytes>slot.arena.mapped.capacity()) {
             flushUploads();

@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin;
 
+import dev.kxnar.bta.Slices;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
@@ -66,7 +67,7 @@ abstract class WorldKeysMixin {
     @Unique private ChunkPos opt$lookup(int x,int z) {
         ChunkPos[] table;
         if ((table=opt$keys)==null || (chunkProvider instanceof dev.kxnar.bta.StreamProvider stream
-                ? !stream.owns() : Thread.currentThread()!=opt$reader)) return new ChunkPos(x,z);
+                ? !stream.owns() : Slices.self()!=opt$reader)) return new ChunkPos(x,z);
         int slot=(x&31)|((z&31)<<5);
         ChunkPos key=table[slot];
         if (key!=null && key.x==x && key.z==z) return key;

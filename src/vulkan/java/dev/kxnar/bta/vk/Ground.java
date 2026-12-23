@@ -64,6 +64,9 @@ final class Ground {
 
     private static final Matrix4d product=new Matrix4d(),part=new Matrix4d();
 
+    /** Nothing but the picture decides whether a pixel is there. A quarter of it is still at the corner of a face. */
+    static boolean opaque;
+
     /**
      * Fill in what the pair needs from BTA's current state.
      * @return false if BTA's own shader has to be used
@@ -116,6 +119,7 @@ final class Ground {
         to.putFloat(156,bright);
         to.putFloat(176,from.getFloat(at.get("uAlphaTest"))).putInt(180,f.getInt(fog+16));
         Commands.ground.region(to,192,camera);
+        opaque=to.getFloat(92)==1 && to.getFloat(176)<=0.25f;
         g.dirty=true;
         return true;
     }
@@ -191,6 +195,8 @@ final class Ground {
     private static final String PIXELS="""
         layout(push_constant) uniform Screen { CONSTANTS };
         layout(constant_id=0) const int btaMode=0;
+        // Only for what has no holes.
+        layout(constant_id=5) const int btaWhole=0;
         layout(location=0) in vec4 where;
         layout(location=3) flat in vec4 bounds;
         layout(location=1) in vec4 colour;
@@ -202,7 +208,7 @@ final class Ground {
             vec2 glow=texture(emissivetex,uv).xy;
             vec4 light=mix(vec4(1.0),texture(lighttex,max(where.zw,glow)),strength);
             float alpha=texel.a*tint.a*light.a;
-            if (alpha<alphaTest) discard;
+            if (btaWhole==0 && alpha<alphaTest) discard;
             float shade=mix(1.0,colour.a,1.0-max(glow.x,glow.y));
             vec3 c=texel.rgb*tint.rgb*shade*light.rgb*side.rgb;
             // Whole cubes are never tinted.

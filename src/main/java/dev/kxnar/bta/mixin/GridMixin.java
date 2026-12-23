@@ -1,11 +1,14 @@
 package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.mesh.*;
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.llamalad7.mixinextras.sugar.Local;
 import java.util.*;
 import net.minecraft.client.render.RenderGlobal;
 import net.minecraft.client.render.camera.ICamera;
 import net.minecraft.client.render.terrain.ChunkRenderer;
 import net.minecraft.client.world.WorldClient;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
@@ -23,6 +26,16 @@ abstract class GridMixin {
     private void opt$start(CallbackInfo ci) {
         opt$meshes=new Meshes();
         dirtyChunks=new PendingSections(opt$meshes);
+    }
+
+    // Every eight blocks BTA looks at all sections, though at most a few columns of
+    // them move. A section that is where it should be is left alone, and so are those above it.
+    @ModifyExpressionValue(method="resortChunks",at=@At(value="FIELD",ordinal=0,opcode=Opcodes.GETFIELD,
+            target="Lnet/minecraft/client/render/RenderGlobal;yChunks:I"),allow=1)
+    private int opt$height(int height,@Local(index=6) int x,@Local(index=7) int xx,@Local(index=9) int z,@Local(index=10) int zz,@Local(index=12) int y) {
+        if (y!=0) return height;
+        var at=((Meshes.Slot)chunkRenderers[z*height*xChunks+x]).btaopt$position();
+        return at.x()==xx && at.z()==zz?0:height;
     }
 
     @Inject(method="resortChunks",at=@At("RETURN"),allow=1)

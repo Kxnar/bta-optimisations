@@ -46,7 +46,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         dev.kxnar.bta.site.Crew.rally();
     }
 
-    public boolean owns() { return owner==Thread.currentThread(); }
+    public boolean owns() { return owner==Slices.self(); }
     public Pipeline pipeline() { return pipeline; }
     /** Grows whenever a column becomes resident. */
     public long published() { return published; }
@@ -276,39 +276,52 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         ++tickCount;
         if (world.findingSpawnPoint) return false;
         letGo();
+        Slices.pause();
         // The frame that follows publishes new columns, so that a frame with a tick does not do it twice.
         focus();
         if (crowded) evict();
         return false;
     }
 
+    /** Takes about as long as {@link #FRAME_NS} at most, but frames may be drawn in between. */
     private void evict() {
-        long start=System.nanoTime();
-        synchronized (loadedChunks) {
-            for (var it=loadedChunks.entrySet().iterator();it.hasNext();) {
-                var entry=it.next();
-                var key=entry.getKey();
-                if (isChunkValid(key)) continue;
-                if (System.nanoTime()-start>FRAME_NS) return;
-                Chunk c=entry.getValue();
-                save(c,true);
-                c.onUnload();
-                it.remove();
-                int slot=slot(key.x,key.z);
-                if (nearby[slot]==c) nearby[slot]=null;
-                positions=null;
-                surrounded.clear();
-                deadlineSquares.clear();
-                if (lastQueriedChunkPos.equals(key)) {
-                    lastQueriedChunkPos=MIN_POS;
-                    lastQueriedChunk=empty;
-                }
-                pipeline.retire(key.x,key.z);
-                unlinked.add(c);
-                evictions++;
-            }
-        }
         crowded=false;
+        var leaving=new ArrayList<ChunkPos>();
+        synchronized (loadedChunks) {
+            for (var key:loadedChunks.keySet()) if (!isChunkValid(key)) leaving.add(key);
+        }
+        long left=FRAME_NS;
+        for (var key:leaving) {
+            if (left<0) {
+                crowded=true;
+                return;
+            }
+            Slices.pause();
+            long start=System.nanoTime();
+            // Between two frames others may have come, and the focus may have moved.
+            if (!isChunkValid(key)) synchronized (loadedChunks) { evict(key); }
+            left-=System.nanoTime()-start;
+        }
+    }
+
+    private void evict(ChunkPos key) {
+        Chunk c=loadedChunks.get(key);
+        if (c==null) return;
+        save(c,true);
+        c.onUnload();
+        loadedChunks.remove(key);
+        int slot=slot(key.x,key.z);
+        if (nearby[slot]==c) nearby[slot]=null;
+        positions=null;
+        surrounded.clear();
+        deadlineSquares.clear();
+        if (lastQueriedChunkPos.equals(key)) {
+            lastQueriedChunkPos=MIN_POS;
+            lastQueriedChunk=empty;
+        }
+        pipeline.retire(key.x,key.z);
+        unlinked.add(c);
+        evictions++;
     }
 
     private void save(Chunk c,boolean unloading) {
@@ -355,6 +368,7 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         pipeline.close();
         if (world.getLightingEngine() instanceof LocalLighting light) System.out.println(light.stats());
         System.out.println(dev.kxnar.bta.site.Crew.stats());
+        System.out.println(Slices.stats());
         System.out.println("STREAM_PROVIDER ticks="+tickCount+" published="+published+" evictions="+evictions);
     }
 }
