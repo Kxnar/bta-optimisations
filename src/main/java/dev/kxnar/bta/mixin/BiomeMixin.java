@@ -62,4 +62,12 @@ abstract class BiomeMixin {
                 setBiome(t, h, a, v, plane[a * span + v]);
         ci.cancel();
     }
+
+    /** The table clamps each index it computes, also from NaN, which makes clamping the values before that redundant. */
+    @Mixin(value=BiomeRangeMap.class, remap=false)
+    abstract static class Range {
+        @Redirect(method="lookupBiome",at=@At(value="INVOKE",target=
+                "Lnet/minecraft/core/util/helper/MathHelper;clamp(DDD)D"),require=4,allow=4)
+        private double opt$plain(double value,double min,double max) { return value; }
+    }
 }

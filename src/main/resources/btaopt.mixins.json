@@ -12,7 +12,7 @@
     "FinalSaveMixin$Lock", "FinalSaveMixin$Delete", "FinalSaveMixin$Flush", "FinalSaveMixin$Client",
     "BuriedMixin", "ModelLightMixin", "ModelDataMixin",
     "FluidCacheMixin", "FluidBoundsMixin", "FluidModelMixin", "SectionWireMixin", "SlotMixin","GridMixin","MeshCacheMixin", "CullMixin", "CullMixin$Lists", "ColumnsMixin", "TerrainMixin", "PixelsMixin", "VertexMixin",
-    "BiomeMixin", "SoundMixin", "SoundWakeMixin$System", "SoundWakeMixin$Lib", "SoundWakeMixin$Commands", "SoundWakeMixin$Inbox", "PreloadMixin", "BackgroundMixin", "MenuBgMixin", "ColorizerMixin$Table", "ColorizerMixin$Single", "CodecMixin", "GlyphIndexMixin", "FontInitMixin", "TextWidthsMixin",
+    "BiomeMixin", "BiomeMixin$Range", "SoundMixin", "SoundWakeMixin$System", "SoundWakeMixin$Lib", "SoundWakeMixin$Commands", "SoundWakeMixin$Inbox", "PreloadMixin", "BackgroundMixin", "MenuBgMixin", "ColorizerMixin$Table", "ColorizerMixin$Single", "CodecMixin", "GlyphIndexMixin", "FontInitMixin", "TextWidthsMixin",
     "WorldMixin", "PortalMixin", "BiomeReaderMixin", "ChunkSectionIndexMixin$Writer", "ChunkSectionIndexMixin$Reader", "RegionCacheMixin", "ChunkReadMixin", "NbtArrayMixin", "LightPagesMixin", "PayloadMixin", "BlockReadMixin",
     "AnimationMixin", "PaceMixin", "VeilMixin", "SlicesMixin", "QuietMixin$Sky", "QuietMixin$View", "QuietMixin$Glints", "QuietMixin$Particles", "QuietMixin$Ears", "QuietMixin$Head", "PausesMixin$Worlds", "PausesMixin$Entities", "PausesMixin$Actors", "PausesMixin$Tiles", "PausesMixin$Particles", "PausesMixin$Spawns", "PausesMixin$Pickups", "FrameMixin", "LightmapMixin", "TextureLifetimeMixin",
     "RadiusMixin", "RecipeMixin", "IngredientMixin",
