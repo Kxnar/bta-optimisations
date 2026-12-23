@@ -37,7 +37,8 @@ public final class Pipeline implements Crew.Source {
         final Cell[] near=new Cell[9];
         Chunk chunk;
         int stage,raws,settled,finals,readers,slot=-1;
-        boolean busy,listed;
+        boolean busy,listed,dropped;
+        long rank;
         int[] lamps;
         int lampEdits;
         final int[] seen=new int[9];
@@ -60,19 +61,27 @@ public final class Pipeline implements Crew.Source {
     private final ReentrantLock lock=new ReentrantLock();
     private final Condition changed=lock.newCondition();
     private final Long2ObjectOpenHashMap<Cell> cells=new Long2ObjectOpenHashMap<>();
-    /** Everything below LIT. */
+    /** Everything below LIT that has terrain. */
     private final ArrayList<Cell> open=new ArrayList<>();
+    /**
+     * Columns without terrain, nearest last once {@link #sorted}. Most of a new view is in
+     * here, and going through all of it for each job kept the lock from everybody else.
+     * Entries that got their terrain or were dropped stay until they come up.
+     */
+    private final ArrayList<Cell> bare=new ArrayList<>();
+    private boolean sorted;
+    private int bared;
     private final ArrayList<Cell> lit=new ArrayList<>();
     private final Long2ObjectOpenHashMap<List<Spill>> orphans=new Long2ObjectOpenHashMap<>();
     private final ArrayDeque<Spill> liveSpills=new ArrayDeque<>();
     private final ArrayDeque<Chunk> outbox=new ArrayDeque<>();
     private final Long2ObjectOpenHashMap<Chunk> leaving=new Long2ObjectOpenHashMap<>();
-    private Cell urgent;
+    private volatile Cell urgent;
     private boolean paused,closed,focused,saving;
     private int active;
     private int cx,cz,gx,gz,reach=-1,ox,oz;
     private boolean origin;
-    private Throwable failure;
+    private volatile Throwable failure;
 
     private final LongAdder[] nanos={new LongAdder(),new LongAdder(),new LongAdder(),new LongAdder(),new LongAdder()};
     private final LongAdder[] jobs={new LongAdder(),new LongAdder(),new LongAdder(),new LongAdder(),new LongAdder()};
@@ -142,18 +151,36 @@ public final class Pipeline implements Crew.Source {
     private void remove(Cell cell) {
         stage(cell,NEW);
         unlist(cell);
+        cell.dropped=true;
         for (int i=0;i<9;i++) if (i!=4 && cell.near[i]!=null) cell.near[i].near[8-i]=null;
         cells.remove(key(cell.x,cell.z));
         if (cell.spills!=null) orphans.computeIfAbsent(key(cell.x,cell.z),k->new ArrayList<>()).addAll(cell.spills);
     }
 
+    /** In {@link #bare}, which has no positions. */
+    private static final int BARE=-2;
+
     private void list(Cell cell) {
+        if (cell.stage==NEW) {
+            if (cell.slot==BARE) return;
+            unlist(cell);
+            cell.slot=BARE;
+            bare.add(cell);
+            bared++;
+            sorted=false;
+            return;
+        }
         if (cell.slot>=0) return;
+        unlist(cell);
         cell.slot=open.size();
         open.add(cell);
     }
 
     private void unlist(Cell cell) {
+        if (cell.slot==BARE) {
+            cell.slot=-1;
+            bared--;
+        }
         if (cell.slot<0) return;
         Cell last=open.remove(open.size()-1);
         if (last!=cell) {
@@ -177,9 +204,12 @@ public final class Pipeline implements Crew.Source {
         }
         if (to<LIT) list(cell);
         else unlist(cell);
-        if (to==LIT && !cell.listed) {
-            cell.listed=true;
-            lit.add(cell);
+        if (to==LIT) {
+            none=false;
+            if (!cell.listed) {
+                cell.listed=true;
+                lit.add(cell);
+            }
         }
     }
 
@@ -193,7 +223,6 @@ public final class Pipeline implements Crew.Source {
     }
 
     private long score(Cell c,int ring) {
-        if (urgent!=null && Math.max(Math.abs(c.x-urgent.x),Math.abs(c.z-urgent.z))<=ring) return -1;
         int d=distance(c);
         if (d==Integer.MAX_VALUE || d-ring>Math.max(reach,2)) return Long.MAX_VALUE;
         int dx=c.x-cx,dz=c.z-cz;
@@ -234,37 +263,81 @@ public final class Pipeline implements Crew.Source {
     private static final int SPILL=4;
 
     private int kind;
-    private Cell pick(boolean urgentOnly) {
+
+    /** What this column needs next if nothing else holds it, or 0. */
+    private static int job(Cell c) {
+        if (c.busy || c.stage>=LIT) return 0;
+        if (c.stage==NEW) return RAW;
+        if (c.spills!=null) return c.readers!=0?0:SPILL;
+        if (c.stage==RAW) return c.raws==9?DECORATED:0;
+        return c.finals==9?LIT:0;
+    }
+
+    private boolean allowed(Cell c,int job) {
+        return switch (job) {
+            case DECORATED -> unheld(c) && written(c);
+            case SPILL -> written(c.x,c.z);
+            case LIT -> readable(c);
+            default -> true;
+        };
+    }
+
+    private static int ring(int job) { return job==LIT?0:job==DECORATED?DECORATE_RING:RAW_RING; }
+
+    private Cell pick() {
         Cell best=null;
         long least=Long.MAX_VALUE;
         for (int i=0,n=open.size();i<n;i++) {
             Cell c=open.get(i);
-            if (c.busy) continue;
-            int job;
-            long score;
-            if (c.stage==NEW) {
-                job=RAW;
-                score=score(c,RAW_RING);
-            } else if (c.spills!=null) {
-                if (c.readers!=0) continue;
-                job=SPILL;
-                score=score(c,RAW_RING);
-            } else if (c.stage==RAW) {
-                if (c.raws!=9) continue;
-                job=DECORATED;
-                score=score(c,DECORATE_RING);
-            } else {
-                if (c.finals!=9) continue;
-                job=LIT;
-                score=score(c,0);
-            }
-            if (score>=least) continue;
-            if (job==DECORATED && !(unheld(c) && written(c)) || job==SPILL && !written(c.x,c.z) || job==LIT && !readable(c)) continue;
+            int job=job(c);
+            if (job==0) continue;
+            long score=score(c,ring(job));
+            if (score>=least || !allowed(c,job)) continue;
             best=c;
             least=score;
             kind=job;
         }
-        return urgentOnly && least>=0?null:best;
+        Cell next=barest();
+        if (next!=null && next.rank<least) {
+            best=next;
+            kind=RAW;
+        }
+        return best;
+    }
+
+    /** The nearest column that nobody has begun with. */
+    private Cell barest() {
+        if (!sorted) {
+            sorted=true;
+            bare.removeIf(c->c.slot!=BARE || c.dropped);
+            for (Cell c:bare) c.rank=score(c,RAW_RING);
+            bare.sort((a,b)->Long.compare(b.rank,a.rank));
+        }
+        for (int i=bare.size()-1;i>=0;i--) {
+            Cell c=bare.get(i);
+            if (c.slot!=BARE || c.dropped) {
+                if (i==bare.size()-1) bare.remove(i);
+                continue;
+            }
+            if (c.busy) continue;
+            return c.rank==Long.MAX_VALUE?null:c;
+        }
+        return null;
+    }
+
+    /** Something that the column the game waits for depends on. */
+    private Cell pressing() {
+        Cell u=urgent;
+        if (u==null) return null;
+        for (int r=0;r<=RAW_RING;r++) for (int dz=-r;dz<=r;dz++) for (int dx=-r;dx<=r;dx+=Math.abs(dz)==r || r==0?1:2*r) {
+            Cell c=cells.get(key(u.x+dx,u.z+dz));
+            if (c==null) continue;
+            int job=job(c);
+            if (job==0 || r>ring(job) || !allowed(c,job)) continue;
+            kind=job;
+            return c;
+        }
+        return null;
     }
 
     // ---- Workers.
@@ -289,7 +362,7 @@ public final class Pipeline implements Crew.Source {
                 job=0;
             } else {
                 if (band==Crew.URGENT && urgent==null) return false;
-                cell=pick(band==Crew.URGENT);
+                cell=band==Crew.URGENT?pressing():pick();
                 if (cell==null) return false;
                 job=kind;
                 active++;
@@ -321,7 +394,9 @@ public final class Pipeline implements Crew.Source {
                 if (waiting) changed.signalAll();
                 if (abandoned && active==0) forget();
             } finally { lock.unlock(); }
-            Crew.wake();
+            // The next step towards an urgent column may just have become possible.
+            if (urgent!=null) Crew.alarm();
+            else Crew.wake();
         }
         return true;
     }
@@ -532,12 +607,13 @@ public final class Pipeline implements Crew.Source {
 
     /** Follow the player and the renderer grid. {@code reach} is the radius of the squares that stay loaded. */
     public void focus(boolean player,int x,int z,int gx,int gz,int reach,boolean origin,int ox,int oz) {
-        boolean moved;
+        check();
+        // Only the game thread writes these, and it calls this in every frame.
+        boolean moved=player!=focused || x!=cx || z!=cz || gx!=this.gx || gz!=this.gz || reach!=this.reach || origin!=this.origin
+                || ox!=this.ox || oz!=this.oz;
+        if (!moved && !stale && joined) return;
         lock.lock();
         try {
-            check();
-            moved=player!=focused || x!=cx || z!=cz || gx!=this.gx || gz!=this.gz || reach!=this.reach || origin!=this.origin
-                    || ox!=this.ox || oz!=this.oz;
             focused=player;
             cx=x;
             cz=z;
@@ -554,6 +630,7 @@ public final class Pipeline implements Crew.Source {
                 }
                 if (origin) square(ox,oz,2+RAW_RING);
                 stale=true;
+                sorted=none=false;
             }
             if (stale) prune();
         } finally { lock.unlock(); }
@@ -623,6 +700,10 @@ public final class Pipeline implements Crew.Source {
 
     /** The nearest finished column, now owned by the game thread. */
     public Cell next() {
+        if (none) {
+            check();
+            return null;
+        }
         lock.lock();
         try {
             check();
@@ -645,9 +726,12 @@ public final class Pipeline implements Crew.Source {
                     at=i;
                 }
             }
+            if (best==null) none=true;
             return best==null?null:claim(best);
         } finally { lock.unlock(); }
     }
+    /** Nothing in {@link #lit} is wanted. Until that changes the game thread need not ask for the lock. */
+    private volatile boolean none;
 
     private Cell claim(Cell cell) {
         cell.listed=false;
@@ -664,7 +748,7 @@ public final class Pipeline implements Crew.Source {
             for (int dz=-RAW_RING;dz<=RAW_RING;dz++) for (int dx=-RAW_RING;dx<=RAW_RING;dx++) ensure(x+dx,z+dz);
             Cell cell=ensure(x,z);
             urgent=cell;
-            Crew.wake();
+            Crew.alarm();
             while (cell.stage<LIT) {
                 check();
                 if (closed) throw new IllegalStateException("Column requested after close");
@@ -704,7 +788,7 @@ public final class Pipeline implements Crew.Source {
 
     public String summary() {
         lock.lock();
-        try { return "Preparing: "+open.size()+", Ready: "+lit.size()+", Saving: "+outbox.size(); }
+        try { return "Preparing: "+(open.size()+bared)+", Ready: "+lit.size()+", Saving: "+outbox.size(); }
         finally { lock.unlock(); }
     }
 
@@ -874,7 +958,7 @@ public final class Pipeline implements Crew.Source {
             closed=true;
             while (active!=0) changed.awaitUninterruptibly();
         } finally { lock.unlock(); }
-        System.out.println(stats()+" open="+open.size()+" lit="+lit.size()+" focus="+cx+","+cz+","+gx+","+gz+" reach="+reach+" outbox="+outbox.size());
+        System.out.println(stats()+" open="+(open.size()+bared)+" lit="+lit.size()+" focus="+cx+","+cz+","+gx+","+gz+" reach="+reach+" outbox="+outbox.size());
     }
 
     /** Drop every column. BTA does this when it leaves a world, before it closes it. */
@@ -886,6 +970,8 @@ public final class Pipeline implements Crew.Source {
             while (active!=0) changed.awaitUninterruptibly();
             cells.clear();
             open.clear();
+            bare.clear();
+            bared=0;
             lit.clear();
             // The next focus starts over.
             reach=-1;

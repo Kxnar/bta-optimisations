@@ -63,7 +63,7 @@ public final class Caves {
             this.flatten=flatten;
             maxRadius=radius+2.0f+16.0f;
             float turn=0,tilt=0;
-            var r=new Random(seed);
+            var r=new dev.kxnar.bta.Dice(seed);
             if (end<=0) {
                 int longest=RADIUS*16-16;
                 end=longest-r.nextInt(longest/4);
@@ -127,7 +127,7 @@ public final class Caves {
     }
 
     private Walk[] walk(int cx,int cz,Range range) {
-        var random=new Random((long)cx*mulX+(long)cz*mulZ^seed);
+        var random=new dev.kxnar.bta.Dice((long)cx*mulX+(long)cz*mulZ^seed);
         int caves=random.nextInt(random.nextInt(random.nextInt(40)+1)+1);
         if (random.nextInt(15)!=0) caves=0;
         if (caves==0) return NONE;

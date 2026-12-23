@@ -36,6 +36,11 @@ public final class Terrain implements Packet.Store {
         TerrainView.MAIN.store(null);
         if (buffer!=null) buffer.free();
         for (var b:lists) if (b!=null) b.free();
+        if (coming!=null) {
+            var spare=coming.join();
+            if (spare!=null) spare.free();
+            coming=null;
+        }
         buffer=null;
     }
 
@@ -43,7 +48,9 @@ public final class Terrain implements Packet.Store {
         int size=packet.size+15&-16;
         long at=space.take(size);
         if (at+size>buffer.length) grow(at+size);
-        if (buffer.mapped!=null) buffer.mapped.put((int)at,packet.data,0,packet.size);
+        else if (coming==null && buffer.length<MOST && space.top()>buffer.length/2) prepare();
+        // While the GPU is still filling the lower part, anything written there from here would be lost.
+        if (buffer.mapped!=null && at>=filling) buffer.mapped.put((int)at,packet.data,0,packet.size);
         else {
             int from=gpu.reserve(size,16);
             gpu.slot.arena.mapped.put(from,packet.data,0,packet.size);
@@ -58,6 +65,10 @@ public final class Terrain implements Packet.Store {
 
     /** No frame that could read these packets is still running. */
     void reclaim(Slot slot) {
+        if (slot==filler) {
+            filler=null;
+            filling=0;
+        }
         for (int i=0;i<slot.freed.size();i++) {
             long range=slot.freed.getLong(i);
             space.free((range&0xffffffffL)<<4,range>>>32<<4);
@@ -65,15 +76,49 @@ public final class Terrain implements Packet.Store {
         slot.freed.clear();
     }
 
+    /** The next buffer. Drivers clear new memory, which takes too long for a frame. */
+    private java.util.concurrent.CompletableFuture<Device.Buffer> coming;
+    /** The submission that copies the previous buffer, and how much of this one it writes. */
+    private Slot filler;
+    private long filling;
+
+    private static int next(int length) { return (int)Math.min(MOST,length*2L); }
+
+    private void prepare() {
+        int size=next(buffer.length);
+        if (size>Integer.toUnsignedLong(gpu.storageLimit)) return;
+        var result=coming=new java.util.concurrent.CompletableFuture<>();
+        var thread=new Thread(null,()->{
+            Device.Buffer made=null;
+            try {
+                made=gpu.direct(size);
+                // Otherwise the game thread takes the page faults.
+                if (made.mapped!=null) for (int i=0;i<size;i+=4096) made.mapped.put(i,(byte)0);
+            } catch (Throwable full) {
+                // Growing reports it if there is still no memory by then.
+            } finally { result.complete(made); }
+        },"BTA terrain memory",0,false);
+        thread.setDaemon(true);
+        thread.start();
+    }
+
     private void grow(long need) {
         need(need<=Math.min(MOST,Integer.toUnsignedLong(gpu.storageLimit)),"terrain needs "+need+" bytes");
         var old=buffer;
-        buffer=gpu.direct((int)Math.min(MOST,Math.max(old.length*2L,(need+M-1)&-M)));
+        var made=coming==null?null:coming.join();
+        coming=null;
+        if (made!=null && made.length<need) {
+            made.free();
+            made=null;
+        }
+        buffer=made!=null?made:gpu.direct((int)Math.min(MOST,Math.max(old.length*2L,(need+M-1)&-M)));
         Commands.settle();
         Commands.copy(old.id,buffer.id,0,0,old.length);
-        // Later packets are written by the CPU, so the copy has to be over.
-        gpu.sync();
-        old.free();
+        Commands.settle();
+        // Earlier frames still read the old one.
+        gpu.slot.retired.add(old::free);
+        filler=gpu.slot;
+        filling=old.length;
         grown++;
     }
 

@@ -52,6 +52,31 @@ public final class BaseTerrain {
                 if (bits - value + 4 >= 0) return value;
             }
         }
+        /** What next() draws again, which is about one draw in 700 million. */
+        private static final int REJECT = 0x7ffffffd;
+        private static final long MULT2 = MULT*MULT, ADD2 = 11*(MULT+1), MULT4 = MULT2*MULT2, ADD4 = ADD2*(MULT2+1);
+
+        /** Like {@code count} calls of next(). Four independent streams, since each draw waits for the one before. */
+        void skip(int count) {
+            long before = state, a = before*MULT+11, b = before*MULT2+ADD2, c = b*MULT+11, d = before*MULT4+ADD4;
+            boolean plain = (count & 3) == 0;
+            if (plain) {
+                for (int i=0; i<count; i+=4) {
+                    before = d;
+                    if (((int)(a>>>17)&0x7fffffff) >= REJECT || ((int)(b>>>17)&0x7fffffff) >= REJECT
+                            || ((int)(c>>>17)&0x7fffffff) >= REJECT || ((int)(d>>>17)&0x7fffffff) >= REJECT) {
+                        plain = false;
+                        break;
+                    }
+                    a = a*MULT4+ADD4;
+                    b = b*MULT4+ADD4;
+                    c = c*MULT4+ADD4;
+                    d = d*MULT4+ADD4;
+                }
+            }
+            if (!plain) for (int i=0; i<count; ++i) next();
+            else if (count > 0) state = before & MASK;
+        }
     }
 
     /** Mirrors the Rust column interpolation order with independent, seeded Java random draws. */
@@ -62,36 +87,46 @@ public final class BaseTerrain {
 
         Layers(double[] density) { this.density=density; }
 
-        Layers(Layout layout, double[] density) { this(layout,density,null,null); }
+        /** Interpolation between corners this far from zero cannot round across it. */
+        private static final double CLEAR=1e-6;
 
-        Layers(Layout layout,double[] density,long[] values,int[] rolls) {
+        Layers(Layout layout, double[] density) {
             this(density);
             int stride = layout.height / 8 + 1;
             if (density.length != stride * 25) throw new IllegalArgumentException("density size");
             FloorRandom rng = new FloorRandom(layout.x * 341873128712L + layout.z * 132897987541L);
             double[] corner = new double[4], step = new double[4];
+            int[] rolls = new int[128];
             for (int bx=0; bx<4; bx++) for (int bz=0; bz<4; bz++) {
+                // The floor reaches four blocks up, so only the lowest cell looks at its draws.
+                for (int i=0; i<128; ++i) rolls[i] = rng.next();
+                rng.skip(128*(stride-2));
+                int column = (bz<<6) + bx*4;
                 for (int by=0; by<stride-1; by++) {
+                    double least = Double.POSITIVE_INFINITY, most = Double.NEGATIVE_INFINITY;
                     for (int i=0; i<4; ++i) {
                         int k = ((bx+i/2)*5 + bz+i%2)*stride + by;
-                        corner[i] = density[k];
-                        step[i] = (density[k+1]-density[k])*0.125;
+                        double low = density[k], high = density[k+1];
+                        corner[i] = low;
+                        step[i] = (high-low)*0.125;
+                        least = Math.min(least,Math.min(low,high));
+                        most = Math.max(most,Math.max(low,high));
+                    }
+                    int bottom = layout.bottom+8*by;
+                    if (by > 0 && (bottom & 7) == 0 && (least > CLEAR && most < 1e6 || most < -CLEAR && least > -1e6)) {
+                        fill(bottom,column,least > 0 ? layout.rock : layout.water,least > 0 ? 8 : Math.min(8,layout.ocean-bottom));
+                        continue;
                     }
                     for (int ly=0; ly<8; ++ly) {
-                        int y = layout.bottom+8*by+ly;
+                        int y = bottom+ly;
                         int section = y >> 4;
                         double a = corner[0], b = corner[1];
                         double dx = (corner[2]-a)*0.25, dz = (corner[3]-b)*0.25;
                         for (int lx=0; lx<4; ++lx) {
                             double value = a, delta = (b-a)*0.25;
-                            int cell = ((y & 15)<<8) + (bz<<6) + bx*4 + lx;
+                            int cell = ((y & 15)<<8) + column + lx;
                             for (int lz=0; lz<4; ++lz, cell+=16, value+=delta) {
-                                int roll=rng.next();
-                                if (values!=null) {
-                                    values[section*4096+cell]=Double.doubleToRawLongBits(value);
-                                    rolls[section*4096+cell]=roll;
-                                }
-                                int id = y <= layout.bottom+roll ? layout.floor
+                                int id = by == 0 && ly <= rolls[ly*16+lx*4+lz] ? layout.floor
                                         : value > 0 ? layout.rock : y < layout.ocean ? layout.water : 0;
                                 if (id == 0) continue;
                                 if (blocks[section] == null) blocks[section] = new short[4096];
@@ -105,6 +140,20 @@ public final class BaseTerrain {
                     }
                 }
             }
+        }
+
+        /** The same block in the lowest layers of one 4x8x4 cell. */
+        private void fill(int bottom, int column, int id, int layers) {
+            if (layers <= 0) return;
+            int section = bottom >> 4;
+            short[] to = blocks[section];
+            if (to == null) to = blocks[section] = new short[4096];
+            short value = (short)id;
+            for (int ly=0; ly<layers; ++ly) for (int lz=0; lz<4; ++lz) {
+                int cell = ((bottom+ly & 15)<<8) + column + (lz<<4);
+                to[cell] = to[cell+1] = to[cell+2] = to[cell+3] = value;
+            }
+            counts[section] += layers*16;
         }
     }
 

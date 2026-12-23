@@ -53,10 +53,13 @@ public final class Tests {
         AtlasTests.run();
         StreamTests.run();
         dev.kxnar.bta.site.OrderTests.run();
+        dev.kxnar.bta.site.LoadTests.run();
         RegionReadTests.run();
         NbtScratchTests.run();
         CompressionPageTests.run();
         BaseTerrainTests.run();
+        DiceTests.run();
+        AnimationTests.run();
         BiomePlanesTests.run();
         SectionTests.run();
         WireTests.run();

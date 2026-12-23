@@ -24,10 +24,22 @@ abstract class Sections {
         for (var child:p.allProfilers) bench$add(child,path+"/"+child.name);
     }
 
+    @Unique private static void bench$slow(Profiler p,String path,Map<String,Long> to) {
+        for (var child:p.allProfilers) if (child.time>5_000_000L) {
+            to.put(path+child.name,child.time/1000000);
+            bench$slow(child,path+child.name+"/",to);
+        }
+    }
+
     @Inject(method="reset()V",at=@At("HEAD"))
     private static void bench$frame(CallbackInfo ci) {
         if (!bench$on) return;
         bench$add(baseProfiler,"");
+        if (baseProfiler.time>30_000_000L) {
+            var slow=new TreeMap<String,Long>();
+            bench$slow(baseProfiler,"",slow);
+            System.out.println("SLOW "+baseProfiler.time/1000000+" "+slow);
+        }
         bench$frames++;
         long now=System.nanoTime();
         if (now-bench$since<10_000_000_000L) return;

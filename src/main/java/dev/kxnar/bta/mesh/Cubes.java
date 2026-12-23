@@ -67,6 +67,28 @@ public final class Cubes {
         final byte[] traits = new byte[16384];
         static final byte SOLID = 1, OPAQUE = 2, INTERIOR = 4, DARK = 8, LEAFY = 16, MYSTERY = 32;
         boolean mysteries;
+        /** Blocks with the same positive number are one body of fluid. WALL covers the sides and the bottom of any fluid. */
+        final byte[] fluid = new byte[16384];
+        static final byte WALL = -1;
+        private final java.util.ArrayList<Object> fluids = new java.util.ArrayList<>();
+
+        /** What BlockModelFluid asks its neighbours before it draws a side. */
+        private byte fluid(Block<?> block, BlockModel<?> model) {
+            var logic = block.getLogic();
+            if (block.getClass() != Block.class || !known(logic)) return 0;
+            var material = block.getMaterial();
+            if (model != null && model.getClass() == net.minecraft.client.render.block.model.BlockModelFluid.class
+                    && (logic.getClass() == net.minecraft.core.block.BlockLogicFluidStill.class
+                    || logic.getClass() == net.minecraft.core.block.BlockLogicFluidFlowing.class)) {
+                int at = fluids.indexOf(material);
+                if (at < 0) {
+                    at = fluids.size();
+                    fluids.add(material);
+                }
+                return at < 100 ? (byte)(at + 1) : 0;
+            }
+            return block.isSolidRender() && material != net.minecraft.core.block.material.Materials.ICE ? WALL : 0;
+        }
 
         public boolean ready(long current) {
             if (epoch != current) {
@@ -77,6 +99,8 @@ public final class Cubes {
                 java.util.Arrays.fill(layer, (byte)0);
                 java.util.Arrays.fill(cullable, (byte)0);
                 java.util.Arrays.fill(flags, (byte)0);
+                java.util.Arrays.fill(fluid, (byte)0);
+                fluids.clear();
                 airOk = air();
                 epoch = current;
             }
@@ -103,6 +127,7 @@ public final class Cubes {
             if ((traits[id] & MYSTERY) != 0) mysteries = true;
             var model = BlockModelDispatcher.getInstance().getDispatch(block);
             models[id] = model;
+            fluid[id] = fluid(block, model);
             int l = model == null ? 3 : model.renderLayer();
             layer[id] = (byte)(l == 0 ? 1 : l == 1 ? 2 : 3);
             flags[id] = (byte)((block.isEntityTile() ? TILE : 0)

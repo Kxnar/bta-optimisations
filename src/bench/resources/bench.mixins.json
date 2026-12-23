@@ -1,4 +1,4 @@
 {
   "required": true, "package": "bench.mixin", "compatibilityLevel": "JAVA_17", "plugin": "bench.Hooks",
-  "injectors": {"defaultRequire": 1}, "client": ["Window", "Shot", "Sections", "Column", "Storage"]
+  "injectors": {"defaultRequire": 1}, "client": ["Window", "Compiled", "Shot", "Sections", "Column", "Storage"]
 }

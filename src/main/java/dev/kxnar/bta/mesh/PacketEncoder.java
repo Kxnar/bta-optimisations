@@ -15,9 +15,18 @@ import java.util.Arrays;
  */
 final class PacketEncoder {
     private static final int BIAS=16,TEMPLATE=128;
+    /** Words in BTA's six vertices: position, colour and normal, UV across two halves, shade and light. */
+    private static final int QUAD=42;
     private ByteBuffer words=ByteBuffer.allocateDirect(1<<18).order(ByteOrder.nativeOrder());
     private int[] quads=new int[4*1024];
     private byte[] facing=new byte[1024];
+    /** Each quad's words in their final order. */
+    private int[] ordered=new int[4*1024];
+    private int[] source=new int[QUAD*1024];
+    private int[] table=new int[32*256];
+    private byte[] ranks=new byte[256];
+    private int known;
+    private final float[] low=new float[3],high=new float[3];
     private final int[] next=new int[Facing.COUNT];
     private final int[] slots=new int[2048],stamps=new int[2048];
     private int stamp;
@@ -36,6 +45,8 @@ final class PacketEncoder {
         int size=Math.max(n,quads.length/2);
         quads=new int[size*4];
         facing=new byte[size];
+        ordered=new int[size*4];
+        source=new int[size*QUAD];
     }
 
     private Packet finish(int size,int n,int flags,int[] starts,byte[] box,boolean flat) {
@@ -126,96 +137,121 @@ final class PacketEncoder {
         int n=in.remaining()/168;
         if (in.remaining()%168!=0 || in.position()!=0) throw new IllegalArgumentException("not a list of quads");
         count(n);
-        // Worst case is one template for every quad.
-        room(n*(16+TEMPLATE));
+        in.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(source,0,n*QUAD);
         if (++stamp==0) {
             Arrays.fill(stamps,0);
             stamp=1;
         }
+        known=0;
         Arrays.fill(next,0);
-        int templates=n*16,end=templates;
-        float x0=Float.POSITIVE_INFINITY,y0=x0,z0=x0,x1=-x0,y1=x1,z1=x1;
-        int[] c=corners;
-        for (int q=0,p=0;q<n;q++,p+=168) {
-            if (!same(in,p,p+84) || !same(in,p+56,p+112)) throw new IllegalArgumentException("not a quad");
-            float mx=in.getFloat(p),my=in.getFloat(p+4),mz=in.getFloat(p+8);
+        Arrays.fill(low,Float.POSITIVE_INFINITY);
+        Arrays.fill(high,Float.NEGATIVE_INFINITY);
+        for (int q=0;q<n;q++) {
+            int p=q*QUAD;
+            // Corners 0 1 2, then 0 2 3.
+            if (!same(p,p+21) || !same(p+14,p+28)) throw new IllegalArgumentException("not a quad");
+            int bx=block(p,0),by=block(p,1),bz=block(p,2),shades=0,lights=0;
             for (int k=0;k<4;k++) {
-                int v=p+(k==3?140:28*k);
-                float x=in.getFloat(v),y=in.getFloat(v+4),z=in.getFloat(v+8);
-                shape[3*k]=x;
-                shape[3*k+1]=y;
-                shape[3*k+2]=z;
-                mx=Math.min(mx,x);
-                my=Math.min(my,y);
-                mz=Math.min(mz,z);
-                x0=Math.min(x0,x); x1=Math.max(x1,x);
-                y0=Math.min(y0,y); y1=Math.max(y1,y);
-                z0=Math.min(z0,z); z1=Math.max(z1,z);
+                int tail=corner(p+(k==3?35:7*k),k,bx,by,bz);
+                shades|=(tail>>>16&255)<<8*k;
+                lights|=(tail>>>24)<<8*k;
             }
-            int bx=block(0,mx),by=block(1,my),bz=block(2,mz);
-            int shades=0,lights=0,hash=0;
-            for (int k=0;k<4;k++) {
-                int v=p+(k==3?140:28*k),o=8*k;
-                // Colour in three bytes, normal in three bytes, then UV.
-                c[o]=Float.floatToRawIntBits(shape[3*k]-bx);
-                c[o+1]=Float.floatToRawIntBits(shape[3*k+1]-by);
-                c[o+2]=Float.floatToRawIntBits(shape[3*k+2]-bz);
-                c[o+3]=in.getInt(v+12);
-                c[o+4]=in.getShort(v+16)&65535;
-                c[o+5]=in.getInt(v+18);
-                c[o+6]=in.getInt(v+22);
-                c[o+7]=0;
-                shades|=(in.get(v+26)&255)<<(8*k);
-                lights|=(in.get(v+27)&255)<<(8*k);
-                for (int i=0;i<7;i++) hash=31*hash+c[o+i];
-            }
-            hash*=0x9e3779b9;
-            int slot=hash>>>21,at=-1;
-            for (int probe=0;probe<6;probe++,slot=slot+1&2047) {
-                if (stamps[slot]!=stamp) {
-                    stamps[slot]=stamp;
-                    at=slots[slot]=end;
-                    break;
-                }
-                if (matches(slots[slot])) {
-                    at=slots[slot];
-                    break;
-                }
-            }
-            if (at<0) at=end;
-            if (at==end) {
-                c[7]=sort?Facing.RANK[Facing.of(shape)]:0;
-                for (int i=0;i<32;i++) words.putInt(end+4*i,c[i]);
-                end+=TEMPLATE;
-            }
-            int run=words.getInt(at+28);
+            int at=template(sort),run=ranks[at];
             facing[q]=(byte)run;
             next[run]++;
             quads[4*q]=bx+BIAS | by+BIAS<<10 | bz+BIAS<<20;
-            quads[4*q+1]=at>>4;
+            quads[4*q+1]=n+at*(TEMPLATE>>4);
             quads[4*q+2]=shades;
             quads[4*q+3]=lights;
         }
         int[] starts=null;
         if (sort) starts=runs(n);
         else next[0]=0;
-        for (int q=0;q<n;q++) {
-            int at=next[facing[q]]++*16;
-            words.putInt(at,quads[4*q]).putInt(at+4,quads[4*q+1]).putInt(at+8,quads[4*q+2]).putInt(at+12,quads[4*q+3]);
-        }
-        byte[] box={low(x0-originX),low(y0-originY),low(z0-originZ),high(x1-originX),high(y1-originY),high(z1-originZ)};
+        for (int q=0;q<n;q++) System.arraycopy(quads,4*q,ordered,next[facing[q]]++*4,4);
+        for (int t=0;t<known;t++) table[t*32+7]=ranks[t];
+        byte[] data=new byte[n*16+known*TEMPLATE];
+        ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,n*4).put(table,0,known*32);
+        byte[] box={low(low[0]-originX),low(low[1]-originY),low(low[2]-originZ),
+                high(high[0]-originX),high(high[1]-originY),high(high[2]-originZ)};
         for (byte b:box) if (b==Byte.MIN_VALUE) box=null;
-        return finish(end,n,Packet.TABLE,starts,box,!sort && y0==y1 && y0>=originY && y0<=originY+16 && spread(in,n,originX,originZ));
+        boolean flat=!sort && low[1]==high[1] && low[1]>=originY && low[1]<=originY+16 && spread(n,originX,originZ);
+        return new Packet(data,data.length,n,Packet.TABLE,starts,box,false,flat);
+    }
+
+    private boolean same(int a,int b) {
+        int[] w=source;
+        return w[a]==w[b] && w[a+1]==w[b+1] && w[a+2]==w[b+2] && w[a+3]==w[b+3] && w[a+4]==w[b+4] && w[a+5]==w[b+5] && w[a+6]==w[b+6];
+    }
+
+    /** Reads one axis of a quad into {@link #shape}. Returns the block it lies in, or 0 where a float cannot be split. */
+    private int block(int p,int axis) {
+        int[] w=source;
+        float a=Float.intBitsToFloat(w[p+axis]),b=Float.intBitsToFloat(w[p+7+axis]);
+        float c=Float.intBitsToFloat(w[p+14+axis]),d=Float.intBitsToFloat(w[p+35+axis]);
+        shape[axis]=a;
+        shape[3+axis]=b;
+        shape[6+axis]=c;
+        shape[9+axis]=d;
+        float least=Math.min(Math.min(a,b),Math.min(c,d)),most=Math.max(Math.max(a,b),Math.max(c,d));
+        if (least<low[axis]) low[axis]=least;
+        if (most>high[axis]) high[axis]=most;
+        int block=(int)Math.floor(least);
+        if (block<-BIAS || block>=1024-BIAS) return 0;
+        return block+(a-block)==a && block+(b-block)==b && block+(c-block)==c && block+(d-block)==d?block:0;
+    }
+
+    /** One corner of the template: colour in three bytes, normal in three bytes, then UV. Returns the word with shade and light. */
+    private int corner(int v,int k,int bx,int by,int bz) {
+        int[] w=source,c=corners;
+        int o=8*k,normal=w[v+4],uv=w[v+5],tail=w[v+6];
+        c[o]=Float.floatToRawIntBits(shape[3*k]-bx);
+        c[o+1]=Float.floatToRawIntBits(shape[3*k+1]-by);
+        c[o+2]=Float.floatToRawIntBits(shape[3*k+2]-bz);
+        c[o+3]=w[v+3];
+        c[o+4]=normal&65535;
+        c[o+5]=normal>>>16 | uv<<16;
+        c[o+6]=uv>>>16 | tail<<16;
+        c[o+7]=0;
+        return tail;
+    }
+
+    /** The number of the template in {@link #corners}. */
+    private int template(boolean sort) {
+        int[] c=corners;
+        int hash=0;
+        // Sums of products, since a chain would wait for each step.
+        for (int o=0;o<32;o+=8) hash=hash*0x01000193+(c[o]*0x9e3779b1+c[o+1]*0x85ebca77+c[o+2]*0xc2b2ae3d+c[o+3]*0x27d4eb2f
+                +c[o+4]*0x165667b1+c[o+5]*0x2545f491+c[o+6]*0x6c8e9cf5);
+        hash=(hash^hash>>>15)*0x9e3779b9;
+        int slot=hash>>>21;
+        for (int probe=0;probe<6;probe++,slot=slot+1&2047) {
+            if (stamps[slot]!=stamp) {
+                stamps[slot]=stamp;
+                slots[slot]=known;
+                break;
+            }
+            int k=slots[slot]*32;
+            if (Arrays.equals(table,k,k+32,c,0,32)) return slots[slot];
+        }
+        int at=known++;
+        if (ranks.length<known) {
+            ranks=Arrays.copyOf(ranks,known*2);
+            table=Arrays.copyOf(table,known*64);
+        }
+        // Its facing follows from the rest, and only goes into the packet.
+        ranks[at]=sort?(byte)Facing.RANK[Facing.of(shape)]:0;
+        System.arraycopy(c,0,table,at*32,32);
+        return at;
     }
 
     /** Whether each quad has one of the section's 16 by 16 columns for itself. */
-    private boolean spread(ByteBuffer in,int n,int originX,int originZ) {
+    private boolean spread(int n,int originX,int originZ) {
         if (n>256) return false;
         Arrays.fill(taken,0);
-        for (int p=0;p<n*168;p+=168) {
+        for (int p=0;p<n*QUAD;p+=QUAD) {
             float x0=16,z0=16,x1=0,z1=0;
-            for (int v=p;v<p+168;v+=28) {
-                float x=in.getFloat(v)-originX,z=in.getFloat(v+8)-originZ;
+            for (int v=p;v<p+QUAD;v+=7) {
+                float x=Float.intBitsToFloat(source[v])-originX,z=Float.intBitsToFloat(source[v+2])-originZ;
                 x0=Math.min(x0,x); x1=Math.max(x1,x);
                 z0=Math.min(z0,z); z1=Math.max(z1,z);
             }
@@ -230,27 +266,6 @@ final class PacketEncoder {
     private static byte low(float v) { return clamp((int)Math.floor(v+1/32f)); }
     private static byte high(float v) { return clamp((int)Math.ceil(v-1/32f)); }
     private static byte clamp(int v) { return v<-100 || v>100?Byte.MIN_VALUE:(byte)v; }
-
-    private int block(int axis,float least) {
-        int b=(int)Math.floor(least);
-        if (b<-BIAS || b>=1024-BIAS) return 0;
-        for (int k=0;k<4;k++) {
-            float v=shape[3*k+axis],offset=v-b;
-            if (b+offset!=v) return 0;
-        }
-        return b;
-    }
-
-    private boolean matches(int at) {
-        // Word 7 is the facing, which follows from the rest.
-        for (int i=0;i<32;i++) if (i!=7 && words.getInt(at+4*i)!=corners[i]) return false;
-        return true;
-    }
-
-    private static boolean same(ByteBuffer b,int a,int c) {
-        return b.getLong(a)==b.getLong(c) && b.getLong(a+8)==b.getLong(c+8)
-                && b.getLong(a+16)==b.getLong(c+16) && b.getInt(a+24)==b.getInt(c+24);
-    }
 
     /** The vertices a packet draws, for comparison with BTA's own. */
     static void restore(Packet packet,ByteBuffer out) {

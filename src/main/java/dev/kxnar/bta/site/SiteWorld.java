@@ -173,6 +173,7 @@ public final class SiteWorld extends World {
 
     /** WorldFeatureOre.place. The random draws and the order of writes are BTA's. */
     public void vein(Random random,TilePosc at,int ore,int length,it.unimi.dsi.fastutil.ints.Int2IntArrayMap variants) {
+        host=0;
         float angle=random.nextFloat()*(float)Math.PI;
         int x=at.x(),y=at.y(),z=at.z();
         double ax=(float)(x+8)+MathHelper.sin(angle)*(float)length/8.0f,bx=(float)(x+8)-MathHelper.sin(angle)*(float)length/8.0f;
@@ -182,36 +183,55 @@ public final class SiteWorld extends World {
             double cx=ax+(bx-ax)*(double)l/(double)length,cy=ay+(by-ay)*(double)l/(double)length,cz=az+(bz-az)*(double)l/(double)length;
             double spread=random.nextDouble()*(double)length/16.0;
             double size=(double)(MathHelper.sin((float)l*(float)Math.PI/(float)length)+1.0f)*spread+1.0,half=size/2.0;
+            int x0=MathHelper.floor(cx-half),y0=MathHelper.floor(cy-half),z0=MathHelper.floor(cz-half);
             int x1=MathHelper.floor(cx+half),y1=MathHelper.floor(cy+half),z1=MathHelper.floor(cz+half);
-            for (int i=MathHelper.floor(cx-half);i<=x1;i++) {
+            if (z1-z0>=squares.length) squares=new double[z1-z0+16];
+            double[] across=squares;
+            for (int k=z0;k<=z1;k++) {
+                double w=((double)k+0.5-cz)/half;
+                across[k-z0]=w*w;
+            }
+            for (int i=x0;i<=x1;i++) {
                 double u=((double)i+0.5-cx)/half;
                 if (u*u>=1.0) continue;
-                for (int j=MathHelper.floor(cy-half);j<=y1;j++) {
-                    double v=((double)j+0.5-cy)/half;
-                    if (u*u+v*v>=1.0 || (j&~255)!=0) continue;
-                    for (int k=MathHelper.floor(cz-half);k<=z1;k++) {
-                        double w=((double)k+0.5-cz)/half;
-                        if (u*u+v*v+w*w<1.0) replace(i,j,k,ore,variants);
+                for (int j=y0;j<=y1;j++) {
+                    double v=((double)j+0.5-cy)/half,flat=u*u+v*v;
+                    if (flat>=1.0 || (j&~255)!=0) continue;
+                    // One column after the other along z, so most cells share theirs.
+                    ChunkSection section=null;
+                    Chunk chunk=null;
+                    int last=0;
+                    for (int k=z0;k<=z1;k++) {
+                        if (flat+across[k-z0]>=1.0) continue;
+                        if (chunk==null || k>>4!=last) {
+                            last=k>>4;
+                            chunk=site.column(i>>4,last);
+                            section=chunk.getSection(j>>4);
+                        }
+                        if (section.blocks!=null) replace(chunk,section,i,j,k,ore,variants);
                     }
                 }
             }
         }
     }
+    private int host,hosted;
+    private double[] squares=new double[32];
 
     private static final int STONE=Blocks.STONE.id(),NETHER=Blocks.COBBLE_NETHERRACK.id(),BASALT=Blocks.BASALT.id(),
             LIMESTONE=Blocks.LIMESTONE.id(),GRANITE=Blocks.GRANITE.id();
 
-    private void replace(int x,int y,int z,int ore,it.unimi.dsi.fastutil.ints.Int2IntArrayMap variants) {
-        Chunk chunk=site.column(x>>4,z>>4);
-        ChunkSection section=chunk.getSection(y>>4);
-        if (section.blocks==null) return;
+    private void replace(Chunk chunk,ChunkSection section,int x,int y,int z,int ore,it.unimi.dsi.fastutil.ints.Int2IntArrayMap variants) {
         int cell=(y&15)<<8|(z&15)<<4|x&15,id=section.blocks[cell]&0x3fff;
-        if (id!=STONE && id!=NETHER && id!=BASALT && id!=LIMESTONE && id!=GRANITE
-                && (variants==null || id==0 || !variants.containsKey(id))) return;
+        if (id==0) return;
         if (variants!=null) {
-            if (!variants.containsKey(id)) return;
-            ore=variants.get(id);
-        }
+            // The map is a list, and the cells of a vein mostly hold the same stone.
+            if (id!=host) {
+                host=id;
+                hosted=variants.containsKey(id)?variants.get(id):-1;
+            }
+            ore=hosted;
+            if (ore<0) return;
+        } else if (id!=STONE && id!=NETHER && id!=BASALT && id!=LIMESTONE && id!=GRANITE) return;
         if (!Traits.PLAIN[id] || !Traits.PLAIN[ore] || !site.exclusive(chunk)) {
             setBlockType(new TilePos(x,y,z),Blocks.blocksList[ore]);
             return;
@@ -220,6 +240,7 @@ public final class SiteWorld extends World {
         if (section.data!=null) section.data.data[cell]=0;
         chunk.isModified=true;
         ((SiteChunk)(Object)chunk).btaopt$edited();
+        if (Traits.PLACED[ore]) Blocks.blocksList[ore].onPlacedByWorld(this,new TilePos(x,y,z));
     }
 
     @Override public void updateTileEntityChunkAndSendToPlayer(TilePos pos,TileEntity entity) {

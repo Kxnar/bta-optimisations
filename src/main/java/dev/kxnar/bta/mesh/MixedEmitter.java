@@ -36,6 +36,9 @@ public final class MixedEmitter {
     private final byte[] kind = new byte[SIZE];
     private final byte[] lights = new byte[SIZE];
     private final short[] rawIds = new short[SIZE];
+    /** 256 plus the result of interior(), or 0 while nobody has asked. */
+    private final short[] interiors = new short[SIZE];
+    private boolean lit;
     private final short[] tiles = new short[4096];
     private final TilePos cursor = new TilePos();
     private ChunkCache activeWorld;
@@ -90,6 +93,8 @@ public final class MixedEmitter {
         // Unusual air or stone models would break every shortcut below.
         foreign = unknown = !c.ready(Cubes.epoch());
         cache = c;
+        if (lit) java.util.Arrays.fill(interiors, (short)0);
+        lit = false;
         baseX = x;
         baseY = y;
         baseZ = z;
@@ -102,18 +107,31 @@ public final class MixedEmitter {
         leafShade = net.minecraft.core.block.BlockLogicLeavesBase.enableTreeShadowing ? 0.8f : 0.0f;
         byte[] kt = c.kind, lt = c.layer, ft = c.flags;
         boolean any = false, cubesOnly = true;
+        // Most blocks repeat the one before, which has nothing new to say.
+        int last = 0;
+        byte lastKind = 0;
         for (int ly = 0; ly < 16; ly++) for (int lz = 0; lz < 16; lz++) {
             int src = ly << 8 | lz << 4, dest = (ly + 1) * Y + (lz + 1) * Z + 1;
             for (int k = 0; k < 16; k++) {
                 int id = source[src + k] & 0x3fff;
                 rawIds[dest + k] = (short)id;
+                if (id == last) {
+                    kind[dest + k] = lastKind;
+                    continue;
+                }
                 if (id == 0) {
                     kind[dest + k] = 0;
+                    last = lastKind = 0;
                     continue;
                 }
                 byte ck = kt[id];
                 if (ck == 0) ck = c.classify(id);
                 kind[dest + k] = kindOf(ck);
+                // Every tile has to be listed.
+                if ((ft[id] & Cubes.Cache.TILE) == 0) {
+                    last = id;
+                    lastKind = kind[dest + k];
+                }
                 if (ck != Cubes.Cache.CUBE) cubesOnly = false;
                 int f = ft[id];
                 if (f != 0) {
@@ -353,7 +371,15 @@ public final class MixedEmitter {
 
     private byte light(int q, byte emission, int glow) {
         byte l = LightIndexHelper.max(lights[q], emission);
-        if (kind[q] == 2 && (cache.traits[rawIds[q]] & Cubes.Cache.INTERIOR) != 0) l = LightIndexHelper.max(l, interior(q));
+        if (kind[q] == 2 && (cache.traits[rawIds[q]] & Cubes.Cache.INTERIOR) != 0) {
+            // Up to eight quads around it ask for each of their corners.
+            int known = interiors[q];
+            if (known == 0) {
+                interiors[q] = (short)(known = 256 | interior(q) & 255);
+                lit = true;
+            }
+            l = LightIndexHelper.max(l, (byte)known);
+        }
         return (l & 15) < glow ? (byte)(l & 0xf0 | glow & 15) : l;
     }
 
@@ -498,6 +524,9 @@ public final class MixedEmitter {
                 if (id == 0 || lt[id] != pass + 1 || (ft[id] & Cubes.Cache.HOLLOW) != 0) continue;
                 if (!unknown && (k[p - 1] & k[p + 1] & k[p - Z] & k[p + Z] & k[p - Y] & k[p + Y]) == 1 && ct[id] == 1
                         && !(Backend.AUDIT && lx > 0 && lx < 15 && ly > 0 && ly < 15 && lz > 0 && lz < 15)) continue;
+                boolean sunk = !unknown && c.fluid[id] > 0 && sunk(c.fluid, p, id);
+                if (sunk && !Backend.AUDIT) continue;
+                int before = out.data.vertexCount;
                 if (!unknown && kt[id] == Cubes.Cache.CUBE && tryEmitCube(c.shapes[id], p, lx, ly, lz, out) >= 0) continue;
                 // ChunkRendererMultiDraw.renderBlock
                 out.setLightmapCoord2i(15, 15);
@@ -505,9 +534,19 @@ public final class MixedEmitter {
                 out.setTextureUV(0.0, 0.0);
                 out.setShade1i(255);
                 c.models[id].render(out, activeWorld, pos.set(baseX + lx, baseY + ly, baseZ + lz));
+                if (sunk && out.data.vertexCount != before) throw new AssertionError("a fluid block with no open side was drawn");
             }
         }
     }
+
+    /** Whether a fluid has more of itself above, and that or a full block on every other side. */
+    private boolean sunk(byte[] fluid, int p, int id) {
+        byte own = fluid[id];
+        return fluid[rawIds[p + Y]] == own && closed(own, fluid[rawIds[p - Y]]) && closed(own, fluid[rawIds[p - 1]])
+                && closed(own, fluid[rawIds[p + 1]]) && closed(own, fluid[rawIds[p - Z]]) && closed(own, fluid[rawIds[p + Z]]);
+    }
+
+    private static boolean closed(byte own, byte other) { return other == own || other == Cubes.Cache.WALL; }
 
     private int tryEmitCube(Shape shape, int p, int lx, int ly, int lz, TessellatorTerrainImpl out) {
         byte[] k = kind;
