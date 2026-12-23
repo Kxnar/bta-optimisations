@@ -10,6 +10,13 @@ public final class TerrainViewTests {
 
     public static void run() {
         var random=new Random(0x7e44);
+        for (int i=0;i<2_000_000;i++) {
+            int low=random.nextInt()&0x1f1f1f1f,high=random.nextInt()&0x1f1f;
+            // Half of them exactly on a limit.
+            float x=random.nextInt(80)-40,y=random.nextInt(80)-40,z=random.nextInt(80)-40;
+            if (i%2==0) { x+=random.nextFloat(); y+=random.nextFloat(); z+=random.nextFloat(); }
+            assert Facing.visible(x,y,z,low,high)==Facing.visible(x,y,z,(byte)low,(byte)(low>>8),(byte)(low>>16),(byte)(low>>24),(byte)high,(byte)(high>>8));
+        }
         long shown=0,extra=0;
         for (int world=0;world<60;world++) {
             int ys=world%3==0?16:8,firstX=random.nextInt(4000)-2000,firstZ=random.nextInt(4000)-2000;
@@ -52,7 +59,8 @@ public final class TerrainViewTests {
                 var must=search(sections,new Matrix4f(projection).mul(turn),x,y,z,sealed,firstX,firstZ,ys,0);
                 var may=search(sections,new Matrix4f(projection).mul(turn),x,y,z,sealed,firstX,firstZ,ys,0.1f);
                 var got=new HashSet<Integer>();
-                int far=0,solids=0,waters=0;
+                int far=0,before=0,solids=0,waters=0;
+                Section last=null;
                 boolean strays=false;
                 for (int i=0;i<view.count;i++) {
                     int slot=view.visible[i];
@@ -62,8 +70,16 @@ public final class TerrainViewTests {
                         assert s.loose:"drawn without need";
                         strays=true;
                     } else if (!strays) {
-                        int away=Math.abs(s.x-(int)Math.floor(x/16))+Math.abs(s.y-Math.max(-1,Math.min(ys,(int)Math.floor(y/16))))+Math.abs(s.z-(int)Math.floor(z/16));
-                        if (!s.loose) { assert away>=far:"not nearest first"; far=away; }
+                        // Every line of sight goes through columns further and further away, and only up or only down in each.
+                        int column=Math.abs(s.x-(int)Math.floor(x/16))+Math.abs(s.z-(int)Math.floor(z/16));
+                        int layer=s.y-Math.max(-1,Math.min(ys,(int)Math.floor(y/16)));
+                        if (!s.loose) {
+                            assert column>=far:"not nearest first";
+                            if (last!=null && last.x==s.x && last.z==s.z) assert layer>before && before>=0 || layer<before && layer<0:"not nearest first";
+                            far=column;
+                            before=layer;
+                            last=s;
+                        }
                     }
                     if (s.solid) assert view.visibleSolid[solids++]==slot;
                     if (s.water) assert view.visibleWater[waters++]==slot;
@@ -116,16 +132,16 @@ public final class TerrainViewTests {
         assert rows[o+TerrainView.BOX+1]<0;
         for (int i=0;i<6;i++) assert (byte)(rows[o+TerrainView.BOX+(i>>2)]>>>(i&3)*8)==packet.box[i];
         if (packet.starts==null) { assert kind==TerrainView.WHOLE; return; }
-        boolean wide=false,holes=false;
-        int at=0;
+        boolean wide=packet.quads>65535,holes=false;
+        int empty=0;
         for (int i=0;i<2*Facing.COUNT;i++) {
             int count=packet.starts[i+1]-packet.starts[i];
-            wide|=count>65535;
             holes|=i>=Facing.COUNT && count!=0;
-            assert packet.starts[i]==at;
-            at+=kind==TerrainView.LONG?count:rows[o+TerrainView.RUNS+(i>>1)]>>>(i&1)*16&0xffff;
+            if (count==0) empty|=1<<i;
+            if (packet.quads<65536) assert (rows[o+TerrainView.RUNS+(i>>1)]>>>(i&1)*16&0xffff)==packet.starts[i];
         }
-        assert at==packet.quads && kind==(wide?TerrainView.LONG:holes?TerrainView.BOTH:TerrainView.FULL);
+        if (!wide) assert rows[o+TerrainView.EMPTY]==(packet.quads|empty<<16);
+        assert kind==(wide?TerrainView.LONG:holes?TerrainView.BOTH:TerrainView.FULL);
     }
 
     /** Slots with geometry that light can reach the eye from. Planes are moved outwards by this many blocks. */

@@ -278,40 +278,47 @@ public final class Terrain implements Packet.Store {
         return rows[o+TerrainView.BOX]&0xffffffffL|(long)rows[o+TerrainView.BOX+1]<<32;
     }
 
-    private void shown(TerrainView view,int[] rows,int o,int slot,int at,long pb,boolean culls) {
-        int kind=(int)(pb>>>32+TerrainView.KIND)&3;
+    private void shown(TerrainView view,int[] rows,int o,int slot,int at,int faces) {
+        int kind=rows[o+TerrainView.BOX+1]>>>TerrainView.KIND&3;
         if (kind==TerrainView.WHOLE) {
             cut.add(0,rows[o+TerrainView.QUADS],at,1);
             return;
         }
-        int faces=pb>=0 || !culls?~0:facesPacked(view,rows[o],rows[o+1],rows[o+2],pb);
         if (kind==TerrainView.LONG) {
             int[] starts=view.parts[slot*2].starts;
             runs(solid,starts,0,faces,at);
             runs(cut,starts,Facing.COUNT,faces,at);
             return;
         }
-        int next=runs(solid,rows,o+TerrainView.RUNS,0,0,faces,at);
-        if (kind==TerrainView.BOTH) runs(cut,rows,o+TerrainView.RUNS,Facing.COUNT,next,faces,at);
+        int shown=faces|rows[o+TerrainView.EMPTY]>>>16;
+        runs(solid,rows,o+TerrainView.RUNS,0,shown&Facing.ALL,at);
+        if (kind==TerrainView.BOTH) runs(cut,rows,o+TerrainView.RUNS,Facing.COUNT,(faces|rows[o+TerrainView.EMPTY]>>>16+Facing.COUNT)&Facing.ALL,at);
     }
 
-    /** The same from {@link TerrainView#rows}, for the runs from this one on, that begin with this quad. */
-    private static int runs(Pass pass,int[] rows,int o,int from,int a,int faces,int at) {
+    /** The same from {@link TerrainView#rows}, for the runs from this one on. Those that are empty count as shown. */
+    private static void runs(Pass pass,int[] rows,int o,int from,int shown,int at) {
         int first=0,end=0;
-        for (int run=from;run<from+Facing.COUNT;run++,faces>>=1) {
-            int count=rows[o+(run>>1)]>>>(run<<4)&0xffff;
-            if (count==0) continue;
-            if ((faces&1)!=0) {
-                if (a-end>GAP || end==0) {
-                    if (end!=0) pass.add(first,end-first,at,1);
-                    first=a;
-                }
-                end=a+count;
+        while (shown!=0) {
+            // Neighbouring runs that are shown make one range.
+            int run=Integer.numberOfTrailingZeros(shown),next=run+Integer.numberOfTrailingZeros(~(shown>>>run));
+            shown&=-1<<next;
+            int a=start(rows,o,from+run),b=start(rows,o,from+next);
+            if (a==b) continue;
+            if (end!=0 && a-end>GAP) {
+                pass.add(first,end-first,at,1);
+                end=0;
             }
-            a+=count;
+            if (end==0) first=a;
+            end=b;
         }
         if (end!=0) pass.add(first,end-first,at,1);
-        return a;
+    }
+
+    private static int start(int[] rows,int o,int run) { return rows[o+(run>>1)]>>>(run<<4)&0xffff; }
+
+    private static int faces(TerrainView view,int[] rows,int o) {
+        return Facing.visible((float)(view.eyeX-rows[o]),(float)(view.eyeY-rows[o+1]),(float)(view.eyeZ-rows[o+2]),
+                rows[o+TerrainView.BOX],rows[o+TerrainView.BOX+1]);
     }
 
     private void build(TerrainView view,boolean culls,boolean probing) {
@@ -339,10 +346,12 @@ public final class Terrain implements Packet.Store {
             int slot=vSol[i];
             int o=TerrainView.FIRST+slot*TerrainView.ROW,sx=rows[o],sy=rows[o+1],sz=rows[o+2];
             long pb=box(rows,o);
-            boolean here=!probing || pb>=0 || closePacked(view,sx,sy,sz,pb);
+            // Close to it, or without an extent.
+            int faces=pb>=0?Facing.ALL:faces(view,rows,o);
+            boolean here=!probing || faces==Facing.ALL;
             int at=rows[o+TerrainView.AT]|(((sz>>9)-lowZ)*wide+(sx>>9)-lowX)<<26;
             if (!here && (seen[slot>>6]>>>slot&1)==0 && gather(sx,sy,sz,slot,pb,smallGrid,at,rows[o+TerrainView.QUADS])) continue;
-            shown(view,rows,o,slot,at,pb,culls);
+            shown(view,rows,o,slot,at,culls?faces:Facing.ALL);
             // Look again now and then whether visible sections still are.
             if (here || (slot+turn&7)!=0 || boxes+groups==BOXES) continue;
             answers(slot);
@@ -358,7 +367,7 @@ public final class Terrain implements Packet.Store {
                 int slot=slotOf[k];
                 if (here) {
                     int o=TerrainView.FIRST+slot*TerrainView.ROW;
-                    shown(view,rows,o,slot,atOf[k],box(rows,o),culls);
+                    shown(view,rows,o,slot,atOf[k],culls && rows[o+TerrainView.BOX+1]<0?faces(view,rows,o):Facing.ALL);
                 } else {
                     hidden.add(0,quadsOf[k],atOf[k],0);
                     answers(slot);
@@ -509,12 +518,12 @@ public final class Terrain implements Packet.Store {
             reach[go+3]=bx1; reach[go+4]=by1; reach[go+5]=bz1;
         } else {
             int go=g*6;
-            if (bx0<reach[go]) reach[go]=bx0;
-            if (by0<reach[go+1]) reach[go+1]=by0;
-            if (bz0<reach[go+2]) reach[go+2]=bz0;
-            if (bx1>reach[go+3]) reach[go+3]=bx1;
-            if (by1>reach[go+4]) reach[go+4]=by1;
-            if (bz1>reach[go+5]) reach[go+5]=bz1;
+            reach[go]=Math.min(reach[go],bx0);
+            reach[go+1]=Math.min(reach[go+1],by0);
+            reach[go+2]=Math.min(reach[go+2],bz0);
+            reach[go+3]=Math.max(reach[go+3],bx1);
+            reach[go+4]=Math.max(reach[go+4],by1);
+            reach[go+5]=Math.max(reach[go+5],bz1);
         }
         int k=members++;
         if (k==slotOf.length) {
@@ -560,11 +569,6 @@ public final class Terrain implements Packet.Store {
         box[i+6]=bit;
         box[i+7]=second;
         boxes++;
-    }
-
-    private static int facesPacked(TerrainView view,int x,int y,int z,long pb) {
-        return Facing.visible((float)(view.eyeX-x),(float)(view.eyeY-y),(float)(view.eyeZ-z),
-                (byte)pb,(byte)(pb>>8),(byte)(pb>>16),(byte)(pb>>24),(byte)(pb>>32),(byte)(pb>>40));
     }
 
     // The search and the command lists are made by the thread that records the
