@@ -93,15 +93,20 @@ final class Ground {
         int diffuse=at.get("lightSourceDiffuse1"),ambient=at.get("lightModelAmbient"),color=at.get("uColor"),view=at.get("uViewPortSize");
         // Light only depends on the direction of a face unless normals are stretched.
         int normals=at.get("normalTransform");
-        for (int i=0;i<16;i++) cells[i]=from.getFloat(normals+4*i);
-        turn.set(cells).mul(GLRenderer.modelM4f()).setTranslation(0,0,0);
-        if (!rigid()) return false;
+        Matrix4fc model=GLRenderer.modelM4f();
+        boolean identity=isIdentity(from,normals) && (model.properties()&Matrix4fc.PROPERTY_IDENTITY)!=0;
+        if (!identity) {
+            for (int i=0;i<16;i++) cells[i]=from.getFloat(normals+4*i);
+            turn.set(cells).mul(model).setTranslation(0,0,0);
+            if (!rigid()) return false;
+        }
         var fogBlock=Commands.blocks[p.bindings[1]];
         if (fogBlock==null || fogBlock.shadow==null) return false;
         int fog=Commands.blockAt[p.bindings[1]];
         ByteBuffer f=fogBlock.shadow;
 
-        product.set(proj).mul(part.set(GLRenderer.viewM4f())).mul(part.set(GLRenderer.modelM4f()));
+        product.set(proj).mul(part.set(GLRenderer.viewM4f()));
+        if (!identity) product.mul(part.set(model));
         // Whole blocks are subtracted in the shader, where they are exact.
         product.translate(floor(camera.x)-camera.x,floor(camera.y)-camera.y,floor(camera.z)-camera.z);
         // JOML may only touch direct buffers, which these are not.
@@ -125,9 +130,9 @@ final class Ground {
         float ar=from.getFloat(ambient),ag=from.getFloat(ambient+4),ab=from.getFloat(ambient+8);
         to.putFloat(128,ar).putFloat(132,ag).putFloat(136,ab);
         // dot(turn*n,light)=dot(n,transposed*light), with the brightness of the lights in w.
-        light(at.get("lightSourcePosition1"),from,to,144);
+        light(at.get("lightSourcePosition1"),from,to,144,identity);
         float sx1=way.x,sy1=way.y,sz1=way.z;
-        light(at.get("lightSourcePosition2"),from,to,160);
+        light(at.get("lightSourcePosition2"),from,to,160,identity);
         float sx2=way.x,sy2=way.y,sz2=way.z;
         float bright=from.getFloat(diffuse);
         if (from.getFloat(diffuse+4)!=bright || from.getFloat(diffuse+8)!=bright) return false;
@@ -156,12 +161,19 @@ final class Ground {
         return true;
     }
 
+    private static boolean isIdentity(ByteBuffer from,int at) {
+        return from.getFloat(at)==1f && from.getFloat(at+4)==0f && from.getFloat(at+8)==0f
+                && from.getFloat(at+16)==0f && from.getFloat(at+20)==1f && from.getFloat(at+24)==0f
+                && from.getFloat(at+32)==0f && from.getFloat(at+36)==0f && from.getFloat(at+40)==1f;
+    }
+
     private static final Matrix4f turn=new Matrix4f(),back=new Matrix4f(),square=new Matrix4f(),one=new Matrix4f();
     private static boolean rigid() { return square.set(turn.transpose(back)).mul(turn).equals(one,1e-4f); }
     private static final float[] cells=new float[16];
     private static final Vector3f way=new Vector3f();
-    private static void light(int at,ByteBuffer from,ByteBuffer to,int dest) {
-        back.transformDirection(way.set(from.getFloat(at),from.getFloat(at+4),from.getFloat(at+8)));
+    private static void light(int at,ByteBuffer from,ByteBuffer to,int dest,boolean identity) {
+        way.set(from.getFloat(at),from.getFloat(at+4),from.getFloat(at+8));
+        if (!identity) back.transformDirection(way);
         to.putFloat(dest,way.x).putFloat(dest+4,way.y).putFloat(dest+8,way.z);
     }
 

@@ -16,6 +16,9 @@ public final class Materials {
     private final int ambient,pos1,pos2,diffuse1,diffuse2;
     private final FloatBuffer data;
     private final float[] values=new float[16];
+    private static long sunFrame=-1,sunTime;
+    private static Object sunWorld;
+    private static float sunPt,sunValue;
     static long writes;
 
     Materials(Program p) {
@@ -62,8 +65,21 @@ public final class Materials {
                     .put(color+2,Color.blueFromInt(rgb)/255f).put(color+3,Color.alphaFromInt(rgb)/255f);
         }
         float pt=mc.timer.partialTicks;
-        float sun=mc.currentWorld==null?0:mc.currentWorld.getCelestialAngle(pt);
-        if (angle>=0) data.put(angle,sun);
+        if (angle>=0) {
+            var world=mc.currentWorld;
+            float sun=0;
+            // Do not keep a world that has been left.
+            if (world==null) sunWorld=null;
+            else {
+                long f=Device.gpu.sent,wt=world.getWorldTime();
+                if (f==sunFrame && world==sunWorld && wt==sunTime && pt==sunPt) sun=sunValue;
+                else {
+                    sun=sunValue=world.getCelestialAngle(pt);
+                    sunFrame=f; sunWorld=world; sunTime=wt; sunPt=pt;
+                }
+            }
+            data.put(angle,sun);
+        }
         if (tick>=0) data.put(tick,mc.ticksRan+pt);
         if (partial>=0) data.put(partial,pt);
         if (time>=0) data.put(time,ShaderHelper.getFrameTimeCounter());

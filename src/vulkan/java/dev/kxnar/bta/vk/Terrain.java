@@ -440,6 +440,7 @@ public final class Terrain implements Packet.Store {
     private static final boolean PROBE=!Boolean.getBoolean("btaopt.disable.probes");
     private boolean[] seen=new boolean[0],waterSeen=new boolean[0];
     private final int[] box=new int[BOXES*Probe.WORDS],flagWords=new int[(BOXES+31)>>5];
+    private static final int[] ZERO_FLAGS=new int[(BOXES+31)>>5];
     private int boxes,turn;
     private final int[][] asked=new int[4][];
     private final int[] askedLen=new int[4],askedWords=new int[4];
@@ -601,7 +602,7 @@ public final class Terrain implements Packet.Store {
         askedLen[which]=0;
         int[] slots=asked[which];
         int wc=askedWords[which];
-        for (int i=0;i<wc;i++) flagWords[i]=list.mapped.getInt((flagsAt+i)*4);
+        listInt.get(flagsAt,flagWords,0,wc);
         for (int i=0;i<len;i+=2) {
             int s=slots[i],bit=slots[i+1];
             boolean hit=(flagWords[bit>>5]>>>bit&1)!=0;
@@ -709,7 +710,7 @@ public final class Terrain implements Packet.Store {
         }
         put(box,boxes*Probe.WORDS,room*10);
         int wc=(boxes+31)>>5;
-        for (int i=0;i<wc;i++) list.mapped.putInt((flagsAt+i)*4,0);
+        listInt.put(flagsAt,ZERO_FLAGS,0,wc);
         int needTells=told*2;
         int[] dst=asked[which];
         if (dst==null || dst.length<needTells) asked[which]=dst=new int[Math.max(needTells,2048)];
