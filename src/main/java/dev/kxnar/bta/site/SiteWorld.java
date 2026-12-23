@@ -60,7 +60,8 @@ public final class SiteWorld extends World {
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet immediateFall=new it.unimi.dsi.fastutil.longs.LongOpenHashSet(256);
 
     private static long packFall(int x,int y,int z,int id) {
-        return (long)(x&0x3ffffff)<<38|(long)(z&0x3ffffff)<<12|(long)(y&0xff)<<4|id&15;
+        // Decoration stays within three columns, so the lower bits of x and z are enough.
+        return (long)(x&0xffff)<<38|(long)(z&0xffff)<<22|(long)(y&0xff)<<14|id&0x3fff;
     }
 
     private boolean loaded8(int x,int z) {

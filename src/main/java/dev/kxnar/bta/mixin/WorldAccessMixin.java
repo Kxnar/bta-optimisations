@@ -25,8 +25,12 @@ abstract class WorldAccessMixin implements WorldSource {
 
     @Redirect(method="isAirBlock(III)Z", at=@At(value="NEW", target="(III)Lnet/minecraft/core/world/pos/TilePos;"), allow=1)
     private TilePos opt$airPos(int x, int y, int z) {
-        return (((Object)this).getClass() == WorldClient.class || (Object)this instanceof dev.kxnar.bta.site.SiteWorld)
-                ? opt$airPos.get().set(x, y, z) : new TilePos(x, y, z);
+        // The original reads the position again after it has the column. If that has to be made first,
+        // this thread may ask the same of another world in between.
+        boolean there = ((Object)this).getClass() == WorldClient.class
+                ? chunkProvider instanceof dev.kxnar.bta.StreamProvider stream && stream.loadless(x >> 4, z >> 4) != null
+                : (Object)this instanceof dev.kxnar.bta.site.SiteWorld;
+        return there ? opt$airPos.get().set(x, y, z) : new TilePos(x, y, z);
     }
 
     @Redirect(method={"getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;",
