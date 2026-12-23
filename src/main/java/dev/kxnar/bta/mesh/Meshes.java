@@ -145,6 +145,11 @@ public final class Meshes implements Crew.Source {
     /** Those of them for which something changed since they were last looked at. */
     private final ArrayList<Column> ripe=new ArrayList<>();
     private final ArrayList<Column> edited=new ArrayList<>();
+    /** Light belongs to an edit if it changes at most this long after it. */
+    private static final long WAKE_NS=250_000_000;
+    private long handled=System.nanoTime()-WAKE_NS;
+    /** The game thread works off changes of light, whoever made them. */
+    public static boolean spreading;
     private int pending,inFlight;
     private final Thread owner=Thread.currentThread();
     private double eyeX,eyeY,eyeZ,sortedX,sortedZ;
@@ -296,8 +301,12 @@ public final class Meshes implements Crew.Source {
             if (column.x!=x || column.z!=z) continue;
             for (int m=mask;m!=0;m&=m-1) slots[(sz*ys+Integer.numberOfTrailingZeros(m))*xs+sx].setDirty(true);
             mark(column,mask);
-            // What the player does shows in this frame. Water that flows may take one more.
-            if (hands && (column.shown&mask)!=0 && !column.edited && near(column)) {
+            // What the player does shows in this frame, with its light. Water that flows and
+            // the light of lava may take one more.
+            if (hands && (column.shown&mask)!=0 && near(column)) {
+                if (!spreading) handled=System.nanoTime();
+                else if (System.nanoTime()-handled>WAKE_NS) continue;
+                if (column.edited) continue;
                 column.edited=true;
                 edited.add(column);
             }

@@ -62,6 +62,8 @@ public final class LocalLighting extends LightingEngineLegacy {
     @Override public boolean updatingLighting() {
         if (processing>=50) return false;
         processing++;
+        boolean own=!Slices.away() && !dev.kxnar.bta.mesh.Meshes.spreading;
+        if (own) dev.kxnar.bta.mesh.Meshes.spreading=true;
         try {
             long start=System.nanoTime();
             int n=0;
@@ -70,7 +72,10 @@ public final class LocalLighting extends LightingEngineLegacy {
                 if (((++n&7)==0 || lastVolume>64) && System.nanoTime()-start>1_500_000L) return true;
             }
             return false;
-        } finally { --processing; }
+        } finally {
+            --processing;
+            if (own) dev.kxnar.bta.mesh.Meshes.spreading=false;
+        }
     }
 
     /** Exposed for the per-step diagnostic, which also inspects the pending boxes. */
