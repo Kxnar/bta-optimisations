@@ -758,18 +758,35 @@ public final class Pipeline implements Crew.Source {
         return cell;
     }
 
-    /** Block until this column is finished. Every worker helps. */
+    /** Lock held. */
+    private Cell need(int x,int z) {
+        for (int dz=-RAW_RING;dz<=RAW_RING;dz++) for (int dx=-RAW_RING;dx<=RAW_RING;dx++) ensure(x+dx,z+dz);
+        Cell cell=ensure(x,z);
+        urgent=cell;
+        Crew.alarm();
+        return cell;
+    }
+
+    /**
+     * Return this column once it is finished. Every worker helps. A tick lets
+     * the game draw frames meanwhile, and anybody else waits right here.
+     */
     public Cell demand(int x,int z) {
         long start=System.nanoTime();
         lock.lock();
         try {
-            for (int dz=-RAW_RING;dz<=RAW_RING;dz++) for (int dx=-RAW_RING;dx<=RAW_RING;dx++) ensure(x+dx,z+dz);
-            Cell cell=ensure(x,z);
-            urgent=cell;
-            Crew.alarm();
+            Cell cell=need(x,z);
             while (cell.stage<LIT) {
                 check();
                 if (closed) throw new IllegalStateException("Column requested after close");
+                if (dev.kxnar.bta.Slices.patient()) {
+                    lock.unlock();
+                    try { dev.kxnar.bta.Slices.starve(); }
+                    finally { lock.lock(); }
+                    // The game thread may have asked for another one, or moved the focus.
+                    if (urgent!=cell || cell.dropped) cell=need(x,z);
+                    continue;
+                }
                 try { changed.await(100,TimeUnit.MILLISECONDS); }
                 catch (InterruptedException ignored) { /* the caller needs this column */ }
             }

@@ -63,7 +63,7 @@ final class Device {
     VkCommandBuffer cmd;
     boolean rendering,waitAcquire,bounds,probes;
     /** Whether draws can read the image they draw to. */
-    boolean local,amd,discrete,indirectCount,subgroupVote;
+    boolean local,amd,mesa,discrete,indirectCount,subgroupVote;
     Texture color,depth;
     long lastPipeline;
 
@@ -113,6 +113,7 @@ final class Device {
             subgroupVote=(subgroup.supportedStages()&VK_SHADER_STAGE_FRAGMENT_BIT)!=0
                     && (subgroup.supportedOperations()&(VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_VOTE_BIT))
                        ==(VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_VOTE_BIT);
+            mesa=driver.driverID()==VK_DRIVER_ID_MESA_RADV && !Boolean.getBoolean("btaopt.disable.apart");
             net.minecraft.client.render.OpenGLHelper.vendor=driver.driverNameString();
             net.minecraft.client.render.OpenGLHelper.renderer=name;
             net.minecraft.client.render.OpenGLHelper.version=driver.driverInfoString();
@@ -222,10 +223,14 @@ final class Device {
         peak=Math.max(peak,allocated);
     }
 
-    private long allocate(MemoryStack s,long size,int type) {
+    private long allocate(MemoryStack s,long size,int type) { return allocate(s,size,type,false); }
+
+    private long allocate(MemoryStack s,long size,int type,boolean apart) {
         need(type>=0,"No compatible Vulkan heap");
         var addr=s.mallocLong(1);
-        check(vkAllocateMemory(dev,VkMemoryAllocateInfo.calloc(s).sType$Default().allocationSize(size).memoryTypeIndex(type),null,addr));
+        var export=!apart?null:VkExportMemoryAllocateInfo.calloc(s).sType$Default().handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
+        check(vkAllocateMemory(dev,VkMemoryAllocateInfo.calloc(s).sType$Default().allocationSize(size).memoryTypeIndex(type)
+                .pNext(export==null?0:export.address()),null,addr));
         account(size);
         return addr.get(0);
     }
@@ -267,7 +272,12 @@ final class Device {
         b.length=length;
         try (var s=MemoryStack.stackPush()) {
             var out=s.mallocLong(1);
-            check(vkCreateBuffer(dev,VkBufferCreateInfo.calloc(s).sType$Default().size(length)
+            // Mesa puts memory that nobody else can see under one lock with all of the queue. The kernel holds it
+            // while it clears what a new buffer gets, and submissions wait for that. This has a lock of its own.
+            boolean apart=mesa && !discrete && length>=32*M;
+            var shared=!apart?null:VkExternalMemoryBufferCreateInfo.calloc(s).sType$Default()
+                    .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
+            check(vkCreateBuffer(dev,VkBufferCreateInfo.calloc(s).sType$Default().size(length).pNext(shared==null?0:shared.address())
                     .usage(VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT|VK_BUFFER_USAGE_VERTEX_BUFFER_BIT|
                            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT|VK_BUFFER_USAGE_INDEX_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT|
                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),null,out));
@@ -281,7 +291,7 @@ final class Device {
                 if (mapped>=0 && heaps[mapped]>=(1L<<30)) selected=mapped;
                 System.out.println("VK_DRAW_BUFFER bytes="+length+" local="+(selected>=0 && (types[selected]&LOCAL)!=0));
             }
-            b.memory=allocate(s,b.size,selected);
+            b.memory=allocate(s,b.size,selected,apart);
             check(vkBindBufferMemory(dev,b.id,b.memory,0));
             if ((flags&HOST)!=0) {
                 var p=s.mallocPointer(1);

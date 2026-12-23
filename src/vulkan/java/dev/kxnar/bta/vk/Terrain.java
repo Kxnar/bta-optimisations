@@ -156,6 +156,9 @@ public final class Terrain implements Packet.Store {
         return (int)Math.min(MOST,length*2L);
     }
 
+    /** Bytes to allow for each column. With 40,000 the buffer still had to grow in play at render distance 24. */
+    private static final long COLUMN=Long.getLong("btaopt.columnBytes",66_000);
+
     /** To be used as soon as it is there, and not only once the current one is full. */
     private boolean early;
 
@@ -166,7 +169,7 @@ public final class Terrain implements Packet.Store {
     @Override public void expect(int columns) {
         Commands.pipe.prewarm();
         int size=buffer.length;
-        while (size<MOST && size<columns*40_000L) size=next(size);
+        while (size<MOST && size<columns*COLUMN) size=next(size);
         if (size==buffer.length || coming!=null) return;
         early=true;
         prepare(size);

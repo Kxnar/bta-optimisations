@@ -73,6 +73,7 @@ public final class Slices {
         tick++;
         ticks++;
         rest=work;
+        quiet=false;
         player=first;
         free=first==null;
         entities=tiles=clock=particles=true;
@@ -92,7 +93,39 @@ public final class Slices {
     }
     private static long length=50_000_000;
 
+    /** Ticks whose time has come, but which have not begun. The original does no more than ten at once either. */
+    private static int owed;
+    private static long held;
+
+    /**
+     * How many ticks to begin in this frame, of which {@code due} are new. After a long frame the
+     * original does all that it missed in the next one, which then takes long as well. This
+     * begins one per frame, and none before the last one is done, unless the game would fall
+     * further behind than anybody would miss.
+     */
+    public static int due(int due,boolean ours) {
+        if (OFF || !ours) {
+            due+=owed;
+            owed=0;
+            return Math.min(due,10);
+        }
+        owed=Math.min(owed+due,10);
+        if (owed==0) return 0;
+        if (rest!=null && (starved || owed<4)) {
+            held++;
+            return 0;
+        }
+        int now=Math.max(1,owed-3);
+        owed-=now;
+        return now;
+    }
+
+    /** Whether the world is behind the clock. Nothing moves on until it has caught up. */
+    public static boolean behind() { return owed>0 || rest!=null && !free; }
+
     private static long budget(float done) {
+        // The next tick is waiting for this one.
+        if (owed>0) return TAIL_SLICE*(1+owed);
         double frames=(DONE-done)*length/Math.max(pace,500_000);
         if (frames<=1) return TAIL_SLICE;
         // More to do than last time: do not leave it all to the end.
@@ -102,13 +135,39 @@ public final class Slices {
 
     /** Whatever the last tick still owes. */
     public static void finish() {
-        if (rest!=null && !running) lend(Long.MAX_VALUE/2);
+        if (rest!=null && !running) lend(FOREVER);
     }
+    private static final long FOREVER=Long.MAX_VALUE/2;
+    private static boolean hasty,starved;
+
+    /** Whether a tick may let frames pass while it waits for something that other threads prepare. */
+    public static boolean patient() { return away() && !hasty; }
+
+    /**
+     * Lets the game draw a frame in the middle of a tick, which cannot go on before a column is
+     * finished. Unlike {@link #pause} this may be anywhere in it, so the game thread must not use
+     * what World keeps for collisions.
+     */
+    public static void starve() {
+        starved=true;
+        starves++;
+        back();
+        wait(TICK);
+        starved=false;
+    }
+    private static long starves;
+
+    /** {@link StreamProvider#noDemand} of the tick. */
+    private static boolean quiet;
 
     private static void lend(long budget) {
         long start=System.nanoTime();
         until=start+budget;
+        hasty=budget==FOREVER;
         running=true;
+        // What the frame does without must not be missing in a tick.
+        boolean calm=StreamProvider.noDemand;
+        StreamProvider.noDemand=quiet;
         Debug.push("slice");
         var frame=Debug.currentProfiler;
         clocks(true,frame);
@@ -125,6 +184,8 @@ public final class Slices {
             }
         } finally {
             running=false;
+            quiet=StreamProvider.noDemand;
+            StreamProvider.noDemand=calm;
             clocks(false,frame);
             Debug.pop();
         }
@@ -224,6 +285,6 @@ public final class Slices {
     public static float clock(float part) { return clock && part>0 && !away()?1:part; }
 
     public static String stats() {
-        return "SLICES ticks="+ticks+" pieces="+pieces+" first_us="+starts/1000/Math.max(ticks,1)+" expected_us="+expected/1000+" longest_us="+longest/1000;
+        return "SLICES ticks="+ticks+" pieces="+pieces+" first_us="+starts/1000/Math.max(ticks,1)+" expected_us="+expected/1000+" longest_us="+longest/1000+" held="+held+" starved="+starves;
     }
 }

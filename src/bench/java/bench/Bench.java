@@ -94,10 +94,21 @@ public final class Bench {
     private static int total() { return (2*RD+1)*(2*RD+1)*16; }
 
     private static void begin(int next) {
-        state=next; phase=last=System.nanoTime(); n=0; sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
+        if (Boolean.getBoolean("bench.heap") && next>=2 && next<=5) heap(state);
+        state=next; phase=last=System.nanoTime(); n=0; Sampler.clear(); usage=Sampler.usage(); sched=sched(); holes=0; samples=0; quiet=0; half=ninety=first=latest=0;
         profile(next==3?2:0);
     }
     private static long first,latest;
+    /** What fills the heap, live and dead. */
+    private static void heap(int after) {
+        try {
+            var text=(String)java.lang.management.ManagementFactory.getPlatformMBeanServer().invoke(
+                    new javax.management.ObjectName("com.sun.management:type=DiagnosticCommand"),"gcClassHistogram",
+                    new Object[]{new String[0]},new String[]{String[].class.getName()});
+            System.out.println("BENCH heap after="+after);
+            text.lines().limit(32).forEach(l->System.out.println("BENCH heap "+l));
+        } catch (Exception e) { System.out.println("BENCH heap "+e); }
+    }
     private static java.lang.reflect.Method window;
     private static boolean absent;
     /** Our Vulkan renderer collects separate pass timings for a window. Other clients do not have one. */
@@ -116,10 +127,10 @@ public final class Bench {
             return new long[]{Long.parseLong(f[0]),Long.parseLong(f[1])};
         } catch (Exception elsewhere) { return new long[2]; }
     }
-    private static long[] sched=new long[2];
+    private static long[] sched=new long[2],usage=new long[3];
 
     private static void frames(String name,long now) {
-        long[] ran=sched();
+        long[] ran=sched(),used=Sampler.usage();
         long[] dt=Arrays.copyOf(times,n);
         Arrays.sort(dt);
         double s=(now-phase)/1e9;
@@ -132,11 +143,11 @@ public final class Bench {
         int twentieth=Math.max(1,n/20); long sum5=0;
         for (int i=n-twentieth;i<n;i++) sum5+=dt[i];
         for (long t:dt) if (t>33_333_333L) over++;
-        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f low5=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over16=%d over33=%d late=%.1f%% cpu=%.0f%% queued=%.0f%% n=%d s=%.2f holes=%.4f%n",
+        System.out.printf(Locale.ROOT,"BENCH %s fps=%.1f low1=%.1f low5=%.1f p50=%.3f p95=%.3f p99=%.3f max=%.1f over16=%d over33=%d late=%.1f%% cpu=%.0f%% queued=%.0f%% others=%.1f faults=%d n=%d s=%.2f holes=%.4f%n",
                 name,n/s,1e9*worst/sum,1e9*twentieth/sum5,dt[n/2]/1e6,dt[(int)(n*.95)]/1e6,dt[(int)(n*.99)]/1e6,dt[n-1]/1e6,soon,over,late/(now-phase)*100,
-                (ran[0]-sched[0])/(s*1e7),(ran[1]-sched[1])/(s*1e7),n,s,
+                (ran[0]-sched[0])/(s*1e7),(ran[1]-sched[1])/(s*1e7),(used[0]-usage[0]-used[1]+usage[1])/100./s,used[2]-usage[2],n,s,
                 samples==0?0:holes/samples);
-        Parts.report(name,times,n);
+        Parts.report(name,times,n,state);
     }
 
     private static void put(Minecraft mc,double x,double y,double z,double yaw,double pitch) {
@@ -311,6 +322,9 @@ public final class Bench {
     private static int reopens=Integer.getInteger("bench.reopen",0);
 
     private static void leave(Minecraft mc) throws Exception {
+        // The mod may be in the middle of a tick, which it finishes before it saves.
+        try { Class.forName("dev.kxnar.bta.Slices").getMethod("finish").invoke(null); }
+        catch (ClassNotFoundException stock) {}
         int x=(int)Math.floor(px)>>4,z=(int)Math.floor(pz)>>4;
         var at=new net.minecraft.core.world.pos.TilePos();
         var columns=new ArrayList<net.minecraft.core.world.chunk.Chunk>();
@@ -349,7 +363,7 @@ public final class Bench {
         if (Play.ON) { Play.frame(); return; }
         Minecraft mc=Minecraft.getMinecraft();
         if (state<0 || mc==null) return;
-        try { step(mc); }
+        try { step(mc); if (state>0) Sampler.frame(state,n,last); }
         catch (Throwable t) { state=-1; t.printStackTrace(); System.out.println("BENCH failed "+t); Runtime.getRuntime().halt(1); }
     }
 
@@ -389,10 +403,14 @@ public final class Bench {
             py=Math.max(mc.thePlayer.y,mc.currentWorld.getHeightValue((int)Math.floor(px),(int)Math.floor(pz)))+18;
             state=1;
             last=System.nanoTime();
+            n=0;
+            Parts.clear();
+            Sampler.frame(state,0,last);
             return;
         }
         Parts.frame(n);
         times[n++]=now-last;
+        Sampler.frame(state,n,now);
         last=now;
         double t=(now-phase)/1e9;
         if (mc.currentWorld!=null) mc.currentWorld.setWorldTime(TIME);

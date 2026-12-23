@@ -50,12 +50,17 @@ public final class Parts {
         Arrays.fill(spent,0);
     }
 
-    static void report(String name,long[] times,int n) {
+    static void clear() { frame(0); }
+
+    static void report(String name,long[] times,int n,int state) {
         if (!ON || n<100) return;
         Integer[] order=new Integer[n];
         Arrays.setAll(order,i->i);
         Arrays.sort(order,(a,b)->Long.compare(times[b],times[a]));
-        for (int i=0;i<Math.min(n,14);i++) line(name,"#"+order[i],times,new Integer[]{order[i]},1);
+        for (int i=0;i<Math.min(n,14);i++) {
+            line(name,"#"+order[i],times,new Integer[]{order[i]},1);
+            Sampler.report(name,state,order[i]);
+        }
         line(name,"worst1%",times,order,Math.max(1,n/100));
         line(name,"worst5%",times,order,Math.max(1,n/20));
         line(name,"all",times,order,n);
@@ -71,6 +76,7 @@ public final class Parts {
         double total=0;
         for (int i=0;i<k;i++) total+=times[order[i]];
         out.append(String.format(Locale.ROOT," frame=%.2f",total/k/1e6));
+        if (k==1) { double at=0; for (int i=0;i<order[0];i++) at+=times[i]; out.append(String.format(Locale.ROOT," at=%.2f",at/1e9)); }
         for (int p=0;p<N;p++) {
             double sum=0;
             for (int i=0;i<k;i++) sum+=log[order[i]*N+p];

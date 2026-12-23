@@ -194,13 +194,15 @@ public final class Meshes implements Crew.Source {
         y1=Math.min(ys-1,y1);
         if (y0>y1) return;
         int mask=(2<<y1)-(1<<y0);
+        boolean hands=!dev.kxnar.bta.Slices.away();
         for (int z=z0;z<=z1;z++) for (int x=x0;x<=x1;x++) {
             int sx=Math.floorMod(x,xs),sz=Math.floorMod(z,zs);
             var column=columns[sz*xs+sx];
             if (column.x!=x || column.z!=z) continue;
             for (int m=mask;m!=0;m&=m-1) slots[(sz*ys+Integer.numberOfTrailingZeros(m))*xs+sx].setDirty(true);
             mark(column,mask);
-            if ((column.shown&mask)!=0 && !column.edited && near(column)) {
+            // What the player does shows in this frame. Water that flows may take one more.
+            if (hands && (column.shown&mask)!=0 && !column.edited && near(column)) {
                 column.edited=true;
                 edited.add(column);
             }

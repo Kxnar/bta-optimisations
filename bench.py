@@ -29,8 +29,8 @@ def launch(client, args, wrap=()):
     classpath = list(DEPS)
     mods = [BENCH]
     flags = ['-Xms'+args.heap, '-Xmx'+args.heap]
-    if args.parts:
-        flags.append('-Xlog:gc*:file=gc.log')
+    if args.parts or args.stacks:
+        flags.append('-Xlog:gc*,safepoint*:file=gc.log')
     if jar != 'stock':
         mods.append(Path(jar))
         flags += MODES[mode or 'auto']
@@ -64,7 +64,7 @@ def launch(client, args, wrap=()):
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
     flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, warm=args.warm, speed=args.speed, still=args.still, fly=args.fly,
-              jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
+              jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts or args.stacks).lower(), stacks=str(args.stacks).lower(), heap=str(args.heap_use).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
@@ -121,6 +121,8 @@ def parser():
     p.add_argument('--mod', action='append', default=[], help='another mod to load')
     p.add_argument('--jfr', action='store_true')
     p.add_argument('--parts', action='store_true', help='what the game thread did in the slowest frames')
+    p.add_argument('--stacks', action='store_true', help='--parts, and where the game thread was during frames above 8 ms')
+    p.add_argument('--heap-use', action='store_true', help='print what fills the heap after each part. Not for measurements')
     p.add_argument('--shots', action='store_true')
     p.add_argument('--dump', action='store_true', help='write blocks and light to world.gz')
     p.add_argument('--open', type=Path, help='open a copy of this save instead of a new world')
