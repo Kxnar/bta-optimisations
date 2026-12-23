@@ -2,8 +2,12 @@ package dev.kxnar.bta.mixin;
 
 import dev.kxnar.bta.mesh.TerrainView;
 import dev.kxnar.bta.vk.*;
+import java.util.List;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.hud.HudIngame;
 import net.minecraft.client.gui.hud.component.*;
+import net.minecraft.client.gui.toasts.GuiElementToastsHud;
+import net.minecraft.client.render.Scissor;
 import net.minecraft.client.render.font.FontRenderer;
 import net.minecraft.client.render.renderer.*;
 import net.minecraft.core.util.helper.MathHelper;
@@ -65,5 +69,24 @@ abstract class FrameHud {
 
         @Redirect(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/render/font/FontRenderer;draw(D)V"),allow=1)
         private void opt$finish(FontRenderer font,double z) { opt$info.render(font,z); }
+    }
+
+    @Mixin(value=GuiElementToastsHud.class,remap=false)
+    static abstract class Toasts {
+        @Unique private final ToastText opt$toast=new ToastText();
+
+        @Redirect(method="renderToast",at=@At(value="INVOKE",
+                target="Lnet/minecraft/client/gui/toasts/GuiElementToastsHud;drawStringConstrained(Lnet/minecraft/client/render/font/FontRenderer;Ljava/lang/CharSequence;IIII)V"),allow=1)
+        private void opt$constrained(GuiElementToastsHud self,FontRenderer font,CharSequence chars,int x,int y,int maxWidth,int argb) {
+            if (self.zLevel!=0f || !opt$toast.draw(font,chars,x,y,maxWidth,argb,true))
+                self.drawStringConstrained(font,chars,x,y,maxWidth,argb);
+        }
+
+        @Redirect(method="renderToast",at=@At(value="INVOKE",
+                target="Lnet/minecraft/client/gui/toasts/GuiElementToastsHud;drawStringNoShadow(Lnet/minecraft/client/render/font/FontRenderer;Ljava/lang/CharSequence;III)V"),require=2,allow=2)
+        private void opt$plain(GuiElementToastsHud self,FontRenderer font,CharSequence chars,int x,int y,int argb) {
+            if (self.zLevel!=0f || !opt$toast.draw(font,chars,x,y,0,argb,false))
+                self.drawStringNoShadow(font,chars,x,y,argb);
+        }
     }
 }

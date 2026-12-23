@@ -39,7 +39,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
             Set.of("AtlasMixin","AtlasBoxMixin","AtlasReloadMixin"),
             Set.of("Lights$Cursor","Lights$Neighbours"),
             Set.of("SlicesMixin","PaceMixin","PausesMixin$Worlds","PausesMixin$Entities","PausesMixin$Actors","PausesMixin$Tiles","PausesMixin$Particles","PausesMixin$Spawns","PausesMixin$Pickups"));
-    private static final List<String> VULKAN=List.of("VulkanClient","GlBridge","FrameComposite","FrameSky","FrameHud","FrameHud$Info",
+    private static final List<String> VULKAN=List.of("VulkanClient","GlBridge","FrameComposite","FrameSky","FrameHud","FrameHud$Info","FrameHud$Toasts",
             "FrameMaterials","FrameScene","FrameScene$Present","FrameScene$Actors","FrameScene$Particles","FrameTerrain");
     private static final List<String> PROFILE=List.of("FrameScene$Update","FrameScene$Input","FrameScene$Marks");
 
