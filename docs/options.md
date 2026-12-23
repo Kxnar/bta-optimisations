@@ -51,6 +51,10 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.leastWorkers=N` | Workers that always run. The default is 1. A higher value loads faster and less smoothly. |
 | `-Dbtaopt.nice=N` | How far the workers stand back behind the game thread on Linux, from 0 to 19. The default is 10. |
 | `-Dbtaopt.rehearsal=0` | Do not warm up on the title screen. |
+| `-Dbtaopt.disable.stock=true` | Let Java collect the block and light arrays of old columns instead of using them again. |
+| `-Dbtaopt.veilMillis=1500` | Longest time that the loading screen stays up while the first frames of a world are drawn. 0 shows them. |
+| `-Dbtaopt.columnBytes=66000` | Memory for terrain on the graphics card to start with, per column in view. |
+| `-Dbtaopt.disable.apart=true` | On AMD graphics that share the main memory, do not allocate large buffers in a way that keeps them from holding up the driver. |
 | `-Dbtaopt.meshMicros=1500`, `-Dbtaopt.editMicros=4000`, `-Dbtaopt.publishMicros=2000` | Time per frame for showing new meshes, for edits near you, and for adding new columns. |
 | `-Dbtaopt.trace=true` | Print the state of the chunk pipeline every second, and the patches that are not applied. |
 | `-Dbtaopt.audit=true` | Check nearly everything against BTA's own code while playing. Very slow. |

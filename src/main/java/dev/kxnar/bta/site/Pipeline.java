@@ -647,7 +647,9 @@ public final class Pipeline implements Crew.Source {
                 || ox!=this.ox || oz!=this.oz;
         boolean due=stale && (moved || System.nanoTime()-lastPrune>=50_000_000L);
         if (!moved && !due && joined) return;
-        lock.lock();
+        if (!joined) lock.lock();
+        // The next frame tries again.
+        else if (!soon()) return;
         try {
             focused=player;
             cx=x;
@@ -680,6 +682,18 @@ public final class Pipeline implements Crew.Source {
     private boolean stale,joined;
     private long lastPrune;
     private final ArrayList<Cell> pruneBuf=new ArrayList<>();
+
+    /**
+     * Takes the lock unless that takes longer than a frame can spare. A worker holds it for a few
+     * microseconds, but for much longer if its core is taken away from it in the meantime.
+     */
+    private boolean soon() {
+        try { return lock.tryLock(300,TimeUnit.MICROSECONDS); }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return lock.tryLock();
+        }
+    }
 
     private void square(int x,int z,int radius) {
         for (int dz=-radius;dz<=radius;dz++) for (int dx=-radius;dx<=radius;dx++) ensure(x+dx,z+dz);
@@ -751,7 +765,7 @@ public final class Pipeline implements Crew.Source {
             check();
             return null;
         }
-        lock.lock();
+        if (!soon()) return null;
         try {
             check();
             Cell best=null;
