@@ -27,7 +27,7 @@ final class Device {
     VkQueue queue;
     long surface;
     FrameFlight flight;
-    int family,alignment,maximum,storageAlignment,storageLimit;
+    int family,alignment,maximum,maxArrayLayers,storageAlignment,storageLimit;
     float nsPerTick;
     long timeMask, measured, deviceNs, acquireNs, submitNs, presentNs, overflows, syncs;
     int highWater;
@@ -63,7 +63,7 @@ final class Device {
     VkCommandBuffer cmd;
     boolean rendering,waitAcquire,bounds,probes;
     /** Whether draws can read the image they draw to. */
-    boolean local,amd,discrete;
+    boolean local,amd,discrete,indirectCount,subgroupVote;
     Texture color,depth;
     long lastPipeline;
 
@@ -107,8 +107,12 @@ final class Device {
             discrete=props.deviceType()==VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             amd=props.vendorID()==0x1002;
             // For the debug screen and crash reports.
-            var driver=VkPhysicalDeviceDriverProperties.calloc(s).sType$Default();
+            var subgroup=VkPhysicalDeviceSubgroupProperties.calloc(s).sType$Default();
+            var driver=VkPhysicalDeviceDriverProperties.calloc(s).sType$Default().pNext(subgroup.address());
             vkGetPhysicalDeviceProperties2(physical,VkPhysicalDeviceProperties2.calloc(s).sType$Default().pNext(driver.address()));
+            subgroupVote=(subgroup.supportedStages()&VK_SHADER_STAGE_FRAGMENT_BIT)!=0
+                    && (subgroup.supportedOperations()&(VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_VOTE_BIT))
+                       ==(VK_SUBGROUP_FEATURE_BASIC_BIT|VK_SUBGROUP_FEATURE_VOTE_BIT);
             net.minecraft.client.render.OpenGLHelper.vendor=driver.driverNameString();
             net.minecraft.client.render.OpenGLHelper.renderer=name;
             net.minecraft.client.render.OpenGLHelper.version=driver.driverInfoString();
@@ -116,6 +120,7 @@ final class Device {
             storageAlignment=Math.max(16,(int)props.limits().minStorageBufferOffsetAlignment());
             storageLimit=props.limits().maxStorageBufferRange();
             maximum=props.limits().maxImageDimension2D();
+            maxArrayLayers=props.limits().maxImageArrayLayers();
             nsPerTick=props.limits().timestampPeriod();
             var queues=VkDeviceQueueCreateInfo.calloc(1,s);
             queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1));
@@ -123,7 +128,11 @@ final class Device {
                     .drawIndirectFirstInstance(true).depthBounds(bounds=f.depthBounds()).logicOp(logic=f.logicOp())
                     .fragmentStoresAndAtomics(probes=f.fragmentStoresAndAtomics());
             // Query support separately. Never enable all features reported by a driver.
-            var clip=VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(s).sType$Default().depthClipControl(true);
+            var v12Query=VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default();
+            vkGetPhysicalDeviceFeatures2(physical,VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(v12Query.address()));
+            indirectCount=v12Query.drawIndirectCount();
+            var v12=VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().drawIndirectCount(indirectCount);
+            var clip=VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(s).sType$Default().depthClipControl(true).pNext(v12.address());
             var dyn=VkPhysicalDeviceDynamicRenderingFeatures.calloc(s).sType$Default().dynamicRendering(true).pNext(clip.address());
             local=Support.has(physical,Curve.EXTENSION);
             var extensions=s.mallocPointer(Support.NEEDED.size()+1);
@@ -135,7 +144,7 @@ final class Device {
                 local=read.getInt(16)!=0;
                 if (local) {
                     extensions.put(s.UTF8(Curve.EXTENSION));
-                    clip.pNext(MemoryUtil.memAddress(read));
+                    v12.pNext(MemoryUtil.memAddress(read));
                 }
             }
             var create=VkDeviceCreateInfo.calloc(s).sType$Default().pNext(dyn.address()).pEnabledFeatures(enabled)
@@ -242,10 +251,10 @@ final class Device {
         return buffer(length,mapped?HOST|LOCAL:LOCAL);
     }
 
-    // Small buffers shared with the CPU. Keep readback lists separate from
-    // the write-once index buffer so each can be timed independently.
+    // Small buffers shared with the CPU. Prefer device-local host-visible memory
+    // when a large BAR/UMA heap is available (e.g. integrated AMD GPUs).
     Buffer drawBuffer(int length,String option) {
-        return buffer(length,HOST,discrete && Boolean.getBoolean(option));
+        return buffer(length,HOST,!discrete || Boolean.getBoolean(option));
     }
 
     private Buffer buffer(int length,int flags) { return buffer(length,flags,false); }
@@ -488,6 +497,10 @@ final class Device {
     }
 
     void barrier(long image,int aspect,int mip,int count,int old,int layout) {
+        barrier(image,aspect,mip,count,1,old,layout);
+    }
+
+    void barrier(long image,int aspect,int mip,int count,int layers,int old,int layout) {
         endPass();
         copies();
         try (var s=MemoryStack.stackPush()) {
@@ -495,7 +508,7 @@ final class Device {
             var e=b.get(0).sType$Default().image(image).oldLayout(old).newLayout(layout)
                     .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                     .srcAccessMask(access(old)).dstAccessMask(access(layout));
-            e.subresourceRange().set(aspect,mip,count,0,1);
+            e.subresourceRange().set(aspect,mip,count,0,layers);
             // The presentable image is acquired at TRANSFER. Its first layout
             // transition must also be ordered after that semaphore wait.
             int src=old==VK_IMAGE_LAYOUT_UNDEFINED ? stage(layout) : stage(old);

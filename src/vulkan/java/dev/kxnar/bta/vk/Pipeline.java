@@ -318,7 +318,11 @@ final class Pipeline {
     }
 
     /** Bit of Key.grade above the mode of Grade and that of Curve. */
-    private static final int SKIP=16,WHOLE=32;
+    private static final int SKIP=16,WHOLE=32,FAST=64,EARLY=128,TILED=256,MIPS=512,FULL_LIGHT=1024;
+    private static int fogBits() {
+        int m=Ground.fogMode;
+        return ((m>=0 && m<=2?m:3)<<11)|(Ground.fullLight?FULL_LIGHT:0);
+    }
 
     private long build(MemoryStack s,Key key,Program p) {
         int curve=key.grade>>2&3;
@@ -329,11 +333,12 @@ final class Pipeline {
                     i==1 && key.neutral?p.neutral.module:p.modules[i]).pName(s.UTF8("main"))
                     .stage(i==0?VK_SHADER_STAGE_VERTEX_BIT:i==1?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_GEOMETRY_BIT);
         if (key.grade!=0) {
-            // See Program.GRADE and Curve.CODE.
-            var entries=VkSpecializationMapEntry.calloc(6,s);
-            for (int i=0;i<6;i++) entries.get(i).set(i,i*4,4);
-            stages.get(1).pSpecializationInfo(VkSpecializationInfo.calloc(s).pMapEntries(entries).pData(s.malloc(24)
-                    .putInt(0,key.grade&3).putInt(4,curve).putInt(8,key.src).putInt(12,key.dst).putInt(16,key.grade&SKIP).putInt(20,key.grade&WHOLE)));
+            // See Program.GRADE, Curve.CODE and Ground.PIXELS.
+            var entries=VkSpecializationMapEntry.calloc(7,s);
+            for (int i=0;i<7;i++) entries.get(i).set(i,i*4,4);
+            stages.get(1).pSpecializationInfo(VkSpecializationInfo.calloc(s).pMapEntries(entries).pData(s.malloc(28)
+                    .putInt(0,key.grade&3).putInt(4,curve).putInt(8,key.src).putInt(12,key.dst)
+                    .putInt(16,key.grade&SKIP).putInt(20,key.grade&WHOLE).putInt(24,(key.grade>>6)&127)));
         }
         int n=key.pulled?0:Integer.bitCount(p.attributes);
         var attribs=VkVertexInputAttributeDescription.calloc(n,s);
@@ -687,15 +692,49 @@ final class Pipeline {
                     Long known=pipelines.get(key);
                     handle=known==null?build(s,key,probe):known;
                 }
-                long whole=gpu.lastPipeline;
-                if (Commands.ground.whole(Curve.image(programs.get(program),"lighttex")) && !(PROFILE && FrameStats.without("whole"))) {
-                    var k=p.variants.key;
+                long cut=gpu.lastPipeline,whole=cut,hiddenPipe=cut;
+                var light=Curve.image(programs.get(program),"lighttex");
+                boolean isWhole=Commands.ground.whole(light) && !(PROFILE && FrameStats.without("whole"));
+                int tiledBits=Commands.ground.greedy()?TILED|(Commands.ground.atlasMips()?MIPS:0):0;
+                int extra=(Commands.ground.flagsValid()?FAST:0)|(isWhole?EARLY:0)|fogBits();
+                var k=p.variants.key;
+                if (extra!=0) {
+                    var ck=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|extra,k.behind);
+                    Long known=pipelines.get(ck);
+                    cut=known==null?build(s,ck,p):known;
+                    if (cut!=gpu.lastPipeline) {
+                        stream.pipeline(cut);
+                        gpu.lastPipeline=cut;
+                    }
+                    whole=cut;
+                }
+                if (tiledBits!=0) {
+                    var hk=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|extra|tiledBits,k.behind);
+                    Long hKnown=pipelines.get(hk);
+                    hiddenPipe=hKnown==null?build(s,hk,p):hKnown;
+                } else hiddenPipe=cut;
+                if (isWhole) {
                     var key=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
-                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|WHOLE,k.behind);
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|WHOLE|extra|tiledBits,k.behind);
                     Long known=pipelines.get(key);
                     whole=known==null?build(s,key,p):known;
+                } else whole=hiddenPipe;
+                Commands.ground.target(f,cut,whole,hiddenPipe,handle);
+            } else {
+                var k=p.variants.key;
+                int wExtra=(Commands.ground.flagsValid()?FAST:0)|(Commands.ground.greedy()?TILED|(Commands.ground.atlasMips()?MIPS:0):0)|fogBits();
+                if (wExtra!=0) {
+                    var wk=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
+                            k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|wExtra,k.behind);
+                    Long known=pipelines.get(wk);
+                    long wp=known==null?build(s,wk,p):known;
+                    if (wp!=gpu.lastPipeline) {
+                        stream.pipeline(wp);
+                        gpu.lastPipeline=wp;
+                    }
                 }
-                Commands.ground.target(f,gpu.lastPipeline,whole,handle);
             }
             issued(p,0);
             stream.ground(kind);
@@ -707,7 +746,33 @@ final class Pipeline {
     boolean packets(int[] list,int n,org.joml.Vector3d camera) {
         var p=quick(camera);
         if (p==null) return false;
-        packets(p,Commands.ground.buffer(),list,n,-1);
+        Target f=target(write);
+        if (n==0 || viewport[2]<=0 || viewport[3]<=0) return true;
+        try (var s=MemoryStack.stackPush()) {
+            if (!bounds(clipRect.get(0),f)) return true;
+            room(p,n*20+16);
+            prepare(s,p,f,4,null,Commands.ground.buffer(),0,QUADS,1);
+            if (Commands.ground.greedy()) {
+                var k=p.variants.key;
+                var tk=new Key(p,k.color,k.depth,k.mode,k.face,k.front,k.compare,k.writeZ,k.mask,k.src,k.dst,k.offset,
+                        k.formats,k.strides,k.pulled,k.neutral,k.fields,k.grade|TILED|(Commands.ground.atlasMips()?MIPS:0)|fogBits(),k.behind);
+                Long known=pipelines.get(tk);
+                long tp=known==null?build(s,tk,p):known;
+                if (tp!=gpu.lastPipeline) {
+                    stream.pipeline(tp);
+                    gpu.lastPipeline=tp;
+                }
+            }
+            if (!indexedBound) {
+                stream.index(indices.id);
+                indexedBound=true;
+            }
+            int at=gpu.reserve(n*20,16);
+            gpu.slot.arena.mapped.position(at).slice().order(ByteOrder.nativeOrder()).asIntBuffer().put(list,0,n*5);
+            gpu.slot.arena.mapped.clear();
+            stream.terrain(at,n);
+            issued(p,n);
+        }
         return true;
     }
 

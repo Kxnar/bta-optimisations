@@ -18,8 +18,14 @@ public final class Packet {
     public final boolean raw;
     /** All quads are level, at the same height and next to each other, like the surface of a lake. */
     public final boolean flat;
+    /** Whether any quad in this packet was greedy-merged across multiple blocks. */
+    public final boolean tiled;
 
     Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat) {
+        this(data,size,quads,flags,starts,box,raw,flat,false);
+    }
+
+    Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,boolean tiled) {
         this.data=data;
         this.size=size;
         this.quads=quads;
@@ -28,10 +34,11 @@ public final class Packet {
         this.box=box;
         this.raw=raw;
         this.flat=flat;
+        this.tiled=tiled;
     }
 
     /** The same description without the data, once that is stored. */
-    Packet trim() { return data==null?this:new Packet(null,size,quads,flags,starts,box,raw,flat); }
+    Packet trim() { return data==null?this:new Packet(null,size,quads,flags,starts,box,raw,flat,tiled); }
 
     /** Whether some of this section's geometry lies in a neighbouring section. */
     public boolean loose() {
@@ -49,5 +56,7 @@ public final class Packet {
         default void expect(int columns) {}
         /** What the block atlas looks like now, or null if it does not matter. */
         default Holes holes() { return null; }
+        /** Whether the renderer can draw tiled greedy-meshed quads. */
+        default boolean greedy() { return false; }
     }
 }

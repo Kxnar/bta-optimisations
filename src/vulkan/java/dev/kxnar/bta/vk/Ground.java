@@ -19,6 +19,9 @@ final class Ground {
     private Ground() {}
     private static final String VERTEX="95276fb48a46e0a6217b20b396f77a1291dd4685dc7a9ef452da642709cb5849",FRAGMENT="060f16b14daa23bc4b0aefe7fdd2cd61ca2d814cca75e0a29f342ea74927f4eb";
     private static final boolean OFF=Boolean.getBoolean("btaopt.disable.ground");
+    private static final boolean NO_GREEDY=Boolean.getBoolean("btaopt.disable.greedy");
+    private static volatile boolean linked;
+    static boolean greedyReady() { return linked && !OFF && !NO_GREEDY && Swapchain.DIRECT; }
 
     static String digest(String text) {
         try {
@@ -42,22 +45,27 @@ final class Ground {
         g.pulled=ShaderCache.module(s,head+VERTICES,shaderc_vertex_shader,"ground");
         g.pixels=head+images+PIXELS;
         g.modules[1]=ShaderCache.module(s,g.pixels,shaderc_fragment_shader,"ground");
+        linked=true;
         return g;
     }
 
-    private static final int SIZE=192+16*Terrain.REGIONS;
+    private static final int SIZE=192+96+32+16*Terrain.REGIONS;
     static final String BLOCK="""
         layout(std140,binding=0) uniform Ground {
             mat4 matrix;
             vec4 ray;
             vec4 tint;
             vec4 fog;
-            float end,scale,density,strength;
+            float fogBias,scale,density,strength;
             vec4 ambient;
             vec4 sun;
             vec4 moon;
             float alphaTest;
             int mode;
+            uint compactAt,countAt;
+            vec4 faceLight[6];
+            vec4 atlasGrid;
+            uvec4 waterCompact;
             vec4 regions[32];
         };
         """;
@@ -66,6 +74,9 @@ final class Ground {
 
     /** Nothing but the picture decides whether a pixel is there. A quarter of it is still at the corner of a face. */
     static boolean opaque;
+    /** Active fog mode (0=linear, 1=exp, 2=exp2) and whether lightmap strength is 1.0. */
+    static int fogMode;
+    static boolean fullLight;
 
     /**
      * Fill in what the pair needs from BTA's current state.
@@ -105,21 +116,42 @@ final class Ground {
             sy=-sy;
         }
         to.putFloat(64,(float)sx).putFloat(68,(float)sy).putFloat(72,(float)ox).putFloat(76,(float)oy);
-        for (int i=0;i<12;i+=4) to.putFloat(80+i,from.getFloat(color+i));
-        to.putFloat(92,from.getFloat(color+12));
+        float tr=from.getFloat(color),tg=from.getFloat(color+4),tb=from.getFloat(color+8),ta=from.getFloat(color+12);
+        to.putFloat(80,tr).putFloat(84,tg).putFloat(88,tb).putFloat(92,ta);
         for (int i=0;i<16;i+=4) to.putFloat(96+i,f.getFloat(fog+i));
-        float start=f.getFloat(fog+20),end=f.getFloat(fog+24);
-        to.putFloat(112,end).putFloat(116,1/(end-start)).putFloat(120,f.getFloat(fog+28)).putFloat(124,from.getFloat(at.get("uLightMapStrength")));
-        for (int i=0;i<12;i+=4) to.putFloat(128+i,from.getFloat(ambient+i));
+        float start=f.getFloat(fog+20),end=f.getFloat(fog+24),invSpan=1/(end-start);
+        float lStr=from.getFloat(at.get("uLightMapStrength"));
+        to.putFloat(112,-start*invSpan).putFloat(116,invSpan).putFloat(120,f.getFloat(fog+28)).putFloat(124,lStr);
+        float ar=from.getFloat(ambient),ag=from.getFloat(ambient+4),ab=from.getFloat(ambient+8);
+        to.putFloat(128,ar).putFloat(132,ag).putFloat(136,ab);
         // dot(turn*n,light)=dot(n,transposed*light), with the brightness of the lights in w.
         light(at.get("lightSourcePosition1"),from,to,144);
+        float sx1=way.x,sy1=way.y,sz1=way.z;
         light(at.get("lightSourcePosition2"),from,to,160);
+        float sx2=way.x,sy2=way.y,sz2=way.z;
         float bright=from.getFloat(diffuse);
         if (from.getFloat(diffuse+4)!=bright || from.getFloat(diffuse+8)!=bright) return false;
         to.putFloat(156,bright);
-        to.putFloat(176,from.getFloat(at.get("uAlphaTest"))).putInt(180,f.getInt(fog+16));
-        Commands.ground.region(to,192,camera);
-        opaque=to.getFloat(92)==1 && to.getFloat(176)<=0.25f;
+        fogMode=f.getInt(fog+16);
+        fullLight=lStr==1f;
+        to.putFloat(176,from.getFloat(at.get("uAlphaTest"))).putInt(180,fogMode);
+        to.putInt(184,Commands.ground.compactAt()).putInt(188,Commands.ground.countAt());
+        // Precompute directional lighting for all 6 axis-aligned normals (-X,+X,-Y,+Y,-Z,+Z).
+        for (int face=0;face<6;face++) {
+            float d1=face<2?(face==0?-sx1:sx1):face<4?(face==2?-sy1:sy1):(face==4?-sz1:sz1);
+            float d2=face<2?(face==0?-sx2:sx2):face<4?(face==2?-sy2:sy2):(face==4?-sz2:sz2);
+            float add=bright*(java.lang.Math.max(0f,d1)+java.lang.Math.max(0f,d2));
+            int off=192+face*16;
+            to.putFloat(off,tr*java.lang.Math.max(0f,java.lang.Math.min(1f,ar+add)))
+              .putFloat(off+4,tg*java.lang.Math.max(0f,java.lang.Math.min(1f,ag+add)))
+              .putFloat(off+8,tb*java.lang.Math.max(0f,java.lang.Math.min(1f,ab+add)))
+              .putFloat(off+12,0f);
+        }
+        int cols=Commands.ground.atlasCols(),rows=Commands.ground.atlasRows();
+        to.putFloat(288,cols).putFloat(292,rows).putFloat(296,cols>0?1f/cols:0f).putFloat(300,rows>0?1f/rows:0f);
+        to.putInt(304,Commands.ground.waterCompactAt()).putInt(308,Commands.ground.waterCountAt()).putInt(312,0).putInt(316,0);
+        Commands.ground.region(to,320,camera);
+        opaque=ta==1 && to.getFloat(176)<=0.25f;
         g.dirty=true;
         return true;
     }
@@ -137,34 +169,50 @@ final class Ground {
     private static final String VERTICES="""
         layout(std430,binding=12) readonly buffer TerrainPackets { uvec4 words[]; };
         layout(location=0) out vec4 where;
-        layout(location=3) flat out vec4 bounds;
-        // Keep interpolation unchanged inside the face. Raster coverage rounds
-        // positions to a subpixel grid, so an edge sample can land just outside
-        // the unpadded atlas rectangle. Include all corners for rotated fluids.
-        vec4 limits(vec2 a,vec2 b,vec2 c,vec2 d) {
-            vec2 lo=min(min(a,b),min(c,d)),hi=max(max(a,b),max(c,d));
-            vec2 inset=(hi-lo)/1024.0;
-            return vec4(lo+inset,hi-inset);
-        }
-        layout(location=1) out vec4 colour;
-        layout(location=2) flat out vec4 side;
+        layout(location=1) out float vShade;
+        layout(location=2) flat out uvec3 meta;
         invariant gl_Position;
         void main() {
             uint base=uint(gl_InstanceIndex)&0x03ffffffu,i=uint(gl_VertexIndex)>>2u,k=uint(gl_VertexIndex)&3u;
-            uint light,shade;
-            uint n;
+            uint light,shade,n,flags,rgb,nf,su=1u,sv=1u,tileBits=0u;
             vec3 pos;
             if (gl_InstanceIndex<0) {
                 uvec4 quad=words[base+i];
-                uint at=base+quad.y+2u*k;
+                uint mAxis=(quad.y>>28u)&3u;
+                uint at=base+(quad.y&0x000fffffu)+2u*k;
                 uvec4 a=words[at],b=words[at+1u];
-                precise vec3 p=vec3(ivec3(uvec3(quad.x,quad.x>>10u,quad.x>>20u)&1023u)-16)+uintBitsToFloat(a.xyz);
+                vec3 off=uintBitsToFloat(a.xyz);
+                flags=(b.w&15u)|4u;
+                nf=(b.w>>4u)&7u;
+                vec2 uvRaw=uintBitsToFloat(b.yz);
+                bool hasTile=(b.w&128u)!=0u && atlasGrid.x>0.0;
+                uint tx=(b.w>>8u)&63u,ty=(b.w>>16u)&31u;
+                if (hasTile) tileBits=0x80000000u|(tx<<20u)|(ty<<26u);
+                if (mAxis!=0u) {
+                    uint mw=((quad.y>>20u)&15u)+1u,mh=((quad.y>>24u)&15u)+1u;
+                    // Tiny outward pad along merged tangent axes closes subpixel T-junction cracks.
+                    const float pad=1.0/512.0;
+                    if (mAxis==1u) {
+                        off.y=off.y==0.0?-pad:float(mw)+pad;
+                        off.z=off.z==0.0?-pad:float(mh)+pad;
+                    } else if (mAxis==2u) {
+                        off.x=off.x==0.0?-pad:float(mw)+pad;
+                        off.z=off.z==0.0?-pad:float(mh)+pad;
+                    } else {
+                        off.x=off.x==0.0?-pad:float(mw)+pad;
+                        off.y=off.y==0.0?-pad:float(mh)+pad;
+                    }
+                    bool uW=(quad.y&0x40000000u)!=0u;
+                    su=uW?mw:mh; sv=uW?mh:mw;
+                    vec2 loc=uvRaw*atlasGrid.xy-vec2(float(tx),float(ty));
+                    where.xy=loc*vec2(float(su),float(sv));
+                    flags|=8u;
+                } else {
+                    where.xy=uvRaw;
+                }
+                precise vec3 p=vec3(ivec3(uvec3(quad.x,quad.x>>10u,quad.x>>20u)&1023u)-16)+off;
                 pos=p;
-                colour.rgb=vec3(a.w&255u,(a.w>>8u)&255u,(a.w>>16u)&255u)*(1.0/255.0);
-                where.xy=uintBitsToFloat(b.yz);
-                uint first=base+quad.y+1u;
-                bounds=limits(uintBitsToFloat(words[first].yz),uintBitsToFloat(words[first+2u].yz),
-                              uintBitsToFloat(words[first+4u].yz),uintBitsToFloat(words[first+6u].yz));
+                rgb=a.w&0x00ffffffu;
                 n=(a.w>>24u)|(b.x<<8u);
                 shade=(quad.z>>(8u*k))&255u;
                 light=(quad.w>>(8u*k))&255u;
@@ -172,22 +220,31 @@ final class Ground {
                 uvec4 head=words[base];
                 uvec4 pair=words[base+head.w+(i>>1u)];
                 uvec2 quad=(i&1u)==0u?pair.xy:pair.zw;
-                uint first=base+1u+24u*(((quad.x>>12u)&255u)-1u)+4u*((quad.x>>20u)&7u);
-                uvec4 corner=words[first+k];
-                bounds=limits(uintBitsToFloat(words[first].xy),uintBitsToFloat(words[first+1u].xy),
-                              uintBitsToFloat(words[first+2u].xy),uintBitsToFloat(words[first+3u].xy));
+                uvec4 corner=words[base+1u+24u*(((quad.x>>12u)&255u)-1u)+4u*((quad.x>>20u)&7u)+k];
                 uint bits=corner.z>>(3u*k);
                 pos=vec3(ivec3(head.xyz)+ivec3(uvec3(quad.x,quad.x>>8u,quad.x>>4u)&15u)+ivec3(uvec3(bits,bits>>1u,bits>>2u)&1u));
-                colour.rgb=vec3(1.0);
+                rgb=0x00ffffffu;
                 where.xy=uintBitsToFloat(corner.xy);
                 n=corner.w;
+                flags=(corner.w>>24u)&1u;
+                nf=(corner.w>>25u)&7u;
+                if ((corner.z&4096u)!=0u && atlasGrid.x>0.0) {
+                    uint tx=(corner.z>>16u)&63u,ty=(corner.z>>24u)&31u;
+                    tileBits=0x80000000u|(tx<<20u)|(ty<<26u);
+                }
                 shade=(1u+((quad.x>>(23u+2u*k))&3u))*255u/4u;
                 light=(quad.y>>(8u*k))&255u;
             }
-            colour.a=float(shade)*(1.0/256.0);
+            vShade=float(shade)*(1.0/256.0);
             where.zw=vec2(float(light&15u)+0.5,float(light>>4u)+0.5)*(1.0/16.0);
-            vec3 normal=normalize(vec3(bitfieldExtract(ivec3(int(n),int(n>>8u),int(n>>16u)),0,8)));
-            side=vec4(clamp(ambient.rgb+sun.w*(max(0.0,dot(normal,sun.xyz))+max(0.0,dot(normal,moon.xyz))),0.0,1.0),gl_InstanceIndex<0?1.0:0.0);
+            vec3 lit;
+            if (nf<6u) {
+                lit=faceLight[nf].rgb;
+            } else {
+                vec3 normal=normalize(vec3(bitfieldExtract(ivec3(int(n),int(n>>8u),int(n>>16u)),0,8)));
+                lit=tint.rgb*clamp(ambient.rgb+sun.w*(max(0.0,dot(normal,sun.xyz))+max(0.0,dot(normal,moon.xyz))),0.0,1.0);
+            }
+            meta=uvec3(rgb|(flags<<24u)|((su-1u)<<28u),packHalf2x16(lit.rg),packHalf2x16(vec2(lit.b,0.0))|((sv-1u)<<16u)|tileBits);
             gl_Position=matrix*vec4(pos+regions[uint(gl_InstanceIndex)>>26u&31u].xyz,1.0);
         }
         """;
@@ -197,26 +254,64 @@ final class Ground {
         layout(constant_id=0) const int btaMode=0;
         // Only for what has no holes.
         layout(constant_id=5) const int btaWhole=0;
+        // Bit 0: trust per-quad emissive/mask flags; Bit 1: alpha comes from colortex alone;
+        // Bit 2: may contain merged quads; Bit 3: atlas mipmaps active; Bit 4: lightmap strength == 1.0;
+        // Bits 5..6: fog mode (0=linear, 1=exp, 2=exp2, 3=dynamic).
+        layout(constant_id=6) const int btaFast=0;
         layout(location=0) in vec4 where;
-        layout(location=3) flat in vec4 bounds;
-        layout(location=1) in vec4 colour;
-        layout(location=2) flat in vec4 side;
+        layout(location=1) in float vShade;
+        layout(location=2) flat in uvec3 meta;
         layout(location=0) out vec4 FragColor;
         void main() {
-            vec2 uv=clamp(where.xy,bounds.xy,bounds.zw);
-            vec4 texel=texture(colortex,uv);
-            vec2 glow=texture(emissivetex,uv).xy;
-            vec4 light=mix(vec4(1.0),texture(lighttex,max(where.zw,glow)),strength);
-            float alpha=texel.a*tint.a*light.a;
-            if (btaWhole==0 && alpha<alphaTest) discard;
-            float shade=mix(1.0,colour.a,1.0-max(glow.x,glow.y));
-            vec3 c=texel.rgb*tint.rgb*shade*light.rgb*side.rgb;
-            // Whole cubes are never tinted.
-            if (side.w!=0.0) c*=mix(vec3(1.0),colour.rgb,texture(colormasktex,uv).r);
+            uint flags=(meta.x>>24u)&15u;
+            bool merged=(btaFast&4)!=0 && (flags&8u)!=0u;
+            vec2 uv=where.xy,dx=vec2(0.0),dy=vec2(0.0);
+            if ((meta.z&0x80000000u)!=0u) {
+                vec2 tileLo=vec2(float((meta.z>>20u)&63u),float((meta.z>>26u)&31u))*atlasGrid.zw;
+                if ((btaFast&4)!=0 && merged) {
+                    vec2 span=vec2(float(((meta.x>>28u)&15u)+1u),float(((meta.z>>16u)&15u)+1u));
+                    const vec2 eps=vec2(1.0/1024.0);
+                    vec2 loc=clamp(where.xy,eps,span-eps);
+                    uv=tileLo+clamp(fract(loc),eps,1.0-eps)*atlasGrid.zw;
+                    if ((btaFast&8)!=0) {
+                        dx=dFdx(where.xy)*atlasGrid.zw;
+                        dy=dFdy(where.xy)*atlasGrid.zw;
+                    }
+                } else {
+                    vec2 eps=atlasGrid.zw*(1.0/1024.0);
+                    uv=clamp(where.xy,tileLo+eps,tileLo+atlasGrid.zw-eps);
+                }
+            }
+            bool useGrad=(btaFast&12)==12 && merged;
+            vec4 texel=useGrad?textureGrad(colortex,uv,dx,dy):texture(colortex,uv);
+            if (btaWhole==0 && (btaFast&2)!=0 && texel.a<alphaTest) discard;
+            bool hasGlow=(btaFast&1)==0 || (flags&1u)!=0u;
+            vec2 glow=vec2(0.0);
+            if (hasGlow) {
+                glow=useGrad?textureGrad(emissivetex,uv,dx,dy).xy:texture(emissivetex,uv).xy;
+            }
+            vec4 lightRaw=texture(lighttex,hasGlow?max(where.zw,glow):where.zw);
+            vec4 light=(btaFast&16)!=0?lightRaw:mix(vec4(1.0),lightRaw,strength);
+            float alpha=btaWhole!=0?1.0:texel.a*tint.a*light.a;
+            if (btaWhole==0 && (btaFast&2)==0 && alpha<alphaTest) discard;
+            float shade=hasGlow?mix(1.0,vShade,1.0-max(glow.x,glow.y)):vShade;
+            vec3 lit=vec3(unpackHalf2x16(meta.y),unpackHalf2x16(meta.z).x);
+            vec3 c=texel.rgb*shade*light.rgb*lit;
+            if ((btaFast&1)!=0?(flags&2u)!=0u:(flags&4u)!=0u) {
+                float m=useGrad?textureGrad(colormasktex,uv,dx,dy).r:texture(colormasktex,uv).r;
+                vec3 col=vec3(meta.x&255u,(meta.x>>8u)&255u,(meta.x>>16u)&255u)*(1.0/255.0);
+                c*=mix(vec3(1.0),col,m);
+            }
             float d=length(vec3(gl_FragCoord.xy*ray.xy+ray.zw,1.0))/gl_FragCoord.w,f;
-            if (mode==0) f=1.0-clamp((end-d)*scale,0.0,1.0);
-            else if (mode==1) f=1.0-clamp(exp(-density*d),0.0,1.0);
-            else f=1.0-clamp(exp2(density*d*density*d*-1.442695),0.0,1.0);
+            int fm=(btaFast>>5)&3;
+            if (fm==0) f=clamp(d*scale+fogBias,0.0,1.0);
+            else if (fm==1) f=1.0-clamp(exp(-density*d),0.0,1.0);
+            else if (fm==2) f=1.0-clamp(exp2(density*d*density*d*-1.442695),0.0,1.0);
+            else {
+                if (mode==0) f=clamp(d*scale+fogBias,0.0,1.0);
+                else if (mode==1) f=1.0-clamp(exp(-density*d),0.0,1.0);
+                else f=1.0-clamp(exp2(density*d*density*d*-1.442695),0.0,1.0);
+            }
             c=mix(c,fog.rgb,f);
             if (btaMode!=0) {
                 vec4 g=vec4(clamp(c,0.0,1.0),btaMode==1?1.0:0.0);

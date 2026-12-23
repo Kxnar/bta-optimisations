@@ -14,7 +14,7 @@ import static dev.kxnar.bta.vk.Device.*;
  * State deltas are relative to earlier packets in the same command buffer.
  */
 final class ScenePackets {
-    private static final int THRESHOLD=Math.max(1,Integer.getInteger("btaopt.recorderBatch",96));
+    private static final int THRESHOLD=Math.max(1,Integer.getInteger("btaopt.recorderBatch",24));
     private static final int PIPE=1,VERTEX=2,SET=3,VIEW=4,RECT=5,BIAS=6,
             DRAW=7,INDEX=8,GRADE=9,MULTI=10,HEIGHT=11,FILL=12,GROUND=13,STAMP=14,CLEAR=15,CURVE=16,UNDER=17;
     private static final class Page {
