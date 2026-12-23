@@ -137,11 +137,21 @@ public final class TerrainView {
     /** Forget one slot, which then counts as see-through. */
     void clear(int slot) {
         settle();
-        for (int i=slot*2;i<slot*2+2;i++) {
-            if (address[i]>=0) store.free(address[i],words[i]);
-            address[i]=-1;
-            parts[i]=null;
-        }
+        clearFast(slot);
+    }
+
+    /** Forget all sections in a column after {@link #settle()}. */
+    void clearColumn(int baseSlot,int ys,int xs) {
+        for (int y=0,slot=baseSlot;y<ys;y++,slot+=xs) clearFast(slot);
+    }
+
+    private void clearFast(int slot) {
+        int i=slot*2;
+        if (address[i]<0 && address[i+1]<0 && cellMask[slot]==0 && loosePos[slot]<0) return;
+        if (address[i]>=0) { store.free(address[i],words[i]); address[i]=-1; }
+        parts[i]=null;
+        if (address[i+1]>=0) { store.free(address[i+1],words[i+1]); address[i+1]=-1; }
+        parts[i+1]=null;
         int lp=loosePos[slot];
         if (lp>=0) {
             int lastSlot=looseSlots[--looseCount];
@@ -189,6 +199,7 @@ public final class TerrainView {
             }
         }
         cellMask[slot]=(byte)mask;
+        stale=true;
     }
 
     // ---- Another thread may search and read this for the current frame.

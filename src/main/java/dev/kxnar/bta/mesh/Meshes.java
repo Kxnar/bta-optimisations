@@ -53,6 +53,7 @@ public final class Meshes implements Crew.Source {
         final SectionMesh[] built=new SectionMesh[16];
         // Guarded by lock until a thread takes the job.
         int mask;
+        int heapAt=-1;
         boolean taken,rush;
         volatile boolean cancelled;
         double score;
@@ -65,9 +66,72 @@ public final class Meshes implements Crew.Source {
     }
 
     private final Object lock=new Object();
-    // Sorted, nearest last.
-    private final ArrayList<Job> queue=new ArrayList<>();
+    // Min-heap by score, nearest at index 0.
+    private Job[] heap=new Job[256];
+    private int heapSize;
     private final ArrayDeque<Job> rush=new ArrayDeque<>();
+
+    private void siftUp(int i,Job job) {
+        double s=job.score;
+        while (i>0) {
+            int p=(i-1)>>>1;
+            Job parent=heap[p];
+            if (parent.score<=s) break;
+            heap[i]=parent;
+            parent.heapAt=i;
+            i=p;
+        }
+        heap[i]=job;
+        job.heapAt=i;
+    }
+
+    private void siftDown(int i,Job job) {
+        double s=job.score;
+        int half=heapSize>>>1;
+        while (i<half) {
+            int c=(i<<1)+1;
+            Job child=heap[c];
+            int right=c+1;
+            if (right<heapSize && heap[right].score<child.score) child=heap[c=right];
+            if (s<=child.score) break;
+            heap[i]=child;
+            child.heapAt=i;
+            i=c;
+        }
+        heap[i]=job;
+        job.heapAt=i;
+    }
+
+    private void heapPush(Job job) {
+        if (heapSize==heap.length) heap=Arrays.copyOf(heap,heap.length*2);
+        siftUp(heapSize++,job);
+    }
+
+    private Job heapPop() {
+        Job top=heap[0];
+        top.heapAt=-1;
+        Job last=heap[--heapSize];
+        heap[heapSize]=null;
+        if (heapSize>0) siftDown(0,last);
+        return top;
+    }
+
+    private boolean heapRemove(Job job) {
+        int i=job.heapAt;
+        if (i<0) return false;
+        job.heapAt=-1;
+        Job last=heap[--heapSize];
+        heap[heapSize]=null;
+        if (i<heapSize) {
+            if (last.score<job.score) siftUp(i,last);
+            else siftDown(i,last);
+        }
+        return true;
+    }
+
+    private void heapify() {
+        for (int i=(heapSize>>>1)-1;i>=0;i--) siftDown(i,heap[i]);
+    }
     private final ConcurrentLinkedQueue<Job> done=new ConcurrentLinkedQueue<>();
     private int active;
     private volatile Thread sleeper;
@@ -148,12 +212,13 @@ public final class Meshes implements Crew.Source {
 
     private void follow() {
         moved=false;
+        TerrainView.MAIN.settle();
         for (int z=0;z<zs;z++) for (int x=0;x<xs;x++) {
             var column=columns[z*xs+x];
             var at=corner(x,z);
             if (column.x==at.x()>>4 && column.z==at.z()>>4) continue;
             drop(column);
-            for (int y=0;y<ys;y++) TerrainView.MAIN.clear((z*ys+y)*xs+x);
+            TerrainView.MAIN.clearColumn((z*ys)*xs+x,ys,xs);
             place(column,x,z);
         }
         centre();
@@ -195,7 +260,7 @@ public final class Meshes implements Crew.Source {
         synchronized (lock) {
             if (!job.taken) {
                 if (job.rush) rush.remove(job);
-                else queue.remove(job);
+                else heapRemove(job);
             }
         }
     }
@@ -365,6 +430,7 @@ public final class Meshes implements Crew.Source {
             if (column.dirty!=0 && column.job==null) {
                 var job=prepare(column,stream);
                 if (job==null) continue;
+                job.score=score(job);
                 if (fresh==null) fresh=new ArrayList<>();
                 fresh.add(job);
             }
@@ -373,12 +439,14 @@ public final class Meshes implements Crew.Source {
         ripe.clear();
         if (fresh==null && !turned) return;
         synchronized (lock) {
-            if (fresh!=null) queue.addAll(fresh);
-            if (queue.isEmpty()) return;
-            sortedX=eyeX;
-            sortedZ=eyeZ;
-            for (Job job:queue) job.score=score(job);
-            queue.sort((a,b)->Double.compare(b.score,a.score));
+            if (turned) {
+                sortedX=eyeX;
+                sortedZ=eyeZ;
+                for (int i=0;i<heapSize;i++) heap[i].score=score(heap[i]);
+                heapify();
+            }
+            if (fresh!=null) for (int i=0,n=fresh.size();i<n;i++) heapPush(fresh.get(i));
+            if (heapSize==0) return;
         }
         Crew.wake();
     }
@@ -455,7 +523,7 @@ public final class Meshes implements Crew.Source {
                         fresh=true;
                         rushes++;
                     } else if (!job.rush) synchronized (lock) {
-                        if (!job.taken && queue.remove(job)) {
+                        if (!job.taken && heapRemove(job)) {
                             job.rush=true;
                             rush.add(job);
                             fresh=true;
@@ -535,7 +603,7 @@ public final class Meshes implements Crew.Source {
         Job job;
         synchronized (lock) {
             if (band==Crew.URGENT) job=rush.poll();
-            else if (band==Crew.NORMAL && !queue.isEmpty()) job=queue.remove(queue.size()-1);
+            else if (band==Crew.NORMAL && heapSize>0) job=heapPop();
             else return false;
             if (job==null) return false;
             job.taken=true;
@@ -588,9 +656,9 @@ public final class Meshes implements Crew.Source {
 
     private void cancel() {
         synchronized (lock) {
-            for (Job job:queue) job.cancelled=true;
+            for (int i=0;i<heapSize;i++) { heap[i].cancelled=true; heap[i].heapAt=-1; heap[i]=null; }
+            heapSize=0;
             for (Job job:rush) job.cancelled=true;
-            queue.clear();
             rush.clear();
         }
         for (Column column:columns) {
@@ -624,7 +692,7 @@ public final class Meshes implements Crew.Source {
     /** Everything needed to explain a section that never appears. */
     private String state() {
         var stream=world!=null && world.getChunkProvider() instanceof StreamProvider s?s:null;
-        var out=new StringBuilder(" pending="+pending+" waiting="+waiting.size()+" queue="+queue.size()+" flight="+inFlight
+        var out=new StringBuilder(" pending="+pending+" waiting="+waiting.size()+" queue="+heapSize+" flight="+inFlight
                 +" active="+active+" done="+done.size()+" centre="+centre.x+","+centre.z+" eye="+eyeX+","+eyeZ);
         int shown=0;
         for (Column c:columns) if (c.stale!=0 && shown++<6) {
