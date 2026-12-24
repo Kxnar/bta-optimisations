@@ -51,6 +51,25 @@ class Install(Isolated):
                 self.assertEqual((source/rel).read_text(), rel)
 
 
+    def test_update_touches_only_our_jar(self):
+        mod = self.root/'bta-optimisations-2.jar'
+        mod.write_text('new')
+        files = {'used/minecraft/mods/bta-optimisations-1.jar': 'old', 'used/minecraft/mods/other.jar': 'other',
+                 'used/minecraft/options.txt': 'options', 'used/minecraft/saves/a/level.dat': 'world',
+                 'without/minecraft/mods/other.jar': 'other',
+                 'off/minecraft/mods/bta-optimisations-1.jar.disabled': 'off'}
+        for rel, text in files.items():
+            (self.root/'instances'/rel).parent.mkdir(exist_ok=True, parents=True)
+            (self.root/'instances'/rel).write_text(text)
+        with patch.object(install, 'MOD', mod), redirect_stdout(StringIO()):
+            for _ in range(2):
+                self.assertEqual(install.update(self.root/'instances'), [self.root/'instances/used'])
+        del files['used/minecraft/mods/bta-optimisations-1.jar']
+        files |= {'used/minecraft/mods/bta-optimisations-2.jar': 'new', 'used/minecraft/bta-optimisations-previous.jar': 'old'}
+        self.assertEqual({str(p.relative_to(self.root/'instances')): p.read_text()
+                          for p in (self.root/'instances').rglob('*') if p.is_file()}, files)
+
+
 class Report(Isolated):
     def run_folder(self, name, enabled):
         path = self.root/name

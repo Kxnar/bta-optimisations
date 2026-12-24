@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build against the named Prism distribution. No remapping, game repack or downloads."""
+"""Build against the named Prism distribution. No remapping, game repack or downloads.
+
+  build.py          build and test
+  build.py install  the same, then update every Prism instance that has the mod
+  build.py mod      only build
+"""
 import hashlib
 import io
 import json
@@ -140,6 +145,8 @@ if __name__ == '__main__':
         compile_set('probe', PROBE)
     elif sys.argv[1:] == ['mod']:
         compile_set('main', MOD)
+    elif sys.argv[1:] not in ([], ['install']):
+        raise SystemExit(__doc__)
     else:
         # The Python checks do not read the build output, so run them beside the compiler.
         checks = subprocess.Popen([sys.executable, '-m', 'unittest', 'discover', '-s', 'src/test/python'], cwd=ROOT)
@@ -155,3 +162,5 @@ if __name__ == '__main__':
             failed = checks.wait()
         if failed:
             raise SystemExit(failed)
+        if sys.argv[1:] == ['install']:
+            subprocess.run([sys.executable, str(ROOT/'install.py'), 'update'], check=True)
