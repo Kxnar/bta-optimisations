@@ -1,5 +1,32 @@
 {
-  "required": true, "package": "bench.mixin", "compatibilityLevel": "JAVA_17", "plugin": "bench.Hooks",
-  "injectors": {"defaultRequire": 1}, "client": ["Window", "Compiled", "Shot", "Sections", "Column", "Storage", "Device",
-    "Timed$Game", "Timed$Tiles", "Timed$Worlds", "Timed$Spawns", "Timed$Particles", "Timed$Pictures", "Timed$Windows", "Timed$Scenes", "Timed$Draws", "Timed$Publish", "Timed$Terrain", "Timed$Entry", "Timed$Glows", "Timed$Toasts", "Timed$Meshes", "Timed$Huds", "Timed$Sounds"]
+  "required": true,
+  "package": "bench.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "plugin": "bench.Hooks",
+  "injectors": { "defaultRequire": 1 },
+  "client": [
+    "ChunkReadMixin",
+    "ChunkWritesMixin",
+    "CompiledFlag",
+    "KeyboardAndMouseMixin",
+    "ScreenshotMixin",
+    "WindowMixin",
+    "PartTimers$Draws",
+    "PartTimers$Game",
+    "PartTimers$Glows",
+    "PartTimers$Huds",
+    "PartTimers$Meshes",
+    "PartTimers$Particles",
+    "PartTimers$Pictures",
+    "PartTimers$Publish",
+    "PartTimers$Scenes",
+    "PartTimers$Slices",
+    "PartTimers$Sounds",
+    "PartTimers$Spawns",
+    "PartTimers$Terrain",
+    "PartTimers$Tiles",
+    "PartTimers$Toasts",
+    "PartTimers$Windows",
+    "PartTimers$Worlds"
+  ]
 }

@@ -9,36 +9,47 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.concurrent.locks.LockSupport;
 
-/** Looks at what the game thread is doing while a frame takes long, and at who else uses the machine. */
+/** Looks at what the game thread is doing while a frame takes long, and at who else uses the computer. */
 final class Sampler {
     private Sampler() {}
 
-    static final boolean ON = Boolean.getBoolean("bench.stacks");
-    /** Nothing is looked at before a frame has taken this long, so the others stay as they are. */
-    private static final long AFTER = Long.getLong("bench.stacksAfterMicros", 8000) * 1000;
+    private static final boolean ON = Boolean.getBoolean("bench.stacks");
+    /** It does nothing before a frame has taken this long, so it does not slow the others down. */
+    private static final long LONG_FRAME = 8_000_000;
 
-    private record Look(int state, int frame, long at, StackTraceElement[] game, StackTraceElement[] tick, int mhz) {}
+    private static final long BETWEEN_LOOKS = 500_000;
+    private static final int DEPTH = 16;
+
+    /** Our mod runs ticks on a second thread, in turns with the game thread. */
+    private record Look(int step, int frame, StackTraceElement[] game, StackTraceElement[] tick) {
+        /** Whether the game thread was waiting for a tick, so that this is what took the time. */
+        boolean isInTick() {
+            return tick != null
+                    && Arrays.stream(game)
+                            .limit(8)
+                            .anyMatch(e -> e.getClassName().equals("dev.kxnar.bta.pacing.TickSlicer"));
+        }
+
+        String describe() {
+            return isInTick() ? "[tick] " + Sampler.describe(tick) : Sampler.describe(game);
+        }
+    }
 
     private static final List<Look> looks = Collections.synchronizedList(new ArrayList<>());
-    private static volatile int state, frame;
-    private static volatile long since;
-    private static Thread game;
-    private static Path clock;
+    private static volatile int step, frame;
+    /** When the current frame began. 0 before the first. */
+    private static volatile long frameStart;
 
-    static void frame(int s, int n, long now) {
+    private static Thread game;
+
+    /** A frame begins. */
+    static void frame(int step, int frame, long now) {
         if (!ON) return;
-        state = s;
-        frame = n;
-        since = now;
+        Sampler.step = step;
+        Sampler.frame = frame;
+        frameStart = now;
         if (game != null) return;
         game = Thread.currentThread();
-        try (var all = Files.newDirectoryStream(Path.of("/sys/class/hwmon"))) {
-            for (var d : all)
-                if (Files.readString(d.resolve("name")).trim().equals("amdgpu")
-                        && Files.exists(d.resolve("freq1_input"))) clock = d.resolve("freq1_input");
-        } catch (Exception none) {
-            /* another kind of graphics */
-        }
         var thread = new Thread(Sampler::run, "Bench sampler");
         thread.setDaemon(true);
         thread.setPriority(Thread.MAX_PRIORITY);
@@ -46,71 +57,53 @@ final class Sampler {
     }
 
     private static void run() {
-        Thread tick = null;
-        for (; ; ) {
-            LockSupport.parkNanos(500_000);
-            long began = since, now = System.nanoTime();
-            if (began == 0 || now - began < AFTER) continue;
-            if (tick == null)
-                for (var thread : Thread.getAllStackTraces().keySet())
-                    if (thread.getName().equals("BTA tick")) tick = thread;
-            int s = state, n = frame, mhz = 0;
-            var stack = game.getStackTrace();
-            var other = tick == null ? null : tick.getStackTrace();
-            if (since != began) continue;
-            try {
-                if (clock != null)
-                    mhz = (int) (Long.parseLong(Files.readString(clock).trim()) / 1000000);
-            } catch (Exception e) {
-                clock = null;
-            }
-            looks.add(new Look(s, n, now - began, stack, other, mhz));
+        Thread tickThread = null;
+        while (true) {
+            LockSupport.parkNanos(BETWEEN_LOOKS);
+            long start = frameStart;
+            if (start == 0 || System.nanoTime() - start < LONG_FRAME) continue;
+            if (tickThread == null) tickThread = find("BTA tick");
+            var look =
+                    new Look(step, frame, game.getStackTrace(), tickThread == null ? null : tickThread.getStackTrace());
+            // Otherwise it may be of the frame after.
+            if (frameStart == start) looks.add(look);
         }
     }
 
-    private static String text(StackTraceElement[] stack) {
-        var out = new StringBuilder();
-        int k = 0;
-        for (var e : stack) {
-            String c = e.getClassName();
-            if (e.getMethodName().contains("$mixinextras$")
-                    || e.getMethodName().contains("bench$")
-                    || c.startsWith("bench.")) continue;
-            if (k++ == 16) break;
-            out.append(k == 1 ? "" : " < ")
-                    .append(c.substring(c.lastIndexOf('.') + 1))
-                    .append('.')
-                    .append(e.getMethodName())
-                    .append(':')
-                    .append(e.getLineNumber());
-        }
-        return out.toString();
+    private static Thread find(String name) {
+        for (var thread : Thread.getAllStackTraces().keySet())
+            if (thread.getName().equals(name)) return thread;
+        return null;
     }
 
-    /** What this frame did, most frequent first. */
-    static void report(String name, int s, int n) {
+    private static String describe(StackTraceElement[] stack) {
+        return String.join(
+                " < ",
+                Arrays.stream(stack)
+                        .filter(e -> !e.getMethodName().contains("$mixinextras$")
+                                && !e.getMethodName().contains("bench$")
+                                && !e.getClassName().startsWith("bench."))
+                        .limit(DEPTH)
+                        .map(e -> e.getClassName().substring(e.getClassName().lastIndexOf('.') + 1) + "."
+                                + e.getMethodName() + ":" + e.getLineNumber())
+                        .toList());
+    }
+
+    /** What the game did in this frame, the most frequent first. */
+    static void print(String name, int step, int frame) {
         if (!ON) return;
-        var seen = new LinkedHashMap<String, Integer>();
-        int all = 0;
-        var mhz = new ArrayList<Integer>();
+        var times = new LinkedHashMap<String, Integer>();
+        int count = 0;
         synchronized (looks) {
-            for (var l : looks)
-                if (l.state == s && l.frame == n) {
-                    all++;
-                    mhz.add(l.mhz);
-                    var stack = l.game;
-                    // While it lends its turn to a tick, that is what counts.
-                    boolean lent = l.tick != null
-                            && Arrays.stream(stack)
-                                    .limit(8)
-                                    .anyMatch(e -> e.getClassName().equals("dev.kxnar.bta.pacing.TickSlicer")
-                                            && e.getMethodName().equals("lend"));
-                    seen.merge((lent ? "[tick] " : "") + text(lent ? l.tick : stack), 1, Integer::sum);
+            for (var look : looks)
+                if (look.step == step && look.frame == frame) {
+                    count++;
+                    times.merge(look.describe(), 1, Integer::sum);
                 }
         }
-        if (all == 0) return;
-        System.out.println("BENCH look " + name + " #" + n + " looks=" + all + " gpu_mhz=" + mhz);
-        seen.entrySet().stream()
+        if (count == 0) return;
+        System.out.println("BENCH look " + name + " #" + frame + " looks=" + count);
+        times.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
                 .limit(6)
                 .forEach(entry -> System.out.println("BENCH look   " + entry.getValue() + " " + entry.getKey()));
@@ -120,17 +113,21 @@ final class Sampler {
         looks.clear();
     }
 
-    /** Ticks of processor time used by everybody, and by this process, and its page faults that had to read from swap or disk. */
+    /**
+     * Since the computer and the game started: hundredths of a second that all processors worked, that they worked for
+     * this process, and how often it had to wait for memory from the disk. Only Linux says.
+     */
     static long[] usage() {
         try {
-            String[] all =
-                    Files.readAllLines(Path.of("/proc/stat")).get(0).trim().split("\\s+");
+            String[] all = Files.readAllLines(Path.of("/proc/stat")).get(0).split("\\s+");
             long busy = 0;
+            // user nice system idle iowait irq softirq steal, after the name
             for (int i = 1; i <= 8; i++) if (i != 4 && i != 5) busy += Long.parseLong(all[i]);
             String self = Files.readString(Path.of("/proc/self/stat"));
-            String[] mine = self.substring(self.lastIndexOf(')') + 2).split(" ");
-            return new long[] {busy, Long.parseLong(mine[11]) + Long.parseLong(mine[12]), Long.parseLong(mine[9])};
-        } catch (Exception elsewhere) {
+            // The second field is the name of the program in brackets, which can have spaces in it.
+            String[] own = self.substring(self.lastIndexOf(')') + 2).split(" ");
+            return new long[] {busy, Long.parseLong(own[11]) + Long.parseLong(own[12]), Long.parseLong(own[9])};
+        } catch (Exception notLinux) {
             return new long[3];
         }
     }

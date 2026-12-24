@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mesh;
 
 import dev.kxnar.bta.startup.Audit;
+import dev.kxnar.bta.startup.RendererChoice;
 import java.nio.ByteBuffer;
 import java.util.BitSet;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
@@ -26,24 +27,23 @@ public final class SectionMesher {
     private final MeshPacketEncoder encoder = RendererChoice.VULKAN ? new MeshPacketEncoder() : null;
 
     /**
-     * @param near the nine columns around the section, by z and then x
+     * @param neighbours the nine columns around the section, by z and then x
      * @param x,y,z the lowest block of the section
      * @param onWorker whether this is not the game thread. Then the result can be {@link SectionMesh#RETRY}.
      */
-    public SectionMesh build(MeshScratch scratch, World world, Chunk[] near, int x, int y, int z, boolean onWorker) {
-        cells.survey(near[4].getSection(y >> 4));
+    public SectionMesh build(
+            MeshScratch scratch, World world, Chunk[] neighbours, int x, int y, int z, boolean onWorker) {
+        cells.survey(neighbours[4].getSection(y >> 4));
         if (cells.needsGameThread() && onWorker) return SectionMesh.RETRY;
         var blockEntities = cells.blockEntities();
         long openings = cells.openings();
         if (cells.isEmpty()) return SectionMesh.empty(blockEntities, openings);
 
-        scratch.near = near;
-        scratch.cx = x >> 4;
-        scratch.cz = z >> 4;
+        scratch.begin(neighbours, x >> 4, z >> 4);
         try {
             var reach =
                     new ChunkCache(world, new TilePos(x - 1, y - 1, z - 1), new TilePos(x + 17, y + 17, z + 17), false);
-            cells.load(near, reach, x, y, z);
+            cells.load(neighbours, reach, x, y, z);
             // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks.
             int regionX = x & ~511, regionZ = z & ~511;
             vertices.setTranslation(-regionX, 0, -regionZ);
@@ -55,7 +55,7 @@ public final class SectionMesher {
                     openings);
         } finally {
             boxes.stop();
-            scratch.near = null;
+            scratch.end();
         }
     }
 

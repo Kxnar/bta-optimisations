@@ -14,7 +14,7 @@ public final class MeshBounds {
     /** Geometry further out than this gets no box. */
     private static final int FURTHEST = 100;
 
-    static long of(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
+    public static long of(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
         long bounds = KNOWN;
         int shift = 0;
         for (int side : new int[] {lowX, lowY, lowZ, highX, highY, highZ}) {

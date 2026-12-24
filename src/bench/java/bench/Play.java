@@ -20,7 +20,6 @@ import net.minecraft.client.gui.ScreenMainMenu;
 import net.minecraft.client.gui.ScreenPause;
 import net.minecraft.client.gui.container.ScreenContainerAbstract;
 import net.minecraft.client.player.controller.PlayerControllerSP;
-import net.minecraft.client.render.OpenGLHelper;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.entity.TileEntityChest;
 import net.minecraft.core.entity.EntityItem;
@@ -42,11 +41,6 @@ import org.lwjgl.input.Mouse;
  * Every step prints what the player has, which must be the same in every client.
  */
 public final class Play {
-    /** Which script. "check" prints what an earlier game left in the save. */
-    private static final String MODE = System.getProperty("bench.play", "");
-
-    public static final boolean ON = !MODE.isEmpty();
-
     // ---- The keyboard and mouse.
 
     private static final Queue<long[]> KEYS = new ArrayDeque<>(), CLICKS = new ArrayDeque<>();
@@ -100,8 +94,7 @@ public final class Play {
         if (!started) {
             if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
             started = true;
-            System.out.println("BENCH display " + mc.gameWindow.getWidthPixels() + "x" + mc.gameWindow.getHeightPixels()
-                    + " renderer=" + OpenGLHelper.renderer);
+            TitleScreen.printClient();
             var thread = new Thread(Play::run, "Player");
             thread.setDaemon(true);
             thread.start();
@@ -124,13 +117,13 @@ public final class Play {
     private static void run() {
         try {
             step(20);
-            switch (MODE) {
+            switch (Options.SCRIPT) {
                 case "use" -> use(kit());
                 case "travel" -> travel(kit());
                 case "look" -> pictures(kit());
                 case "server" -> server();
                 case "check" -> check();
-                default -> throw new IllegalArgumentException(MODE);
+                default -> throw new IllegalArgumentException(Options.SCRIPT);
             }
             System.out.println("BENCH complete");
             main(mc::shutdown);
@@ -280,9 +273,8 @@ public final class Play {
         // Later screenshots would show the names of earlier ones.
         main(mc.hudIngame::clearChatMessages);
         step(10);
-        Bench.shoot();
+        Pictures.take(file -> System.out.println("SHOT " + name + " " + file.getName()));
         step(4);
-        System.out.println("SHOT " + name + " " + Bench.lastShot());
     }
 
     static String text(Object tag) {

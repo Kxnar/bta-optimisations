@@ -10,7 +10,9 @@ OUT = Path(os.environ.get('BTA_BUILD_DIR', ROOT/'build')).resolve()
 
 
 def gradle(*tasks):
-    subprocess.run([ROOT/('gradlew.bat' if WINDOWS else 'gradlew'), '-q', *tasks], cwd=ROOT, check=True)
+    wrapper = ROOT/('gradlew.bat' if WINDOWS else 'gradlew')
+    if subprocess.run([wrapper, '-q', *tasks], cwd=ROOT).returncode:
+        raise SystemExit('The build failed.')
 
 
 class Game:

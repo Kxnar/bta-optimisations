@@ -143,7 +143,7 @@ public final class TickSlicer {
         spentThisTick = 0;
         firstSlice = true;
         long budget = sliceBudget(0);
-        if (!LoadingScreenHold.down()) budget = Math.min(budget, Math.max(FIRST_SLICE_NANOS, averageFrameNanos / 2));
+        if (!LoadingScreenHold.isHeld()) budget = Math.min(budget, Math.max(FIRST_SLICE_NANOS, averageFrameNanos / 2));
         runSlice(budget);
     }
 
@@ -168,7 +168,7 @@ public final class TickSlicer {
     private static long sliceBudget(float progress) {
         int overdue = TickBacklog.overdueTicks();
         if (overdue > 0) {
-            if (LoadingScreenHold.down()) return LAST_SLICE_NANOS * (1 + overdue);
+            if (LoadingScreenHold.isHeld()) return LAST_SLICE_NANOS * (1 + overdue);
             if (TickBacklog.tooSlow()) return Math.min(CATCH_UP_SLICE_NANOS, LAST_SLICE_NANOS * (1 + overdue));
             return Math.max(
                     Math.min(MAX_OVERDUE_SLICE_NANOS, OVERDUE_SLICE_NANOS + EXTRA_PER_OVERDUE_TICK_NANOS * overdue),

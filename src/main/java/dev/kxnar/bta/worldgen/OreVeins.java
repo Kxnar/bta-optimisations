@@ -122,7 +122,7 @@ public final class OreVeins {
             ore = table[id];
             if (ore < 0) return;
         } else if (id != STONE && id != NETHERRACK && id != BASALT && id != LIMESTONE && id != GRANITE) return;
-        if (!BlockTraits.PLAIN[id] || !BlockTraits.PLAIN[ore] || !world.chunks.isWritable(chunk)) {
+        if (!BlockTraits.IS_SWAPPABLE[id] || !BlockTraits.IS_SWAPPABLE[ore] || !world.chunks.isWritable(chunk)) {
             world.setBlockType(new TilePos(x, y, z), Blocks.blocksList[ore]);
             return;
         }
@@ -132,7 +132,7 @@ public final class OreVeins {
         if (section.data != null) section.data.data[cell] = 0;
         chunk.isModified = true;
         ChunkHooks.of(chunk).btaopt$countEdit();
-        if (BlockTraits.PLACED[ore] && !world.staysUp(chunk, x, y, z, ore))
+        if (BlockTraits.REACTS_TO_PLACING[ore] && !world.staysUp(chunk, x, y, z, ore))
             Blocks.blocksList[ore].onPlacedByWorld(world, new TilePos(x, y, z));
     }
 }

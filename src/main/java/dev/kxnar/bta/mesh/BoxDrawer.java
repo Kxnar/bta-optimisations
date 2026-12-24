@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.startup.Audit;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.function.BooleanSupplier;
@@ -222,6 +223,7 @@ public final class BoxDrawer {
         if (difference >= 0 || isVisible != isVisibleInGame)
             throw new AssertionError("the model of " + source.block + " at " + pos + " is wrong from byte " + difference
                     + " of " + ours.length);
+        Audit.check("models of blocks", true);
         return isVisible;
     }
 

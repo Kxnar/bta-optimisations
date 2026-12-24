@@ -9,7 +9,7 @@ clients then open each other's saves. With --server, they also join a server, wh
 import argparse, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from bench import VULKAN_END, VULKAN_START, isolate, launch, parser, split_client
+from bench import VULKAN_END, VULKAN_START, run_on_private_desktop, launch, parser, split_client
 from project import ROOT
 
 PORT = 25699
@@ -84,7 +84,7 @@ def main():
                    option=['clouds=false', 'sound.music=0.0', 'musicToasts=false', 'viewBobbing=false'])
     args = p.parse_args()
     sys.argv.append('--shared')
-    isolate('play.py', args)
+    run_on_private_desktop('play.py', args)
     failed = []
 
     def run(script, client, save=None):

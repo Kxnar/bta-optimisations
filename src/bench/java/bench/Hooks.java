@@ -6,19 +6,26 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
-/** Measurements run without the hooks that only {@link Reopen} needs. */
+/** Leaves out the mixins that a run does not need, so that they cannot slow it down. */
 public final class Hooks implements IMixinConfigPlugin {
+    private static final Set<String> FOR_REOPENING = Set.of("ChunkWritesMixin", "ChunkReadMixin");
+
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
-        if (mixin.endsWith(".Device"))
-            return !System.getProperty("bench.play", "").isEmpty();
-        if (mixin.contains(".Timed$"))
-            return Parts.ON && Hooks.class.getClassLoader().getResource(target.replace('.', '/') + ".class") != null;
-        return Integer.getInteger("bench.reopen", 0) > 0 || !mixin.endsWith(".Column") && !mixin.endsWith(".Storage");
+        String name = mixin.substring(mixin.lastIndexOf('.') + 1);
+        if (name.equals("KeyboardAndMouseMixin")) return !Options.SCRIPT.isEmpty();
+        // Some of these are for classes of our mod, which other clients do not have.
+        if (name.startsWith("PartTimers")) return Parts.ON && exists(target);
+        if (FOR_REOPENING.contains(name)) return Options.REOPEN > 0;
+        return true;
+    }
+
+    private static boolean exists(String type) {
+        return Hooks.class.getClassLoader().getResource(type.replace('.', '/') + ".class") != null;
     }
 
     @Override
-    public void onLoad(String pkg) {}
+    public void onLoad(String mixinPackage) {}
 
     @Override
     public String getRefMapperConfig() {

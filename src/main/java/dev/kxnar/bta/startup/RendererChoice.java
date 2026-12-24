@@ -1,6 +1,6 @@
-package dev.kxnar.bta.mesh;
+package dev.kxnar.bta.startup;
 
-/** What the startup code has decided. */
+/** Which renderer the game uses. {@link PatchSelector} decides before the first class of the game is loaded. */
 public final class RendererChoice {
     private RendererChoice() {}
 

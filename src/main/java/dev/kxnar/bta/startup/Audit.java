@@ -1,5 +1,8 @@
 package dev.kxnar.bta.startup;
 
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.PrintStream;
 import java.util.Map;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -31,6 +34,8 @@ public final class Audit {
     }
 
     private static void printCounts() {
-        System.out.println("[BTA Optimisations] Compared with BTA: " + COUNTS);
+        // BTA sends System.out to its log, which may have been closed by now.
+        var out = new PrintStream(new FileOutputStream(FileDescriptor.out), true);
+        out.println("[BTA Optimisations] Compared with BTA: " + COUNTS);
     }
 }

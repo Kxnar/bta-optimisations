@@ -1,63 +1,90 @@
 package dev.kxnar.bta.mesh;
 
 /**
- * Which faces of a section are joined by cells one can see through. Six bits per
- * face, in the order -X +X -Y +Y -Z +Z. A line of sight that enters through one
- * face and leaves through another has to follow such a connection.
+ * Which faces of a section one can see each other through. A line of sight that enters through one face can only leave
+ * through another if a way of transparent blocks connects the two, however winding.
+ *
+ * <p>The result has six bits for each of the six faces, in the order -X +X -Y +Y -Z +Z: bit {@code 6 * a + b} says that
+ * face a is connected to face b.
  */
 public final class SectionOpenings {
     private SectionOpenings() {}
 
+    /** Every face is connected to every other. */
     public static final long ALL = (1L << 36) - 1;
-    /** Fewer solid cells than this cannot seal a face off from the one opposite. */
-    private static final int WALL = 256;
 
-    /** One per thread. */
+    private static final int WEST = 1, EAST = 2, DOWN = 4, UP = 8, NORTH = 16, SOUTH = 32;
+    /** With fewer solid blocks than this, no wall can separate two faces. */
+    private static final int SMALLEST_WALL = 16 * 16;
+
+    /**
+     * Finds connected openings by filling them, a row of 16 blocks at a time. A row along X is an int with a bit for
+     * each block, and its index is y << 4 | z. Each thread has its own.
+     */
     static final class Search {
-        /** See-through cells, one bit per X, index y&lt;&lt;4|z. */
+        /** The transparent blocks. {@link #run} removes them. */
         final int[] clear = new int[256];
 
-        private final int[] stack = new int[4096];
+        /** Blocks still to be filled from: the index of the row in the upper half, and their bits in the lower. */
+        private final int[] waiting = new int[4096];
 
-        /** Consumes {@link #clear}. */
-        long run(int solid) {
-            if (solid < WALL) return ALL;
-            if (solid == 4096) return 0;
+        private int waitingCount;
+
+        long run(int solidBlocks) {
+            if (solidBlocks < SMALLEST_WALL) return ALL;
             long result = 0;
-            for (int row = 0; row < 256; row++)
+            for (int row = 0; row < clear.length; row++)
                 while (clear[row] != 0) {
-                    result |= spread(row, Integer.lowestOneBit(clear[row]));
+                    result |= connectAll(fill(row, Integer.lowestOneBit(clear[row])));
                     if (result == ALL) return result;
                 }
             return result;
         }
 
-        private long spread(int row, int seed) {
-            int n = 0, faces = 0;
-            stack[n++] = row << 16 | seed;
-            while (n != 0) {
-                int top = stack[--n], at = top >>> 16, open = clear[at], bits = top & open;
-                if (bits == 0) continue;
-                // Widen along X until nothing changes.
-                for (int before = 0; before != bits; ) {
-                    before = bits;
-                    bits |= (bits << 1 | bits >>> 1) & open;
-                }
-                clear[at] = open & ~bits;
-                int y = at >> 4, z = at & 15;
-                faces |= (bits & 1) | (bits >>> 14 & 2);
-                if (y == 0) faces |= 4;
-                else if ((clear[at - 16] & bits) != 0) stack[n++] = at - 16 << 16 | bits;
-                if (y == 15) faces |= 8;
-                else if ((clear[at + 16] & bits) != 0) stack[n++] = at + 16 << 16 | bits;
-                if (z == 0) faces |= 16;
-                else if ((clear[at - 1] & bits) != 0) stack[n++] = at - 1 << 16 | bits;
-                if (z == 15) faces |= 32;
-                else if ((clear[at + 1] & bits) != 0) stack[n++] = at + 1 << 16 | bits;
+        /** Removes the opening that this block belongs to, and returns the faces it reaches. */
+        private int fill(int firstRow, int firstBlock) {
+            int faces = 0;
+            waitingCount = 0;
+            wait(firstRow, firstBlock);
+            while (waitingCount > 0) {
+                int next = waiting[--waitingCount], row = next >>> 16;
+                int blocks = widen(next & clear[row], clear[row]);
+                if (blocks == 0) continue;
+                clear[row] &= ~blocks;
+
+                int y = row >> 4, z = row & 15;
+                if ((blocks & 1) != 0) faces |= WEST;
+                if ((blocks & 1 << 15) != 0) faces |= EAST;
+                if (y == 0) faces |= DOWN;
+                else wait(row - 16, blocks);
+                if (y == 15) faces |= UP;
+                else wait(row + 16, blocks);
+                if (z == 0) faces |= NORTH;
+                else wait(row - 1, blocks);
+                if (z == 15) faces |= SOUTH;
+                else wait(row + 1, blocks);
             }
-            long links = 0;
-            for (int f = faces; f != 0; f &= f - 1) links |= (long) faces << 6 * Integer.numberOfTrailingZeros(f);
-            return links;
+            return faces;
+        }
+
+        private void wait(int row, int blocks) {
+            if ((clear[row] & blocks) != 0) waiting[waitingCount++] = row << 16 | blocks;
+        }
+
+        /** Adds everything in the row that can be reached from these blocks without leaving it. */
+        private static int widen(int blocks, int clear) {
+            int before;
+            do {
+                before = blocks;
+                blocks |= (blocks << 1 | blocks >>> 1) & clear;
+            } while (blocks != before);
+            return blocks;
+        }
+
+        private static long connectAll(int faces) {
+            long result = 0;
+            for (int face = 0; face < 6; face++) if ((faces >> face & 1) != 0) result |= (long) faces << 6 * face;
+            return result;
         }
     }
 }

@@ -366,7 +366,7 @@ public final class MeshScheduler {
         for (int rest = job.sections; rest != 0; rest &= rest - 1) {
             int y = Integer.numberOfTrailingZeros(rest), slot = grid.slot(column, y);
             var mesh = job.built[y];
-            if (mesh == null || mesh == SectionMesh.RETRY) mesh = jobs.build(MeshScratch.game(), job, y, false);
+            if (mesh == null || mesh == SectionMesh.RETRY) mesh = jobs.build(MeshScratch.ofGameThread(), job, y, false);
             grid.view(slot).btaopt$show(mesh, streamer);
             VisibleSections.MAIN.show(slot, job.x << 4, y << 4, job.z << 4, mesh);
             boolean hasChangedAgain = (column.dirty >> y & 1) != 0;

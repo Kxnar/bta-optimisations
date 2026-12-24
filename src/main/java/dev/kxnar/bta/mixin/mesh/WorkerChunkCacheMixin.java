@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
  * The copy of the world that a section is built from, on a worker. It may only use the columns that the worker was
- * given, and must not change anything. When a model needs something that is missing, {@link MeshScratch#defer}
+ * given, and must not change anything. When a model needs something that is missing, {@link MeshScratch#needsGameThread}
  * makes the game thread build the section instead.
  */
 @Mixin(value = ChunkCache.class, remap = false)
@@ -45,7 +45,7 @@ abstract class WorkerChunkCacheMixin {
     /** A value that has not been worked out yet is minus infinity. */
     @Unique
     private double opt$climate(double value) {
-        if (value == Double.NEGATIVE_INFINITY) throw MeshScratch.defer();
+        if (value == Double.NEGATIVE_INFINITY) throw MeshScratch.needsGameThread();
         return value;
     }
 
@@ -72,7 +72,7 @@ abstract class WorkerChunkCacheMixin {
     private Biome opt$biome(TilePosc pos, Operation<Biome> original) {
         if (Worker.current() != null && pos.y() >= 0 && pos.y() <= 255) {
             Biome biome = getChunk(pos).getBlockBiome(pos.x() & 15, pos.y(), pos.z() & 15);
-            if (biome == null) throw MeshScratch.defer();
+            if (biome == null) throw MeshScratch.needsGameThread();
             return biome;
         }
         return original.call(pos);
@@ -83,7 +83,7 @@ abstract class WorkerChunkCacheMixin {
     private TileEntity opt$tile(TilePosc pos, Operation<TileEntity> original) {
         if (Worker.current() != null) {
             TileEntity tile = getChunk(pos).tileEntityMap.get(new ChunkTilePos(pos.x() & 15, pos.y(), pos.z() & 15));
-            if (tile == null || tile.isInvalid()) throw MeshScratch.defer();
+            if (tile == null || tile.isInvalid()) throw MeshScratch.needsGameThread();
             return tile;
         }
         return original.call(pos);

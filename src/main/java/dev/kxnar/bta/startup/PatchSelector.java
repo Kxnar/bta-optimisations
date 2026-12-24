@@ -125,7 +125,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
         boolean ourMeshes = isAllowed("meshes", meshConflict(mods)) && Collections.disjoint(off, PatchGroups.MESHES);
         for (var patch : patches.entrySet()) {
             String name = patch.getKey();
-            for (String target : ModCompatibility.targets(patch.getValue())) {
+            for (String target : MixinReader.targets(patch.getValue())) {
                 if (!ourWorld && (PatchGroups.WORLD.contains(name) || PatchGroups.isWorldCode(target))) off.add(name);
                 if (!ourMeshes && (PatchGroups.MESHES.contains(name) || PatchGroups.isMeshCode(target))) off.add(name);
             }
@@ -141,7 +141,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
         if (Boolean.getBoolean("btaopt.trace")) log("Not applied: " + new TreeSet<>(off));
         log("Renderer: " + (useVulkan ? "Vulkan" : "OpenGL, because " + noVulkan) + ". Chunks on all cores: "
                 + (ourWorld ? "on" : "off") + ". Meshes on all cores: " + (ourMeshes ? "on" : "off") + ". Examined "
-                + mods.examined + " other mods");
+                + mods.modsExamined + " other mods");
     }
 
     private void disable(String name, String reason) {
@@ -165,22 +165,19 @@ public final class PatchSelector implements IMixinConfigPlugin {
     // ---- Which mod, if any, is in the way.
 
     private static String worldConflict(ModCompatibility mods) {
-        String mod = null;
-        for (var change : mods.changes)
-            if (change.owner().equals("*") || PatchGroups.isWorldCode(change.owner())) mod = change.mod();
-        if (mod == null && !mods.storage.isEmpty())
-            mod = mods.storage.iterator().next();
-        return mod;
+        for (var change : mods.changes) {
+            if (change.owner().equals(ModChange.ANY) || PatchGroups.isWorldCode(change.owner())) return change.mod();
+        }
+        for (String mod : mods.modsUsingChunkStorage) return mod;
+        return null;
     }
 
     private static String meshConflict(ModCompatibility mods) {
-        String mod = null;
         for (var change : mods.changes) {
-            if (change.owner().equals("*")) mod = change.mod();
+            if (change.owner().equals(ModChange.ANY)) return change.mod();
             // Reloading is where mods add models of their own, which is fine.
-            if (PatchGroups.isMeshCode(change.owner()) && !change.method().equals("reload")) mod = change.mod();
+            if (PatchGroups.isMeshCode(change.owner()) && !change.method().equals("reload")) return change.mod();
         }
-        if (mod != null) return mod;
         return mods.touches(
                 "net/minecraft/client/render/RenderGlobal",
                 "<init>",
@@ -195,8 +192,8 @@ public final class PatchSelector implements IMixinConfigPlugin {
     /** Why Vulkan cannot be used although the driver could, or null. */
     private String vulkanConflict(ModCompatibility mods, boolean ourMeshes) {
         if (!ourMeshes) return "it needs our terrain meshes";
-        if (!Settings.get("renderer").equals("vulkan") && !mods.missing.isEmpty()) {
-            var first = mods.missing.entrySet().iterator().next();
+        if (!Settings.get("renderer").equals("vulkan") && !mods.missingOpenGl.isEmpty()) {
+            var first = mods.missingOpenGl.entrySet().iterator().next();
             return "the mod " + first.getValue() + " uses " + first.getKey();
         }
         for (String name : PatchGroups.VULKAN_ESSENTIAL) if (off.contains(name)) return name + " is off";
@@ -217,7 +214,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
         var patches = new TreeMap<String, ClassNode>();
         for (String path : paths)
             try (var in = getClass().getResourceAsStream("/" + MIXIN_FOLDER + path.replace('.', '/') + ".class")) {
-                if (in != null) patches.put(simpleName(path), ModCompatibility.read(in.readAllBytes()));
+                if (in != null) patches.put(simpleName(path), MixinReader.read(in.readAllBytes()));
             }
         return patches;
     }

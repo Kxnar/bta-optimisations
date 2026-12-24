@@ -43,7 +43,7 @@ abstract class WorldChangeMixin {
             at = @At("HEAD"),
             allow = 1)
     private void opt$leave(CallbackInfo ci) {
-        LoadingScreenHold.lift();
+        LoadingScreenHold.end();
     }
 
     /** BTA has all memory cleaned up each time a world is opened or left, which takes long. */
@@ -59,7 +59,7 @@ abstract class WorldChangeMixin {
     private void opt$collect() {
         // The last thing that changeWorld does before it takes down the loading screen.
         if (currentWorld != null && !currentWorld.isClientSide && currentWorld.getClass() == WorldClient.class)
-            LoadingScreenHold.drop();
+            LoadingScreenHold.begin();
         if (currentWorld != null && currentWorld.getClass() != WorldClient.class) System.gc();
     }
 

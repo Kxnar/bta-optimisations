@@ -222,8 +222,8 @@ public final class CaveCarver {
                         if (!(dy > -0.7) || !(dx * dx + dy * dy + dz * dz < 1.0)) continue;
                         // BTA cuts one block above the cell it tests.
                         int id = block(x, y + 1, z) & BlockCells.ID_MASK;
-                        if (BlockTraits.SURFACE[id]) surface = true;
-                        if (!BlockTraits.CARVED[id]) continue;
+                        if (BlockTraits.IS_SURFACE[id]) surface = true;
+                        if (!BlockTraits.IS_CARVED[id]) continue;
                         if (y < LAVA_BELOW) set(x, y + 1, z, lava);
                         else {
                             set(x, y + 1, z, 0);

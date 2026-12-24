@@ -1,67 +1,46 @@
 package dev.kxnar.bta.mesh;
 
-import dev.kxnar.bta.startup.Audit;
-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import java.util.AbstractList;
-import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
-/** RenderList checks emptiness, appends new VBO entries and removes by identity.
- * The separate visible set and the order passed to glMultiDrawArrays stay untouched. */
+/**
+ * The entries of a RenderList. BTA only adds entries, removes them and asks how many there are. In an ordinary list it
+ * has to search for an entry to remove it, and there are thousands. No entry can be in the list twice.
+ */
 public final class DrawEntries<E> extends AbstractList<E> {
-    private ObjectLinkedOpenHashSet<E> entries = new ObjectLinkedOpenHashSet<>();
-    private ArrayList<E> ordinary;
-    private final ArrayList<E> expected = Audit.ON ? new ArrayList<>() : null;
-    private int removals;
+    private final Set<E> entries = new LinkedHashSet<>();
 
-    private ArrayList<E> list() {
-        if (ordinary == null) {
-            ordinary = new ArrayList<>(entries);
-            entries = null;
-        }
-        return ordinary;
-    }
-
-    public int size() {
-        return ordinary == null ? entries.size() : ordinary.size();
-    }
-
-    // An indexed access, duplicate entry or external mutation needs all List semantics.
-    public E get(int index) {
-        return list().get(index);
-    }
-
-    public E set(int index, E value) {
-        return list().set(index, value);
-    }
-
-    public void add(int index, E value) {
-        list().add(index, value);
-        modCount++;
-    }
-
-    public E remove(int index) {
-        E old = list().remove(index);
-        modCount++;
-        return old;
-    }
-
-    public boolean add(E value) {
-        if (ordinary != null || !entries.add(value)) list().add(value);
-        if (Audit.ON && ordinary == null) expected.add(value);
+    @Override
+    public boolean add(E entry) {
+        if (!entries.add(entry)) throw new IllegalArgumentException("Already in the list: " + entry);
         modCount++;
         return true;
     }
 
-    public boolean remove(Object value) {
-        boolean removed = ordinary == null ? entries.remove(value) : ordinary.remove(value);
-        if (Audit.ON && ordinary == null) {
-            if (removed != expected.remove(value) || entries.size() != expected.size())
-                throw new AssertionError("draw list membership");
-            int i = 0;
-            for (E entry : entries) if (entry != expected.get(i++)) throw new AssertionError("draw list order");
-            if (++removals == 8) System.out.println("Audit.ON indexed draw removals=8");
-        }
-        if (removed) modCount++;
-        return removed;
+    @Override
+    public boolean remove(Object entry) {
+        if (!entries.remove(entry)) return false;
+        modCount++;
+        return true;
+    }
+
+    @Override
+    public int size() {
+        return entries.size();
+    }
+
+    @Override
+    public Iterator<E> iterator() {
+        return entries.iterator();
+    }
+
+    /** Slow, but BTA never asks. */
+    @Override
+    public E get(int index) {
+        var all = entries.iterator();
+        for (int i = 0; i < index; i++) all.next();
+        return all.next();
     }
 }

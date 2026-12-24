@@ -125,7 +125,7 @@ final class MeshJobs implements WorkerPool.Source {
     void helpWithUrgentJobs() {
         var job = take(WorkerPool.URGENT);
         if (job != null) {
-            run(MeshScratch.game(), job, false);
+            run(MeshScratch.ofGameThread(), job, false);
             return;
         }
         waiter = Thread.currentThread();
@@ -182,7 +182,7 @@ final class MeshJobs implements WorkerPool.Source {
     SectionMesh build(MeshScratch scratch, MeshJob job, int y, boolean onWorker) {
         try {
             return scratch.mesher.build(scratch, world, job.neighbours, job.x << 4, y << 4, job.z << 4, onWorker);
-        } catch (MeshScratch.GameThreadOnly expected) {
+        } catch (MeshScratch.NeedsGameThread expected) {
             return SectionMesh.RETRY;
         } catch (RuntimeException | AssertionError failure) {
             // On a worker the world can change in the middle of a build. On the game thread the failure is real.

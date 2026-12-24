@@ -97,7 +97,7 @@ final class Swapchain {
             return false;
         }
         need(image == images[acquired], "another image was acquired");
-        if (LoadingScreenHold.down()) {
+        if (LoadingScreenHold.isHeld()) {
             submissions.next();
             return true;
         }
