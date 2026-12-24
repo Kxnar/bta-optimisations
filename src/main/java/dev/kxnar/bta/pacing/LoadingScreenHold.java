@@ -32,7 +32,7 @@ public final class LoadingScreenHold {
         if (now - last > SHORT) calm = now;
         last = now;
         // What the world missed while it was loading it catches up on before anybody looks.
-        if (now - calm > CALM && !TickSlicer.behind() || now - since > MOST) lift();
+        if (now - calm > CALM && !TickBacklog.worldBehindClock() || now - since > MOST) lift();
     }
 
     public static void lift() {

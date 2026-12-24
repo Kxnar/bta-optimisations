@@ -5,6 +5,7 @@ import dev.kxnar.bta.threads.Worker;
 import dev.kxnar.bta.threads.WorkerPool;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
+import dev.kxnar.bta.worldgen.Column;
 import dev.kxnar.bta.worldgen.WorkerWorld;
 import dev.kxnar.bta.worldgen.WorkerWorldHooks;
 import java.util.ArrayDeque;
@@ -48,7 +49,7 @@ public final class WarmUpWorld implements WorkerPool.Source {
         // Without our chunk pipeline there is nothing to rehearse.
         if (REACH < 2 || running != null || !WorkerWorldHooks.class.isAssignableFrom(World.class)) return;
         running = new WarmUpWorld();
-        ChunkMemoryPool.fill();
+        ChunkMemoryPool.startFilling();
         WorkerPool.join(running);
     }
 
@@ -74,9 +75,9 @@ public final class WarmUpWorld implements WorkerPool.Source {
     }
 
     @Override
-    public boolean work(Worker worker, int band) {
+    public boolean work(Worker worker, int kind) {
         // Behind everything that a real world asks for.
-        if (band != WorkerPool.IDLE || over) return false;
+        if (kind != WorkerPool.IDLE || over) return false;
         Chunk[] near;
         synchronized (this) {
             if (busy >= (started ? CROWD : 1)) return false;
@@ -118,15 +119,15 @@ public final class WarmUpWorld implements WorkerPool.Source {
     }
 
     private synchronized void collect() {
-        for (ChunkPipeline.Cell cell; (cell = pipeline.next()) != null; ) {
-            Chunk c = cell.chunk();
-            columns.put(key(c.pos.x, c.pos.z), c);
+        for (Column column; (column = pipeline.takeFinished()) != null; ) {
+            Chunk chunk = column.chunk();
+            columns.put(key(chunk.pos.x, chunk.pos.z), chunk);
             for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++) {
                     var near = new Chunk[9];
                     int found = 0;
                     for (int i = 0; i < 9; i++) {
-                        near[i] = columns.get(key(c.pos.x + dx + i % 3 - 1, c.pos.z + dz + i / 3 - 1));
+                        near[i] = columns.get(key(chunk.pos.x + dx + i % 3 - 1, chunk.pos.z + dz + i / 3 - 1));
                         if (near[i] != null) found++;
                     }
                     if (found == 9) ready.add(near);
@@ -165,7 +166,7 @@ public final class WarmUpWorld implements WorkerPool.Source {
 
         @Override
         protected ChunkProvider createChunkProvider(LevelStorage storage) {
-            return ChunkPipeline.nothing();
+            return ChunkPipeline.emptyProvider();
         }
     }
 }

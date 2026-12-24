@@ -14,10 +14,10 @@ final class LookupRace {
         Thread.sleep(1);
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         var fabric = FabricLoader.getInstance();
         if (!fabric.isModLoaded("btaoptimisations") || fabric.isModLoaded("halplibe")) return;
-        var w = mc.currentWorld;
+        var w = minecraft.currentWorld;
         var provider = w.getChunkProvider();
         var worker = (ChunkProviderThreaded.ChunkGenThread) Scenario.field(provider, "genThread");
         var parked = worker.getClass().getMethod("btaopt$parked");
@@ -33,7 +33,7 @@ final class LookupRace {
             /* Original provider. */
         }
         var prepared = (Map<?, ?>) Scenario.field(provider, "preparedUndecoratedChunks");
-        var key = new ChunkPos(mc.thePlayer);
+        var key = new ChunkPos(minecraft.thePlayer);
         var other = new ChunkPos(11371, -20194);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (!(boolean) parked.invoke(worker)) waitForWorker(deadline);

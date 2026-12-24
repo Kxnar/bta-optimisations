@@ -89,48 +89,54 @@ public final class GammaCurve {
         pause = PAUSE;
     }
 
-    static void read(ShaderProgram p, boolean several) {
+    static void read(ShaderProgram program, boolean several) {
         read++;
         if (VulkanDevice.PROFILE && LIST) {
-            var t = p.locations.containsKey("colortex") ? image(p, "colortex") : null;
-            String key =
-                    p.name + " " + p.alpha + " src=" + src + " dst=" + dst + " several=" + several + " apart=" + apart
-                            + (t == null
-                                    ? ""
-                                    : " " + t.w + "x" + t.h + " binary=" + (t.cover != null && t.cover.binary) + " min="
-                                            + t.min);
+            var texture = program.locations.containsKey("colortex") ? image(program, "colortex") : null;
+            String key = program.name + " " + program.alpha + " src=" + src + " dst=" + dst + " several=" + several
+                    + " apart=" + apart
+                    + (texture == null
+                            ? ""
+                            : " " + texture.w + "x" + texture.h + " binary="
+                                    + (texture.cover != null && texture.cover.binary) + " min=" + texture.min);
             if (seen.merge(key, 1, Integer::sum) % 1000 == 1)
                 System.out.println("CURVE read " + key + " n=" + seen.get(key) + " frame=" + frames);
         }
         if (++reads > MOST) overlap("many");
         // Glyphs stand side by side, and with this depth test only the face in front counts.
-        if (several && !apart && !p.name.equals("font") && !(test && compare == 514)) overlap(p.name);
+        if (several && !apart && !program.name.equals("font") && !(test && compare == 514)) overlap(program.name);
     }
 
     // The parts of an atlas that these faces show.
-    private static boolean binary(ShaderProgram p, VulkanTexture t, Mesh mesh, int start, int count) {
-        if (p.place < 0 || count > MANY) return false;
-        var a = mesh.input[p.place];
-        if (!a.enabled || a.type != 5126 || a.width != 2 || a.divisor != 0 || a.buffer.shadow == null) return false;
-        var bytes = a.buffer.shadow;
+    private static boolean binary(ShaderProgram program, VulkanTexture texture, Mesh mesh, int start, int count) {
+        if (program.place < 0 || count > MANY) return false;
+        var attribute = mesh.input[program.place];
+        if (!attribute.enabled
+                || attribute.type != 5126
+                || attribute.width != 2
+                || attribute.divisor != 0
+                || attribute.buffer.shadow == null) return false;
+        var bytes = attribute.buffer.shadow;
         int face = count % 6 == 0 ? 6 : count;
-        for (int at = a.offset + start * a.stride, end = at + count * a.stride; at < end; ) {
+        for (int at = attribute.offset + start * attribute.stride, end = at + count * attribute.stride; at < end; ) {
             float u0 = 2, v0 = 2, u1 = -1, v1 = -1;
-            for (int i = 0; i < face; i++, at += a.stride) {
+            for (int i = 0; i < face; i++, at += attribute.stride) {
                 float u = bytes.getFloat(at), v = bytes.getFloat(at + 4);
                 u0 = Math.min(u0, u);
                 u1 = Math.max(u1, u);
                 v0 = Math.min(v0, v);
                 v1 = Math.max(v1, v);
             }
-            if (!t.cover.binary(u0, v0, u1, v1)) return false;
+            if (!texture.cover.binary(u0, v0, u1, v1)) return false;
         }
         return true;
     }
 
     /** How many vertices of a draw to take at a time, so that each face finds the one below it. */
-    static int step(ShaderProgram p, Mesh mesh, int start, int count) {
-        return apart || count <= 6 || count > FEW || count % 6 != 0 || sharp(p, mesh, start, count, 1) ? count : 6;
+    static int step(ShaderProgram program, Mesh mesh, int start, int count) {
+        return apart || count <= 6 || count > FEW || count % 6 != 0 || sharp(program, mesh, start, count, 1)
+                ? count
+                : 6;
     }
 
     private static final int MANY = 600, FEW = 36;
@@ -159,33 +165,35 @@ public final class GammaCurve {
         return ALPHA.getOrDefault(TerrainShaders.digest(fragment), -1);
     }
 
-    static VulkanTexture image(ShaderProgram p, String name) {
-        return images.get(textures[p.units[p.locations.get(name) - 4096]]);
+    static VulkanTexture image(ShaderProgram program, String name) {
+        return images.get(textures[program.units[program.locations.get(name) - 4096]]);
     }
 
     /** Every pixel of this draw either replaces what is there or leaves it alone. */
-    static boolean sharp(ShaderProgram p, Mesh mesh, int start, int count, int instances) {
-        if (p.alpha < 0 || mesh == null || src != 770 || dst != 771) return false;
-        if (p.data.getFloat(p.locations.get("uColor") + 12) != 1) return false;
-        if ((p.alpha & LIGHT) != 0 && p.data.getFloat(p.locations.get("uLightMapStrength")) != 0) {
-            var light = image(p, "lighttex");
+    static boolean sharp(ShaderProgram program, Mesh mesh, int start, int count, int instances) {
+        if (program.alpha < 0 || mesh == null || src != 770 || dst != 771) return false;
+        if (program.data.getFloat(program.locations.get("uColor") + 12) != 1) return false;
+        if ((program.alpha & LIGHT) != 0 && program.data.getFloat(program.locations.get("uLightMapStrength")) != 0) {
+            var light = image(program, "lighttex");
             if (light != null && (light.cover == null || !light.cover.solid)) return false;
         }
-        if ((p.alpha & IMAGE) != 0) {
-            var t = image(p, "colortex");
-            if (t != null
-                    && !(t.cover != null
-                            && t.exact()
-                            && (t.cover.binary || instances == 1 && binary(p, t, mesh, start, count)))) return false;
+        if ((program.alpha & IMAGE) != 0) {
+            var texture = image(program, "colortex");
+            if (texture != null
+                    && !(texture.cover != null
+                            && texture.exact()
+                            && (texture.cover.binary
+                                    || instances == 1 && binary(program, texture, mesh, start, count)))) return false;
         }
-        if ((p.alpha & VERTEX) == 0) return true;
-        if (p.colour < 0) return false;
-        var a = mesh.input[p.colour];
-        if (!a.enabled) return constants[p.colour][3] == 1;
-        var bytes = a.buffer.shadow;
-        if (a.width != 4 || a.type != 5121 || !a.normalized || bytes == null) return false;
-        int n = a.divisor == 0 ? count : instances, at = a.offset + 3 + (a.divisor == 0 ? start * a.stride : 0);
-        for (int i = 0; i < n; i++, at += a.stride) if (bytes.get(at) != -1) return false;
+        if ((program.alpha & VERTEX) == 0) return true;
+        if (program.colour < 0) return false;
+        var attribute = mesh.input[program.colour];
+        if (!attribute.enabled) return constants[program.colour][3] == 1;
+        var bytes = attribute.buffer.shadow;
+        if (attribute.width != 4 || attribute.type != 5121 || !attribute.normalized || bytes == null) return false;
+        int n = attribute.divisor == 0 ? count : instances,
+                at = attribute.offset + 3 + (attribute.divisor == 0 ? start * attribute.stride : 0);
+        for (int i = 0; i < n; i++, at += attribute.stride) if (bytes.get(at) != -1) return false;
         return true;
     }
 

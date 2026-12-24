@@ -1,9 +1,11 @@
 package dev.kxnar.bta.mixin.pacing;
 
+import dev.kxnar.bta.pacing.LateTickView;
 import dev.kxnar.bta.pacing.LoadingScreenHold;
+import dev.kxnar.bta.pacing.TickBacklog;
 import dev.kxnar.bta.pacing.TickSlicer;
 import dev.kxnar.bta.texture.AnimationScheduler;
-import dev.kxnar.bta.threads.WorkerPool;
+import dev.kxnar.bta.threads.WorkerLimit;
 import dev.kxnar.bta.world.ChunkStreamer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.player.PlayerLocal;
@@ -64,12 +66,12 @@ abstract class PaceMixin {
         boolean ours = currentWorld != null && !currentWorld.isClientSide && thePlayer != null && !isGamePaused;
         // After a teleport there may be nothing around the player yet.
         boolean ready = !ours
-                || TickSlicer.busy()
+                || TickSlicer.tickUnfinished()
                 || !(currentWorld.getChunkProvider() instanceof ChunkStreamer stream)
-                || stream.settled(thePlayer.x, thePlayer.z);
-        timer.frames = TickSlicer.due(timer.frames, ours, ready);
+                || stream.surroundingsReady(thePlayer.x, thePlayer.z);
+        timer.frames = TickBacklog.ticksToBegin(timer.frames, ours, ready);
         opt$part = timer.partialTicks;
-        if (TickSlicer.behind()) timer.partialTicks = 1;
+        if (TickBacklog.worldBehindClock()) timer.partialTicks = 1;
     }
 
     @Inject(
@@ -88,9 +90,10 @@ abstract class PaceMixin {
             return;
         }
         // Ticks may have caught up since, or not.
-        if (!isGamePaused) timer.partialTicks = TickSlicer.settle(thePlayer, opt$part, GameSettings.ENABLE_VSYNC.value);
+        if (!isGamePaused)
+            timer.partialTicks = LateTickView.placePlayer(thePlayer, opt$part, GameSettings.ENABLE_VSYNC.value);
         if (textureManager instanceof AnimationScheduler.Sliced some) some.btaopt$slice(timer.partialTicks);
         LoadingScreenHold.frame();
-        if (!isGamePaused) WorkerPool.frame();
+        if (!isGamePaused) WorkerLimit.frameDone();
     }
 }

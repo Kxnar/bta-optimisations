@@ -182,7 +182,7 @@ public final class PerlinNoise {
 
     /** The part of all sixteen gradients that does not change with the height. */
     private static void level(double[] flat, int base, double x, double z) {
-        for (int h = 0; h < 16; h++) flat[base + h] = GX[h] * x + GZ[h] * z;
+        for (int hash = 0; hash < 16; hash++) flat[base + hash] = GX[hash] * x + GZ[hash] * z;
     }
 
     private static double slope(double[] flat, int base, int hash, double y) {

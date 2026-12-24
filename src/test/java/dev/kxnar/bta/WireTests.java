@@ -9,18 +9,18 @@ import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 final class WireTests {
     private static ChunkSection make(int mask, int seed) {
         var rng = new Random(seed);
-        var s = new ChunkSection(null, 4);
+        var section = new ChunkSection(null, 4);
         if ((mask & 1) != 0) {
-            s.blocks = new short[4096];
-            for (int i = 0; i < 4096; i++) s.blocks[i] = (short) rng.nextInt();
+            section.blocks = new short[4096];
+            for (int i = 0; i < 4096; i++) section.blocks[i] = (short) rng.nextInt();
         }
         if ((mask & 2) != 0) {
-            s.data = new ChunkUnsignedByteArray(16, 16, 16);
-            rng.nextBytes(s.data.data);
+            section.data = new ChunkUnsignedByteArray(16, 16, 16);
+            rng.nextBytes(section.data.data);
         }
-        if ((mask & 4) != 0) rng.nextBytes(s.lightData = new byte[4096]);
-        rng.nextBytes(s.biome);
-        return s;
+        if ((mask & 4) != 0) rng.nextBytes(section.lightData = new byte[4096]);
+        rng.nextBytes(section.biome);
+        return section;
     }
 
     static void run() {

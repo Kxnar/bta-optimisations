@@ -23,10 +23,10 @@ final class LightTrace {
         return new LightingEngineLegacy(world);
     }
     /** Repeated sky darkening and emitted light removal, including dirty meshes. */
-    static void trial(Minecraft mc) throws Exception {
-        World world = mc.currentWorld;
+    static void trial(Minecraft minecraft) throws Exception {
+        World world = minecraft.currentWorld;
         var engine = engine(world);
-        List<?> dirty = (List<?>) Scenario.field(mc.renderGlobal, "dirtyChunks");
+        List<?> dirty = (List<?>) Scenario.field(minecraft.renderGlobal, "dirtyChunks");
         int[] keys = {-16, -6, 0, 15};
         for (int pass = 0; pass < 4; pass++) {
             var hash = MessageDigest.getInstance("SHA-256");
@@ -53,7 +53,7 @@ final class LightTrace {
             int rebuilds = 0;
             while (!dirty.isEmpty()) {
                 if (++rebuilds > 4096 || System.nanoTime() > deadline) throw new AssertionError("dirty mesh timeout");
-                mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
+                minecraft.renderGlobal.updateDirtyChunks(minecraft.activeCamera);
             }
             GL41.glFinish();
             long elapsed = System.nanoTime() - start;
@@ -73,7 +73,7 @@ final class LightTrace {
                 || Boolean.getBoolean("btaopt.disable.sharedLight")
                 || Boolean.getBoolean("btaopt.disable.LightStorageMixin")) return;
         var chunk = new Chunk(world, 0, 0);
-        var accept = Class.forName("dev.kxnar.bta.lighting.SharedLightPages").getMethod("accept", chunk.getClass());
+        var accept = Class.forName("dev.kxnar.bta.lighting.SharedLightPages").getMethod("share", chunk.getClass());
         for (int fill : new int[] {0, 240}) {
             for (int i = 0; i < 4; i++) Arrays.fill(chunk.getSection(i).lightData = new byte[4096], (byte) fill);
             accept.invoke(null, chunk);
@@ -96,11 +96,11 @@ final class LightTrace {
         System.out.println("AUDIT isolated light page writes=6");
     }
 
-    static void verify(Minecraft mc) throws Exception {
-        isolatePages(mc.currentWorld);
+    static void verify(Minecraft minecraft) throws Exception {
+        isolatePages(minecraft.currentWorld);
         Checks trace = new Checks();
         var out = trace.data;
-        World world = mc.currentWorld;
+        World world = minecraft.currentWorld;
         var engine = engine(world);
         var step = engine.getClass() == LightingEngineLegacy.class
                 ? null

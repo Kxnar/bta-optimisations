@@ -16,12 +16,12 @@ import net.minecraft.core.world.weather.IPrecipitation;
 public final class PrecipitationRenderer {
     private final TilePos cursor = new TilePos();
 
-    public void draw(Minecraft mc, int tick, float t, Random rng) {
-        var world = mc.currentWorld;
+    public void draw(Minecraft minecraft, int tick, float t, Random rng) {
+        var world = minecraft.currentWorld;
         if (world == null) return;
         var weather = world.getCurrentWeather();
         if (!(weather instanceof IPrecipitation rain)) return;
-        var camera = mc.activeCamera;
+        var camera = minecraft.activeCamera;
         int x0 = MathHelper.floor(camera.getX()), z0 = MathHelper.floor(camera.getZ());
         int y = MathHelper.floor(camera.getY());
         var sink = GLRenderer.getTessellator();
@@ -32,7 +32,8 @@ public final class PrecipitationRenderer {
         GLRenderer.disableState(State.CULL_FACE);
         GLRenderer.enableState(State.BLEND);
         GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
-        mc.textureManager
+        minecraft
+                .textureManager
                 .loadTexture(rain.getPrecipitationTexturePath(state.getWeatherPower(), state.getWeatherIntensity()))
                 .bind();
         double cx = camera.getX(t), cy = camera.getY(t), cz = camera.getZ(t);
@@ -47,7 +48,7 @@ public final class PrecipitationRenderer {
                 double dx = x + .5 - cx, dz = z + .5 - cz;
                 float distance = MathHelper.sqrt(dx * dx + dz * dz) / 10f;
                 float fade = 1f - distance * distance;
-                float brightness = mc.fullbright ? 1f : world.getLightBrightness(cursor);
+                float brightness = minecraft.fullbright ? 1f : world.getLightBrightness(cursor);
                 float u = 0, v = 0, scroll, alpha;
                 var kind = rain.getPrecipitationType();
                 switch (kind) {

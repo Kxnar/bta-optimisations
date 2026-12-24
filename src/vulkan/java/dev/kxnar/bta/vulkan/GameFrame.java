@@ -33,31 +33,31 @@ import org.joml.Matrix4f;
  * target, screen or pack, so never schedule a second speculative traversal. */
 public final class GameFrame {
     public interface Hooks {
-        float frameFov(float t);
+        float frameFov(float partialTick);
 
-        void frameWeather(Minecraft mc, float t);
+        void frameWeather(Minecraft minecraft, float partialTick);
 
-        float handFov(float t);
+        float handFov(float partialTick);
 
-        void hurt(Matrix4f view, float t);
+        void hurt(Matrix4f view, float partialTick);
 
-        void bob(Matrix4f view, float t, boolean hand);
+        void bob(Matrix4f view, float partialTick, boolean hand);
     }
 
     public interface Environment {
-        void sky(float t);
+        void sky(float partialTick);
 
-        void clouds(float t);
+        void clouds(float partialTick);
 
-        void aurora(ICamera camera, float t);
+        void aurora(ICamera camera, float partialTick);
     }
 
     public interface Actors {
-        void frameActors(Minecraft mc, ICamera eye, float t);
+        void frameActors(Minecraft minecraft, ICamera eye, float partialTick);
     }
 
     public interface Particles {
-        void frameParticles(ICamera eye, float t, boolean lit);
+        void frameParticles(ICamera eye, float partialTick, boolean lit);
     }
 
     private final WorldRenderer renderer;
@@ -77,31 +77,31 @@ public final class GameFrame {
         return entered;
     }
 
-    private static float cameraTime(ICamera eye, float t) {
-        return eye instanceof EntityCamera camera && camera.mob.isRemoved() ? 1f : t;
+    private static float cameraTime(ICamera eye, float partialTick) {
+        return eye instanceof EntityCamera camera && camera.mob.isRemoved() ? 1f : partialTick;
     }
 
     private static void blend() {
         GLRenderer.setBlendFunc(BlendFactor.SRC_ALPHA, BlendFactor.ONE_MINUS_SRC_ALPHA);
     }
 
-    private void fog(int mode, float t) {
-        renderer.fogManager.setupFog(mode, renderer.farPlaneDistance, t, GLRenderer.getFogState());
+    private void fog(int mode, float partialTick) {
+        renderer.fogManager.setupFog(mode, renderer.farPlaneDistance, partialTick, GLRenderer.getFogState());
     }
 
-    public void world(float t, long deadline) {
+    public void world(float partialTick, long deadline) {
         entered = true;
         boolean prev = ChunkStreamer.noDemand;
         ChunkStreamer.noDemand = true;
         try {
-            scene(t, deadline);
+            scene(partialTick, deadline);
         } finally {
             ChunkStreamer.noDemand = prev;
             entered = false;
         }
     }
 
-    private void scene(float t, long deadline) {
+    private void scene(float partialTick, long deadline) {
         worlds++;
         GLRenderer.pushFrame();
         GLRenderer.setShader(Shaders.WORLD);
@@ -112,20 +112,20 @@ public final class GameFrame {
         GLRenderer.enableState(State.CULL_FACE);
         GLRenderer.enableState(State.DEPTH_TEST);
         if (mc.activeCamera == null) mc.activeCamera = new EntityCameraFirstPerson(mc, mc.thePlayer);
-        renderer.getMouseOver(t);
-        if (mc.activeCamera instanceof EntityCamera c) {
-            var e = c.mob;
+        renderer.getMouseOver(partialTick);
+        if (mc.activeCamera instanceof EntityCamera camera) {
+            var e = camera.mob;
             // The pinned client truncates toward zero before converting to a column.
-            int x = MathHelper.floor_float((int) (e.xo + (e.x - e.xo) * t)) >> 4;
-            int z = MathHelper.floor_float((int) (e.zo + (e.z - e.zo) * t)) >> 4;
+            int x = MathHelper.floor_float((int) (e.xo + (e.x - e.xo) * partialTick)) >> 4;
+            int z = MathHelper.floor_float((int) (e.zo + (e.z - e.zo) * partialTick)) >> 4;
             mc.currentWorld.getChunkProvider().setCurrentChunkOver(x, z);
         }
-        renderer.fogManager.updateFogColor(t);
+        renderer.fogManager.updateFogColor(partialTick);
         Debug.change("post");
-        mc.renderer.beginRenderWorld(t);
+        mc.renderer.beginRenderWorld(partialTick);
         OpenGlOnVulkan.open();
         GLRenderer.enableState(State.CULL_FACE);
-        float viewTime = cameraTime(mc.activeCamera, t);
+        float viewTime = cameraTime(mc.activeCamera, partialTick);
         renderer.getProjectionMatrix(GLRenderer.projectionM4f(), viewTime);
         renderer.getViewMatrix(GLRenderer.viewM4f(), viewTime);
         CameraFrustum.recalcFrustrum();
@@ -133,20 +133,20 @@ public final class GameFrame {
         Debug.change("sky");
         if (GameSettings.RENDER_DISTANCE.value > 4 && !(mc.currentScreen instanceof ScreenModelViewer)) {
             OpenGlOnVulkan.aside(true);
-            ((Environment) (Object) scene).sky(t);
+            ((Environment) (Object) scene).sky(partialTick);
             OpenGlOnVulkan.aside(false);
         }
         Debug.change("misc");
-        fog(0, t);
+        fog(0, partialTick);
         mark(VISIBILITY);
-        mc.renderGlobal.cull(mc.activeCamera.getFrustum(), t);
+        mc.renderGlobal.cull(mc.activeCamera.getFrustum(), partialTick);
         Debug.change("aurora");
         if (GameSettings.AURORA.value
                 && WorldTypeFXDispatcher.getInstance()
                         .getDispatch(mc.currentWorld.getWorldType())
                         .hasAurora()) {
             OpenGlOnVulkan.aside(true);
-            ((Environment) (Object) scene).aurora(mc.activeCamera, t);
+            ((Environment) (Object) scene).aurora(mc.activeCamera, partialTick);
             OpenGlOnVulkan.aside(false);
         }
         Debug.change("update");
@@ -159,49 +159,49 @@ public final class GameFrame {
             }
         }
         mark(OPAQUE);
-        solid(t);
+        solid(partialTick);
         mark(SKY);
         OpenGlOnVulkan.behind();
         mark(ENTITIES);
         Debug.change("entities");
         blend();
-        ((Actors) (Object) scene).frameActors(mc, mc.activeCamera, t);
+        ((Actors) (Object) scene).frameActors(mc, mc.activeCamera, partialTick);
         mark(PARTICLES);
         Debug.change("particles");
         // Next to all of their pixels are either solid or empty.
         GammaCurve.apart(true);
         GLRenderer.disableState(State.BLEND);
-        particles.frameParticles(mc.activeCamera, t, true);
+        particles.frameParticles(mc.activeCamera, partialTick, true);
         Lighting.disable();
-        fog(0, t);
+        fog(0, partialTick);
         GLRenderer.pushFrame();
         GLRenderer.setLightMapStrength(1f);
-        mc.renderer.beginRenderParticles(t);
-        particles.frameParticles(mc.activeCamera, t, false);
-        mc.renderer.endRenderParticles(t);
+        mc.renderer.beginRenderParticles(partialTick);
+        particles.frameParticles(mc.activeCamera, partialTick, false);
+        mc.renderer.endRenderParticles(partialTick);
         GammaCurve.apart(false);
         GLRenderer.popFrame();
         renderer.lightmapHelper.disableLightmapRendering();
         mark(OUTLINE);
-        outline(scene, t, true);
+        outline(scene, partialTick, true);
         Debug.change("debugoverlays");
-        if (GameSettings.SHOW_COLLISION_BOXES.value) scene.drawDebugEntityOutlines(mc.activeCamera, t);
-        if (GameSettings.SHOW_CHUNK_BORDERS.value) scene.drawDebugChunkBorders(mc.activeCamera, t);
+        if (GameSettings.SHOW_COLLISION_BOXES.value) scene.drawDebugEntityOutlines(mc.activeCamera, partialTick);
+        if (GameSettings.SHOW_CHUNK_BORDERS.value) scene.drawDebugChunkBorders(mc.activeCamera, partialTick);
         mark(WATER);
-        translucent(t);
+        translucent(partialTick);
         mark(OUTLINE);
-        outline(scene, t, false);
+        outline(scene, partialTick, false);
         mark(WEATHER);
         Debug.change("weather");
         GLRenderer.setDepthMask(true);
         GLRenderer.enableState(State.CULL_FACE);
         GLRenderer.disableState(State.BLEND);
-        hooks.frameWeather(mc, t);
-        if (GameSettings.CLOUDS.value) clouds(scene, t, viewTime);
+        hooks.frameWeather(mc, partialTick);
+        if (GameSettings.CLOUDS.value) clouds(scene, partialTick, viewTime);
         Debug.change("misc");
-        fog(1, t);
+        fog(1, partialTick);
         mark(HAND);
-        hand(cameraTime(mc.activeCamera, t));
+        hand(cameraTime(mc.activeCamera, partialTick));
         Debug.pop();
         GLRenderer.popFrame();
     }
@@ -212,11 +212,11 @@ public final class GameFrame {
                 && !eye.mob.isPlayerSleeping();
     }
 
-    private void hand(float t) {
+    private void hand(float partialTick) {
         hands++;
         var projection = GLRenderer.projectionM4f().identity();
         renderer.farPlaneDistance = 16 * GameSettings.RENDER_DISTANCE.value;
-        float fov = hooks.handFov(t);
+        float fov = hooks.handFov(partialTick);
         float ratio = (float) mc.gameWindow.getWidthPixels() / mc.gameWindow.getHeightPixels();
         projection
                 .translate(0, 0, -1)
@@ -225,24 +225,24 @@ public final class GameFrame {
         var view = GLRenderer.viewM4f().identity();
         GLRenderer.modelM4f().identity();
         GLRenderer.pushFrame();
-        hooks.hurt(view, t);
-        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view, t, true);
+        hooks.hurt(view, partialTick);
+        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view, partialTick, true);
         if (awake() && !(mc.currentScreen instanceof ScreenPhotoMode) && GameSettings.IMMERSIVE_MODE.drawHand()) {
             renderer.lightmapHelper.enableLightmapRendering();
-            if (!renderer.zooming) renderer.itemRenderer.renderItemInFirstPerson(t);
+            if (!renderer.zooming) renderer.itemRenderer.renderItemInFirstPerson(partialTick);
             renderer.lightmapHelper.disableLightmapRendering();
         }
         GLRenderer.popFrame();
         Debug.change("post");
         mark(POST);
-        mc.renderer.endRenderWorld(t);
+        mc.renderer.endRenderWorld(partialTick);
         mark(OVERLAY);
         if (awake()) {
             overlays++;
-            renderer.itemRenderer.renderOverlays(t);
-            hooks.hurt(view, t);
+            renderer.itemRenderer.renderOverlays(partialTick);
+            hooks.hurt(view, partialTick);
         }
-        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view, t, false);
+        if (GameSettings.VIEW_BOBBING.value) hooks.bob(view, partialTick, false);
     }
 
     public static void layers() {
@@ -254,8 +254,8 @@ public final class GameFrame {
         OpenGlOnVulkan.activeTexture(33984);
     }
 
-    private void solid(float t) {
-        fog(0, t);
+    private void solid(float partialTick) {
+        fog(0, partialTick);
         TextureRegistry.worldAtlas.bind();
         Debug.change("terrain");
         Lighting.enableLight();
@@ -265,13 +265,13 @@ public final class GameFrame {
         GLRenderer.setShader(Shaders.TERRAIN);
         GLRenderer.globalSetUniforms(Shaders.TERRAIN);
         renderer.lightmapHelper.enableLightmapRendering();
-        mc.terrainRenderer.renderSolidTerrain(t);
+        mc.terrainRenderer.renderSolidTerrain(partialTick);
         GLRenderer.popFrame();
     }
 
-    private void translucent(float t) {
+    private void translucent(float partialTick) {
         blend();
-        fog(0, t);
+        fog(0, partialTick);
         GLRenderer.enableState(State.BLEND);
         GLRenderer.enableState(State.CULL_FACE);
         TextureRegistry.worldAtlas.bind();
@@ -284,26 +284,26 @@ public final class GameFrame {
         blend();
         GLRenderer.setShader(Shaders.WORLD);
         GLRenderer.globalSetUniforms(Shaders.WORLD);
-        mc.terrainRenderer.renderTranslucentTerrain(t);
+        mc.terrainRenderer.renderTranslucentTerrain(partialTick);
         GLRenderer.popFrame();
         renderer.lightmapHelper.disableLightmapRendering();
         Lighting.disable();
     }
 
-    private void outline(RenderGlobal scene, float t, boolean breaking) {
+    private void outline(RenderGlobal scene, float partialTick, boolean breaking) {
         Debug.change("outline");
         // Its lines only meet at the corners.
         GammaCurve.apart(true);
         if (mc.objectMouseOver != null) {
             if (breaking && mc.objectMouseOver instanceof HitResult.Tile block)
-                scene.drawBlockBreaking(mc.activeCamera, block, t);
-            scene.drawSelectionBox(mc.activeCamera, mc.objectMouseOver, t);
+                scene.drawBlockBreaking(mc.activeCamera, block, partialTick);
+            scene.drawSelectionBox(mc.activeCamera, mc.objectMouseOver, partialTick);
         } else if (mc.canBridge && GameSettings.EASY_BRIDGE_OUTLINE.value)
-            scene.drawTileSelectionBox(mc.activeCamera, mc.bridgePos, t);
+            scene.drawTileSelectionBox(mc.activeCamera, mc.bridgePos, partialTick);
         GammaCurve.apart(false);
     }
 
-    private void clouds(RenderGlobal scene, float t, float viewTime) {
+    private void clouds(RenderGlobal scene, float partialTick, float viewTime) {
         Debug.change("clouds");
         GLRenderer.pushFrame();
         float scale = GameSettings.CLOUD_RENDER_DISTANCE.value;
@@ -312,8 +312,8 @@ public final class GameFrame {
                 .identity()
                 .perspective(
                         Math.toRadians(hooks.frameFov(viewTime)), aspect, .05f, renderer.farPlaneDistance * 2f * scale);
-        renderer.fogManager.setupFog(-1, renderer.farPlaneDistance * scale, t, GLRenderer.getFogState());
-        ((Environment) (Object) scene).clouds(t);
+        renderer.fogManager.setupFog(-1, renderer.farPlaneDistance * scale, partialTick, GLRenderer.getFogState());
+        ((Environment) (Object) scene).clouds(partialTick);
         GLRenderer.popFrame();
     }
 }

@@ -48,7 +48,7 @@ final class WorldReadCheck {
                 }
     }
 
-    static void run(Minecraft mc) throws Exception {
+    static void run(Minecraft minecraft) throws Exception {
         var checks = new Checks();
         var empty = WorldEmpty.INSTANCE;
         var spawn = empty.getSpawnPoint();
@@ -74,7 +74,7 @@ final class WorldReadCheck {
             DisplayChunk.displayBlockPosY = y;
             DisplayChunk.displayBlockPosZ = z;
         }
-        sample(checks, mc.currentWorld);
+        sample(checks, minecraft.currentWorld);
         checks.report("worldreads-" + (2 * EDGES.length * EDGES.length * EDGES.length));
     }
 }

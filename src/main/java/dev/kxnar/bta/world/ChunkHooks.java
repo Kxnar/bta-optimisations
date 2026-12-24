@@ -13,7 +13,7 @@ public interface ChunkHooks {
     void btaopt$quiet(boolean value);
 
     boolean btaopt$quiet();
-    /** See {@link UnlitLava}, or null. */
+    /** See {@link dev.kxnar.bta.lighting.UnlitLava}, or null. */
     byte[] btaopt$embers();
 
     void btaopt$embers(byte[] light);

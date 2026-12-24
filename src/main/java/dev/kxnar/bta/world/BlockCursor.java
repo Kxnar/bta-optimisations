@@ -17,7 +17,7 @@ public final class BlockCursor {
         ChunkSection section = chunk.getSection(y >> 4);
         if (section.getClass() != ChunkSection.class) return chunk.getBlockId(pos);
         short[] ids = section.blocks;
-        return ids == null ? 0 : ids[((y & 15) << 8) | (z << 4) | x] & 0x3fff;
+        return BlockCells.id(ids, ((y & 15) << 8) | (z << 4) | x);
     }
 
     /** Caller has already verified 0 <= y < 256, 0 <= lx, lz < 16 and chunk.getClass() == Chunk.class. */
@@ -25,7 +25,7 @@ public final class BlockCursor {
         ChunkSection section = chunk.getSection(y >> 4);
         if (section.getClass() != ChunkSection.class) return slowBlock(chunk, lx, y, lz);
         short[] ids = section.blocks;
-        return ids == null ? 0 : ids[((y & 15) << 8) | (lz << 4) | lx] & 0x3fff;
+        return BlockCells.id(ids, ((y & 15) << 8) | (lz << 4) | lx);
     }
 
     /** Caller has already verified 0 <= y < 256, 0 <= lx, lz < 16 and chunk.getClass() == Chunk.class. */

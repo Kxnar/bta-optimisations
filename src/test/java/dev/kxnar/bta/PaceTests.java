@@ -1,7 +1,7 @@
 package dev.kxnar.bta;
 
 import dev.kxnar.bta.pacing.RefreshBeat;
-import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.pacing.TickBacklog;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -10,7 +10,7 @@ final class PaceTests {
     static void run() {
         // Five at once.
         int[] begun = new int[8];
-        for (int i = 0; i < 8; i++) begun[i] = TickSlicer.due(i == 0 ? 5 : 0, true, true);
+        for (int i = 0; i < 8; i++) begun[i] = TickBacklog.ticksToBegin(i == 0 ? 5 : 0, true, true);
         int most = 0, sum = 0;
         for (int n : begun) {
             most = Math.max(most, n);
@@ -25,33 +25,33 @@ final class PaceTests {
             // Never so many that the original would leave some out as well.
             int due = random.nextInt(10) == 0 ? random.nextInt(4) : 0;
             asked += due;
-            int now = TickSlicer.due(due, true, true);
+            int now = TickBacklog.ticksToBegin(due, true, true);
             done += now;
             if (now < 0 || done > asked || asked - done > 10)
                 throw new AssertionError("asked " + asked + " done " + done);
         }
-        for (int i = 0; i < 10; i++) done += TickSlicer.due(0, true, true);
+        for (int i = 0; i < 10; i++) done += TickBacklog.ticksToBegin(0, true, true);
         if (done != asked) throw new AssertionError("asked " + asked + " done " + done);
 
         // Frames that are always this long have to do that many, and nothing is lost.
         asked = done = 0;
         for (int frame = 0; frame < 100; frame++) {
             asked += 5;
-            done += TickSlicer.due(5, true, true);
+            done += TickBacklog.ticksToBegin(5, true, true);
         }
-        for (int i = 0; i < 10; i++) done += TickSlicer.due(0, true, true);
+        for (int i = 0; i < 10; i++) done += TickBacklog.ticksToBegin(0, true, true);
         if (done != asked) throw new AssertionError("asked " + asked + " done " + done);
 
         // They wait for the player's surroundings, but not for so long that the clock would drop any.
         asked = done = 0;
-        for (int frame = 0; frame < 9; frame++) done += TickSlicer.due(1, true, false);
-        if (done != 0 || TickSlicer.due(1, true, false) != 1) throw new AssertionError("held " + done);
-        for (int i = 0; i < 9; i++) done += TickSlicer.due(0, true, true);
+        for (int frame = 0; frame < 9; frame++) done += TickBacklog.ticksToBegin(1, true, false);
+        if (done != 0 || TickBacklog.ticksToBegin(1, true, false) != 1) throw new AssertionError("held " + done);
+        for (int i = 0; i < 9; i++) done += TickBacklog.ticksToBegin(0, true, true);
         if (done != 9) throw new AssertionError("after a hold " + done);
 
         // On a server the original decides, and gets what was still owed.
-        TickSlicer.due(4, true, true);
-        if (TickSlicer.due(1, false, true) != 4 || TickSlicer.due(0, true, true) != 0)
+        TickBacklog.ticksToBegin(4, true, true);
+        if (TickBacklog.ticksToBegin(1, false, true) != 4 || TickBacklog.ticksToBegin(0, true, true) != 0)
             throw new AssertionError("owed ticks were lost");
         System.out.println("Pacing of ticks after long frames passed");
         beat();

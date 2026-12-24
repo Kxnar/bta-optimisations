@@ -29,7 +29,7 @@ abstract class BackgroundMixin {
     private static final Map<CacheFile.SourceKey, int[]> opt$mem =
             Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<CacheFile.SourceKey, int[]> e) {
+                protected boolean removeEldestEntry(Map.Entry<CacheFile.SourceKey, int[]> entry) {
                     return size() > 6;
                 }
             });

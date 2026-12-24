@@ -15,7 +15,7 @@ public final class PendingSections extends AbstractList<ChunkRenderer> {
 
     @Override
     public int size() {
-        return meshes.pending();
+        return meshes.outdatedSections();
     }
 
     @Override
@@ -25,7 +25,7 @@ public final class PendingSections extends AbstractList<ChunkRenderer> {
 
     @Override
     public boolean add(ChunkRenderer r) {
-        meshes.touch(r);
+        meshes.blocksChanged(r);
         return true;
     }
 

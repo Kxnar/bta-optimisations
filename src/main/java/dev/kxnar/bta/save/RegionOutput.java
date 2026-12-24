@@ -96,16 +96,16 @@ public final class RegionOutput extends DeflaterOutputStream {
     }
 
     @Override
-    public void write(byte[] b, int off, int len) throws IOException {
+    public void write(byte[] bytes, int off, int len) throws IOException {
         ensureOpen();
         if (def.finished()) throw new IOException("write beyond end of stream");
-        Objects.checkFromIndexSize(off, len, b.length);
+        Objects.checkFromIndexSize(off, len, bytes.length);
         if (len == 0) return;
         ByteBuffer in = scratch.in;
         int pos = off, rem = len;
         while (rem > 0) {
             int take = Math.min(rem, in.remaining());
-            in.put(b, pos, take);
+            in.put(bytes, pos, take);
             pos += take;
             rem -= take;
             if (!in.hasRemaining()) flushIn();

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.world;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.BlockCursor;
 import dev.kxnar.bta.world.PortalRange;
 import net.fabricmc.loader.api.FabricLoader;
@@ -59,7 +60,7 @@ abstract class PortalMixin {
         var portal = newDim.homeDim == null ? oldDim.portalBlock : newDim.portalBlock;
         if (portal != Blocks.PORTAL_NETHER && portal != Blocks.PORTAL_DRIFT) return true;
         int id = portal.id();
-        if (id <= 0 || id > 0x3fff) return true;
+        if (id <= 0 || id > BlockCells.ID_MASK) return true;
         // Keep every priority load. Skip only a pure ID scan, after an earlier
         // winner, when even the nearest point cannot win Java's strict tie.
         if (color == null && PortalRange.outside(pos.x(), pos.z(), entity.x, entity.z, best)) {
@@ -79,7 +80,7 @@ abstract class PortalMixin {
             short[] cells = section.blocks;
             if (cells == null) continue;
             if (cells.length != 4096) return true;
-            for (short cell : cells) if ((cell & 0x3fff) == id) return true;
+            for (short cell : cells) if ((cell & BlockCells.ID_MASK) == id) return true;
         }
         if (opt$auditPortal) {
             ChunkTilePos check = new ChunkTilePos();

@@ -14,23 +14,23 @@ import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 /** Drive the real client section packet codec, independently of transport. */
 final class PacketTrial {
     private static ChunkSection make(Chunk chunk, int mask, int seed) {
-        var s = new ChunkSection(chunk, 7);
+        var section = new ChunkSection(chunk, 7);
         var rng = new Random(seed);
         if ((mask & 1) != 0) {
-            s.blocks = new short[4096];
-            for (int j = 0; j < 4096; j++) s.blocks[j] = (short) rng.nextInt();
+            section.blocks = new short[4096];
+            for (int j = 0; j < 4096; j++) section.blocks[j] = (short) rng.nextInt();
         }
         if ((mask & 2) != 0) {
-            s.data = new ChunkUnsignedByteArray(16, 16, 16);
-            rng.nextBytes(s.data.data);
+            section.data = new ChunkUnsignedByteArray(16, 16, 16);
+            rng.nextBytes(section.data.data);
         }
-        if ((mask & 4) != 0) rng.nextBytes(s.lightData = new byte[4096]);
-        rng.nextBytes(s.biome);
-        return s;
+        if ((mask & 4) != 0) rng.nextBytes(section.lightData = new byte[4096]);
+        rng.nextBytes(section.biome);
+        return section;
     }
 
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        Chunk chunk = mc.currentWorld.getChunkFromChunkCoords(0, 0);
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        Chunk chunk = minecraft.currentWorld.getChunkFromChunkCoords(0, 0);
         byte[] packet = new byte[16920];
         if (!timed) {
             var trace = new Checks();

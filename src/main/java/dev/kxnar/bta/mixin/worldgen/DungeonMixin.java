@@ -34,13 +34,13 @@ abstract class DungeonMixin {
     private WorldFeatureDungeon opt$dungeon(int walls, int floor, String mob) {
         if (mob == null) {
             for (int i = 0; i < opt$dungeonCount; i++) {
-                WorldFeatureDungeon d = opt$dungeons[i];
-                if (d.blockIdWalls == walls && d.blockIdFloor == floor) return d;
+                WorldFeatureDungeon dungeon = opt$dungeons[i];
+                if (dungeon.blockIdWalls == walls && dungeon.blockIdFloor == floor) return dungeon;
             }
             if (opt$dungeonCount < opt$dungeons.length) {
-                WorldFeatureDungeon d = new WorldFeatureDungeon(walls, floor, null);
-                opt$dungeons[opt$dungeonCount++] = d;
-                return d;
+                WorldFeatureDungeon dungeon = new WorldFeatureDungeon(walls, floor, null);
+                opt$dungeons[opt$dungeonCount++] = dungeon;
+                return dungeon;
             }
         }
         return new WorldFeatureDungeon(walls, floor, mob);

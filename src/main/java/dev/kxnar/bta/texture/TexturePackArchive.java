@@ -47,9 +47,9 @@ public final class TexturePackArchive implements AutoCloseable {
         return FileSystems.newFileSystem(uri, options);
     }
 
-    public static void release(FileSystem fs) throws IOException {
+    public static void release(FileSystem files) throws IOException {
         TexturePackArchive walk = CURRENT.get();
-        if (walk == null || fs != walk.archive) fs.close();
+        if (walk == null || files != walk.archive) files.close();
     }
 
     public void close() throws IOException {

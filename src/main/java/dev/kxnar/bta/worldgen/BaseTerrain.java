@@ -1,5 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.World;
@@ -50,7 +51,10 @@ public final class BaseTerrain {
         }
 
         private static boolean solid(int id) {
-            return id > 0 && id <= 16383 && Blocks.getBlock(id).id() == id && Blocks.getBlock(id) != Blocks.AIR;
+            return id > 0
+                    && id <= BlockCells.ID_MASK
+                    && Blocks.getBlock(id).id() == id
+                    && Blocks.getBlock(id) != Blocks.AIR;
         }
     }
 
@@ -175,7 +179,7 @@ public final class BaseTerrain {
                                             ? layout.floor
                                             : value > 0 ? layout.rock : y < layout.ocean ? layout.water : 0;
                                     if (id == 0) continue;
-                                    if (blocks[section] == null) blocks[section] = ChunkMemoryPool.blocks(true);
+                                    if (blocks[section] == null) blocks[section] = ChunkMemoryPool.takeBlocks(true);
                                     blocks[section][cell] = (short) id;
                                     counts[section]++;
                                 }
@@ -199,7 +203,7 @@ public final class BaseTerrain {
             if (layers <= 0) return;
             int section = bottom >> 4;
             short[] to = blocks[section];
-            if (to == null) to = blocks[section] = ChunkMemoryPool.blocks(true);
+            if (to == null) to = blocks[section] = ChunkMemoryPool.takeBlocks(true);
             short value = (short) id;
             for (int ly = 0; ly < layers; ++ly)
                 for (int lz = 0; lz < 4; ++lz) {

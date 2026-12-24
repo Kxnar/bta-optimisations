@@ -31,9 +31,9 @@ final class LanguageCheck {
         }
     }
 
-    private static void choose(Minecraft mc, Checks checks, String expected) throws Exception {
+    private static void choose(Minecraft minecraft, Checks checks, String expected) throws Exception {
         var component = new LanguagePackListComponent();
-        component.init(mc);
+        component.init(minecraft);
         if (component.getHeight() != 64) throw new AssertionError("unexpected languages");
         component.onMouseClick(0, 0, 0, 225, 8, 42);
         var lang = I18n.getInstance().getCurrentLanguage();
@@ -44,7 +44,7 @@ final class LanguageCheck {
         if (!I18n.getInstance().getCurrentLanguage().isDefault()) throw new AssertionError("language restore");
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         Path root = LanguageSeeker.LANGUAGE_DIR.toPath().toAbsolutePath().normalize();
         if (!Path.of("").toRealPath().resolve("languages").equals(root)
                 || Files.isSymbolicLink(root)
@@ -58,12 +58,12 @@ final class LanguageCheck {
         Path folder = Files.createDirectory(root.resolve("local"));
         Files.writeString(folder.resolve("lang_info.json"), info("zz_FX"));
         Files.writeString(folder.resolve("fixture.lang"), "fixture.label=First\n");
-        choose(mc, checks, "First");
+        choose(minecraft, checks, "First");
         Files.writeString(folder.resolve("fixture.lang"), "fixture.label=Other\n");
-        choose(mc, checks, "Other");
+        choose(minecraft, checks, "Other");
         Files.move(folder, root.getParent().resolve("language-out"));
         archive(root.resolve("one.zip"), "zz_FX", "Third");
-        choose(mc, checks, "Third");
+        choose(minecraft, checks, "Third");
         for (int i = 0; i < 12; i++) archive(root.resolve("extra" + i + ".zip"), "none" + i, "Empty");
         if (LanguageSeeker.seek("zz_missing") != null) throw new AssertionError("unexpected language");
         if (generation != TextureRegistry.reloadGeneration) throw new AssertionError("language triggered atlas reload");

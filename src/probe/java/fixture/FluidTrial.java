@@ -15,9 +15,9 @@ import org.lwjgl.opengl.GL41;
 final class FluidTrial {
     private record Surface(short[] ids, ChunkUnsignedByteArray data, byte[] light) {}
 
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        var world = mc.currentWorld;
-        var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        var world = minecraft.currentWorld;
+        var terrain = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
         var renderer =
                 (ChunkRendererMultiDraw) terrain.createChunkRenderer(world, new ObjectArrayList<>(), -16, 112, 0, 16);
         var section = world.getChunkFromChunkCoords(-1, 0).getSection(7);

@@ -148,8 +148,8 @@ final class Checks {
         report(name + "-" + count);
     }
 
-    void generation(Minecraft mc) throws Exception {
-        var world = mc.currentWorld;
+    void generation(Minecraft minecraft) throws Exception {
+        var world = minecraft.currentWorld;
         if (!(world.getBiomeProvider() instanceof BiomeProviderOverworld))
             throw new AssertionError("expected the overworld");
         var generator = new ChunkGeneratorOverworld(world);
@@ -160,15 +160,16 @@ final class Checks {
         for (int i = 0; i < chunks.length; ++i) {
             int x = i < 16 ? (i & 3) - 2 : positions.nextInt(3000000) - 1500000;
             int z = i < 16 ? (i >> 2) - 2 : positions.nextInt(3000000) - 1500000;
-            Chunk c = chunks[i] = generator.generate(x, z);
-            data.writeInt(c.pos.x);
-            data.writeInt(c.pos.z);
-            for (double[] a : new double[][] {c.temperature, c.humidity, c.variety, density.generateDensityMap(c)})
-                for (double v : a) data.writeLong(Double.doubleToRawLongBits(v));
-            for (short value : c.heightMap) data.writeShort(value);
-            data.writeInt(c.averageBlockHeight);
+            Chunk chunk = chunks[i] = generator.generate(x, z);
+            data.writeInt(chunk.pos.x);
+            data.writeInt(chunk.pos.z);
+            for (double[] a :
+                    new double[][] {chunk.temperature, chunk.humidity, chunk.variety, density.generateDensityMap(chunk)
+                    }) for (double v : a) data.writeLong(Double.doubleToRawLongBits(v));
+            for (short value : chunk.heightMap) data.writeShort(value);
+            data.writeInt(chunk.averageBlockHeight);
             for (int j = 0; j < 16; ++j) {
-                var section = c.getSection(j);
+                var section = chunk.getSection(j);
                 data.writeBoolean(section.blocks != null);
                 if (section.blocks != null) for (short value : section.blocks) data.writeShort(value);
                 data.writeBoolean(section.lightData != null);
@@ -198,8 +199,8 @@ final class Checks {
         }
     }
 
-    void weather(Minecraft mc) throws Exception {
-        var world = mc.currentWorld;
+    void weather(Minecraft minecraft) throws Exception {
+        var world = minecraft.currentWorld;
         var rng = new Random(768497L);
         // Swap only private fixture arrays and always restore the exact original references.
         for (int cx = -2; cx <= 1; cx++)
@@ -209,17 +210,17 @@ final class Checks {
                 for (int i = 0; i < 16; i++) saved[i] = chunk.getSection(i).blocks;
                 try {
                     for (int i = 0; i < 16; i++) {
-                        var s = chunk.getSection(i);
-                        s.blocks = rng.nextBoolean() ? null : new short[4096];
-                        if (s.blocks != null)
+                        var section = chunk.getSection(i);
+                        section.blocks = rng.nextBoolean() ? null : new short[4096];
+                        if (section.blocks != null)
                             for (int k = 0; k < 37; k++)
-                                s.blocks[rng.nextInt(4096)] = (short) (0xc000
+                                section.blocks[rng.nextInt(4096)] = (short) (0xc000
                                         | (rng.nextBoolean() ? Blocks.STONE.id() : Blocks.FLUID_WATER_STILL.id()));
                     }
                     for (int j : new int[] {0, 15}) {
-                        var s = chunk.getSection(j);
-                        if (s.blocks == null) s.blocks = new short[4096];
-                        s.blocks[j << 8] = (short) Blocks.STONE.id();
+                        var section = chunk.getSection(j);
+                        if (section.blocks == null) section.blocks = new short[4096];
+                        section.blocks[j << 8] = (short) Blocks.STONE.id();
                     }
                     for (int i = 0; i < 256; i++)
                         data.writeInt(world.findTopSolidBlock(16 * cx + (i & 15), 16 * cz + (i >> 4)));
@@ -230,8 +231,8 @@ final class Checks {
         report("weather-4096");
     }
 
-    void lighting(Minecraft mc) throws Exception {
-        var engine = LightTrace.engine(mc.currentWorld);
+    void lighting(Minecraft minecraft) throws Exception {
+        var engine = LightTrace.engine(minecraft.currentWorld);
         var boxes = (List<?>) Scenario.field(engine, "lightingToUpdate");
         Set<Object> identities = Collections.newSetFromMap(new IdentityHashMap<>());
         Set<Object> live = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -260,9 +261,9 @@ final class Checks {
         report("lighting");
     }
 
-    void particles(Minecraft mc) throws Exception {
-        var engine = mc.particleEngine;
-        engine.setWorld(mc.currentWorld);
+    void particles(Minecraft minecraft) throws Exception {
+        var engine = minecraft.particleEngine;
+        engine.setWorld(minecraft.currentWorld);
         ((Random) Scenario.field(engine, "rand")).setSeed(455L);
         List<Integer> events = new ArrayList<>();
         class TestParticle extends Particle {
@@ -270,7 +271,7 @@ final class Checks {
             int remaining;
 
             TestParticle(int id) {
-                super(mc.currentWorld, 0, 20, 0, 0, 0, 0);
+                super(minecraft.currentWorld, 0, 20, 0, 0, 0, 0);
                 this.id = id;
                 remaining = 1 + id % 8;
             }
@@ -302,12 +303,12 @@ final class Checks {
         report("particles-" + events.size());
     }
 
-    void columns(Minecraft mc) throws Exception {
+    void columns(Minecraft minecraft) throws Exception {
         Random rng = new Random(174110);
         for (int k = 0; k < 80; ++k) {
-            var c = new Chunk(mc.currentWorld, new ChunkPos(-3, k));
+            var chunk = new Chunk(minecraft.currentWorld, new ChunkPos(-3, k));
             for (int i = 0; i < 16; ++i) {
-                var section = c.getSection(i);
+                var section = chunk.getSection(i);
                 if ((k + i) % 3 == 0) {
                     section.lightData = new byte[4096];
                     rng.nextBytes(section.lightData);
@@ -318,12 +319,12 @@ final class Checks {
                     section.blocks[rng.nextInt(4096)] = (short) (rng.nextInt(256) | 0xc000);
                 }
             }
-            c.recalcHeightmapAndLightmap();
-            data.writeInt(c.averageBlockHeight);
-            data.writeBoolean(c.isModified);
-            for (short h : c.heightMap) data.writeShort(h);
+            chunk.recalcHeightmapAndLightmap();
+            data.writeInt(chunk.averageBlockHeight);
+            data.writeBoolean(chunk.isModified);
+            for (short h : chunk.heightMap) data.writeShort(h);
             for (int i = 0; i < 16; ++i) {
-                byte[] light = c.getSection(i).lightData;
+                byte[] light = chunk.getSection(i).lightData;
                 data.writeBoolean(light != null);
                 if (light != null) digest.update(light);
             }
@@ -507,8 +508,8 @@ final class Checks {
         report("craft-" + cases);
     }
 
-    void entities(Minecraft mc) throws Exception {
-        var w = mc.currentWorld;
+    void entities(Minecraft minecraft) throws Exception {
+        var w = minecraft.currentWorld;
         var items = new ArrayList<EntityItem>();
         for (int x = -3; x <= 3; x++)
             for (int z = 3; z >= -3; z--) {
@@ -533,7 +534,7 @@ final class Checks {
         report("entities");
     }
 
-    void reads(Minecraft mc) throws Exception {
+    void reads(Minecraft minecraft) throws Exception {
         var names = new Int2ObjectArrayMap<String>();
         names.put(0, "minecraft:overworld.plains");
         names.put(2, "not-present");
@@ -562,13 +563,13 @@ final class Checks {
         // No portal may be generated by a lookup in an empty flat world.
         if (new PortalHandler()
                 .attemptToTeleportToClosestPortal(
-                        mc.currentWorld, mc.thePlayer, null, Dimension.OVERWORLD, Dimension.NETHER))
+                        minecraft.currentWorld, minecraft.thePlayer, null, Dimension.OVERWORLD, Dimension.NETHER))
             throw new AssertionError("unexpected portal");
         report("readers");
     }
 
-    void uploads(Minecraft mc) throws Exception {
-        var light = mc.worldRenderer.lightmapHelper;
+    void uploads(Minecraft minecraft) throws Exception {
+        var light = minecraft.worldRenderer.lightmapHelper;
         var buf = BufferUtils.createByteBuffer(1024);
         int[] values = new int[256];
         for (int step : new int[] {0, 0, 1, 1, 2, 0}) {
@@ -605,8 +606,8 @@ final class Checks {
                 var pixels = anim.getImageData(layer);
                 new Random(31L * step + layer).nextBytes(pixels);
             }
-            if (++iteration == 2) mc.textureManager.updateDynamicTexture(patch);
-            mc.textureManager.updateDynamicTexture(anim);
+            if (++iteration == 2) minecraft.textureManager.updateDynamicTexture(patch);
+            minecraft.textureManager.updateDynamicTexture(anim);
             for (int layer = 0; layer < atlas.layerCount; layer++) {
                 atlas.bind(atlas.idToLayerMap.get(layer));
                 int max = Math.min(4, GL41.glGetTexParameteri(GL41.GL_TEXTURE_2D, GL41.GL_TEXTURE_MAX_LEVEL));
@@ -628,7 +629,7 @@ final class Checks {
         report("uploads");
     }
 
-    void spawning(Minecraft mc) throws Exception {
+    void spawning(Minecraft minecraft) throws Exception {
         var positions = SpawnerMobs.class.getDeclaredField("ELIGIBLE_CHUNKS_FOR_SPAWNING");
         positions.setAccessible(true);
         var calls = new ArrayList<String>();
@@ -639,30 +640,30 @@ final class Checks {
                 return false;
             }
         };
-        double previous = mc.thePlayer.x;
-        mc.currentWorld.rand.setSeed(7615231L);
+        double previous = minecraft.thePlayer.x;
+        minecraft.currentWorld.rand.setSeed(7615231L);
         try {
             for (double position : new double[] {8.5, 8.5, -0.01, -48.5, -60, 49, 8.5, 8.5}) {
-                mc.thePlayer.x = position;
-                int n = SpawnerMobs.performSpawning(mc.currentWorld, config);
+                minecraft.thePlayer.x = position;
+                int n = SpawnerMobs.performSpawning(minecraft.currentWorld, config);
                 if (n != 0) throw new AssertionError("spawning override");
                 for (Object item : (Set<?>) positions.get(null)) {
                     ChunkPos cell = (ChunkPos) item;
                     data.writeInt(cell.x);
                     data.writeInt(cell.z);
                 }
-                data.writeLong(mc.currentWorld.rand.nextLong());
+                data.writeLong(minecraft.currentWorld.rand.nextLong());
             }
         } finally {
-            mc.thePlayer.x = previous;
+            minecraft.thePlayer.x = previous;
         }
         if (calls.isEmpty()) throw new AssertionError("no spawn candidates");
         for (String name : calls) data.writeUTF(name);
         report("spawning-" + calls.size());
     }
 
-    void saveBarrier(Minecraft mc) throws Exception {
-        var w = mc.currentWorld;
+    void saveBarrier(Minecraft minecraft) throws Exception {
+        var w = minecraft.currentWorld;
         var root = Files.createDirectory(Path.of("save-barrier")).toFile();
         var loader = new ChunkLoaderRegionAsync(root);
         var lock = (Lock) Scenario.field(loader, "lockChunksToSave");
@@ -693,19 +694,19 @@ final class Checks {
         Random rng = new Random(256);
         var written = new ArrayList<Chunk>();
         for (int i = 0; i < 12; ++i) {
-            var c = new Chunk(w, new ChunkPos(i - 7, 31 + i));
-            c.isTerrainPopulated = true;
+            var chunk = new Chunk(w, new ChunkPos(i - 7, 31 + i));
+            chunk.isTerrainPopulated = true;
             for (int y = 0; y < 16; ++y) {
-                var section = c.getSection(y);
+                var section = chunk.getSection(y);
                 section.blocks = new short[4096];
                 for (int k = 0; k < 4096; k++) section.blocks[k] = (short) (rng.nextBoolean() ? Blocks.STONE.id() : 0);
                 section.lightData = new byte[4096];
                 rng.nextBytes(section.lightData);
                 Arrays.fill(section.biome, (byte) -1);
             }
-            c.recalcHeightmapOnly();
-            written.add(c);
-            loader.saveChunk(w, c);
+            chunk.recalcHeightmapOnly();
+            written.add(chunk);
+            loader.saveChunk(w, chunk);
         }
         long limit = System.nanoTime() + 20_000_000_000L;
         while (loader.isSaving()) {
@@ -735,18 +736,19 @@ final class Checks {
         report("saves-12");
     }
 
-    static void reopen(Minecraft mc) throws Exception {
+    static void reopen(Minecraft minecraft) throws Exception {
         for (int i = 0; i < 3; i++) {
             var cell = new TilePos(8, 213, 8);
             var block = i == 1 ? Blocks.BASALT : Blocks.STONE;
-            if (!mc.currentWorld.setBlockTypeNotify(cell, block)) throw new AssertionError("sentinel write failed");
-            var provider = mc.currentWorld.getChunkProvider();
+            if (!minecraft.currentWorld.setBlockTypeNotify(cell, block))
+                throw new AssertionError("sentinel write failed");
+            var provider = minecraft.currentWorld.getChunkProvider();
             var worker = (ChunkProviderThreaded.ChunkGenThread) Scenario.field(provider, "genThread");
             // Cover sleeping, active and rapid re-entry. These requests are deliberately
             // outside the resident area and never published into a live world.
             if (i != 0) for (int k = 0; k < 48; k++) worker.queueChunk(new ChunkPos(-125 - i, 160 + k));
             long start = System.nanoTime();
-            mc.changeWorld(null);
+            minecraft.changeWorld(null);
             long closed = System.nanoTime();
             var prepared = (Map<?, ?>) Scenario.field(provider, "preparedUndecoratedChunks");
             int retained;
@@ -763,15 +765,15 @@ final class Checks {
             if (FabricLoader.getInstance().isModLoaded("btaoptimisations")
                     && (worker.isAlive() || retained != 0 || pending != 0))
                 throw new AssertionError("worker survived close");
-            mc.playerController = new PlayerControllerSP(mc);
-            mc.startWorld("Trial");
-            mc.displayScreen(null);
-            if (mc.currentWorld.getBlockType(cell) != block) throw new AssertionError("missing sentinel");
+            minecraft.playerController = new PlayerControllerSP(minecraft);
+            minecraft.startWorld("Trial");
+            minecraft.displayScreen(null);
+            if (minecraft.currentWorld.getBlockType(cell) != block) throw new AssertionError("missing sentinel");
             System.out.println("REOPEN " + i + " " + (closed - start) + " " + (System.nanoTime() - closed));
         }
     }
 
-    void collision(Minecraft mc) throws Exception {
+    void collision(Minecraft minecraft) throws Exception {
         var rng = new Random(329713);
         var pos = new TilePos();
         var out = new ArrayList<AABBdc>();
@@ -796,7 +798,7 @@ final class Checks {
             };
             var sweep = new AABBd(x + d, y, z, x + d + 1, y + 1, z + 1);
             out.clear();
-            types.get((i / 5) % types.size()).getCollisionAABBs(mc.currentWorld, pos, sweep, out);
+            types.get((i / 5) % types.size()).getCollisionAABBs(minecraft.currentWorld, pos, sweep, out);
             data.writeInt(out.size());
             for (var b : out) {
                 data.writeDouble(b.minX());
@@ -810,8 +812,8 @@ final class Checks {
         report("collision-20000");
     }
 
-    void bands(Minecraft mc) throws Exception {
-        Chunk sample = new Chunk(mc.currentWorld, new ChunkPos(1024, -1024));
+    void bands(Minecraft minecraft) throws Exception {
+        Chunk sample = new Chunk(minecraft.currentWorld, new ChunkPos(1024, -1024));
         Method mask = null;
         if (FabricLoader.getInstance().isModLoaded("btaoptimisations")
                 && !FabricLoader.getInstance().isModLoaded("halplibe"))
@@ -933,15 +935,15 @@ final class Checks {
         report("terrain");
     }
 
-    static void audit(Minecraft mc, List<?> queue) throws Exception {
-        var slots = (ChunkRenderer[]) Scenario.field(mc.renderGlobal, "chunkRenderers");
+    static void audit(Minecraft minecraft, List<?> queue) throws Exception {
+        var slots = (ChunkRenderer[]) Scenario.field(minecraft.renderGlobal, "chunkRenderers");
         var expected = Collections.newSetFromMap(new IdentityHashMap<>());
         expected.addAll(queue);
         BitSet candidates = null;
-        for (var field : mc.renderGlobal.getClass().getDeclaredFields()) {
+        for (var field : minecraft.renderGlobal.getClass().getDeclaredFields()) {
             if (field.getType() == BitSet.class && field.getName().contains("candidates")) {
                 field.setAccessible(true);
-                candidates = (BitSet) field.get(mc.renderGlobal);
+                candidates = (BitSet) field.get(minecraft.renderGlobal);
             }
         }
         for (int i = 0; i < slots.length; ++i) {
@@ -951,8 +953,8 @@ final class Checks {
         }
     }
 
-    static void edits(Minecraft mc, int frame) {
-        var w = mc.currentWorld;
+    static void edits(Minecraft minecraft, int frame) {
+        var w = minecraft.currentWorld;
         // Touch unallocated sections above a negative seam, then remove their last blocks.
         if (frame == 40 || frame == 70) {
             for (int x = -2; x <= 2; ++x)
@@ -964,28 +966,28 @@ final class Checks {
         }
         if (frame == 85 || frame == 110) {
             int x = frame == 85 ? -8 : 8;
-            mc.thePlayer.moveTo(x + 0.5, 7, 8.5, frame == 85 ? 180 : 0, 20);
-            mc.renderGlobal.resortChunks(x, 7, 8);
+            minecraft.thePlayer.moveTo(x + 0.5, 7, 8.5, frame == 85 ? 180 : 0, 20);
+            minecraft.renderGlobal.resortChunks(x, 7, 8);
         }
-        if (frame == 130) mc.renderGlobal.allChanged();
+        if (frame == 130) minecraft.renderGlobal.allChanged();
     }
 
     // Same final-frame preparation as the visual oracle. No benchmark runs these steps.
-    static void settle(Minecraft mc) {
-        mc.currentWorld.setWorldTime(0);
-        mc.currentWorld.updateSkyBrightness();
-        mc.currentWorld.updateSeasonAndLight();
+    static void settle(Minecraft minecraft) {
+        minecraft.currentWorld.setWorldTime(0);
+        minecraft.currentWorld.updateSkyBrightness();
+        minecraft.currentWorld.updateSeasonAndLight();
         for (int i = 0; i < 300; i++) {
-            mc.worldRenderer.fogManager.updateBrightness();
-            mc.ppm.tick();
+            minecraft.worldRenderer.fogManager.updateBrightness();
+            minecraft.ppm.tick();
         }
-        mc.guiToasts = new GuiElementToastsHud(mc);
+        minecraft.guiToasts = new GuiElementToastsHud(minecraft);
         Debug.push("root");
         try {
-            mc.renderer.beginRenderGame(1.0f);
-            mc.ppm.render(1.0f);
-            mc.worldRenderer.updateCameraAndRender(1.0f);
-            mc.renderer.endRenderGame(1.0f);
+            minecraft.renderer.beginRenderGame(1.0f);
+            minecraft.ppm.render(1.0f);
+            minecraft.worldRenderer.updateCameraAndRender(1.0f);
+            minecraft.renderer.endRenderGame(1.0f);
         } finally {
             Debug.pop();
         }
@@ -994,12 +996,12 @@ final class Checks {
         GL41.glReadBuffer(GL41.GL_BACK);
     }
 
-    private static void stale(Minecraft mc, List<ChunkSection> sections, int cx) throws Exception {
+    private static void stale(Minecraft minecraft, List<ChunkSection> sections, int cx) throws Exception {
         if (!FabricLoader.getInstance().isModLoaded("btaoptimisations")) return;
         var type = Class.forName("dev.kxnar.bta.mesh.SectionJob");
         var prepare = type.getMethod("prepare", World.class, ChunkCache.class, TilePos.class, long.class, int.class);
         var valid = type.getMethod("valid", World.class, TilePos.class, long.class);
-        var w = mc.currentWorld;
+        var w = minecraft.currentWorld;
         var origin = new TilePos(cx * 16, 96, -16);
         var cache = new ChunkCache(w, new TilePos(origin).sub(1, 1, 1), new TilePos(origin).add(17, 17, 17), true);
         var center = sections.get(13);
@@ -1059,9 +1061,9 @@ final class Checks {
         return bytes;
     }
 
-    void meshes(Minecraft mc) throws Exception {
-        var renderer = (TerrainRendererMultiDraw) mc.terrainRenderer;
-        var world = mc.currentWorld;
+    void meshes(Minecraft minecraft) throws Exception {
+        var renderer = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
+        var world = minecraft.currentWorld;
         var oldAO = GameSettings.AMBIENT_OCCLUSION.value;
         var rng = new Random(134513L);
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
@@ -1101,7 +1103,7 @@ final class Checks {
                                     section.blocks[cell] = (short) (materials[rng.nextInt(materials.length)] | 0x4000);
                             }
                         }
-                        if (pass == 6) stale(mc, sections, cx);
+                        if (pass == 6) stale(minecraft, sections, cx);
                         if (pass == 14 || pass == 15) {
                             // East slice of a west neighbour. The centre remains ordinary cubes.
                             sections.get(4).blocks[15 + 16 * 7 + 256 * 6] = (short) Blocks.GRASS.id();
@@ -1174,10 +1176,10 @@ final class Checks {
         report("meshes-" + count);
     }
 
-    void scene(Minecraft mc) throws Exception {
-        settle(mc);
-        var renderers = (ChunkRenderer[]) Scenario.field(mc.renderGlobal, "chunkRenderers");
-        var vertex = ((TerrainRendererMultiDraw) mc.terrainRenderer).vertexBuffer;
+    void scene(Minecraft minecraft) throws Exception {
+        settle(minecraft);
+        var renderers = (ChunkRenderer[]) Scenario.field(minecraft.renderGlobal, "chunkRenderers");
+        var vertex = ((TerrainRendererMultiDraw) minecraft.terrainRenderer).vertexBuffer;
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
         GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, vertex.getVbo());
         int meshes = 0;
@@ -1205,7 +1207,7 @@ final class Checks {
         report("vbo-" + meshes);
         for (int x = -1; x <= 1; ++x)
             for (int z = -1; z <= 1; ++z) {
-                var chunk = mc.currentWorld.getChunkFromChunkCoords(x, z);
+                var chunk = minecraft.currentWorld.getChunkFromChunkCoords(x, z);
                 for (int i = 0; i < 16; ++i) {
                     var section = chunk.getSection(i);
                     if (section.lightData != null) digest.update(section.lightData);
@@ -1213,7 +1215,7 @@ final class Checks {
                 }
             }
         report("seams");
-        int width = mc.gameWindow.getWidthPixels(), height = mc.gameWindow.getHeightPixels();
+        int width = minecraft.gameWindow.getWidthPixels(), height = minecraft.gameWindow.getHeightPixels();
         var pixels = BufferUtils.createByteBuffer(width * height * 4);
         GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels);
         BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);

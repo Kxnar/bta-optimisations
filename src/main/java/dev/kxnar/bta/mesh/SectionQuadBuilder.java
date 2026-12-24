@@ -2,6 +2,7 @@ package dev.kxnar.bta.mesh;
 
 import static dev.kxnar.bta.mesh.PaddedSection.*;
 
+import dev.kxnar.bta.world.BlockCells;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import net.minecraft.client.option.GameSettings;
@@ -67,16 +68,16 @@ public final class SectionQuadBuilder {
     private double shiftX, shiftZ;
 
     // Only for all-cube sections.
-    private final byte[] cells = new byte[SIZE], palette = new byte[16384];
+    private final byte[] cells = new byte[SIZE], palette = new byte[BlockCells.ID_COUNT];
     private final int[] filled = new int[Z * Z], ids = new int[256];
     private final Shape[] shapes = new Shape[256];
     private int shapeCount;
 
     public static SectionQuadBuilder current() {
-        MeshScratch s = MeshScratch.current();
-        if (s == null) return null;
-        SectionQuadBuilder m = s.mesher.emitter;
-        return m.active ? m : null;
+        MeshScratch scratch = MeshScratch.current();
+        if (scratch == null) return null;
+        SectionQuadBuilder builder = scratch.mesher.emitter;
+        return builder.active ? builder : null;
     }
 
     void bind(ChunkCache world) {
@@ -122,7 +123,7 @@ public final class SectionQuadBuilder {
             for (int lz = 0; lz < 16; lz++) {
                 int src = ly << 8 | lz << 4, dest = (ly + 1) * Y + (lz + 1) * Z + 1;
                 for (int k = 0; k < 16; k++) {
-                    int id = source[src + k] & 0x3fff;
+                    int id = source[src + k] & BlockCells.ID_MASK;
                     rawIds[dest + k] = (short) id;
                     if (id == last) {
                         kind[dest + k] = lastKind;
@@ -176,11 +177,11 @@ public final class SectionQuadBuilder {
                     int length = dx == 0 ? 16 : 1, u = dx < 0 ? 0 : dx == 0 ? 1 : 17;
                     for (int v = dy < 0 ? 0 : dy == 0 ? 1 : 17, ny = dy == 0 ? 17 : v + 1; v < ny; v++) {
                         for (int w = dz < 0 ? 0 : dz == 0 ? 1 : 17, nz = dz == 0 ? 17 : w + 1; w < nz; w++) {
-                            int src = (v - 1 & 15) << 8 | (w - 1 & 15) << 4 | (u - 1 & 15);
+                            int src = BlockCells.index(u - 1, v - 1, w - 1);
                             int dest = v * Y + w * Z + u;
                             for (int k = 0; k < length; k++) {
                                 lights[dest + k] = light[src + k];
-                                int id = blocks[src + k] & 0x3fff;
+                                int id = blocks[src + k] & BlockCells.ID_MASK;
                                 rawIds[dest + k] = (short) id;
                                 if (id == 0) kind[dest + k] = 0;
                                 else {
@@ -344,12 +345,12 @@ public final class SectionQuadBuilder {
         long rgb = 0xffffff;
         BlockColor colours = null;
         boolean ambient = ao && model.ambient;
-        for (var q : quads) {
-            if (cull && q.cull != null) {
-                int bit = 1 << q.cull.id;
+        for (var quad : quads) {
+            if (cull && quad.cull != null) {
+                int bit = 1 << quad.cull.id;
                 if ((hidden & bit) != 0) continue;
                 if ((open & bit) == 0) {
-                    if (covered(source, world, pos, p + q.cullStep, q.cull)) {
+                    if (covered(source, world, pos, p + quad.cullStep, quad.cull)) {
                         hidden |= bit;
                         continue;
                     }
@@ -357,18 +358,18 @@ public final class SectionQuadBuilder {
                 }
             }
             long tint = 0xffffff;
-            if (q.tint >= 0) {
-                if (q.tint != lastTint) {
+            if (quad.tint >= 0) {
+                if (quad.tint != lastTint) {
                     if (colours == null)
                         colours = BlockColorDispatcher.getInstance().getDispatch(block);
-                    int c = colours.getWorldColor(world, pos, q.tint);
+                    int c = colours.getWorldColor(world, pos, quad.tint);
                     rgb = c >>> 16 & 255 | c & 0xff00 | (c & 255) << 16;
-                    lastTint = q.tint;
+                    lastTint = quad.tint;
                 }
                 tint = rgb;
             }
-            light(q, p, block.emission, ambient && q.shaded);
-            write(dst, q, pos, x, y, z, tint);
+            light(quad, p, block.emission, ambient && quad.shaded);
+            write(dst, quad, pos, x, y, z, tint);
             drawn++;
         }
         if (drawn == 0) return 0;
@@ -442,38 +443,38 @@ public final class SectionQuadBuilder {
     }
 
     /** Fills shades and glows for the corners in vertex order. */
-    private void light(RotatedModel.Quad q, int p, int emission, boolean ambient) {
-        int[] cells = q.full ? q.front : q.level;
+    private void light(RotatedModel.Quad quad, int p, int emission, boolean ambient) {
+        int[] cells = quad.full ? quad.front : quad.level;
         byte emitted = (byte) emission;
         boolean flat = emission >= 15 || !ao;
         float tl, tr, bl, br;
         if (!ambient) {
             int c = p + cells[RotatedModel.CENTRE];
-            Arrays.fill(glows, light(c, emitted, q.glow));
-            tl = tr = bl = br = flat ? 1.0f : brightness(c, q.least);
+            Arrays.fill(glows, light(c, emitted, quad.glow));
+            tl = tr = bl = br = flat ? 1.0f : brightness(c, quad.least);
         } else {
-            smooth(cells, p, emitted, q.glow);
+            smooth(cells, p, emitted, quad.glow);
             var mix = corners;
-            shade(q.front, p, q.least, flat);
+            shade(quad.front, p, quad.least, flat);
             tl = mix[0];
             tr = mix[1];
             br = mix[2];
             bl = mix[3];
-            if (!q.full) {
-                shade(q.level, p, q.least, flat);
-                float near = q.depth, far = 1.0f - q.depth;
+            if (!quad.full) {
+                shade(quad.level, p, quad.least, flat);
+                float near = quad.depth, far = 1.0f - quad.depth;
                 tl = mix[0] * near + tl * far;
                 tr = mix[1] * near + tr * far;
                 br = mix[2] * near + br * far;
                 bl = mix[3] * near + bl * far;
             }
         }
-        float a = q.top * tl + (1.0f - q.top) * bl, b = q.top * tr + (1.0f - q.top) * br;
-        float c = q.bottom * tl + (1.0f - q.bottom) * bl, d = q.bottom * tr + (1.0f - q.bottom) * br;
-        shades[0] = (int) ((q.left * a + (1.0f - q.left) * b) * 255.0f) & 255;
-        shades[1] = (int) ((q.left * c + (1.0f - q.left) * d) * 255.0f) & 255;
-        shades[2] = (int) ((q.right * c + (1.0f - q.right) * d) * 255.0f) & 255;
-        shades[3] = (int) ((q.right * a + (1.0f - q.right) * b) * 255.0f) & 255;
+        float a = quad.top * tl + (1.0f - quad.top) * bl, b = quad.top * tr + (1.0f - quad.top) * br;
+        float c = quad.bottom * tl + (1.0f - quad.bottom) * bl, d = quad.bottom * tr + (1.0f - quad.bottom) * br;
+        shades[0] = (int) ((quad.left * a + (1.0f - quad.left) * b) * 255.0f) & 255;
+        shades[1] = (int) ((quad.left * c + (1.0f - quad.left) * d) * 255.0f) & 255;
+        shades[2] = (int) ((quad.right * c + (1.0f - quad.right) * d) * 255.0f) & 255;
+        shades[3] = (int) ((quad.right * a + (1.0f - quad.right) * b) * 255.0f) & 255;
     }
 
     private void smooth(int[] cells, int p, byte emission, int glow) {
@@ -521,18 +522,18 @@ public final class SectionQuadBuilder {
         mix[3] = (l + bl + c + b) / 4.0f;
     }
 
-    private void write(ByteBuffer dst, RotatedModel.Quad q, TilePosc pos, double x, double y, double z, long rgb) {
+    private void write(ByteBuffer dst, RotatedModel.Quad quad, TilePosc pos, double x, double y, double z, long rgb) {
         int base = dst.position(), bx = pos.x(), by = pos.y(), bz = pos.z();
-        double[] at = q.at;
-        long tint = rgb << 32 | (long) q.normalX << 56;
+        double[] at = quad.at;
+        long tint = rgb << 32 | (long) quad.normalX << 56;
         for (int c = 0; c < 4; c++) {
             // The section's own origin goes on last, as the tessellator would.
             float vx = (float) (shiftX + (at[c * 3] + bx + x)), vy = (float) (at[c * 3 + 1] + by + y);
             float vz = (float) (shiftZ + (at[c * 3 + 2] + bz + z));
-            int u = q.uv[c * 2], v = q.uv[c * 2 + 1];
+            int u = quad.uv[c * 2], v = quad.uv[c * 2 + 1];
             long xy = Float.floatToRawIntBits(vx) & 0xffffffffL | (long) Float.floatToRawIntBits(vy) << 32;
             long zn = Float.floatToRawIntBits(vz) & 0xffffffffL | tint;
-            long uv = q.normalYZ | (u & 0xffffffffL) << 16 | (long) v << 48;
+            long uv = quad.normalYZ | (u & 0xffffffffL) << 16 | (long) v << 48;
             int tail = v >>> 16 | shades[c] << 16 | (glows[c] & 255) << 24;
             putVertex(dst, base + (c == 3 ? 140 : c * 28), xy, zn, uv, tail);
             if (c == 0) putVertex(dst, base + 84, xy, zn, uv, tail);
@@ -620,13 +621,13 @@ public final class SectionQuadBuilder {
         int mask = 0;
         boolean useAo = ao && shape.ambient();
         for (int fi = 0; fi < 6; fi++) {
-            Face f = faces.get(fi);
-            int q = p + f.step();
+            Face face = faces.get(fi);
+            int q = p + face.step();
             int nk = k[q];
             if (nk == 1) continue;
             if (nk != 0) return -1;
             if (useAo) {
-                int up = f.up(), left = f.left();
+                int up = face.up(), left = face.left();
                 if (((k[q + up]
                                         | k[q - up]
                                         | k[q + left]
@@ -653,21 +654,21 @@ public final class SectionQuadBuilder {
         return 1;
     }
 
-    private void emitFace(ByteBuffer dst, Face f, boolean useAo, int p, int rx, int ry, int rz, long rgb) {
-        int q = p + f.step();
+    private void emitFace(ByteBuffer dst, Face face, boolean useAo, int p, int rx, int ry, int rz, long rgb) {
+        int q = p + face.step();
         byte[] k = kind;
         byte[] lv = lights;
         byte centerLight = lv[q];
         int base = dst.position();
-        long tint = rgb << 32 | (long) f.nx() << 56;
-        int normals = (f.ny() & 255) | (f.nz() & 255) << 8;
-        var corners = f.corners();
+        long tint = rgb << 32 | (long) face.nx() << 56;
+        int normals = (face.ny() & 255) | (face.nz() & 255) << 8;
+        var corners = face.corners();
         for (int c = 0; c < 4; c++) {
             int shade = 255;
             byte light = centerLight;
             if (useAo) {
-                int side = c < 2 ? f.left() : -f.left();
-                int vertical = (c == 0 || c == 3) ? f.up() : -f.up();
+                int side = c < 2 ? face.left() : -face.left();
+                int vertical = (c == 0 || c == 3) ? face.up() : -face.up();
                 boolean a = k[q + side] != 0, b = k[q + vertical] != 0;
                 boolean diagonal = (a && b) || k[q + side + vertical] != 0;
                 shade = (4 - (a ? 1 : 0) - (b ? 1 : 0) - (diagonal ? 1 : 0)) * 255 / 4;
@@ -677,12 +678,12 @@ public final class SectionQuadBuilder {
                         b ? light : lv[q + vertical],
                         diagonal ? light : lv[q + side + vertical]);
             }
-            Vertex v = corners.get(c);
-            long xy = (Float.floatToRawIntBits(rx + v.x()) & 0xffffffffL)
-                    | (long) Float.floatToRawIntBits(ry + v.y()) << 32;
-            long zn = (Float.floatToRawIntBits(rz + v.z()) & 0xffffffffL) | tint;
-            int rawV = Float.floatToRawIntBits(v.v());
-            long uv = normals | (Float.floatToRawIntBits(v.u()) & 0xffffffffL) << 16 | (long) rawV << 48;
+            Vertex vertex = corners.get(c);
+            long xy = (Float.floatToRawIntBits(rx + vertex.x()) & 0xffffffffL)
+                    | (long) Float.floatToRawIntBits(ry + vertex.y()) << 32;
+            long zn = (Float.floatToRawIntBits(rz + vertex.z()) & 0xffffffffL) | tint;
+            int rawV = Float.floatToRawIntBits(vertex.v());
+            long uv = normals | (Float.floatToRawIntBits(vertex.u()) & 0xffffffffL) << 16 | (long) rawV << 48;
             int tail = (rawV >>> 16) | shade << 16 | (light & 255) << 24;
             int off = base + (c == 3 ? 140 : c * 28);
             putVertex(dst, off, xy, zn, uv, tail);

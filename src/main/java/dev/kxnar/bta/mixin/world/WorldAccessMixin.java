@@ -51,7 +51,7 @@ abstract class WorldAccessMixin implements WorldSource {
         // The original reads the position again after it has the column. If that has to be made first,
         // this thread may ask the same of another world in between.
         boolean there = ((Object) this).getClass() == WorldClient.class
-                ? chunkProvider instanceof ChunkStreamer stream && stream.loadless(x >> 4, z >> 4) != null
+                ? chunkProvider instanceof ChunkStreamer stream && stream.findIfOwned(x >> 4, z >> 4) != null
                 : (Object) this instanceof WorkerWorld;
         return there ? opt$airPos.get().set(x, y, z) : new TilePos(x, y, z);
     }
@@ -77,8 +77,8 @@ abstract class WorldAccessMixin implements WorldSource {
     @Unique
     private Chunk opt$chunk(int cx, int cz) {
         if (chunkProvider instanceof ChunkStreamer stream) {
-            Chunk c = stream.loadless(cx, cz);
-            if (c != null) return c;
+            Chunk chunk = stream.findIfOwned(cx, cz);
+            if (chunk != null) return chunk;
         }
         return getChunkFromChunkCoords(cx, cz);
     }

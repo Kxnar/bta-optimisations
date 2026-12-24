@@ -23,25 +23,25 @@ public final class ColourGrade {
     private static final float[] next = new float[12];
 
     /** Whether BTA's pass would leave every byte as it is. */
-    public static boolean nothing(PostProcessingConfig c, boolean red) {
+    public static boolean nothing(PostProcessingConfig config, boolean red) {
         return !red
-                && c.brightness == 0
-                && c.contrast == 0
-                && c.exposure == 0
-                && c.saturation == 0
-                && c.rMod == 1
-                && c.gMod == 1
-                && c.bMod == 1;
+                && config.brightness == 0
+                && config.contrast == 0
+                && config.exposure == 0
+                && config.saturation == 0
+                && config.rMod == 1
+                && config.gMod == 1
+                && config.bMod == 1;
     }
 
     /** Until {@link #end}, everything drawn to the redirected world image is corrected. */
-    public static void begin(PostProcessingConfig c, boolean red) {
+    public static void begin(PostProcessingConfig config, boolean red) {
         // Brightness, contrast and exposure, as scale and offset per channel.
-        float exposure = 1 + c.exposure, scale = exposure * (1 + c.contrast);
-        float offset = scale * c.brightness + exposure * (.5f - (1 + c.contrast) * .5f);
-        float colour = 1 + c.saturation, grey = 1 - colour;
+        float exposure = 1 + config.exposure, scale = exposure * (1 + config.contrast);
+        float offset = scale * config.brightness + exposure * (.5f - (1 + config.contrast) * .5f);
+        float colour = 1 + config.saturation, grey = 1 - colour;
         for (int i = 0; i < 3; i++) {
-            float tint = red ? (i == 0 ? c.rMod : 0) : i == 0 ? c.rMod : i == 1 ? c.gMod : c.bMod;
+            float tint = red ? (i == 0 ? config.rMod : 0) : i == 0 ? config.rMod : i == 1 ? config.gMod : config.bMod;
             for (int j = 0; j < 3; j++) {
                 float weight = j == 0 ? .2126f : j == 1 ? .7152f : .0722f;
                 next[4 * i + j] = tint * scale * (grey * weight + (i == j ? colour : 0));

@@ -20,11 +20,12 @@ public final class MeshTrial {
 
     private MeshTrial() {}
 
-    static void measure(Minecraft mc) {
-        var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
+    static void measure(Minecraft minecraft) {
+        var terrain = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
         var renderer = (ChunkRendererMultiDraw)
-                terrain.createChunkRenderer(mc.currentWorld, new ObjectArrayList<>(), -16, 96, 0, 16);
-        ChunkSection section = mc.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
+                terrain.createChunkRenderer(minecraft.currentWorld, new ObjectArrayList<>(), -16, 96, 0, 16);
+        ChunkSection section =
+                minecraft.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
         short[] saved = section.blocks;
         byte[] illumination = section.lightData;
         var rng = new Random(10981);

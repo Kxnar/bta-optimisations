@@ -16,7 +16,7 @@ abstract class EngineTests extends LightingEngineLegacy {
 
     static void run() throws Exception {
         Random random = new Random(8123);
-        var stack = new LightUpdateStack.Queue();
+        var stack = new LightUpdateStack.Stack();
         List<LightUpdate> reference = new ArrayList<>();
         for (int i = 0; i < 20000; i++) {
             int x = random.nextInt(64000001) - 32000000, z = random.nextInt(64000001) - 32000000;
@@ -35,14 +35,14 @@ abstract class EngineTests extends LightingEngineLegacy {
         reference.subList(0, 9017).clear();
         while (!stack.isEmpty()) {
             int i = stack.size() - 1;
-            LightUpdate a = stack.remove(i), b = reference.remove(i);
-            assert a.layer == b.layer
-                    && a.minX == b.minX
-                    && a.minY == b.minY
-                    && a.minZ == b.minZ
-                    && a.maxX == b.maxX
-                    && a.maxY == b.maxY
-                    && a.maxZ == b.maxZ;
+            LightUpdate a = stack.remove(i), update = reference.remove(i);
+            assert a.layer == update.layer
+                    && a.minX == update.minX
+                    && a.minY == update.minY
+                    && a.minZ == update.minZ
+                    && a.maxX == update.maxX
+                    && a.maxY == update.maxY
+                    && a.maxZ == update.maxZ;
         }
         System.out.println("Packed light order passed");
     }

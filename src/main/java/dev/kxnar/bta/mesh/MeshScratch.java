@@ -13,8 +13,7 @@ import org.joml.Vector3f;
 
 /**
  * Per-thread meshing state, including a private copy of every scratch object
- * that BTA's block models keep in shared fields. The class transformer in
- * {@link dev.kxnar.bta.startup.StaticStateRewriter} routes a worker's field reads to these.
+ * that BTA's block models keep in shared fields. {@link dev.kxnar.bta.threads.PerThreadState} hands them to BTA's code.
  */
 public final class MeshScratch {
     /** Thrown on a worker when an answer would change the world. The section is built on the game thread. */
@@ -30,22 +29,22 @@ public final class MeshScratch {
         return DEFER;
     }
 
-    public final RenderBlocks blocks = new RenderBlocks();
-    public final LightingCache lighting = new LightingCache();
-    public final TilePos cullPos = new TilePos(),
-            slabPos = new TilePos(),
-            layerPos = new TilePos(),
-            portalPos = new TilePos();
-    public final Vector3d vertex = new Vector3d();
-    public final Vector3f face = new Vector3f();
-    public final Vector2f uv = new Vector2f();
-    public final Vector3d br = new Vector3d(),
-            bl = new Vector3d(),
-            tr = new Vector3d(),
-            a = new Vector3d(),
-            b = new Vector3d(),
-            normal = new Vector3d();
-    public final Random random = new Random();
+    public final RenderBlocks renderBlocks = new RenderBlocks();
+    public final LightingCache lightingCache = new LightingCache();
+    public final TilePos genericQuery = new TilePos(),
+            slabQuery = new TilePos(),
+            layerQuery = new TilePos(),
+            portalQuery = new TilePos();
+    public final Vector3d vertexPosition = new Vector3d();
+    public final Vector3f faceVector = new Vector3f();
+    public final Vector2f vertexUv = new Vector2f();
+    public final Vector3d fluidBr = new Vector3d(),
+            fluidBl = new Vector3d(),
+            fluidTr = new Vector3d(),
+            fluidA = new Vector3d(),
+            fluidB = new Vector3d(),
+            fluidNormal = new Vector3d();
+    public final Random modelRandom = new Random();
 
     public final SectionMesher mesher = new SectionMesher();
     /** The nine columns around the section being built. */
@@ -57,15 +56,15 @@ public final class MeshScratch {
 
     /** The state of the calling thread, or null if it has never built a section. */
     static MeshScratch current() {
-        Worker w = Worker.current();
-        return w == null ? game : (MeshScratch) w.mesher;
+        Worker worker = Worker.current();
+        return worker == null ? game : (MeshScratch) worker.meshScratch;
     }
 
     /** Call from a worker only. */
-    public static MeshScratch of(Worker w) {
-        var s = (MeshScratch) w.mesher;
-        if (s == null) w.mesher = s = new MeshScratch();
-        return s;
+    public static MeshScratch of(Worker worker) {
+        var scratch = (MeshScratch) worker.meshScratch;
+        if (scratch == null) worker.meshScratch = scratch = new MeshScratch();
+        return scratch;
     }
 
     static MeshScratch game() {
@@ -74,10 +73,10 @@ public final class MeshScratch {
     }
 
     /** A column for a ChunkCache that is made during a build. */
-    public static Chunk column(ChunkPosc at) {
-        MeshScratch s = current();
-        if (s == null || s.near == null) return null;
-        int dx = at.x() - s.cx + 1, dz = at.z() - s.cz + 1;
-        return dx < 0 || dx > 2 || dz < 0 || dz > 2 ? null : s.near[dz * 3 + dx];
+    public static Chunk column(ChunkPosc pos) {
+        MeshScratch scratch = current();
+        if (scratch == null || scratch.near == null) return null;
+        int dx = pos.x() - scratch.cx + 1, dz = pos.z() - scratch.cz + 1;
+        return dx < 0 || dx > 2 || dz < 0 || dz > 2 ? null : scratch.near[dz * 3 + dx];
     }
 }

@@ -73,7 +73,7 @@ public final class MaterialUniforms {
         writes++;
     }
 
-    private void populate(Minecraft mc) {
+    private void populate(Minecraft minecraft) {
         program.dirty = true;
         matrix(model, GLRenderer.modelM4f());
         matrix(texture, GLRenderer.textureM4f());
@@ -86,9 +86,9 @@ public final class MaterialUniforms {
                     .put(color + 2, Color.blueFromInt(rgb) / 255f)
                     .put(color + 3, Color.alphaFromInt(rgb) / 255f);
         }
-        float pt = mc.timer.partialTicks;
+        float pt = minecraft.timer.partialTicks;
         if (angle >= 0) {
-            var world = mc.currentWorld;
+            var world = minecraft.currentWorld;
             float sun = 0;
             // Do not keep a world that has been left.
             if (world == null) sunWorld = null;
@@ -105,14 +105,14 @@ public final class MaterialUniforms {
             }
             data.put(angle, sun);
         }
-        if (tick >= 0) data.put(tick, mc.ticksRan + pt);
+        if (tick >= 0) data.put(tick, minecraft.ticksRan + pt);
         if (partial >= 0) data.put(partial, pt);
         if (time >= 0) data.put(time, ShaderHelper.getFrameTimeCounter());
         if (line >= 0) data.put(line, GLRenderer.getLineWidth());
         if (viewport >= 0) {
             double scale = (float) GameSettings.RENDER_SCALE.value.scale;
-            data.put(viewport, (int) (scale * mc.gameWindow.getWidthPixels()));
-            data.put(viewport + 1, (int) (scale * mc.gameWindow.getHeightPixels()));
+            data.put(viewport, (int) (scale * minecraft.gameWindow.getWidthPixels()));
+            data.put(viewport + 1, (int) (scale * minecraft.gameWindow.getHeightPixels()));
         }
         matrix(normal, GLRenderer.globalGetNormalTransformMatrix());
         var a = GLRenderer.globalGetLight0();

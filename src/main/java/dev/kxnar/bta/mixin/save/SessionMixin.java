@@ -69,7 +69,7 @@ abstract class SessionMixin {
     private int opt$spawnColumn(WorldClient world, int x, int y, int z) {
         if (thePlayer == null
                 && world.getChunkProvider() instanceof ChunkStreamer stream
-                && stream.emptyProbe(x >> 4, z >> 4)) return 0;
+                && stream.certainlyEmpty(x >> 4, z >> 4)) return 0;
         return world.getBlockId(x, y, z);
     }
 }

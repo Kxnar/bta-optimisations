@@ -41,11 +41,11 @@ public final class BiomeLookupBuilder {
 
     public static BiomeLookupBuilder prepare(BiomeRangeMap ranges) {
         var rules = new ArrayList<Rule>();
-        for (Biome b : ranges.allBiomes()) {
-            if (b == null) return null;
-            int id = Registries.BIOMES.getNumericIdOfItem(b);
+        for (Biome biome : ranges.allBiomes()) {
+            if (biome == null) return null;
+            int id = Registries.BIOMES.getNumericIdOfItem(biome);
             if (id < 0 || id > 127) return null;
-            for (BiomeRange range : ranges.getRanges(b)) {
+            for (BiomeRange range : ranges.getRanges(biome)) {
                 if (range == null || rules.size() >= 64) return null;
                 rules.add(Rule.of(id, range));
             }

@@ -55,7 +55,8 @@ final class Swapchain {
         complete();
         if (chain == 0) return;
         check(vkDeviceWaitIdle(v.dev));
-        if (targets != null) for (var t : targets) if (t != null) vkDestroyImageView(v.dev, t.target, null);
+        if (targets != null)
+            for (var texture : targets) if (texture != null) vkDestroyImageView(v.dev, texture.target, null);
         targets = null;
         acquired = -1;
         if (finished != null) for (long sem : finished) vkDestroySemaphore(v.dev, sem, null);
@@ -64,9 +65,9 @@ final class Swapchain {
         chain = 0;
     }
 
-    private boolean create(MemoryStack s, int w, int h, boolean limit) {
+    private boolean create(MemoryStack stack, int w, int h, boolean limit) {
         close();
-        var caps = VkSurfaceCapabilitiesKHR.malloc(s);
+        var caps = VkSurfaceCapabilitiesKHR.malloc(stack);
         check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, v.surface, caps));
         // On Wayland the images decide how large the window is.
         boolean free = caps.currentExtent().width() == -1;
@@ -104,7 +105,7 @@ final class Swapchain {
                                     VK_IMAGE_TILING_OPTIMAL,
                                     plain,
                                     0,
-                                    VkImageFormatProperties.malloc(s))
+                                    VkImageFormatProperties.malloc(stack))
                             == VK_SUCCESS) usage = plain;
         }
         need(
@@ -112,9 +113,9 @@ final class Swapchain {
                         && (caps.supportedCompositeAlpha() & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0
                         && caps.currentTransform() == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
                 "unsupported surface");
-        var count = s.ints(0);
+        var count = stack.ints(0);
         check(vkGetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, count, null));
-        var formats = VkSurfaceFormatKHR.malloc(count.get(0), s);
+        var formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
         check(vkGetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, count, formats));
         boolean found = false;
         for (var fmt : formats)
@@ -124,7 +125,7 @@ final class Swapchain {
         int mode = VK_PRESENT_MODE_FIFO_KHR;
         if (!limit) {
             check(vkGetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, count, null));
-            var modes = s.mallocInt(count.get(0));
+            var modes = stack.mallocInt(count.get(0));
             check(vkGetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, count, modes));
             for (int i = 0; i < modes.capacity(); i++) {
                 if (modes.get(i) == VK_PRESENT_MODE_MAILBOX_KHR) mode = VK_PRESENT_MODE_MAILBOX_KHR;
@@ -137,7 +138,7 @@ final class Swapchain {
         // One to show, and one for each frame that Device.queue lets the game be ahead.
         int n = Math.max(limit ? 3 : v.frames.length + 1, caps.minImageCount());
         if (caps.maxImageCount() != 0) n = Math.min(n, caps.maxImageCount());
-        var info = VkSwapchainCreateInfoKHR.calloc(s)
+        var info = VkSwapchainCreateInfoKHR.calloc(stack)
                 .sType$Default()
                 .surface(v.surface)
                 .minImageCount(n)
@@ -150,36 +151,36 @@ final class Swapchain {
                 .compositeAlpha(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
                 .presentMode(mode)
                 .clipped(true);
-        var out = s.mallocLong(1);
+        var out = stack.mallocLong(1);
         check(vkCreateSwapchainKHR(v.dev, info, null, out));
         chain = out.get(0);
         check(vkGetSwapchainImagesKHR(v.dev, chain, count, null));
-        var handles = s.mallocLong(count.get(0));
+        var handles = stack.mallocLong(count.get(0));
         check(vkGetSwapchainImagesKHR(v.dev, chain, count, handles));
         images = new long[count.get(0)];
         finished = new long[images.length];
         if (DIRECT) targets = new VulkanTexture[images.length];
         for (int i = 0; i < images.length; i++) {
             images[i] = handles.get(i);
-            finished[i] = v.semaphore(s);
+            finished[i] = v.semaphore(stack);
             if (DIRECT) {
-                var t = new VulkanTexture();
-                t.id = images[i];
-                t.w = w;
-                t.h = h;
-                t.levels = 1;
-                t.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-                t.format = VK_FORMAT_B8G8R8A8_UNORM;
-                t.surface = true;
-                var vi = VkImageViewCreateInfo.calloc(s)
+                var texture = new VulkanTexture();
+                texture.id = images[i];
+                texture.w = w;
+                texture.h = h;
+                texture.levels = 1;
+                texture.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+                texture.format = VK_FORMAT_B8G8R8A8_UNORM;
+                texture.surface = true;
+                var vi = VkImageViewCreateInfo.calloc(stack)
                         .sType$Default()
-                        .image(t.id)
-                        .format(t.format)
+                        .image(texture.id)
+                        .format(texture.format)
                         .viewType(VK_IMAGE_VIEW_TYPE_2D);
-                vi.subresourceRange().set(t.aspect, 0, 1, 0, 1);
+                vi.subresourceRange().set(texture.aspect, 0, 1, 0, 1);
                 check(vkCreateImageView(v.dev, vi, null, out));
-                t.target = t.view = out.get(0);
-                targets[i] = t;
+                texture.target = texture.view = out.get(0);
+                targets[i] = texture;
             }
         }
         width = w;
@@ -190,7 +191,7 @@ final class Swapchain {
         return true;
     }
 
-    private boolean acquire(MemoryStack s, int w, int h) {
+    private boolean acquire(MemoryStack stack, int w, int h) {
         complete();
         boolean limit = OpenGlOnVulkan.sync;
         if ((chain == 0
@@ -199,8 +200,8 @@ final class Swapchain {
                         || limit != vsync
                         || outdated
                         || GammaCurve.able && GammaCurve.wanted != GammaCurve.readable)
-                && !create(s, w, h, limit)) return false;
-        var index = s.ints(0);
+                && !create(stack, w, h, limit)) return false;
+        var index = stack.ints(0);
         long acquire = v.slot.acquire;
         long start = PROFILE ? System.nanoTime() : 0;
         int r = vkAcquireNextImageKHR(v.dev, chain, 5_000_000_000L, acquire, 0, index);
@@ -226,11 +227,11 @@ final class Swapchain {
                     && GammaCurve.readable == (GammaCurve.able && GammaCurve.wanted)) return targets[acquired];
             close();
         }
-        try (var s = MemoryStack.stackPush()) {
-            if (acquire(s, w, h)) {
-                VulkanTexture t = targets[acquired];
-                t.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-                return t;
+        try (var stack = MemoryStack.stackPush()) {
+            if (acquire(stack, w, h)) {
+                VulkanTexture texture = targets[acquired];
+                texture.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                return texture;
             }
             // The native surface already changed size. Finish executing this
             // frame at BTA's old size while waiting for the resize callback.
@@ -241,7 +242,7 @@ final class Swapchain {
         }
     }
 
-    private void blit(MemoryStack s, VulkanTexture target, int w, int h, int i) {
+    private void blit(MemoryStack stack, VulkanTexture target, int width, int height, int i) {
         long image = images[i];
         target.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         v.barrier(
@@ -251,13 +252,13 @@ final class Swapchain {
                 1,
                 VK_IMAGE_LAYOUT_UNDEFINED,
                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        var region = VkImageBlit.calloc(1, s);
+        var region = VkImageBlit.calloc(1, stack);
         var blit = region.get(0);
         blit.srcSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
         blit.dstSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
         blit.srcOffsets(0).set(0, target.h, 0);
         blit.srcOffsets(1).set(target.w, 0, 1);
-        blit.dstOffsets(1).set(w, h, 1);
+        blit.dstOffsets(1).set(width, height, 1);
         vkCmdBlitImage(
                 v.cmd,
                 target.id,
@@ -275,7 +276,7 @@ final class Swapchain {
                 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     }
 
-    boolean present(MemoryStack s, VulkanTexture target, int w, int h, boolean parallel) {
+    boolean present(MemoryStack stack, VulkanTexture target, int width, int height, boolean parallel) {
         if (DIRECT) {
             // A frame that nothing was drawn in has no target, but the image of a hidden one may be left.
             if (acquired < 0 || target == null) {
@@ -290,8 +291,8 @@ final class Swapchain {
             }
             target.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         } else {
-            if (!acquire(s, w, h)) return false;
-            blit(s, target, w, h, acquired);
+            if (!acquire(stack, width, height)) return false;
+            blit(stack, target, width, height, acquired);
         }
         int i = acquired;
         acquired = -1;
@@ -301,12 +302,12 @@ final class Swapchain {
             return true;
         }
         v.send(finished[i]);
-        var info = VkPresentInfoKHR.calloc(s)
+        var info = VkPresentInfoKHR.calloc(stack)
                 .sType$Default()
-                .pWaitSemaphores(s.longs(finished[i]))
+                .pWaitSemaphores(stack.longs(finished[i]))
                 .swapchainCount(1)
-                .pSwapchains(s.longs(chain))
-                .pImageIndices(s.ints(i));
+                .pSwapchains(stack.longs(chain))
+                .pImageIndices(stack.ints(i));
         long start = PROFILE ? System.nanoTime() : 0;
         int r = vkQueuePresentKHR(v.queue, info);
         if (PROFILE) {

@@ -33,9 +33,9 @@ abstract class MeshCacheMixin {
                             target =
                                     "Lnet/minecraft/core/world/World;getChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),
             allow = 1)
-    private Chunk opt$column(World world, ChunkPosc at, boolean priority) {
-        Chunk held = MeshScratch.column(at);
-        return held != null ? held : world.getChunk(at, priority);
+    private Chunk opt$column(World world, ChunkPosc pos, boolean priority) {
+        Chunk held = MeshScratch.column(pos);
+        return held != null ? held : world.getChunk(pos, priority);
     }
 
     @Unique
@@ -45,41 +45,42 @@ abstract class MeshCacheMixin {
     }
 
     @WrapMethod(method = "getBlockTemperature")
-    private double opt$temperature(TilePosc p, Operation<Double> original) {
-        if (Worker.current() != null) return opt$climate(getChunk(p).temperature[(p.x() & 15) * 16 + (p.z() & 15)]);
-        return original.call(p);
+    private double opt$temperature(TilePosc pos, Operation<Double> original) {
+        if (Worker.current() != null)
+            return opt$climate(getChunk(pos).temperature[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        return original.call(pos);
     }
 
     @WrapMethod(method = "getBlockHumidity")
-    private double opt$humidity(TilePosc p, Operation<Double> original) {
-        if (Worker.current() != null) return opt$climate(getChunk(p).humidity[(p.x() & 15) * 16 + (p.z() & 15)]);
-        return original.call(p);
+    private double opt$humidity(TilePosc pos, Operation<Double> original) {
+        if (Worker.current() != null) return opt$climate(getChunk(pos).humidity[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        return original.call(pos);
     }
 
     @WrapMethod(method = "getBlockVariety")
-    private double opt$variety(TilePosc p, Operation<Double> original) {
-        if (Worker.current() != null) return opt$climate(getChunk(p).variety[(p.x() & 15) * 16 + (p.z() & 15)]);
-        return original.call(p);
+    private double opt$variety(TilePosc pos, Operation<Double> original) {
+        if (Worker.current() != null) return opt$climate(getChunk(pos).variety[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        return original.call(pos);
     }
 
     @WrapMethod(method = "getBlockBiome")
-    private Biome opt$biome(TilePosc p, Operation<Biome> original) {
-        if (Worker.current() != null && p.y() >= 0 && p.y() <= 255) {
-            Biome biome = getChunk(p).getBlockBiome(p.x() & 15, p.y(), p.z() & 15);
+    private Biome opt$biome(TilePosc pos, Operation<Biome> original) {
+        if (Worker.current() != null && pos.y() >= 0 && pos.y() <= 255) {
+            Biome biome = getChunk(pos).getBlockBiome(pos.x() & 15, pos.y(), pos.z() & 15);
             if (biome == null) throw MeshScratch.defer();
             return biome;
         }
-        return original.call(p);
+        return original.call(pos);
     }
 
     // The original creates a missing tile entity.
     @WrapMethod(method = "getTileEntity")
-    private TileEntity opt$tile(TilePosc p, Operation<TileEntity> original) {
+    private TileEntity opt$tile(TilePosc pos, Operation<TileEntity> original) {
         if (Worker.current() != null) {
-            TileEntity tile = getChunk(p).tileEntityMap.get(new ChunkTilePos(p.x() & 15, p.y(), p.z() & 15));
+            TileEntity tile = getChunk(pos).tileEntityMap.get(new ChunkTilePos(pos.x() & 15, pos.y(), pos.z() & 15));
             if (tile == null || tile.isInvalid()) throw MeshScratch.defer();
             return tile;
         }
-        return original.call(p);
+        return original.call(pos);
     }
 }

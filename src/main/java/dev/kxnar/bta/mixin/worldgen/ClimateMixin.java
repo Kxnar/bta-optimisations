@@ -34,10 +34,10 @@ abstract class ClimateMixin {
                             value = "NEW",
                             target = "(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"),
             allow = 1)
-    private Chunk opt$chunk(World w, int x, int z) {
-        Chunk c = ChunkMemoryPool.chunk(w, x, z);
-        opt$building.set(c);
-        return c;
+    private Chunk opt$chunk(World world, int x, int z) {
+        Chunk chunk = ChunkMemoryPool.takeChunk(world, x, z);
+        opt$building.set(chunk);
+        return chunk;
     }
 
     @Redirect(
@@ -49,8 +49,8 @@ abstract class ClimateMixin {
                                     "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getTemperatures([DIIII)[D"),
             allow = 1)
     private double[] opt$temp(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
-        Chunk c = opt$building.get();
-        return provider.getTemperatures(c != null ? c.temperature : out, x, z, xs, zs);
+        Chunk chunk = opt$building.get();
+        return provider.getTemperatures(chunk != null ? chunk.temperature : out, x, z, xs, zs);
     }
 
     @Redirect(
@@ -61,8 +61,8 @@ abstract class ClimateMixin {
                             target = "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getHumidities([DIIII)[D"),
             allow = 1)
     private double[] opt$humid(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
-        Chunk c = opt$building.get();
-        return provider.getHumidities(c != null ? c.humidity : out, x, z, xs, zs);
+        Chunk chunk = opt$building.get();
+        return provider.getHumidities(chunk != null ? chunk.humidity : out, x, z, xs, zs);
     }
 
     @Redirect(
@@ -73,9 +73,9 @@ abstract class ClimateMixin {
                             target = "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getVarieties([DIIII)[D"),
             allow = 1)
     private double[] opt$variety(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
-        Chunk c = opt$building.get();
+        Chunk chunk = opt$building.get();
         opt$building.set(null);
-        return provider.getVarieties(c != null ? c.variety : out, x, z, xs, zs);
+        return provider.getVarieties(chunk != null ? chunk.variety : out, x, z, xs, zs);
     }
 
     // A worker lights the finished column in one pass once its neighbours are decorated.

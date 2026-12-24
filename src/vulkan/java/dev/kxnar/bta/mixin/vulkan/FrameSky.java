@@ -103,7 +103,7 @@ abstract class FrameSky implements GameFrame.Environment {
     }
 
     @Unique
-    private void opt$rainbow(TessellatorShader out, float t, float degrees) {
+    private void opt$rainbow(TessellatorShader out, float partialTick, float degrees) {
         if (world.rainbowTicks <= 0 && !(rainbowBrightness > 0)) {
             rainbowBrightness = 0;
             return;
@@ -115,9 +115,9 @@ abstract class FrameSky implements GameFrame.Environment {
         var blocked = world.getBlockBiome(new TilePos(mc.thePlayer)).blockedWeathers;
         double goal = blocked.contains(world.getWeatherManager().getLastWeather())
                 ? 0
-                : sun * (1 - Math.abs(world.rainbowTicks + t - half) / half);
+                : sun * (1 - Math.abs(world.rainbowTicks + partialTick - half) / half);
         if (Double.isNaN(rainbowBrightness)) rainbowBrightness = goal;
-        rainbowBrightness += (goal - rainbowBrightness) / 100 * t;
+        rainbowBrightness += (goal - rainbowBrightness) / 100 * partialTick;
         mc.textureManager
                 .loadTexture("/assets/minecraft/textures/terrain/rainbow.png")
                 .bind();
@@ -152,15 +152,16 @@ abstract class FrameSky implements GameFrame.Environment {
         GLRenderer.popFrame();
     }
 
-    public void sky(float t) {
-        var fx = WorldTypeFXDispatcher.getInstance().getDispatch(world.getWorldType());
-        if (!fx.hasSky()) return;
+    public void sky(float partialTick) {
+        var effects = WorldTypeFXDispatcher.getInstance().getDispatch(world.getWorldType());
+        if (!effects.hasSky()) return;
         GameFrame.skies++;
-        float angle = world.getCelestialAngle(t);
+        float angle = world.getCelestialAngle(partialTick);
         GLRenderer.pushFrame();
-        mc.worldRenderer.fogManager.setupFog(-1, mc.worldRenderer.farPlaneDistance, t, GLRenderer.getFogState());
+        mc.worldRenderer.fogManager.setupFog(
+                -1, mc.worldRenderer.farPlaneDistance, partialTick, GLRenderer.getFogState());
         GLRenderer.setShader(Shaders.COLOR_WORLD);
-        var color = world.getSkyColor(mc.activeCamera, t);
+        var color = world.getSkyColor(mc.activeCamera, partialTick);
         GLRenderer.setDepthMask(false);
         GLRenderer.setColor3f(color.x(), color.y(), color.z());
         GLRenderer.render(skyBuffer);
@@ -172,7 +173,7 @@ abstract class FrameSky implements GameFrame.Environment {
         opt$alpha();
         Lighting.disable();
         var out = GLRenderer.getTessellator();
-        var sunrise = fx.getSunriseColor(angle, t);
+        var sunrise = effects.getSunriseColor(angle, partialTick);
         GammaCurve.apart(true);
         if (sunrise != null) opt$dawn(out, angle, sunrise);
         GLRenderer.popFrame();
@@ -202,9 +203,9 @@ abstract class FrameSky implements GameFrame.Environment {
                 opt$disk(out, sun ? 30 : 20, sun);
                 out.draw();
             }
-            if (sun) opt$rainbow(out, t, degrees);
+            if (sun) opt$rainbow(out, partialTick, degrees);
         }
-        float stars = world.getStarBrightness(t) * alpha * alpha * alpha;
+        float stars = world.getStarBrightness(partialTick) * alpha * alpha * alpha;
         if (stars > 0) {
             mc.textureManager
                     .loadTexture("/assets/minecraft/textures/colormap/stars/default.png")
@@ -216,10 +217,10 @@ abstract class FrameSky implements GameFrame.Environment {
         GLRenderer.popFrame();
     }
 
-    public void aurora(ICamera camera, float t) {
-        if (world.getCelestialAngle(t) < .25f) return;
-        var pos = camera.getTilePos(t);
-        double y = camera.getY(t), heat = world.getBlockTemperature(pos);
+    public void aurora(ICamera camera, float partialTick) {
+        if (world.getCelestialAngle(partialTick) < .25f) return;
+        var pos = camera.getTilePos(partialTick);
+        double y = camera.getY(partialTick), heat = world.getBlockTemperature(pos);
         float target = 0;
         if ((heat <= .4f || world.getSeasonManager().getCurrentSeason() == Seasons.OVERWORLD_WINTER_ENDLESS)
                 && world.isChunkLoaded(new ChunkPos(pos))) {
@@ -237,7 +238,7 @@ abstract class FrameSky implements GameFrame.Environment {
         target = Math.max(0, Math.min(1, target));
         if (Double.isNaN(targetAuroraBrightness)) auroraBrightness = target;
         targetAuroraBrightness = target;
-        auroraBrightness += (target - auroraBrightness) / 100 * t;
+        auroraBrightness += (target - auroraBrightness) / 100 * partialTick;
         if (auroraBrightness <= 0) return;
         GameFrame.auroras++;
         GammaCurve.overlap("aurora");
@@ -269,38 +270,40 @@ abstract class FrameSky implements GameFrame.Environment {
         return p - MathHelper.floor(p / 2048) * 2048;
     }
 
-    public void clouds(float t) {
-        WorldTypeFX fx = WorldTypeFXDispatcher.getInstance().getDispatch(world.getWorldType());
-        if (!fx.hasClouds() || mc.currentScreen instanceof ScreenPhotoMode) return;
+    public void clouds(float partialTick) {
+        WorldTypeFX effects = WorldTypeFXDispatcher.getInstance().getDispatch(world.getWorldType());
+        if (!effects.hasClouds() || mc.currentScreen instanceof ScreenPhotoMode) return;
         GameFrame.clouds++;
         boolean mesh = GameSettings.CLOUD_QUALITY.value == CloudQuality.FANCY;
         GLRenderer.pushFrame();
         if (!mesh) GLRenderer.setShader(Shaders.CLOUDS);
         GLRenderer.setLightmapCoord2i(15, 15);
         if (mesh) {
-            mc.renderer.beginRenderClouds(t);
-            opt$volume(fx, t);
-        } else opt$plane(fx, t);
+            mc.renderer.beginRenderClouds(partialTick);
+            opt$volume(effects, partialTick);
+        } else opt$plane(effects, partialTick);
         GLRenderer.popFrame();
-        if (mesh) mc.renderer.endRenderClouds(t);
+        if (mesh) mc.renderer.endRenderClouds(partialTick);
     }
 
     @Unique
-    private void opt$plane(WorldTypeFX fx, float t) {
+    private void opt$plane(WorldTypeFX effects, float partialTick) {
         GLRenderer.disableState(State.CULL_FACE);
         var camera = mc.activeCamera;
-        float eye = (float) camera.getY(t);
+        float eye = (float) camera.getY(partialTick);
         var out = GLRenderer.getTessellator();
         mc.textureManager
                 .loadTexture("/assets/minecraft/textures/environment/clouds.png")
                 .bind();
         opt$alpha();
-        var color = world.getDimensionColor(camera, t);
-        float u = (float)
-                (opt$wrap(camera.getX(t) + org.joml.Math.lerp(lastCloudOffsetX, cloudOffsetX, t) * .03f) / 2048);
-        float v = (float)
-                (opt$wrap(camera.getZ(t) + org.joml.Math.lerp(lastCloudOffsetZ, cloudOffsetZ, t) * .03f) / 2048);
-        float y = fx.getCloudHeight(world) - eye + .33f + GameSettings.CLOUD_HEIGHT.value * 128;
+        var color = world.getDimensionColor(camera, partialTick);
+        float u = (float) (opt$wrap(camera.getX(partialTick)
+                        + org.joml.Math.lerp(lastCloudOffsetX, cloudOffsetX, partialTick) * .03f)
+                / 2048);
+        float v = (float) (opt$wrap(camera.getZ(partialTick)
+                        + org.joml.Math.lerp(lastCloudOffsetZ, cloudOffsetZ, partialTick) * .03f)
+                / 2048);
+        float y = effects.getCloudHeight(world) - eye + .33f + GameSettings.CLOUD_HEIGHT.value * 128;
         out.startDrawingQuads();
         out.setColor4f(color.x(), color.y(), color.z(), .8f);
         int a = -256, b = a + 32 * (int) (512 * GameSettings.CLOUD_RENDER_DISTANCE.value);
@@ -314,9 +317,9 @@ abstract class FrameSky implements GameFrame.Environment {
     }
 
     @Unique
-    private void opt$volume(WorldTypeFX fx, float t) {
-        var sun = fx.getSunriseColor(world.getCelestialAngle(t), t);
-        var tint = world.getDimensionColor(mc.activeCamera, t);
+    private void opt$volume(WorldTypeFX effects, float partialTick) {
+        var sun = effects.getSunriseColor(world.getCelestialAngle(partialTick), partialTick);
+        var tint = world.getDimensionColor(mc.activeCamera, partialTick);
         float r = tint.x(), g = tint.y(), b = tint.z(), a = sun == null ? 0 : sun[3] * .5f;
         if (sun != null) {
             r += (sun[0] - r) * a;
@@ -325,12 +328,12 @@ abstract class FrameSky implements GameFrame.Environment {
         }
         GLRenderer.disableState(State.CULL_FACE);
         var camera = mc.activeCamera;
-        float eye = (float) camera.getY(t);
-        float dx = (lastCloudOffsetX + (cloudOffsetX - lastCloudOffsetX) * t) * .03f;
-        float dz = (lastCloudOffsetZ + (cloudOffsetZ - lastCloudOffsetZ) * t) * .03f;
-        float u = (float) opt$wrap((camera.getX(t) + dx) / 12);
-        float v = (float) opt$wrap((camera.getZ(t) + dz) / 12 + .33);
-        float y = fx.getCloudHeight(world) - eye + .33f + GameSettings.CLOUD_HEIGHT.value * 128;
+        float eye = (float) camera.getY(partialTick);
+        float dx = (lastCloudOffsetX + (cloudOffsetX - lastCloudOffsetX) * partialTick) * .03f;
+        float dz = (lastCloudOffsetZ + (cloudOffsetZ - lastCloudOffsetZ) * partialTick) * .03f;
+        float u = (float) opt$wrap((camera.getX(partialTick) + dx) / 12);
+        float v = (float) opt$wrap((camera.getZ(partialTick) + dz) / 12 + .33);
+        float y = effects.getCloudHeight(world) - eye + .33f + GameSettings.CLOUD_HEIGHT.value * 128;
         if (y <= -5 || y > 5) GLRenderer.enableState(State.CULL_FACE);
         mc.textureManager
                 .loadTexture("/assets/minecraft/textures/environment/clouds.png")

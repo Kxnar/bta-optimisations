@@ -39,17 +39,17 @@ abstract class FrameTerrain {
 
     @Inject(method = "renderSolidTerrain", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$opaque(float t, CallbackInfo ci) {
-        Minecraft mc = Minecraft.getMinecraft();
-        mc.activeCamera.getPosition(t, renderPos);
+        Minecraft minecraft = Minecraft.getMinecraft();
+        minecraft.activeCamera.getPosition(t, renderPos);
         double x = renderPos.x - prevSort.x, y = renderPos.y - prevSort.y, z = renderPos.z - prevSort.z;
         if (forceResort || Math.fma(x, x, Math.fma(y, y, z * z)) > 64.0) {
             forceResort = false;
             prevSort.set(renderPos);
-            mc.renderGlobal.resortChunks(
+            minecraft.renderGlobal.resortChunks(
                     MathHelper.floor(renderPos.x), MathHelper.floor(renderPos.y), MathHelper.floor(renderPos.z));
         }
         drawCalls[1] = 0;
-        drawCalls[0] = TerrainRenderer.solid(mc.currentWorld, renderPos);
+        drawCalls[0] = TerrainRenderer.solid(minecraft.currentWorld, renderPos);
         ci.cancel();
     }
 

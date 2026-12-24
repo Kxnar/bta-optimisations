@@ -322,7 +322,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
 
     public void preApply(String name, ClassNode node, String mixin, IMixinInfo info) {
         if (mixin.contains(".StaticsMixin$")) {
-            if (StaticStateRewriter.rewrite(node) == 0) throw new IllegalStateException("No static state in " + name);
+            if (StaticFieldRewriter.rewrite(node) == 0) throw new IllegalStateException("No static state in " + name);
         } else if (mixin.endsWith(".CodecMixin")) packets(name, node);
     }
 
@@ -333,20 +333,20 @@ public final class PatchSelector implements IMixinConfigPlugin {
         if (!name.equals("paulscode.sound.codecs.CodecJOrbis")) return;
         for (var method : node.methods) {
             if (!method.name.equals("decodeCurrentPacket") || !method.desc.equals("()[B")) continue;
-            for (var op : method.instructions) {
-                if (op instanceof IntInsnNode alloc
-                        && op.getOpcode() == Opcodes.NEWARRAY
+            for (var instruction : method.instructions) {
+                if (instruction instanceof IntInsnNode alloc
+                        && instruction.getOpcode() == Opcodes.NEWARRAY
                         && alloc.operand == Opcodes.T_BYTE
-                        && op.getPrevious() instanceof FieldInsnNode field
+                        && instruction.getPrevious() instanceof FieldInsnNode field
                         && field.getOpcode() == Opcodes.GETFIELD
                         && field.owner.equals(node.name)
                         && field.name.equals("convertedBufferSize")
                         && field.desc.equals("I")
-                        && op.getNext() instanceof VarInsnNode store
+                        && instruction.getNext() instanceof VarInsnNode store
                         && store.getOpcode() == Opcodes.ASTORE
                         && store.var == 1) {
                     method.instructions.set(
-                            op,
+                            instruction,
                             new MethodInsnNode(
                                     Opcodes.INVOKESTATIC, "dev/kxnar/bta/audio/PcmPages", "packet", "(I)[B", false));
                     return;

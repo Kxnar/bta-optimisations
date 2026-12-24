@@ -33,7 +33,7 @@ abstract class SiteWorldMixin implements WorkerWorldHooks {
     private boolean updatingTileEntities;
 
     @Override
-    public Set<NextTickListEntry> btaopt$immediate() {
+    public Set<NextTickListEntry> btaopt$immediatelyUpdated() {
         return immediatelyUpdatedPositions;
     }
 
@@ -48,12 +48,12 @@ abstract class SiteWorldMixin implements WorkerWorldHooks {
     }
 
     @Override
-    public List<Entity> btaopt$departing() {
+    public List<Entity> btaopt$unloadedEntities() {
         return entitiesToRemove;
     }
 
     @Override
-    public boolean btaopt$ticking() {
+    public boolean btaopt$tickingBlockEntities() {
         return updatingTileEntities;
     }
 }

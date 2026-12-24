@@ -21,7 +21,7 @@ final class NeutralPostShaders {
     final boolean last;
     static long matches, other;
 
-    static NeutralPostShaders link(MemoryStack stack, ShaderProgram p, String input, String src) {
+    static NeutralPostShaders link(MemoryStack stack, ShaderProgram program, String input, String src) {
         if (OFF || !(input.contains("cbCorrectionMode") || input.contains("heatHaze"))) return null;
         String digest;
         try {
@@ -32,13 +32,13 @@ final class NeutralPostShaders {
             throw new AssertionError(impossible);
         }
         return switch (digest) {
-            case BASE -> new NeutralPostShaders(stack, p, src, "gamma", "cbCorrectionMode");
-            case POST -> new NeutralPostShaders(stack, p, src, "fxaa", "heatHaze", "bloom", "shaderEffect");
+            case BASE -> new NeutralPostShaders(stack, program, src, "gamma", "cbCorrectionMode");
+            case POST -> new NeutralPostShaders(stack, program, src, "fxaa", "heatHaze", "bloom", "shaderEffect");
             default -> null;
         };
     }
 
-    private NeutralPostShaders(MemoryStack stack, ShaderProgram p, String src, String... keys) {
+    private NeutralPostShaders(MemoryStack stack, ShaderProgram program, String src, String... keys) {
         last = keys[0].equals("gamma");
         offsets = new int[keys.length];
         bits = new int[keys.length];
@@ -46,7 +46,7 @@ final class NeutralPostShaders {
         String body = src.substring(first + 2);
         for (int i = 0; i < keys.length; i++) {
             String key = keys[i];
-            offsets[i] = p.locations.get(key);
+            offsets[i] = program.locations.get(key);
             bits[i] = key.equals("gamma") ? Float.floatToRawIntBits(.5f) : 0;
             String value = switch (key) {
                 case "gamma" -> "0.5";

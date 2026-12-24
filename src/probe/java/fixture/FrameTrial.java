@@ -23,14 +23,14 @@ final class FrameTrial {
         }
     }
 
-    static void run(Minecraft mc, boolean timed) throws Exception {
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
         var copy = DynamicTextureCustom.class.getDeclaredMethod("transferFrame", int.class);
         var blend =
                 DynamicTextureCustom.class.getDeclaredMethod("transferBlendedFrame", int.class, int.class, float.class);
         copy.setAccessible(true);
         blend.setAccessible(true);
         var sheets = new ArrayList<Sheet>();
-        for (var live : mc.textureManager.dynamicTextures.values())
+        for (var live : minecraft.textureManager.dynamicTextures.values())
             if (live.getClass() == DynamicTextureCustom.class) sheets.add(new Sheet((DynamicTextureCustom) live));
         sheets.sort(Comparator.comparing(s -> s.sprite.targetTexture.namespaceId.toString()));
         if (sheets.size() < 8) throw new AssertionError("missing animated textures");

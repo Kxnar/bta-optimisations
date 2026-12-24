@@ -11,10 +11,10 @@ import org.lwjgl.opengl.GL41;
 
 /** Render live callbacks on both sides of the camera, with a large crossing billboard. */
 final class ParticleFrames {
-    static void check(Minecraft mc) throws Exception {
-        var engine = mc.particleEngine;
-        engine.setWorld(mc.currentWorld);
-        int width = mc.gameWindow.getWidthPixels(), height = mc.gameWindow.getHeightPixels();
+    static void check(Minecraft minecraft) throws Exception {
+        var engine = minecraft.particleEngine;
+        engine.setWorld(minecraft.currentWorld);
+        int width = minecraft.gameWindow.getWidthPixels(), height = minecraft.gameWindow.getHeightPixels();
         var pixels = BufferUtils.createByteBuffer(width * height * 4);
         var hash = MessageDigest.getInstance("SHA-256");
         var icon = TextureRegistry.getTexture("minecraft:block/stone");
@@ -23,7 +23,7 @@ final class ParticleFrames {
             final int index;
 
             Billboard(int i, int x, int z) {
-                super(mc.currentWorld, 8.5 + x, 94 + (i % 3) * .375, 8.5 + z, 0, 0, 0);
+                super(minecraft.currentWorld, 8.5 + x, 94 + (i % 3) * .375, 8.5 + z, 0, 0, 0);
                 index = i;
             }
 
@@ -51,10 +51,10 @@ final class ParticleFrames {
             int n = 1;
             for (int x = -9; x <= 9; x++) for (int z = -9; z <= 9; z++) engine.add(new Billboard(n++, x, z));
             for (int yaw = 0; yaw < 360; yaw += 45) {
-                mc.thePlayer.moveTo(8.5, 93, 8.5, yaw, 12);
-                mc.thePlayer.yRotO = yaw;
-                mc.thePlayer.xRotO = 12;
-                Checks.settle(mc);
+                minecraft.thePlayer.moveTo(8.5, 93, 8.5, yaw, 12);
+                minecraft.thePlayer.yRotO = yaw;
+                minecraft.thePlayer.xRotO = 12;
+                Checks.settle(minecraft);
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 hash.update(pixels);
             }
@@ -62,7 +62,7 @@ final class ParticleFrames {
             System.out.println(
                     "CHECK billboards-" + calls[0] + " " + HexFormat.of().formatHex(hash.digest()));
         } finally {
-            engine.setWorld(mc.currentWorld);
+            engine.setWorld(minecraft.currentWorld);
         }
     }
 }

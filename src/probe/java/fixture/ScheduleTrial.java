@@ -36,8 +36,8 @@ public final class ScheduleTrial {
     }
 
     @SuppressWarnings("unchecked")
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        World world = mc.currentWorld;
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        World world = minecraft.currentWorld;
         var sorted = (TreeSet<NextTickListEntry>) Scenario.field(world, "tickNextTickList");
         var members = (Set<NextTickListEntry>) Scenario.field(world, "tickNextTickSet");
         var immediate = (Set<NextTickListEntry>) Scenario.field(world, "immediatelyUpdatedPositions");

@@ -43,9 +43,9 @@ public final class ShaderProgram {
 
     private long reading;
 
-    long reading(MemoryStack s) {
+    long reading(MemoryStack stack) {
         if (reading == 0)
-            reading = ShaderCache.module(s, GammaCurve.reading(pixels), shaderc_fragment_shader, "reading");
+            reading = ShaderCache.module(stack, GammaCurve.reading(pixels), shaderc_fragment_shader, "reading");
         return reading;
     }
     /** Where the vertices have their colour, or -1. */
@@ -154,9 +154,9 @@ public final class ShaderProgram {
                     .replace("gl_VertexID", "gl_VertexIndex")
                     .replace("gl_InstanceID", "gl_InstanceIndex");
             src = UNIFORM.matcher(src)
-                    .replaceAll(m -> m.group(1).equals("sampler2D")
-                            ? "\nlayout(binding=" + (locations.get(m.group(2)) - 4096 + 4) + ") uniform sampler2D "
-                                    + m.group(2) + ";"
+                    .replaceAll(match -> match.group(1).equals("sampler2D")
+                            ? "\nlayout(binding=" + (locations.get(match.group(2)) - 4096 + 4) + ") uniform sampler2D "
+                                    + match.group(2) + ";"
                             : "\n");
             src = src.replaceAll("\\btexture\\b(?!\\s*\\()", "btaTextureMatrix");
             for (int i = 0; i < 3; i++) {
@@ -206,26 +206,27 @@ public final class ShaderProgram {
                 src = link(src, fields, varying, slot);
                 if (packets != null) packets = link(packets, fields, varying, slot);
             }
-            try (var s = MemoryStack.stackPush()) {
+            try (var stack = MemoryStack.stackPush()) {
                 identity = identity * 0x100000001b3L + hash(header + src);
                 modules[slot] = ShaderCache.module(
-                        s,
+                        stack,
                         header + src,
                         slot == 0
                                 ? shaderc_vertex_shader
                                 : slot == 1 ? shaderc_fragment_shader : shaderc_geometry_shader,
                         "bta");
                 if (slot == 1) {
-                    neutral = NeutralPostShaders.link(s, this, stage.text, header + src);
+                    neutral = NeutralPostShaders.link(stack, this, stage.text, header + src);
                     alpha = GammaCurve.alpha(stage.text);
                     if (src.contains("void btaFinish()")) pixels = header + src;
                 }
-                if (packets != null) pulled = ShaderCache.module(s, header + packets, shaderc_vertex_shader, "terrain");
+                if (packets != null)
+                    pulled = ShaderCache.module(stack, header + packets, shaderc_vertex_shader, "terrain");
             }
         }
         if (pulled != 0)
-            try (var s = MemoryStack.stackPush()) {
-                ground = TerrainShaders.link(s, this);
+            try (var stack = MemoryStack.stackPush()) {
+                ground = TerrainShaders.link(stack, this);
             }
     }
 
@@ -259,12 +260,12 @@ public final class ShaderProgram {
 
     // Give a varying the same location in both stages.
     private static String link(String src, Pattern fields, Map<String, Integer> varying, int slot) {
-        return fields.matcher(src).replaceAll(m -> {
-            boolean vertexOut = slot == 0 && m.group(1).equals("out");
-            boolean fragmentIn = slot == 1 && m.group(1).equals("in");
-            if (!vertexOut && !fragmentIn) return m.group();
-            int index = varying.computeIfAbsent(m.group(3), key -> varying.size());
-            return "layout(location=" + index + ") " + m.group();
+        return fields.matcher(src).replaceAll(match -> {
+            boolean vertexOut = slot == 0 && match.group(1).equals("out");
+            boolean fragmentIn = slot == 1 && match.group(1).equals("in");
+            if (!vertexOut && !fragmentIn) return match.group();
+            int index = varying.computeIfAbsent(match.group(3), key -> varying.size());
+            return "layout(location=" + index + ") " + match.group();
         });
     }
 

@@ -7,129 +7,150 @@ import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.lighting.LightingEngineLegacy;
 
-/** BTA only expands the twelve most recent updates. Keep that mutable
- * window intact. Older boxes are stored as two position words in LIFO
- * order, restoring a mutable box when they reenter the window. */
+/**
+ * Holds the boxes of blocks whose light has to be updated.
+ *
+ * There can be hundreds of thousands. BTA only ever changes the newest twelve, by merging new boxes
+ * into them. Those stay objects here. All older ones are packed into two numbers each, and become an
+ * object again when they get back among the newest.
+ *
+ * The outer class only exists because BTA's {@code LightUpdate} can be seen by subclasses of its
+ * lighting engine alone.
+ */
 public abstract class LightUpdateStack extends LightingEngineLegacy {
+    /** A new box may be merged with this many of the newest ones. */
+    public static final int MERGE_WINDOW = 12;
+
     private LightUpdateStack(World world) {
         super(world);
     }
+
+    // A position takes 63 bits: x in the lowest 26, z in the next 26, y in the 11 above.
 
     public static long pack(int x, int y, int z) {
         return (x & 0x3ffffffL) | ((z & 0x3ffffffL) << 26) | ((y & 2047L) << 52);
     }
 
-    public static int x(long p) {
-        return (int) (p << 38 >> 38);
+    public static int x(long packed) {
+        return (int) (packed << 38 >> 38);
     }
 
-    public static int y(long p) {
-        return (int) (p << 1 >> 53);
+    public static int y(long packed) {
+        return (int) (packed << 1 >> 53);
     }
 
-    public static int z(long p) {
-        return (int) (p << 12 >> 38);
+    public static int z(long packed) {
+        return (int) (packed << 12 >> 38);
     }
 
-    public static final class Queue extends AbstractList<LightUpdate> {
+    public static final class Stack extends AbstractList<LightUpdate> {
+        /** The free bit of the first position, which says that the box is for sky light. */
+        private static final long SKY = Long.MIN_VALUE;
+
         private int size, peak;
-        // Only removed or sealed records can be borrowed. The 12 newest
-        // records remain live for expansion, including nested schedules.
-        private final LightUpdate[][] free = new LightUpdate[2][256];
-        private final int[] recycled = new int[2];
+        /** The box at each index, or null for one that is packed. */
+        private LightUpdate[] boxes = new LightUpdate[64];
+        /** Two positions for each packed box: its lowest and highest corner. */
+        private long[] corners = new long[128];
 
+        /** Objects to use again, for each light layer because a box cannot change its own. */
+        private final LightUpdate[][] free = new LightUpdate[2][256];
+
+        private final int[] freeCount = new int[2];
+
+        /** The most boxes there have been at once. */
         int peak() {
             return peak;
         }
-
-        void recycle(LightUpdate b) {
-            if (b.layer == null || b.getClass() != LightUpdate.class) return;
-            int k = b.layer.ordinal();
-            if (recycled[k] < free[k].length) free[k][recycled[k]++] = b;
-        }
-
-        private LightUpdate acquire(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
-            if (layer == null || recycled[layer.ordinal()] == 0) return new LightUpdate(layer, x, y, z, x1, y1, z1);
-            int k = layer.ordinal(), j = --recycled[k];
-            LightUpdate b = free[k][j];
-            free[k][j] = null;
-            b.minX = x;
-            b.minY = y;
-            b.minZ = z;
-            b.maxX = x1;
-            b.maxY = y1;
-            b.maxZ = z1;
-            return b;
-        }
-
-        void push(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
-            add(acquire(layer, x, y, z, x1, y1, z1));
-        }
-
-        private long[] positions = new long[128];
-        private LightUpdate[] live = new LightUpdate[64];
 
         @Override
         public int size() {
             return size;
         }
 
+        void push(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
+            add(newBox(layer, x, y, z, x1, y1, z1));
+        }
+
         @Override
-        public boolean add(LightUpdate value) {
-            if (size == live.length) {
-                live = Arrays.copyOf(live, size * 2);
-                positions = Arrays.copyOf(positions, size * 4);
+        public boolean add(LightUpdate box) {
+            if (size == boxes.length) {
+                boxes = Arrays.copyOf(boxes, size * 2);
+                corners = Arrays.copyOf(corners, size * 4);
             }
-            if (size >= 12) seal(size - 12);
-            live[size++] = value;
+            if (size >= MERGE_WINDOW) packBox(size - MERGE_WINDOW);
+            boxes[size++] = box;
             peak = Math.max(size, peak);
             modCount++;
             return true;
         }
 
-        private void seal(int i) {
-            LightUpdate b = live[i];
-            if (b == null || b.getClass() != LightUpdate.class || b.layer == null) return;
-            long lo = pack(b.minX, b.minY, b.minZ), hi = pack(b.maxX, b.maxY, b.maxZ);
-            // Exceptional coordinates must retain the full integer representation.
-            if (x(lo) != b.minX
-                    || y(lo) != b.minY
-                    || z(lo) != b.minZ
-                    || x(hi) != b.maxX
-                    || y(hi) != b.maxY
-                    || z(hi) != b.maxZ) return;
-            positions[2 * i] = lo | (b.layer == LightLayer.Sky ? Long.MIN_VALUE : 0);
-            positions[2 * i + 1] = hi;
-            live[i] = null;
-            recycle(b);
+        @Override
+        public LightUpdate get(int index) {
+            Objects.checkIndex(index, size);
+            if (boxes[index] != null) return boxes[index];
+            long low = corners[2 * index], high = corners[2 * index + 1];
+            LightLayer layer = (low & SKY) != 0 ? LightLayer.Sky : LightLayer.Block;
+            return boxes[index] = newBox(layer, x(low), y(low), z(low), x(high), y(high), z(high));
         }
 
         @Override
-        public LightUpdate get(int i) {
-            Objects.checkIndex(i, size);
-            if (live[i] != null) return live[i];
-            long a = positions[2 * i], b = positions[2 * i + 1];
-            return live[i] = acquire(a < 0 ? LightLayer.Sky : LightLayer.Block, x(a), y(a), z(a), x(b), y(b), z(b));
-        }
-
-        @Override
-        public LightUpdate remove(int i) {
-            LightUpdate update = get(i);
-            removeRange(i, i + 1);
-            return update;
+        public LightUpdate remove(int index) {
+            LightUpdate box = get(index);
+            removeRange(index, index + 1);
+            return box;
         }
 
         @Override
         protected void removeRange(int from, int to) {
             Objects.checkFromToIndex(from, to, size);
             if (size != to) {
-                System.arraycopy(positions, 2 * to, positions, 2 * from, 2 * (size - to));
-                System.arraycopy(live, to, live, from, size - to);
+                System.arraycopy(corners, 2 * to, corners, 2 * from, 2 * (size - to));
+                System.arraycopy(boxes, to, boxes, from, size - to);
             }
-            int end = size - (to - from);
-            Arrays.fill(live, end, size, null);
-            size = end;
+            int newSize = size - (to - from);
+            Arrays.fill(boxes, newSize, size, null);
+            size = newSize;
             modCount++;
+        }
+
+        private void packBox(int index) {
+            LightUpdate box = boxes[index];
+            if (box == null || box.getClass() != LightUpdate.class || box.layer == null) return;
+            long low = pack(box.minX, box.minY, box.minZ), high = pack(box.maxX, box.maxY, box.maxZ);
+            // Far outside the world a position does not fit. Such a box stays an object.
+            if (x(low) != box.minX
+                    || y(low) != box.minY
+                    || z(low) != box.minZ
+                    || x(high) != box.maxX
+                    || y(high) != box.maxY
+                    || z(high) != box.maxZ) return;
+            corners[2 * index] = low | (box.layer == LightLayer.Sky ? SKY : 0);
+            corners[2 * index + 1] = high;
+            boxes[index] = null;
+            recycle(box);
+        }
+
+        /** Takes back a box that has been removed and that nobody uses any more. */
+        void recycle(LightUpdate box) {
+            if (box.layer == null || box.getClass() != LightUpdate.class) return;
+            int layer = box.layer.ordinal();
+            if (freeCount[layer] < free[layer].length) free[layer][freeCount[layer]++] = box;
+        }
+
+        private LightUpdate newBox(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
+            if (layer == null || freeCount[layer.ordinal()] == 0) return new LightUpdate(layer, x, y, z, x1, y1, z1);
+            LightUpdate[] boxes = free[layer.ordinal()];
+            int last = --freeCount[layer.ordinal()];
+            LightUpdate box = boxes[last];
+            boxes[last] = null;
+            box.minX = x;
+            box.minY = y;
+            box.minZ = z;
+            box.maxX = x1;
+            box.maxY = y1;
+            box.maxZ = z1;
+            return box;
         }
     }
 }

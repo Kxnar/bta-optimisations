@@ -21,56 +21,20 @@ public final class PipelineHistory {
     /** The least recently needed ones are forgotten beyond this. */
     public static final int MOST = 192;
 
+    /** Size of one entry on disk. */
     public static final int BYTES = 84;
 
-    /** A pipeline of the program whose sources have this identity. */
-    public record Recipe(
-            long shader,
-            int color,
-            int depth,
-            int mode,
-            int face,
-            int front,
-            int compare,
-            boolean writeZ,
-            int mask,
-            int src,
-            int dst,
-            boolean offset,
-            long formats,
-            long strides,
-            boolean pulled,
-            boolean neutral,
-            long fields,
-            int grade,
-            boolean behind) {
-        static Recipe of(DrawPipelines.Key k) {
-            return new Recipe(
-                    k.shader().identity,
-                    k.color(),
-                    k.depth(),
-                    k.mode(),
-                    k.face(),
-                    k.front(),
-                    k.compare(),
-                    k.writeZ(),
-                    k.mask(),
-                    k.src(),
-                    k.dst(),
-                    k.offset(),
-                    k.formats(),
-                    k.strides(),
-                    k.pulled(),
-                    k.neutral(),
-                    k.fields(),
-                    k.grade(),
-                    k.behind());
-        }
+    /** Bits of an entry on disk. */
+    private static final int DEPTH_WRITE = 1,
+            DEPTH_BIAS = 2,
+            PULLS_VERTICES = 4,
+            NEUTRAL_POST = 8,
+            ONLY_BACKGROUND = 16;
 
-        DrawPipelines.Key with(ShaderProgram p) {
-            return new DrawPipelines.Key(
-                    p, color, depth, mode, face, front, compare, writeZ, mask, src, dst, offset, formats, strides,
-                    pulled, neutral, fields, grade, behind);
+    /** A pipeline of the program whose sources have this identity. */
+    public record Recipe(long shader, PipelineState state) {
+        static Recipe of(PipelineKey key) {
+            return new Recipe(key.shader().identity, key.state());
         }
     }
 
@@ -103,7 +67,7 @@ public final class PipelineHistory {
     }
 
     /** This one was needed in the middle of a frame. */
-    static void add(DrawPipelines.Key key) {
+    static void add(PipelineKey key) {
         if (key.shader().identity == 0) return;
         open();
         if (file == null) return;
@@ -116,28 +80,31 @@ public final class PipelineHistory {
 
     public static byte[] write(Collection<Recipe> all) {
         var out = ByteBuffer.allocate(all.size() * BYTES);
-        for (var r : all)
-            out.putLong(r.shader)
-                    .putInt(r.color)
-                    .putInt(r.depth)
-                    .putInt(r.mode)
-                    .putInt(r.face)
-                    .putInt(r.front)
-                    .putInt(r.compare)
-                    .putInt(r.mask)
-                    .putInt(r.src)
-                    .putInt(r.dst)
-                    .putInt(r.grade)
-                    .putLong(r.formats)
-                    .putLong(r.strides)
-                    .putLong(r.fields)
-                    .putInt((r.writeZ ? 1 : 0)
-                            | (r.offset ? 2 : 0)
-                            | (r.pulled ? 4 : 0)
-                            | (r.neutral ? 8 : 0)
-                            | (r.behind ? 16 : 0))
-                    .putInt(0)
-                    .putInt(0);
+        for (var recipe : all) {
+            var s = recipe.state;
+            int flags = (s.depthWrite() ? DEPTH_WRITE : 0)
+                    | (s.depthBias() ? DEPTH_BIAS : 0)
+                    | (s.pullsVertices() ? PULLS_VERTICES : 0)
+                    | (s.neutralPost() ? NEUTRAL_POST : 0)
+                    | (s.onlyBackground() ? ONLY_BACKGROUND : 0);
+            out.putLong(recipe.shader)
+                    .putInt(s.colorFormat())
+                    .putInt(s.depthFormat())
+                    .putInt(s.topology())
+                    .putInt(s.cullFace())
+                    .putInt(s.frontFace())
+                    .putInt(s.depthCompare())
+                    .putInt(s.colorMask())
+                    .putInt(s.blendSource())
+                    .putInt(s.blendDestination())
+                    .putInt(s.features())
+                    .putLong(s.vertexFormats())
+                    .putLong(s.vertexStrides())
+                    .putLong(s.vertexOffsets())
+                    .putInt(flags)
+                    // Unused.
+                    .putLong(0);
+        }
         return out.array();
     }
 
@@ -146,39 +113,33 @@ public final class PipelineHistory {
         if (page.length % BYTES != 0) return all;
         for (var in = ByteBuffer.wrap(page); in.hasRemaining(); ) {
             long shader = in.getLong();
-            int color = in.getInt(),
-                    depth = in.getInt(),
-                    mode = in.getInt(),
-                    face = in.getInt(),
-                    front = in.getInt(),
-                    compare = in.getInt(),
-                    mask = in.getInt(),
-                    src = in.getInt(),
-                    dst = in.getInt(),
-                    grade = in.getInt();
-            long formats = in.getLong(), strides = in.getLong(), fields = in.getLong();
-            int bits = in.getInt();
+            int colorFormat = in.getInt(), depthFormat = in.getInt();
+            int topology = in.getInt(), cullFace = in.getInt(), frontFace = in.getInt(), depthCompare = in.getInt();
+            int colorMask = in.getInt(), blendSource = in.getInt(), blendDestination = in.getInt();
+            int features = in.getInt();
+            long formats = in.getLong(), strides = in.getLong(), offsets = in.getLong();
+            int flags = in.getInt();
             in.getLong();
-            all.add(new Recipe(
-                    shader,
-                    color,
-                    depth,
-                    mode,
-                    face,
-                    front,
-                    compare,
-                    (bits & 1) != 0,
-                    mask,
-                    src,
-                    dst,
-                    (bits & 2) != 0,
+            var state = new PipelineState(
+                    colorFormat,
+                    depthFormat,
+                    topology,
+                    cullFace,
+                    frontFace,
+                    depthCompare,
+                    (flags & DEPTH_WRITE) != 0,
+                    colorMask,
+                    blendSource,
+                    blendDestination,
+                    (flags & DEPTH_BIAS) != 0,
                     formats,
                     strides,
-                    (bits & 4) != 0,
-                    (bits & 8) != 0,
-                    fields,
-                    grade,
-                    (bits & 16) != 0));
+                    (flags & PULLS_VERTICES) != 0,
+                    (flags & NEUTRAL_POST) != 0,
+                    offsets,
+                    features,
+                    (flags & ONLY_BACKGROUND) != 0);
+            all.add(new Recipe(shader, state));
         }
         return all;
     }

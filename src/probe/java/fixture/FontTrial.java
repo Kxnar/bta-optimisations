@@ -13,17 +13,17 @@ import net.minecraft.core.util.helper.MathHelper;
 final class FontTrial {
     private static final String LABEL = "AAAABBBB";
 
-    static void glyphs(Minecraft mc, int expected) {
-        int width = mc.font.stringWidth(Fonts.DEFAULT, LABEL);
-        if (width != expected || mc.font.stringWidth(Fonts.DEFAULT, LABEL) != width)
+    static void glyphs(Minecraft minecraft, int expected) {
+        int width = minecraft.font.stringWidth(Fonts.DEFAULT, LABEL);
+        if (width != expected || minecraft.font.stringWidth(Fonts.DEFAULT, LABEL) != width)
             throw new AssertionError("pack glyph width " + width + " expected " + expected);
     }
 
-    static int current(Minecraft mc) {
-        return mc.font.stringWidth(Fonts.DEFAULT, LABEL);
+    static int current(Minecraft minecraft) {
+        return minecraft.font.stringWidth(Fonts.DEFAULT, LABEL);
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         var test = new Checks();
         for (int n : FontFile.CHARACTER_INDICES) test.data.writeInt(n);
         var keys = List.of(
@@ -44,17 +44,17 @@ final class FontTrial {
         for (var font : List.of(Fonts.DEFAULT, Fonts.UNICODE, Fonts.MONOSPACE)) {
             for (int pass = 0; pass < 32; pass++)
                 for (String s : keys) {
-                    double raw = mc.font.stringWidthDouble(font, s);
-                    int n = mc.font.stringWidth(font, s);
+                    double raw = minecraft.font.stringWidthDouble(font, s);
+                    int n = minecraft.font.stringWidth(font, s);
                     if (n != MathHelper.ceil(raw)) throw new AssertionError("wrong measured width");
                     test.data.writeDouble(raw);
                     test.data.writeInt(n);
-                    test.data.writeDouble(mc.font.stringWidthDouble(s));
+                    test.data.writeDouble(minecraft.font.stringWidthDouble(s));
                 }
             var label = new StringBuilder("Status");
             for (int k = 0; k < 8; k++) {
                 label.append('X');
-                test.data.writeInt(mc.font.stringWidth(font, label));
+                test.data.writeInt(minecraft.font.stringWidth(font, label));
             }
         }
         var custom = new FontDefault("test") {
@@ -66,12 +66,12 @@ final class FontTrial {
                 return false;
             }
         };
-        for (int i = 0; i < 8; i++) mc.font.stringWidth(custom, LABEL);
+        for (int i = 0; i < 8; i++) minecraft.font.stringWidth(custom, LABEL);
         if (custom.calls != 8 * LABEL.length()) throw new AssertionError("custom font skipped");
         test.report("glyphs-" + FontFile.CHARACTER_INDICES.length);
     }
 
-    static void trial(Minecraft mc) throws Exception {
+    static void trial(Minecraft minecraft) throws Exception {
         String[] labels = new String[256];
         for (int i = 0; i < labels.length; i++)
             labels[i] = switch (i % 4) {
@@ -86,7 +86,7 @@ final class FontTrial {
             long start = System.nanoTime();
             for (int i = 0; i < 1048576; i++) {
                 String key = labels[(i & 31) == 31 ? (i >> 5) & 255 : i & 31];
-                int n = mc.font.stringWidth(Fonts.DEFAULT, key);
+                int n = minecraft.font.stringWidth(Fonts.DEFAULT, key);
                 code = code * 31 + n;
             }
             long dt = System.nanoTime() - start;

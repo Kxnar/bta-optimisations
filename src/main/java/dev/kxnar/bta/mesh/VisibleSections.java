@@ -163,14 +163,14 @@ public final class VisibleSections {
         stale = true;
     }
 
-    private static long packBox(byte[] b) {
-        if (b == null) return 0L;
-        return (b[0] & 0xffL)
-                | (b[1] & 0xffL) << 8
-                | (b[2] & 0xffL) << 16
-                | (b[3] & 0xffL) << 24
-                | (b[4] & 0xffL) << 32
-                | (b[5] & 0xffL) << 40
+    private static long packBox(byte[] bytes) {
+        if (bytes == null) return 0L;
+        return (bytes[0] & 0xffL)
+                | (bytes[1] & 0xffL) << 8
+                | (bytes[2] & 0xffL) << 16
+                | (bytes[3] & 0xffL) << 24
+                | (bytes[4] & 0xffL) << 32
+                | (bytes[5] & 0xffL) << 40
                 | Long.MIN_VALUE;
     }
 

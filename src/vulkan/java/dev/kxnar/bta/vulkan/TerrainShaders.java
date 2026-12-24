@@ -46,20 +46,22 @@ final class TerrainShaders {
     }
 
     /** A program that shares the texture units of BTA's, or null. */
-    static ShaderProgram link(MemoryStack s, ShaderProgram p) {
-        if (OFF || !Swapchain.DIRECT || p.stages.size() != 2) return null;
-        for (var stage : p.stages) if (!digest(stage.text).equals(stage.kind == 35633 ? VERTEX : FRAGMENT)) return null;
-        var g = new ShaderProgram(p.units);
+    static ShaderProgram link(MemoryStack stack, ShaderProgram program) {
+        if (OFF || !Swapchain.DIRECT || program.stages.size() != 2) return null;
+        for (var stage : program.stages)
+            if (!digest(stage.text).equals(stage.kind == 35633 ? VERTEX : FRAGMENT)) return null;
+        var g = new ShaderProgram(program.units);
         g.name = "ground";
         g.bytes = SIZE;
-        g.samplers = p.samplers;
+        g.samplers = program.samplers;
         String head = "#version 450\n" + BLOCK;
         String images = "";
         for (String name : new String[] {"colortex", "lighttex", "emissivetex", "colormasktex"})
-            images += "layout(binding=" + (p.locations.get(name) - 4096 + 4) + ") uniform sampler2D " + name + ";\n";
-        g.pulled = ShaderCache.module(s, head + VERTICES, shaderc_vertex_shader, "ground");
+            images += "layout(binding=" + (program.locations.get(name) - 4096 + 4) + ") uniform sampler2D " + name
+                    + ";\n";
+        g.pulled = ShaderCache.module(stack, head + VERTICES, shaderc_vertex_shader, "ground");
         g.pixels = head + images + PIXELS;
-        g.modules[1] = ShaderCache.module(s, g.pixels, shaderc_fragment_shader, "ground");
+        g.modules[1] = ShaderCache.module(stack, g.pixels, shaderc_fragment_shader, "ground");
         g.identity = ShaderProgram.hash(head + VERTICES + g.pixels);
         linked = true;
         return g;
@@ -99,7 +101,7 @@ final class TerrainShaders {
      * Fill in what the pair needs from BTA's current state.
      * @return false if BTA's own shader has to be used
      */
-    static boolean fill(ShaderProgram p, ShaderProgram g, int height, Vector3d camera) {
+    static boolean fill(ShaderProgram program, ShaderProgram g, int height, Vector3d camera) {
         if (RendererChoice.AUDIT && Boolean.getBoolean("btaopt.passes")) return false;
         Matrix4fc proj = GLRenderer.projectionM4f();
         // Distance follows from the pixel and w only in an ordinary perspective.
@@ -113,8 +115,8 @@ final class TerrainShaders {
                 || proj.m12() != 0
                 || proj.m30() != 0
                 || proj.m31() != 0) return false;
-        ByteBuffer from = p.data, to = g.data;
-        var at = p.locations;
+        ByteBuffer from = program.data, to = g.data;
+        var at = program.locations;
         int diffuse = at.get("lightSourceDiffuse1"),
                 ambient = at.get("lightModelAmbient"),
                 color = at.get("uColor"),
@@ -128,9 +130,9 @@ final class TerrainShaders {
             turn.set(cells).mul(model).setTranslation(0, 0, 0);
             if (!rigid()) return false;
         }
-        var fogBlock = OpenGlOnVulkan.blocks[p.bindings[1]];
+        var fogBlock = OpenGlOnVulkan.blocks[program.bindings[1]];
         if (fogBlock == null || fogBlock.shadow == null) return false;
-        int fog = OpenGlOnVulkan.blockAt[p.bindings[1]];
+        int fog = OpenGlOnVulkan.blockAt[program.bindings[1]];
         ByteBuffer f = fogBlock.shadow;
 
         product.set(proj).mul(part.set(GLRenderer.viewM4f()));

@@ -33,9 +33,9 @@ abstract class FinalSaveMixin {
                                 target =
                                         "Lnet/minecraft/client/Minecraft;changeWorld(Lnet/minecraft/client/world/WorldClient;)V"),
                 allow = 1)
-        private void opt$leave(Minecraft mc, WorldClient destination) {
-            if (destination != null || mc.isMultiplayerWorld()) mc.changeWorld(destination);
-            else WorldCloser.menu(mc.currentWorld, () -> mc.changeWorld(null));
+        private void opt$leave(Minecraft minecraft, WorldClient destination) {
+            if (destination != null || minecraft.isMultiplayerWorld()) minecraft.changeWorld(destination);
+            else WorldCloser.menu(minecraft.currentWorld, () -> minecraft.changeWorld(null));
         }
     }
 

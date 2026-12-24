@@ -20,9 +20,9 @@ final class SectionTrial {
         if (!section.rebuild(priority)) throw new AssertionError("missing section");
     }
 
-    static void run(Minecraft mc, boolean time) throws Exception {
-        var world = mc.currentWorld;
-        var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
+    static void run(Minecraft minecraft, boolean time) throws Exception {
+        var world = minecraft.currentWorld;
+        var terrain = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
         var tiles = new ObjectArrayList<TileEntity>();
         var section = (ChunkRendererMultiDraw) terrain.createChunkRenderer(world, tiles, -16, 112, 0, 16);
         try {

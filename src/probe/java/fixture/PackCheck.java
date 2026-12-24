@@ -32,10 +32,10 @@ final class PackCheck {
         return out.toByteArray();
     }
 
-    private static void refresh(Minecraft mc, int expected) throws Exception {
+    private static void refresh(Minecraft minecraft, int expected) throws Exception {
         int generation = TextureRegistry.reloadGeneration;
         List<Throwable> errors = new ArrayList<>();
-        mc.textureManager.refreshTextures(errors);
+        minecraft.textureManager.refreshTextures(errors);
         if (!errors.isEmpty() || TextureRegistry.reloadGeneration != generation + 1) throw new AssertionError(errors);
         var stone = TextureRegistry.getTexture("minecraft:block/stone");
         if (TextureRegistry.worldAtlas.colorImage.getRGB(stone.iconX, stone.iconY) != expected)
@@ -83,12 +83,12 @@ final class PackCheck {
         System.out.println("FIXTURE shader relink stock=" + stock + " passes=64");
     }
 
-    static void verify(Minecraft mc) throws Exception {
-        var stack = mc.texturePackList.selectedPacks;
+    static void verify(Minecraft minecraft) throws Exception {
+        var stack = minecraft.texturePackList.selectedPacks;
         if (!stack.isEmpty()) throw new AssertionError("expected clean pack list");
         var stone = TextureRegistry.getTexture("minecraft:block/stone");
         int base = TextureRegistry.worldAtlas.colorImage.getRGB(stone.iconX, stone.iconY);
-        int oldWidth = FontTrial.current(mc);
+        int oldWidth = FontTrial.current(minecraft);
         var folder = Files.createDirectory(Path.of("pack-test"));
         String name = "assets/minecraft/textures/block/stone.png";
         var file = folder.resolve(name);
@@ -114,30 +114,30 @@ final class PackCheck {
             directory.readTexturePackManifest();
             zipped.readTexturePackManifest();
             stack.add(directory);
-            refresh(mc, red);
+            refresh(minecraft, red);
             relink(false);
-            FontTrial.glyphs(mc, 40);
+            FontTrial.glyphs(minecraft, 40);
             Arrays.fill(metrics, (byte) 15);
             Files.write(widths, metrics);
             Files.write(file, image(green));
             Files.setLastModifiedTime(file, timestamp);
-            refresh(mc, green);
-            FontTrial.glyphs(mc, 72);
+            refresh(minecraft, green);
+            FontTrial.glyphs(minecraft, 72);
             stack.add(zipped);
-            refresh(mc, blue);
+            refresh(minecraft, blue);
             Collections.swap(stack, 0, 1);
-            refresh(mc, green);
+            refresh(minecraft, green);
             Files.delete(file);
             Files.delete(widths);
-            refresh(mc, blue);
+            refresh(minecraft, blue);
             stack.remove(zipped);
-            refresh(mc, base);
+            refresh(minecraft, base);
         } finally {
             stack.clear();
             zipped.closeTexturePackFile();
         }
-        refresh(mc, base);
-        FontTrial.glyphs(mc, oldWidth);
+        refresh(minecraft, base);
+        FontTrial.glyphs(minecraft, oldWidth);
         relink(true);
     }
 }

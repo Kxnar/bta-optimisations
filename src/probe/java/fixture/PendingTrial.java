@@ -11,8 +11,8 @@ import net.minecraft.core.world.pos.ChunkPos;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 
 final class PendingTrial {
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        var world = mc.currentWorld;
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        var world = minecraft.currentWorld;
         var directory = Files.createDirectory(Path.of("pending-test")).toFile();
         var queue = new ChunkLoaderRegionAsync(directory);
         var lock = (Lock) Scenario.field(queue, "lockChunksToSave");
@@ -25,7 +25,7 @@ final class PendingTrial {
         lock.lock();
         try {
             if (queue.chunkExists(world, -32, -32)) throw new AssertionError("unexpected fixture chunk");
-            for (Chunk c : chunks) queue.saveChunk(world, c);
+            for (Chunk chunk : chunks) queue.saveChunk(world, chunk);
             queue.saveChunk(world, chunks[0]);
             var saved = (Queue<?>) Scenario.field(queue, "chunksToSave");
             if (saved.size() != 128) throw new AssertionError("wrong pending count");
@@ -45,13 +45,13 @@ final class PendingTrial {
             }
             if (queue.chunkExists(null, -32, -32) || queue.loadChunk(world, -32, -32) != null)
                 throw new AssertionError("cross-world or premature publication");
-            Chunk c = chunks[0];
+            Chunk chunk = chunks[0];
             try {
-                c.pos.set(-2, -2);
+                chunk.pos.set(-2, -2);
                 if (queue.chunkExists(world, -32, -32) || !queue.chunkExists(world, -2, -2))
                     throw new AssertionError("mutable position");
             } finally {
-                c.pos.set(-32, -32);
+                chunk.pos.set(-32, -32);
             }
             var duplicate = new Chunk(world, new ChunkPos(-32, -32));
             queue.saveChunk(world, duplicate);
@@ -67,8 +67,9 @@ final class PendingTrial {
         }
         lock.lock();
         try {
-            for (Chunk c : chunks)
-                if (!queue.chunkExists(world, c.pos.x, c.pos.z)) throw new AssertionError("missing committed chunk");
+            for (Chunk chunk : chunks)
+                if (!queue.chunkExists(world, chunk.pos.x, chunk.pos.z))
+                    throw new AssertionError("missing committed chunk");
             if (queue.chunkExists(world, -2, -2)) throw new AssertionError("stale position");
             var last = queue.loadChunk(world, -32, -32);
             if (last == null || last.isTerrainPopulated) throw new AssertionError("last write lost");

@@ -80,9 +80,9 @@ final class CompatTests {
                 if (!method.name.startsWith("gl")) continue;
                 assert (method.access & ACC_NATIVE) == 0;
                 boolean goes = false;
-                for (var op : method.instructions)
-                    if (op instanceof MethodInsnNode m && m.owner.equals("dev/kxnar/bta/vulkan/OpenGlOnVulkan"))
-                        goes = true;
+                for (var instruction : method.instructions)
+                    if (instruction instanceof MethodInsnNode m
+                            && m.owner.equals("dev/kxnar/bta/vulkan/OpenGlOnVulkan")) goes = true;
                 assert goes == OpenGlCallRewriter.supports(method.name, method.desc);
                 if (goes) served++;
             }

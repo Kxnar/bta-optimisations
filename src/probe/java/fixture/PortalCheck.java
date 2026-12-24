@@ -54,8 +54,8 @@ final class PortalCheck {
         return handler.attemptToTeleportToClosestPortal(world, entity, color, from, to);
     }
 
-    static void verify(Minecraft mc, boolean timed) throws Exception {
-        var probe = new PortalCheck(mc.currentWorld);
+    static void verify(Minecraft minecraft, boolean timed) throws Exception {
+        var probe = new PortalCheck(minecraft.currentWorld);
         var data = new Checks();
         try {
             int id = Blocks.PORTAL_NETHER.id();

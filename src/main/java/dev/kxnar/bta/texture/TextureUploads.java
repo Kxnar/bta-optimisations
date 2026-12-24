@@ -80,10 +80,15 @@ public final class TextureUploads {
         }
 
         @Override
-        public boolean equals(Object o) {
-            if (this == o) return true;
-            if (!(o instanceof Key k)) return false;
-            return id == k.id && level == k.level && x == k.x && y == k.y && width == k.width && height == k.height;
+        public boolean equals(Object object) {
+            if (this == object) return true;
+            if (!(object instanceof Key key)) return false;
+            return id == key.id
+                    && level == key.level
+                    && x == key.x
+                    && y == key.y
+                    && width == key.width
+                    && height == key.height;
         }
     }
 
@@ -146,9 +151,9 @@ public final class TextureUploads {
             Key key = probe.set(id, level, x, y, width, height);
             var entries = atlas.entrySet().iterator();
             while (entries.hasNext()) {
-                var e = entries.next();
-                if (key.overlaps(e.getKey())) {
-                    bytes -= e.getValue().data.capacity();
+                var entry = entries.next();
+                if (key.overlaps(entry.getKey())) {
+                    bytes -= entry.getValue().data.capacity();
                     entries.remove();
                 }
             }

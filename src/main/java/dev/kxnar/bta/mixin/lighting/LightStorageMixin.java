@@ -14,11 +14,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class LightStorageMixin implements SharedLightPages.Writable {
     @Inject(method = "setLightLevel", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$light(LightLayer layer, ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
-        if (SharedLightPages.unchanged((ChunkSection) (Object) this, layer, value)) ci.cancel();
+        if (SharedLightPages.alreadyHas((ChunkSection) (Object) this, layer, value)) ci.cancel();
     }
 
     @Inject(method = "setChunkSectionData", at = @At("HEAD"), allow = 1)
     private void opt$detach(CallbackInfoReturnable<Integer> cir) {
-        SharedLightPages.write((ChunkSection) (Object) this);
+        SharedLightPages.unshare((ChunkSection) (Object) this);
     }
 }

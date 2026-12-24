@@ -33,17 +33,17 @@ abstract class StockMixin {
 
     @Inject(method = "setBlockId", at = @At("HEAD"), allow = 1)
     private void opt$blocks(ChunkSectionTilePosc pos, int id, CallbackInfo ci) {
-        if (blocks == null && id != 0 && pos.inBounds()) blocks = ChunkMemoryPool.blocks(true);
+        if (blocks == null && id != 0 && pos.inBounds()) blocks = ChunkMemoryPool.takeBlocks(true);
     }
 
     @Inject(method = "setData(Lnet/minecraft/core/world/pos/ChunkSectionTilePosc;I)V", at = @At("HEAD"), allow = 1)
     private void opt$data(ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
-        if (data == null && blocks != null && pos.inBounds()) data = ChunkMemoryPool.data();
+        if (data == null && blocks != null && pos.inBounds()) data = ChunkMemoryPool.takeBlockData();
     }
 
     @Inject(method = "setLightLevel", at = @At("HEAD"), allow = 1)
     private void opt$light(LightLayer layer, ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
-        if (lightData == null && pos.inBounds()) lightData = ChunkMemoryPool.page(true);
+        if (lightData == null && pos.inBounds()) lightData = ChunkMemoryPool.takePage(true);
     }
 
     /** Reuse pooled Chunk shells and their old-gen height/climate/biome arrays when loading from disk. */
@@ -60,9 +60,9 @@ abstract class StockMixin {
                                 target = "(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"),
                 allow = 1)
         private static Chunk opt$chunk(World world, int x, int z) {
-            Chunk c = ChunkMemoryPool.chunk(world, x, z);
-            opt$loading.set(c);
-            return c;
+            Chunk chunk = ChunkMemoryPool.takeChunk(world, x, z);
+            opt$loading.set(chunk);
+            return chunk;
         }
 
         @Redirect(
@@ -74,10 +74,10 @@ abstract class StockMixin {
                 allow = 1)
         private static short[] opt$height(ChunkReader reader) {
             short[] src = reader.getHeightMap();
-            Chunk c = opt$loading.get();
-            if (src != null && c != null && src.length == 256 && c.heightMap.length == 256) {
-                System.arraycopy(src, 0, c.heightMap, 0, 256);
-                return c.heightMap;
+            Chunk chunk = opt$loading.get();
+            if (src != null && chunk != null && src.length == 256 && chunk.heightMap.length == 256) {
+                System.arraycopy(src, 0, chunk.heightMap, 0, 256);
+                return chunk.heightMap;
             }
             return src;
         }
@@ -91,10 +91,10 @@ abstract class StockMixin {
                 allow = 1)
         private static double[] opt$temp(ChunkReader reader) {
             double[] src = reader.getTemperatureMap();
-            Chunk c = opt$loading.get();
-            if (src != null && c != null && src.length == 256 && c.temperature.length == 256) {
-                System.arraycopy(src, 0, c.temperature, 0, 256);
-                return c.temperature;
+            Chunk chunk = opt$loading.get();
+            if (src != null && chunk != null && src.length == 256 && chunk.temperature.length == 256) {
+                System.arraycopy(src, 0, chunk.temperature, 0, 256);
+                return chunk.temperature;
             }
             return src;
         }
@@ -108,10 +108,10 @@ abstract class StockMixin {
                 allow = 1)
         private static double[] opt$humid(ChunkReader reader) {
             double[] src = reader.getHumidityMap();
-            Chunk c = opt$loading.get();
-            if (src != null && c != null && src.length == 256 && c.humidity.length == 256) {
-                System.arraycopy(src, 0, c.humidity, 0, 256);
-                return c.humidity;
+            Chunk chunk = opt$loading.get();
+            if (src != null && chunk != null && src.length == 256 && chunk.humidity.length == 256) {
+                System.arraycopy(src, 0, chunk.humidity, 0, 256);
+                return chunk.humidity;
             }
             return src;
         }

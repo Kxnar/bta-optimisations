@@ -110,11 +110,11 @@ public final class ModCompatibility {
         var node = read(code);
         for (var change : changes(mod, node)) changes.add(change);
         for (var method : node.methods)
-            for (var op : method.instructions) {
-                if (op instanceof FieldInsnNode field
+            for (var instruction : method.instructions) {
+                if (instruction instanceof FieldInsnNode field
                         && field.owner.equals("net/minecraft/core/world/chunk/ChunkSection")
                         && Set.of("blocks", "data", "lightData", "biome").contains(field.name)) storage.add(mod);
-                if (op instanceof MethodInsnNode call
+                if (instruction instanceof MethodInsnNode call
                         && call.owner.startsWith("org/lwjgl/opengl/")
                         && !(call.owner.matches("org/lwjgl/opengl/GL\\d\\dC?")
                                 && OpenGlCallRewriter.supports(call.name, call.desc)))
@@ -151,9 +151,9 @@ public final class ModCompatibility {
         var owners = new LinkedHashSet<String>();
         for (var note : notes(node.visibleAnnotations, node.invisibleAnnotations)) {
             if (!note.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")) continue;
-            for (Object o : list(value(note, "value"))) owners.add(((Type) o).getInternalName());
-            for (Object o : list(value(note, "targets")))
-                owners.add(o.toString().replace('.', '/'));
+            for (Object object : list(value(note, "value"))) owners.add(((Type) object).getInternalName());
+            for (Object object : list(value(note, "targets")))
+                owners.add(object.toString().replace('.', '/'));
         }
         return owners;
     }
@@ -169,14 +169,14 @@ public final class ModCompatibility {
                 if (kind.equals("Overwrite;")) names = List.of(method.name);
                 else {
                     names = new ArrayList<>();
-                    for (Object o : list(value(note, "method"))) names.add(name(o.toString()));
+                    for (Object object : list(value(note, "method"))) names.add(name(object.toString()));
                     if (names.isEmpty()) continue;
                 }
                 boolean redirect = kind.equals("Redirect;");
                 var calls = new HashSet<String>();
                 for (Object at : list(value(note, "at")))
-                    if (at instanceof AnnotationNode a && value(a, "target") != null)
-                        calls.add(value(a, "target").toString().replaceAll("\\s", ""));
+                    if (at instanceof AnnotationNode annotation && value(annotation, "target") != null)
+                        calls.add(value(annotation, "target").toString().replaceAll("\\s", ""));
                 for (String owner : owners)
                     for (String name : names)
                         result.add(new Change(
@@ -223,11 +223,11 @@ public final class ModCompatibility {
         for (var method : mixin.methods)
             for (var note : notes(method.visibleAnnotations, method.invisibleAnnotations)) {
                 boolean here = false;
-                for (Object o : list(value(note, "method"))) here |= same(name(o.toString()), name);
+                for (Object object : list(value(note, "method"))) here |= same(name(object.toString()), name);
                 if (here)
                     for (Object at : list(value(note, "at")))
-                        if (at instanceof AnnotationNode a && value(a, "target") != null)
-                            all.add(value(a, "target").toString().replaceAll("\\s", ""));
+                        if (at instanceof AnnotationNode annotation && value(annotation, "target") != null)
+                            all.add(value(annotation, "target").toString().replaceAll("\\s", ""));
             }
         return all;
     }

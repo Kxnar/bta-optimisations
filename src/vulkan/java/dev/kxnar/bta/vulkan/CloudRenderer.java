@@ -54,29 +54,30 @@ public final class CloudRenderer {
         if (!known) return false;
         int[] units = new int[8];
         units[0] = p.units[p.locations.get("colortex") - 4096];
-        try (var s = MemoryStack.stackPush()) {
-            layer = program(s, units, "#define LAYER\n");
-            walls = program(s, units, "");
+        try (var stack = MemoryStack.stackPush()) {
+            layer = program(stack, units, "#define LAYER\n");
+            walls = program(stack, units, "");
         }
         return true;
     }
 
-    private static ShaderProgram program(MemoryStack s, int[] units, String define) {
-        var g = new ShaderProgram(units);
-        g.name = "clouds";
-        g.bytes = SIZE;
-        g.samplers = 1;
-        g.pulled = ShaderCache.module(s, "#version 450\n" + define + BLOCK + VERTICES, shaderc_vertex_shader, "clouds");
-        g.pixels = "#version 450\n" + define + BLOCK + PIXELS;
-        g.modules[1] = ShaderCache.module(s, g.pixels, shaderc_fragment_shader, "clouds");
-        return g;
+    private static ShaderProgram program(MemoryStack stack, int[] units, String define) {
+        var program = new ShaderProgram(units);
+        program.name = "clouds";
+        program.bytes = SIZE;
+        program.samplers = 1;
+        program.pulled = ShaderCache.module(
+                stack, "#version 450\n" + define + BLOCK + VERTICES, shaderc_vertex_shader, "clouds");
+        program.pixels = "#version 450\n" + define + BLOCK + PIXELS;
+        program.modules[1] = ShaderCache.module(stack, program.pixels, shaderc_fragment_shader, "clouds");
+        return program;
     }
 
     static void release() {
-        for (var g : new ShaderProgram[] {layer, walls})
-            if (g != null) {
-                OpenGlOnVulkan.pipe.drop(g);
-                g.release();
+        for (var program : new ShaderProgram[] {layer, walls})
+            if (program != null) {
+                OpenGlOnVulkan.pipe.drop(program);
+                program.release();
             }
         layer = walls = null;
     }

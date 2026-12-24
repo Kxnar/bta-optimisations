@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin.lighting;
 
-import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.LoadedChunkLookup;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
@@ -93,7 +93,7 @@ abstract class Lights extends LightingEngineLegacy {
         private int opt$id(World world, int x, int y, int z) {
             ChunkSection section = opt$interior;
             if (section == null) return world.getBlockId(x, y, z);
-            int id = section.blocks == null ? 0 : section.blocks[(y & 15) << 8 | (z & 15) << 4 | (x & 15)] & 0x3fff;
+            int id = BlockCells.id(section.blocks, BlockCells.index(x, y, z));
             int value = Blocks.getBlock(id).id();
             if (opt$audit && value != world.getBlockId(x, y, z)) throw new AssertionError("interior block");
             return value;
@@ -152,7 +152,7 @@ abstract class Lights extends LightingEngineLegacy {
         @Unique
         private static int opt$packed(ChunkSection section, World world, LightLayer layer, int x, int y, int z) {
             byte[] values = section.lightData;
-            byte pair = values == null ? 0 : values[(y & 15) << 8 | (z & 15) << 4 | (x & 15)];
+            byte pair = values == null ? 0 : values[BlockCells.index(x, y, z)];
             int value = layer == LightLayer.Sky
                     ? LightIndexHelper.skyLightFromIndex(pair)
                     : LightIndexHelper.blockLightFromIndex(pair);
@@ -207,14 +207,14 @@ abstract class Lights extends LightingEngineLegacy {
                     if (world.getWorldType().hasCeiling() && layer == LightLayer.Sky) return;
                     ChunkSection section = chunk.getSection(y >> 4);
                     if (section.getClass() == ChunkSection.class) {
-                        int pos = (y & 15) << 8 | (z & 15) << 4 | (x & 15);
+                        int pos = BlockCells.index(x, y, z);
                         byte light = section.lightData == null ? 0 : section.lightData[pos];
                         int actual, expected = value;
                         if (layer == LightLayer.Sky) {
                             if (y >= chunk.heightMap[(z & 15) << 4 | (x & 15)]) expected = 15;
                             actual = LightIndexHelper.skyLightFromIndex(light);
                         } else {
-                            int id = section.blocks == null ? 0 : section.blocks[pos] & 0x3fff;
+                            int id = BlockCells.id(section.blocks, pos);
                             expected = Math.max(
                                     expected,
                                     Blocks.lightEmission[Blocks.getBlock(id).id()]);
@@ -236,56 +236,6 @@ abstract class Lights extends LightingEngineLegacy {
                 }
             }
             neighborLightPropagationChanged(engine, world, layer, x, y, z, value);
-        }
-    }
-
-    @Mixin(value = LightingEngineLegacy.class, remap = false)
-    abstract static class Recycle {
-        @Unique
-        private final Thread opt$ownerThread = Thread.currentThread();
-
-        @Unique
-        private final LightUpdate[][] opt$spares = new LightUpdate[2][256];
-
-        @Unique
-        private final int[] opt$counts = new int[2];
-
-        @Redirect(
-                method = "scheduleLightingUpdate",
-                at = @At(value = "NEW", target = "net/minecraft/core/world/lighting/LightingEngineLegacy$LightUpdate"),
-                allow = 1)
-        private LightUpdate opt$allocate(LightLayer layer, int x, int y, int z, int endX, int endY, int endZ) {
-            if (TickSlicer.self() != opt$ownerThread || layer == null || opt$counts[layer.ordinal()] == 0)
-                return new LightUpdate(layer, x, y, z, endX, endY, endZ);
-            int slot = layer.ordinal();
-            int index = --opt$counts[slot];
-            LightUpdate update = opt$spares[slot][index];
-            opt$spares[slot][index] = null;
-            update.minX = x;
-            update.minY = y;
-            update.minZ = z;
-            update.maxX = endX;
-            update.maxY = endY;
-            update.maxZ = endZ;
-            return update;
-        }
-
-        @Redirect(
-                method = "updatingLighting",
-                at =
-                        @At(
-                                value = "INVOKE",
-                                target =
-                                        "Lnet/minecraft/core/world/lighting/LightingEngineLegacy$LightUpdate;performLightUpdate(Lnet/minecraft/core/world/lighting/LightingEngine;Lnet/minecraft/core/world/World;)V"),
-                allow = 1)
-        private void opt$process(LightUpdate update, LightingEngine engine, World world) {
-            // The stack has already popped this box. Inner updates can run recursively.
-            // Never recycle a live, foreign or partially processed update.
-            update.performLightUpdate(engine, world);
-            if (TickSlicer.self() != opt$ownerThread || update.getClass() != LightUpdate.class || update.layer == null)
-                return;
-            int slot = update.layer.ordinal();
-            if (opt$counts[slot] < opt$spares[slot].length) opt$spares[slot][opt$counts[slot]++] = update;
         }
     }
 }

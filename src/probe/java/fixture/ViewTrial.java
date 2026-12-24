@@ -10,9 +10,9 @@ import org.lwjgl.opengl.GL41;
 final class ViewTrial {
     private static final int ITERATIONS = 4096;
 
-    static void measure(Minecraft mc) throws Exception {
-        var renderer = mc.renderGlobal;
-        var frustum = mc.activeCamera.getFrustum();
+    static void measure(Minecraft minecraft) throws Exception {
+        var renderer = minecraft.renderGlobal;
+        var frustum = minecraft.activeCamera.getFrustum();
         var slots = (ChunkRenderer[]) Scenario.field(renderer, "chunkRenderers");
         BitSet active = new BitSet(slots.length);
         BitSet expected = new BitSet(slots.length);

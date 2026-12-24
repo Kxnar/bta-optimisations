@@ -2,6 +2,7 @@ package dev.kxnar.bta.mixin.mesh;
 
 import dev.kxnar.bta.mesh.CubeModels;
 import dev.kxnar.bta.mesh.ModelLookup;
+import dev.kxnar.bta.world.BlockCells;
 import java.util.Arrays;
 import net.minecraft.client.render.block.model.BlockModel;
 import net.minecraft.client.render.block.model.BlockModelDispatcher;
@@ -39,10 +40,10 @@ abstract class ModelMixin implements ModelLookup {
             at = @At("RETURN"),
             allow = 1)
     private void opt$registered(Block<?> key, BlockModel<?> model, CallbackInfo ci) {
-        if (key == null || (key.id() & ~0x3fff) != 0) return;
+        if (key == null || (key.id() & ~BlockCells.ID_MASK) != 0) return;
         if (opt$keys == null) {
-            opt$keys = new Block<?>[16384];
-            opt$models = new BlockModel<?>[16384];
+            opt$keys = new Block<?>[BlockCells.ID_COUNT];
+            opt$models = new BlockModel<?>[BlockCells.ID_COUNT];
         }
         opt$keys[key.id()] = key;
         opt$models[key.id()] = model;
@@ -51,7 +52,8 @@ abstract class ModelMixin implements ModelLookup {
     public BlockModel<?> btaopt$model(Block<?> block) {
         var dispatcher = (BlockModelDispatcher) (Object) this;
         int id = block.id();
-        if (opt$keys == null || (id & ~0x3fff) != 0 || opt$keys[id] != block) return dispatcher.getDispatch(block);
+        if (opt$keys == null || (id & ~BlockCells.ID_MASK) != 0 || opt$keys[id] != block)
+            return dispatcher.getDispatch(block);
         BlockModel<?> model = opt$models[id];
         if (opt$audit && model != dispatcher.getDispatch(block)) throw new AssertionError("stale model");
         return model;

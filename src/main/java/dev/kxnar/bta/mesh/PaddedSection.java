@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.world.BlockCells;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -98,7 +99,7 @@ public final class PaddedSection {
                     int dest = yDest + (lz + 1) * Z;
                     System.arraycopy(cl, src, lv, dest, 16);
                     for (int lx = 0; lx < 16; lx++) {
-                        int id = raw[src + lx] & 0x3fff;
+                        int id = raw[src + lx] & BlockCells.ID_MASK;
                         c[dest + lx] = id == 0 ? 0 : pal[id];
                     }
                 }
@@ -127,14 +128,14 @@ public final class PaddedSection {
     // air. Each ambient contribution is exactly zero or one. BTA averages packed
     // light pairwise, so swapping the two side arguments can change rounding.
     private boolean face(
-            ByteBuffer out, Packed packed, Face f, boolean ao, int q, int x, int y, int z, int palette, int index) {
+            ByteBuffer out, Packed packed, Face face, boolean ao, int q, int x, int y, int z, int palette, int index) {
         int lights = 0, shades = 0;
         for (int k = 0; k < 4; k++) {
             int shade = 255;
             byte light = levels[q];
             if (ao) {
-                int side = k < 2 ? f.left : -f.left;
-                int vertical = k == 0 || k == 3 ? f.up : -f.up;
+                int side = k < 2 ? face.left : -face.left;
+                int vertical = k == 0 || k == 3 ? face.up : -face.up;
                 boolean a = solid(q + side), b = solid(q + vertical);
                 boolean diagonal = (a && b) || solid(q + side + vertical);
                 shade = (4 - (a ? 1 : 0) - (b ? 1 : 0) - (diagonal ? 1 : 0)) * 255 / 4;
@@ -149,10 +150,17 @@ public final class PaddedSection {
                 lights |= (light & 255) << (8 * k);
                 continue;
             }
-            Vertex v = f.corners.get(k);
-            out.putFloat(originX + x + v.x).putFloat(originY + y + v.y).putFloat(originZ + z + v.z);
-            out.put((byte) -1).put((byte) -1).put((byte) -1).put(f.nx).put(f.ny).put(f.nz);
-            out.putFloat(v.u).putFloat(v.v).put((byte) shade).put(light);
+            Vertex vertex = face.corners.get(k);
+            out.putFloat(originX + x + vertex.x)
+                    .putFloat(originY + y + vertex.y)
+                    .putFloat(originZ + z + vertex.z);
+            out.put((byte) -1)
+                    .put((byte) -1)
+                    .put((byte) -1)
+                    .put(face.nx)
+                    .put(face.ny)
+                    .put(face.nz);
+            out.putFloat(vertex.u).putFloat(vertex.v).put((byte) shade).put(light);
             if (k == 2) {
                 // The terrain VBO is two triangles per face, in the original vertex order.
                 int end = out.position();
@@ -304,16 +312,19 @@ public final class PaddedSection {
                             continue;
                         }
                         for (int k = 0; k < 4; k++) {
-                            Vertex v = face.corners.get(k);
+                            Vertex vertex = face.corners.get(k);
                             int shade = (1 + (shades >>> (2 * k) & 3)) * 255 / 4;
-                            target.putFloat(x + v.x).putFloat(y + v.y).putFloat(z + v.z);
+                            target.putFloat(x + vertex.x).putFloat(y + vertex.y).putFloat(z + vertex.z);
                             target.put((byte) -1)
                                     .put((byte) -1)
                                     .put((byte) -1)
                                     .put(face.nx)
                                     .put(face.ny)
                                     .put(face.nz);
-                            target.putFloat(v.u).putFloat(v.v).put((byte) shade).put((byte) (lights >>> (8 * k)));
+                            target.putFloat(vertex.u)
+                                    .putFloat(vertex.v)
+                                    .put((byte) shade)
+                                    .put((byte) (lights >>> (8 * k)));
                             if (k == 2) {
                                 int last = target.position();
                                 target.put(last, target, last - 84, 28);

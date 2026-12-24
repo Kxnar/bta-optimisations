@@ -26,35 +26,35 @@ final class Glide {
 
     private static boolean held;
     /** Starts the flight. True once it has reached its speed. */
-    static boolean fly(Minecraft mc, long since) {
+    static boolean fly(Minecraft minecraft, long since) {
         if (!held) {
             held = true;
-            mc.thePlayer.setNoclip(true);
-            mc.thePlayer.yd = 0;
-            mc.thePlayer.input.keyEvent(GameSettings.KEY_FORWARD.getKeyCode(), -1, true);
+            minecraft.thePlayer.setNoclip(true);
+            minecraft.thePlayer.yd = 0;
+            minecraft.thePlayer.input.keyEvent(GameSettings.KEY_FORWARD.getKeyCode(), -1, true);
         }
         n = 0;
-        ticks = mc.ticksRan;
+        ticks = minecraft.ticksRan;
         return since > 2_500_000_000L;
     }
 
-    static void stop(Minecraft mc) {
+    static void stop(Minecraft minecraft) {
         held = false;
-        mc.thePlayer.input.keyEvent(GameSettings.KEY_FORWARD.getKeyCode(), -1, false);
+        minecraft.thePlayer.input.keyEvent(GameSettings.KEY_FORWARD.getKeyCode(), -1, false);
     }
 
     /** After the ticks of a frame, before it is drawn. The frame before is about to be shown. */
-    static void frame(Minecraft mc, long now, double t) {
-        if (LOOK) mc.thePlayer.yRotO = mc.thePlayer.yRot = (float) (270 + 20 * Math.sin(t));
+    static void frame(Minecraft minecraft, long now, double t) {
+        if (LOOK) minecraft.thePlayer.yRotO = minecraft.thePlayer.yRot = (float) (270 + 20 * Math.sin(t));
         if (n == at.length) {
             at = Arrays.copyOf(at, 2 * n);
             x = Arrays.copyOf(x, 2 * n);
             z = Arrays.copyOf(z, 2 * n);
         }
-        var eye = mc.activeCamera;
+        var eye = minecraft.activeCamera;
         at[n] = now;
-        x[n] = eye.getX(mc.timer.partialTicks);
-        z[n++] = eye.getZ(mc.timer.partialTicks);
+        x[n] = eye.getX(minecraft.timer.partialTicks);
+        z[n++] = eye.getZ(minecraft.timer.partialTicks);
     }
 
     private static final boolean VSYNC = Boolean.getBoolean("bench.vsync");
@@ -92,7 +92,7 @@ final class Glide {
     }
 
     static void report() {
-        var mc = Minecraft.getMinecraft();
+        var minecraft = Minecraft.getMinecraft();
         double seconds = (at[n - 1] - at[0]) / 1e9;
         // Distance along the way, so that a step back counts as one.
         double length = Math.hypot(x[n - 1] - x[0], z[n - 1] - z[0]);
@@ -134,6 +134,6 @@ final class Glide {
                 most,
                 back,
                 worst * 1000,
-                (mc.ticksRan - ticks) / seconds);
+                (minecraft.ticksRan - ticks) / seconds);
     }
 }

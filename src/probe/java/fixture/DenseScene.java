@@ -36,15 +36,15 @@ final class DenseScene {
             var chunk = world.getChunkFromBlockCoords(p.x, p.z);
             int count = 0;
             for (int i = 0; i < 16; i++)
-                for (var e : chunk.getSection(i).entities) if (e instanceof EntityBoat) count++;
+                for (var entity : chunk.getSection(i).entities) if (entity instanceof EntityBoat) count++;
             if (count != 1) throw new AssertionError("boat count " + count + " at " + p.x + "," + p.z);
         }
     }
 
-    static boolean prepare(Minecraft mc, int quiet) {
+    static boolean prepare(Minecraft minecraft, int quiet) {
         if (!ENABLED || built || quiet < 180) return false;
-        var world = mc.currentWorld;
-        int y = (int) Math.floor(mc.thePlayer.y);
+        var world = minecraft.currentWorld;
+        int y = (int) Math.floor(minecraft.thePlayer.y);
         for (int z = 0; z < 6; z++)
             for (int x = -8; x < 8; x++) {
                 int u = x + 8, v = z + 13;
@@ -62,10 +62,10 @@ final class DenseScene {
         return true;
     }
 
-    static void check(Minecraft mc) {
+    static void check(Minecraft minecraft) {
         if (!built) return;
         int count = 0;
-        for (var tile : mc.renderGlobal.renderableTileEntities) if (tile instanceof TileEntitySign) count++;
+        for (var tile : minecraft.renderGlobal.renderableTileEntities) if (tile instanceof TileEntitySign) count++;
         if (count != 96) throw new AssertionError("renderable signs=" + count);
         System.out.println("FIXTURE dense retained=" + count);
     }

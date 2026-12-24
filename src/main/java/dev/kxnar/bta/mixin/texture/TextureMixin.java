@@ -41,8 +41,8 @@ abstract class TextureMixin {
             at = @At(value = "INVOKE", target = "Ljava/nio/file/FileSystem;close()V"),
             require = 2,
             allow = 2)
-    private static void opt$close(FileSystem fs) throws IOException {
-        TexturePackArchive.release(fs);
+    private static void opt$close(FileSystem files) throws IOException {
+        TexturePackArchive.release(files);
     }
 
     // Only reuse the prefix. The atlas and icon are still resolved through the live maps.

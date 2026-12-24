@@ -11,7 +11,7 @@ public final class LegacyClock {
     public static boolean active;
     public static long now;
 
-    static void scene(Minecraft mc) throws Exception {
+    static void scene(Minecraft minecraft) throws Exception {
         var gui = Class.forName("useless.legacyui.gui.screens.UtilGui");
         var alpha = gui.getMethod("getHotbarAlpha");
         alpha.invoke(null); // Let LegacyUI process the current slot before reading its epoch.
@@ -21,7 +21,7 @@ public final class LegacyClock {
         var settings = Class.forName("useless.legacyui.settings.LegacySettings");
         var delay = settings.getField("HUD_FADEOUT_DELAY").get(null);
         long onset = Math.round((float) Scenario.field(delay, "value") * 10000f);
-        int w = mc.gameWindow.getWidthPixels(), h = mc.gameWindow.getHeightPixels();
+        int w = minecraft.gameWindow.getWidthPixels(), h = minecraft.gameWindow.getHeightPixels();
         var pixels = BufferUtils.createByteBuffer(w * h * 4);
         var trace = new Checks();
         var frames = new HashSet<String>();
@@ -35,7 +35,7 @@ public final class LegacyClock {
                     throw new AssertionError("fade phase " + opacity);
                 trace.data.writeFloat(opacity);
                 previous = opacity;
-                Checks.settle(mc);
+                Checks.settle(minecraft);
                 GL41.glReadPixels(0, 0, w, h, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 var hash = MessageDigest.getInstance("SHA-256");
                 hash.update(pixels);
@@ -46,7 +46,7 @@ public final class LegacyClock {
             if (frames.size() != 3) throw new AssertionError("missing HUD fade");
             trace.report("legacyhud-3");
             now = origin;
-            new Checks().scene(mc);
+            new Checks().scene(minecraft);
         } finally {
             active = false;
         }

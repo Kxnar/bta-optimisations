@@ -1,7 +1,5 @@
-package dev.kxnar.bta.site;
+package dev.kxnar.bta.lighting;
 
-import dev.kxnar.bta.lighting.ColumnLightSolver;
-import dev.kxnar.bta.lighting.UnlitLava;
 import java.util.Arrays;
 import java.util.BitSet;
 import java.util.Random;
@@ -10,12 +8,12 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.lighting.LightingEngineLegacy;
 
 /** Dark lava against BTA's own boxes, and against light spread the slow way. */
-public abstract class EmbersTests extends LightingEngineLegacy {
-    private EmbersTests(World world) {
+public abstract class UnlitLavaTests extends LightingEngineLegacy {
+    private UnlitLavaTests(World world) {
         super(world);
     }
 
-    public static void run() throws Exception {
+    public static void run() {
         var random = new Random(5150);
         int grown = 0;
         for (int i = 0; i < 300_000; i++) {
@@ -28,7 +26,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
             int x1 = x + random.nextInt(2), y1 = y + random.nextInt(2), z1 = z + random.nextInt(2);
             var real = new LightUpdate(LightLayer.Block, b[1], b[2], b[3], b[4], b[5], b[6]);
             boolean joined = real.expandToContain(x, y, z, x1, y1, z1);
-            assert UnlitLava.grow(b, 1, x, y, z, x1, y1, z1) == joined;
+            assert UnlitLava.expandToContain(b, 1, x, y, z, x1, y1, z1) == joined;
             assert Arrays.equals(b, new int[] {0, real.minX, real.minY, real.minZ, real.maxX, real.maxY, real.maxZ});
             if (joined) grown++;
         }
@@ -40,8 +38,8 @@ public abstract class EmbersTests extends LightingEngineLegacy {
     private static final int SIDE = 48, LAYER = SIDE * SIDE, HIGH = 20;
     private static final int AIR = 0, STONE = 1, LAVA = 2, LAMP = 3, MIST = 4;
 
-    private static void lakes(Random random) throws Exception {
-        var flood = new ColumnLightSolver();
+    private static void lakes(Random random) {
+        var solver = new ColumnLightSolver();
         var loss = new byte[0x4000];
         var glow = new byte[0x4000];
         Arrays.fill(loss, (byte) 1);
@@ -49,13 +47,12 @@ public abstract class EmbersTests extends LightingEngineLegacy {
         loss[MIST] = 3;
         glow[LAVA] = 15;
         glow[LAMP] = 5;
-        set(flood, "loss", loss);
-        set(flood, "glow", glow);
+        solver.lossById = loss;
+        solver.emissionById = glow;
+        var lava = new LavaLighting(solver);
         long[] cold = new long[258 * SIDE], hot = new long[258 * SIDE];
-        set(flood, "cold", cold);
-        set(flood, "hot", hot);
-        var kindle = ColumnLightSolver.class.getDeclaredMethod("kindle", int.class);
-        kindle.setAccessible(true);
+        lava.unlitRows = cold;
+        lava.litRows = hot;
         int stayed = 0, woken = 0;
         for (int round = 0; round < 40; round++) {
             var ids = new short[HIGH * LAYER];
@@ -81,7 +78,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
                     cold[row] |= 1L << x;
                 } else hot[row] |= 1L << x;
             }
-            var blocks = (short[][]) get(flood, "blocks");
+            var blocks = solver.blocks;
             for (int i = 0; i < blocks.length; i++) {
                 blocks[i] = new short[4096];
                 for (int k = 0; k < 4096; k++) {
@@ -93,7 +90,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
                 }
             }
             int before = dark.cardinality();
-            kindle.invoke(flood, top);
+            lava.lightUp(top);
             slow(ids, dark, loss, glow);
             for (int c = 0; c < ids.length; c++)
                 if (ids[c] == LAVA) {
@@ -101,7 +98,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
                     assert (cold[row] >>> c % SIDE & 1) != 0 == dark.get(c) : "round " + round + " at " + c;
                     assert (hot[row] >>> c % SIDE & 1) != 0 != dark.get(c);
                 }
-            for (byte left : (byte[]) get(flood, "level")) assert left == 0;
+            for (byte left : solver.level) assert left == 0;
             stayed += dark.cardinality();
             woken += before - dark.cardinality();
         }
@@ -128,17 +125,5 @@ public abstract class EmbersTests extends LightingEngineLegacy {
                 again = true;
             }
         }
-    }
-
-    private static void set(Object of, String name, Object value) throws Exception {
-        var f = of.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        f.set(of, value);
-    }
-
-    private static Object get(Object of, String name) throws Exception {
-        var f = of.getClass().getDeclaredField(name);
-        f.setAccessible(true);
-        return f.get(of);
     }
 }

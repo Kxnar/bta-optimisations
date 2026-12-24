@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.entity;
 
 import dev.kxnar.bta.entity.PlainCollisionShape;
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.LoadedChunkLookup;
 import java.util.ArrayList;
@@ -38,16 +39,16 @@ abstract class SweepMixin {
     private int opt$sweepReads;
 
     @Unique
-    private static ChunkSection opt$part(World world, TilePosc p) {
+    private static ChunkSection opt$part(World world, TilePosc pos) {
         if (world.getClass() != WorldClient.class
-                || p.getClass() != TilePos.class
-                || !p.inBounds(world)
-                || p.y() >= 256
+                || pos.getClass() != TilePos.class
+                || !pos.inBounds(world)
+                || pos.y() >= 256
                 || !(world.getChunkProvider() instanceof LoadedChunkLookup provider)) return null;
-        Chunk c = provider.btaopt$current(p.x() >> 4, p.z() >> 4);
-        if (c == null || c.getClass() != Chunk.class) return null;
-        var s = c.getSection(p.y() >> 4);
-        return s.getClass() == ChunkSection.class ? s : null;
+        Chunk chunk = provider.btaopt$current(pos.x() >> 4, pos.z() >> 4);
+        if (chunk == null || chunk.getClass() != Chunk.class) return null;
+        var section = chunk.getSection(pos.y() >> 4);
+        return section.getClass() == ChunkSection.class ? section : null;
     }
 
     @Redirect(
@@ -58,12 +59,12 @@ abstract class SweepMixin {
                             target =
                                     "Lnet/minecraft/core/world/World;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),
             allow = 1)
-    private Block<?> opt$solid(World world, TilePosc p) {
-        var section = opt$part(world, p);
-        if (section == null) return world.getBlockType(p);
-        int index = (p.y() & 15) << 8 | (p.z() & 15) << 4 | (p.x() & 15);
-        var block = Blocks.getBlock(section.blocks == null ? 0 : section.blocks[index] & 0x3fff);
-        if (opt$checkSweep && block != world.getBlockType(p)) throw new AssertionError("sweep block mismatch");
+    private Block<?> opt$solid(World world, TilePosc pos) {
+        var section = opt$part(world, pos);
+        if (section == null) return world.getBlockType(pos);
+        int index = BlockCells.index(pos.x(), pos.y(), pos.z());
+        var block = Blocks.getBlock(BlockCells.id(section.blocks, index));
+        if (opt$checkSweep && block != world.getBlockType(pos)) throw new AssertionError("sweep block mismatch");
         return block;
     }
 
@@ -75,14 +76,14 @@ abstract class SweepMixin {
                             target =
                                     "Lnet/minecraft/core/world/World;getBlockData(Lnet/minecraft/core/world/pos/TilePosc;)I"),
             allow = 1)
-    private int opt$metadata(World world, TilePosc p) {
-        var section = opt$part(world, p);
-        if (section == null) return world.getBlockData(p);
+    private int opt$metadata(World world, TilePosc pos) {
+        var section = opt$part(world, pos);
+        if (section == null) return world.getBlockData(pos);
         int meta = section.blocks == null || section.data == null
                 ? 0
-                : section.data.get(p.x() & 15, p.y() & 15, p.z() & 15);
+                : section.data.get(pos.x() & 15, pos.y() & 15, pos.z() & 15);
         if (opt$checkSweep) {
-            if (meta != world.getBlockData(p)) throw new AssertionError("sweep metadata mismatch");
+            if (meta != world.getBlockData(pos)) throw new AssertionError("sweep metadata mismatch");
             if (++opt$sweepReads == 50000) System.out.println("AUDIT exact sweep reads=50000");
         }
         return meta;
@@ -100,10 +101,10 @@ abstract class SweepMixin {
     public abstract List<Entity> getCollidableEntitiesWithinAABB(AABBdc aabb);
     // By the number of the block.
     @Unique
-    private static final BlockLogic[] opt$known = new BlockLogic[0x4000];
+    private static final BlockLogic[] opt$known = new BlockLogic[BlockCells.ID_COUNT];
 
     @Unique
-    private static final AABBd[] opt$bounds = new AABBd[0x4000];
+    private static final AABBd[] opt$bounds = new AABBd[BlockCells.ID_COUNT];
 
     @Unique
     private final TilePos opt$cell = new TilePos();
@@ -146,8 +147,8 @@ abstract class SweepMixin {
                 || maxZ - minZ > 64) return;
         for (int cx = minX >> 4; cx <= maxX >> 4; cx++)
             for (int cz = minZ >> 4; cz <= maxZ >> 4; cz++) {
-                var c = provider.resident(cx, cz);
-                if (c == null || c.getClass() != Chunk.class) return;
+                var chunk = provider.peek(cx, cz);
+                if (chunk == null || chunk.getClass() != Chunk.class) return;
             }
         int minY = Math.max(0, MathHelper.floor(box.minY()) - 1);
         int maxY = Math.min(Math.min(256, world.getHeightBlocks()) - 1, MathHelper.floor(box.maxY() + 1.0));
@@ -156,7 +157,7 @@ abstract class SweepMixin {
         var at = opt$cell;
         for (int x = minX; x <= maxX; x++)
             for (int z = minZ; z <= maxZ; z++) {
-                Chunk column = provider.resident(x >> 4, z >> 4);
+                Chunk column = provider.peek(x >> 4, z >> 4);
                 for (int y = minY; y <= maxY; ) {
                     int end = Math.min(maxY, y | 15);
                     var section = column.getSection(y >> 4);
@@ -165,8 +166,8 @@ abstract class SweepMixin {
                         y = end + 1;
                         continue;
                     }
-                    for (int index = (y & 15) << 8 | (z & 15) << 4 | (x & 15); y <= end; y++, index += 256) {
-                        int id = blocks[index] & 0x3fff;
+                    for (int index = BlockCells.index(x, y, z); y <= end; y++, index += 256) {
+                        int id = blocks[index] & BlockCells.ID_MASK;
                         if (id == 0) continue;
                         var block = Blocks.getBlock(id);
                         var bounds = opt$bounds(id, block);
@@ -226,10 +227,10 @@ abstract class SweepMixin {
         @Unique
         private static boolean opt$open(ChunkStreamer provider, int x, int y, int z) {
             if (y < 0 || y > 255) return false;
-            Chunk c = provider.resident(x >> 4, z >> 4);
-            if (c == null || c.getClass() != Chunk.class) return false;
-            short[] blocks = c.getSection(y >> 4).blocks;
-            return blocks == null || (blocks[(y & 15) << 8 | (z & 15) << 4 | (x & 15)] & 0x3fff) == 0;
+            Chunk chunk = provider.peek(x >> 4, z >> 4);
+            if (chunk == null || chunk.getClass() != Chunk.class) return false;
+            short[] blocks = chunk.getSection(y >> 4).blocks;
+            return blocks == null || (blocks[BlockCells.index(x, y, z)] & BlockCells.ID_MASK) == 0;
         }
 
         @Inject(method = "isInWall", at = @At("HEAD"), cancellable = true, allow = 1)

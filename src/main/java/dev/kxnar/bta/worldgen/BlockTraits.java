@@ -1,5 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
+import dev.kxnar.bta.world.BlockCells;
 import java.util.Random;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.BlockLogic;
@@ -15,22 +16,22 @@ final class BlockTraits {
 
     /** Can be swapped for another such block by writing its id. Opaque to the height map and
      * without a tile entity or a removal callback. */
-    static final boolean[] PLAIN = new boolean[0x4000];
+    static final boolean[] PLAIN = new boolean[BlockCells.ID_COUNT];
     /** Does something when placed, as gravel does. */
-    static final boolean[] PLACED = new boolean[0x4000];
+    static final boolean[] PLACED = new boolean[BlockCells.ID_COUNT];
     /** Plain falling block whose onPlacedByWorld only schedules an update. */
-    static final boolean[] FALLS = new boolean[0x4000];
+    static final boolean[] FALLS = new boolean[BlockCells.ID_COUNT];
     /** Air or PLACE_OVERWRITES: a falling block can fall into this cell. */
-    static final boolean[] OVERWRITE = new boolean[0x4000];
+    static final boolean[] OVERWRITE = new boolean[BlockCells.ID_COUNT];
 
-    static final boolean[] CARVED = new boolean[0x4000];
-    static final boolean[] SURFACE = new boolean[0x4000];
+    static final boolean[] CARVED = new boolean[BlockCells.ID_COUNT];
+    static final boolean[] SURFACE = new boolean[BlockCells.ID_COUNT];
     /** Has its own onChunkLoad. Everything else can skip the visit. */
-    static final boolean[] REACTS = new boolean[0x4000];
+    static final boolean[] REACTS = new boolean[BlockCells.ID_COUNT];
 
     static {
         OVERWRITE[0] = true;
-        for (int id = 0; id < 0x4000 && id < Blocks.blocksList.length; id++) {
+        for (int id = 0; id < BlockCells.ID_COUNT && id < Blocks.blocksList.length; id++) {
             Block<?> block = Blocks.blocksList[id];
             if (block == null) continue;
             CARVED[id] = Blocks.hasTag(id, BlockTags.CAVES_CUT_THROUGH);
@@ -59,6 +60,11 @@ final class BlockTraits {
                     && !block.isEntityTile
                     && inherits(block, "onRemoved", World.class, TilePosc.class, int.class);
         }
+    }
+
+    static boolean anyReacts(short[] blocks) {
+        for (short cell : blocks) if (REACTS[cell & BlockCells.ID_MASK]) return true;
+        return false;
     }
 
     private static boolean inheritsFrom(Object instance, Class<?> owner, String method, Class<?>... args) {

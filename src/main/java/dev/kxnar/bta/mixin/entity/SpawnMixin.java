@@ -58,9 +58,9 @@ abstract class SpawnMixin {
                 && pos.y() < 256
                 && ((pos.x() | pos.z()) & 15) == 0
                 && world.getChunkProvider() instanceof LoadedChunkLookup provider) {
-            Chunk c = provider.btaopt$current(pos.x() >> 4, pos.z() >> 4);
-            if (c != null && c.getClass() == Chunk.class) {
-                ChunkSection section = c.getSection(pos.y() >> 4);
+            Chunk chunk = provider.btaopt$current(pos.x() >> 4, pos.z() >> 4);
+            if (chunk != null && chunk.getClass() == Chunk.class) {
+                ChunkSection section = chunk.getSection(pos.y() >> 4);
                 if (section.getClass() == ChunkSection.class) {
                     int id = section.biome[(pos.y() & 8) << 5];
                     Biome biome = id < 0 ? null : Registries.BIOMES.getItemByNumericId(id);

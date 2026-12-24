@@ -7,7 +7,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
 @Mixin(value = CavesLargeFeature.class, remap = false)
-abstract class CavesMixin implements CaveCarver.Source {
+abstract class CavesMixin implements CaveCarver.HeightRange {
     @Shadow
     @Final
     private int minY;

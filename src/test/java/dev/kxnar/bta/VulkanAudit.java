@@ -67,8 +67,8 @@ final class VulkanAudit {
             if (!targets.contains(type.name)) throw new AssertionError("Missing Vulkan target " + type.name);
             OpenGlCallRewriter.lower(type);
             for (var method : type.methods)
-                for (var op : method.instructions)
-                    if (op instanceof MethodInsnNode call
+                for (var instruction : method.instructions)
+                    if (instruction instanceof MethodInsnNode call
                             && (graphics(call)
                                     || call.owner.equals(DEVICE) && !signatures.contains(call.name + call.desc)))
                         throw new AssertionError(type.name + " " + call.name + call.desc);
@@ -90,15 +90,15 @@ final class VulkanAudit {
                 ClassNode type = read(client.getInputStream(e));
                 boolean graphics = false;
                 for (var method : type.methods)
-                    for (var op : method.instructions)
-                        if (op instanceof MethodInsnNode call && graphics(call)) graphics = true;
+                    for (var instruction : method.instructions)
+                        if (instruction instanceof MethodInsnNode call && graphics(call)) graphics = true;
                 if (!graphics) continue;
                 classes++;
                 if (!targets.contains(type.name)) missing.add("target " + type.name);
                 OpenGlCallRewriter.lower(type);
                 for (var method : type.methods)
-                    for (var op : method.instructions) {
-                        if (op instanceof MethodInsnNode call) {
+                    for (var instruction : method.instructions) {
+                        if (instruction instanceof MethodInsnNode call) {
                             if (graphics(call)) missing.add(type.name + " " + call.owner + "." + call.name);
                             if (call.owner.equals(DEVICE)) {
                                 calls++;
@@ -106,7 +106,7 @@ final class VulkanAudit {
                                     missing.add(type.name + " " + call.name + call.desc);
                             }
                         }
-                        if (op instanceof FieldInsnNode f && f.owner.equals(OPENGL + "GLCapabilities"))
+                        if (instruction instanceof FieldInsnNode f && f.owner.equals(OPENGL + "GLCapabilities"))
                             missing.add(type.name + " " + f.name);
                     }
             }

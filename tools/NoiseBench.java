@@ -1,4 +1,4 @@
-import dev.kxnar.bta.PerlinFast;
+import dev.kxnar.bta.worldgen.PerlinNoise;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -25,7 +25,7 @@ public final class NoiseBench {
             for (int chunk = 0; chunk < 512; chunk++) {
                 for (int octave = 0; octave < 16; octave++) {
                     double scale = 684.412 / (1 << octave);
-                    PerlinFast.addRegion(
+                    PerlinNoise.addRegion(
                             permutations[octave],
                             21.5,
                             105.111,

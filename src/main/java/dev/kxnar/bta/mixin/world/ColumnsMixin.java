@@ -66,45 +66,45 @@ abstract class ColumnsMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/chunk/Chunk;lightGaps(II)V"),
             require = 2,
             allow = 2)
-    private void opt$gaps(Chunk c, int x, int z) {
+    private void opt$gaps(Chunk chunk, int x, int z) {
         if (x < 1
                 || x > 14
                 || z < 1
                 || z > 14
-                || c.getClass() != Chunk.class
-                || c.world.getClass() != WorldClient.class
-                || c.pos.x < -2_000_000
-                || c.pos.x >= 2_000_000
-                || c.pos.z < -2_000_000
-                || c.pos.z >= 2_000_000
-                || c.world.getLightingEngine().getClass() != LightingEngineLegacy.class
-                        && !(c.world.getLightingEngine() instanceof LiveLightingEngine)
-                || !(c.world.getChunkProvider() instanceof LoadedChunkLookup provider)
-                || provider.btaopt$hit(c.pos) != c) {
+                || chunk.getClass() != Chunk.class
+                || chunk.world.getClass() != WorldClient.class
+                || chunk.pos.x < -2_000_000
+                || chunk.pos.x >= 2_000_000
+                || chunk.pos.z < -2_000_000
+                || chunk.pos.z >= 2_000_000
+                || chunk.world.getLightingEngine().getClass() != LightingEngineLegacy.class
+                        && !(chunk.world.getLightingEngine() instanceof LiveLightingEngine)
+                || !(chunk.world.getChunkProvider() instanceof LoadedChunkLookup provider)
+                || provider.btaopt$hit(chunk.pos) != chunk) {
             lightGaps(x, z);
             return;
         }
-        int pos = x | (z << 4), y = c.heightMap[pos];
-        int wx = (c.pos.x << 4) + x, wz = (c.pos.z << 4) + z;
-        opt$gap(c, wx - 1, wz, y, c.heightMap[pos - 1]);
-        opt$gap(c, wx + 1, wz, y, c.heightMap[pos + 1]);
-        opt$gap(c, wx, wz - 1, y, c.heightMap[pos - 16]);
-        opt$gap(c, wx, wz + 1, y, c.heightMap[pos + 16]);
+        int pos = x | (z << 4), y = chunk.heightMap[pos];
+        int wx = (chunk.pos.x << 4) + x, wz = (chunk.pos.z << 4) + z;
+        opt$gap(chunk, wx - 1, wz, y, chunk.heightMap[pos - 1]);
+        opt$gap(chunk, wx + 1, wz, y, chunk.heightMap[pos + 1]);
+        opt$gap(chunk, wx, wz - 1, y, chunk.heightMap[pos - 16]);
+        opt$gap(chunk, wx, wz + 1, y, chunk.heightMap[pos + 16]);
     }
 
     @Unique
-    private static void opt$gap(Chunk c, int x, int z, int y, int neighbour) {
-        if (opt$auditGaps && neighbour != c.world.getHeightValue(x, z)) throw new AssertionError("height drift");
+    private static void opt$gap(Chunk chunk, int x, int z, int y, int neighbour) {
+        if (opt$auditGaps && neighbour != chunk.world.getHeightValue(x, z)) throw new AssertionError("height drift");
         if (neighbour == y) return;
-        c.world
+        chunk.world
                 .getLightingEngine()
                 .scheduleLightingUpdate(LightLayer.Sky, x, Math.min(y, neighbour), z, x, Math.max(y, neighbour), z);
-        c.isModified = true;
+        chunk.isModified = true;
     }
 
     @Unique
     private boolean opt$ordinary() {
-        if ((Object) this instanceof Chunk c && c.getClass() == Chunk.class) {
+        if ((Object) this instanceof Chunk chunk && chunk.getClass() == Chunk.class) {
             for (ChunkSection section : sections) if (section.getClass() != ChunkSection.class) return false;
             return true;
         }
@@ -114,19 +114,19 @@ abstract class ColumnsMixin {
     @Inject(method = "recalcHeightmapOnly", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$height(CallbackInfo ci) {
         if (!opt$ordinary()) return;
-        Chunk c = (Chunk) (Object) this;
-        c.averageBlockHeight = ColumnHeights.heights(sections, Blocks.lightBlock, c.heightMap);
-        c.isModified = true;
+        Chunk chunk = (Chunk) (Object) this;
+        chunk.averageBlockHeight = ColumnHeights.heights(sections, Blocks.lightBlock, chunk.heightMap);
+        chunk.isModified = true;
         ci.cancel();
     }
 
     @Inject(method = "recalcHeightmapAndLightmap", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$light(CallbackInfo ci) {
         if (!opt$ordinary()) return;
-        Chunk c = (Chunk) (Object) this;
-        c.recalcHeightmapOnly();
-        if (!c.world.getWorldType().hasCeiling()) ColumnHeights.sky(sections, Blocks.lightBlock);
-        c.isModified = true;
+        Chunk chunk = (Chunk) (Object) this;
+        chunk.recalcHeightmapOnly();
+        if (!chunk.world.getWorldType().hasCeiling()) ColumnHeights.sky(sections, Blocks.lightBlock);
+        chunk.isModified = true;
         ci.cancel();
     }
 }

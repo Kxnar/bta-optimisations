@@ -40,8 +40,8 @@ final class VulkanTexture {
         loose = false;
         version++;
         cover = depth ? null : new TextureOpacity(w, h);
-        try (var s = MemoryStack.stackPush()) {
-            var info = VkImageCreateInfo.calloc(s)
+        try (var stack = MemoryStack.stackPush()) {
+            var info = VkImageCreateInfo.calloc(stack)
                     .sType$Default()
                     .imageType(VK_IMAGE_TYPE_2D)
                     .format(format)
@@ -55,15 +55,15 @@ final class VulkanTexture {
                                     ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                                     : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
             info.extent().set(w, h, 1);
-            var out = s.mallocLong(1);
+            var out = stack.mallocLong(1);
             check(vkCreateImage(gpu.dev, info, null, out));
             id = out.get(0);
-            var req = VkMemoryRequirements.malloc(s);
+            var req = VkMemoryRequirements.malloc(stack);
             vkGetImageMemoryRequirements(gpu.dev, id, req);
             bytes = req.size();
-            mem = gpu.allocate(s, req);
+            mem = gpu.allocate(stack, req);
             check(vkBindImageMemory(gpu.dev, id, mem, 0));
-            var vi = VkImageViewCreateInfo.calloc(s)
+            var vi = VkImageViewCreateInfo.calloc(stack)
                     .sType$Default()
                     .image(id)
                     .format(format)
@@ -148,9 +148,9 @@ final class VulkanTexture {
 
     long sampler() {
         if (sampler != 0) return sampler;
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             boolean linear = min == 9729 || min == 9985 || min == 9987;
-            var info = VkSamplerCreateInfo.calloc(s)
+            var info = VkSamplerCreateInfo.calloc(stack)
                     .sType$Default()
                     .minFilter(linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
                     .magFilter(mag == 9729 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
@@ -160,7 +160,7 @@ final class VulkanTexture {
                     .mipLodBias(bias)
                     .minLod(base)
                     .maxLod(min < 9984 ? base : Math.min(max, levels - 1));
-            var out = s.mallocLong(1);
+            var out = stack.mallocLong(1);
             check(vkCreateSampler(gpu.dev, info, null, out));
             return sampler = out.get(0);
         }
@@ -225,13 +225,13 @@ final class VulkanTexture {
             waiting = 0;
             return false;
         }
-        try (var s = MemoryStack.stackPush()) {
-            var list = VkBufferImageCopy.calloc(waiting, s);
+        try (var stack = MemoryStack.stackPush()) {
+            var list = VkBufferImageCopy.calloc(waiting, stack);
             for (int i = 0, at = 0; i < waiting; i++, at += 6) {
-                var c = list.get(i).bufferOffset(areas[at]);
-                c.imageSubresource().set(aspect, areas[at + 1], 0, 1);
-                c.imageOffset().set(areas[at + 2], areas[at + 3], 0);
-                c.imageExtent().set(areas[at + 4], areas[at + 5], 1);
+                var region = list.get(i).bufferOffset(areas[at]);
+                region.imageSubresource().set(aspect, areas[at + 1], 0, 1);
+                region.imageOffset().set(areas[at + 2], areas[at + 3], 0);
+                region.imageExtent().set(areas[at + 4], areas[at + 5], 1);
             }
             vkCmdCopyBufferToImage(gpu.cmd, gpu.slot.arena.id, id, layout, list);
         }
@@ -240,12 +240,13 @@ final class VulkanTexture {
         return true;
     }
 
-    private VkBufferImageCopy.Buffer region(MemoryStack s, int offset, int level, int x, int y, int width, int height) {
-        var copies = VkBufferImageCopy.calloc(1, s);
-        var c = copies.get(0).bufferOffset(offset);
-        c.imageSubresource().set(aspect, level, 0, 1);
-        c.imageOffset().set(x, y, 0);
-        c.imageExtent().set(width, height, 1);
+    private VkBufferImageCopy.Buffer region(
+            MemoryStack stack, int offset, int level, int x, int y, int width, int height) {
+        var copies = VkBufferImageCopy.calloc(1, stack);
+        var region = copies.get(0).bufferOffset(offset);
+        region.imageSubresource().set(aspect, level, 0, 1);
+        region.imageOffset().set(x, y, 0);
+        region.imageExtent().set(width, height, 1);
         return copies;
     }
 
@@ -282,9 +283,9 @@ final class VulkanTexture {
         int n = width * height * 4;
         gpu.endPass();
         var dst = gpu.buffer(n, true);
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            vkCmdCopyImageToBuffer(gpu.cmd, id, layout, dst.id, region(s, 0, level, x, y, width, height));
+            vkCmdCopyImageToBuffer(gpu.cmd, id, layout, dst.id, region(stack, 0, level, x, y, width, height));
             gpu.sync();
             out.put(out.position(), dst.mapped, 0, n);
         } finally {

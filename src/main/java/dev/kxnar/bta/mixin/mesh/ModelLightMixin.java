@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.mesh;
 
 import dev.kxnar.bta.mesh.SectionQuadBuilder;
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.client.render.LightingCache;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
@@ -35,9 +36,9 @@ abstract class ModelLightMixin {
                                     "Lnet/minecraft/core/world/WorldSource;getLightIndex(Lnet/minecraft/core/world/pos/TilePosc;I)B"),
             allow = 1)
     private byte opt$combined(WorldSource world, TilePosc pos, int emission) {
-        SectionQuadBuilder m = SectionQuadBuilder.current();
-        if (m != null) {
-            int fast = m.lightIndex(world, pos, emission);
+        SectionQuadBuilder builder = SectionQuadBuilder.current();
+        if (builder != null) {
+            int fast = builder.lightIndex(world, pos, emission);
             if (fast != Integer.MIN_VALUE) {
                 byte result = (byte) fast;
                 if (opt$verifyModelLight && result != world.getLightIndex(pos, emission))
@@ -54,8 +55,8 @@ abstract class ModelLightMixin {
             if (chunk.getClass() == Chunk.class) {
                 ChunkSection part = chunk.getSection(pos.y() >> 4);
                 if (part.getClass() == ChunkSection.class) {
-                    int i = ((pos.y() & 15) << 8) | ((pos.z() & 15) << 4) | (pos.x() & 15);
-                    int id = part.blocks == null ? 0 : part.blocks[i] & 0x3fff;
+                    int i = BlockCells.index(pos.x(), pos.y(), pos.z());
+                    int id = BlockCells.id(part.blocks, i);
                     if (!Blocks.getBlock(id).isLitInteriorSurface) {
                         byte light = part.lightData == null ? 0 : part.lightData[i];
                         byte result = LightIndexHelper.max(light, (byte) emission);
@@ -80,9 +81,9 @@ abstract class ModelLightMixin {
                                     "Lnet/minecraft/core/world/WorldSource;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),
             allow = 1)
     private Block<?> opt$opacityBlock(WorldSource world, TilePosc pos) {
-        SectionQuadBuilder m = SectionQuadBuilder.current();
-        if (m != null) {
-            int fast = m.solidAt(world, pos);
+        SectionQuadBuilder builder = SectionQuadBuilder.current();
+        if (builder != null) {
+            int fast = builder.solidAt(world, pos);
             if (fast >= 0) {
                 Block<?> proxy = fast == 0 ? Blocks.AIR : Blocks.STONE;
                 if (opt$verifyModelLight
@@ -102,9 +103,9 @@ abstract class ModelLightMixin {
                                     "Lnet/minecraft/core/world/WorldSource;getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;"),
             allow = 1)
     private Block<?> opt$brightnessBlock(WorldSource world, TilePosc pos) {
-        SectionQuadBuilder m = SectionQuadBuilder.current();
-        if (m != null) {
-            int fast = m.solidAt(world, pos);
+        SectionQuadBuilder builder = SectionQuadBuilder.current();
+        if (builder != null) {
+            int fast = builder.solidAt(world, pos);
             if (fast >= 0) {
                 Block<?> proxy = fast == 0 ? Blocks.AIR : Blocks.STONE;
                 if (opt$verifyModelLight

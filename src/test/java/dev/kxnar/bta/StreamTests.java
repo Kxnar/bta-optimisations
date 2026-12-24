@@ -64,8 +64,8 @@ final class StreamTests {
                 assert space.used() == used && space.top() == (last == null ? 0 : last.getKey() + last.getValue());
             }
             while (!live.isEmpty()) {
-                var e = live.pollFirstEntry();
-                space.free(e.getKey(), e.getValue());
+                var entry = live.pollFirstEntry();
+                space.free(entry.getKey(), entry.getValue());
             }
             assert space.top() == 0 && space.used() == 0 && space.take(unit) == 0;
         }

@@ -28,7 +28,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 
 /** Shows sections that {@link MeshScheduler} built. */
 @Mixin(value = ChunkRendererMultiDraw.class, remap = false)
-abstract class SlotMixin extends ChunkRenderer implements MeshScheduler.Slot {
+abstract class SlotMixin extends ChunkRenderer implements MeshScheduler.SectionRenderer {
     @Shadow
     @Final
     private TerrainRendererMultiDraw terrainRenderer;
@@ -37,8 +37,8 @@ abstract class SlotMixin extends ChunkRenderer implements MeshScheduler.Slot {
     @Final
     public VertexBuffer.Entry<TessellatorTerrainImpl.TerrainVertexConfig>[] renderListEntries;
 
-    private SlotMixin(World w, List<TileEntity> tiles, int x, int y, int z, int size) {
-        super(w, tiles, x, y, z, size);
+    private SlotMixin(World world, List<TileEntity> tiles, int x, int y, int z, int size) {
+        super(world, tiles, x, y, z, size);
     }
 
     @Redirect(
@@ -108,7 +108,7 @@ abstract class SlotMixin extends ChunkRenderer implements MeshScheduler.Slot {
             renderableBlockEntities.clear();
             return;
         }
-        var chunk = provider != null ? provider.resident(pos.x >> 4, pos.z >> 4) : null;
+        var chunk = provider != null ? provider.peek(pos.x >> 4, pos.z >> 4) : null;
         if (chunk == null) chunk = getWorld().getChunk(new ChunkPos(pos.x >> 4, pos.z >> 4), false);
         var at = new ChunkTilePos();
         int prevSize = renderableBlockEntities.size();

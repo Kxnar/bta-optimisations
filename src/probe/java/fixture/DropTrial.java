@@ -32,9 +32,9 @@ final class DropTrial {
     private final MessageDigest digest;
     private final DataOutputStream data;
 
-    private DropTrial(Minecraft mc, int count) throws Exception {
-        this.mc = mc;
-        section = mc.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(9);
+    private DropTrial(Minecraft minecraft, int count) throws Exception {
+        this.mc = minecraft;
+        section = minecraft.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(9);
         if (!section.entities.isEmpty()) throw new AssertionError("occupied drop fixture");
         digest = MessageDigest.getInstance("SHA-256");
         data = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
@@ -43,7 +43,7 @@ final class DropTrial {
             var stack = new ItemStack(Items.STICK);
             stack.stackSize = 1 + i % 12;
             var item = new EntityItem(
-                    mc.currentWorld,
+                    minecraft.currentWorld,
                     -15.5 + 15 * rng.nextDouble(),
                     148.25 + (i % 5) * .125,
                     .5 + 15 * rng.nextDouble(),
@@ -71,8 +71,8 @@ final class DropTrial {
         found.clear();
         section.getEntitiesWithin(EntityItem.class, box, found);
         int count = 0;
-        for (var e : section.entities) {
-            if (e instanceof EntityItem && e.bb.intersectsAABB(box) && found.get(count++) != e)
+        for (var entity : section.entities) {
+            if (entity instanceof EntityItem && entity.bb.intersectsAABB(box) && found.get(count++) != entity)
                 throw new AssertionError("candidate reordering");
         }
         if (count != found.size()) throw new AssertionError("candidate count");
@@ -82,13 +82,14 @@ final class DropTrial {
         Entity exclude = count % 2 == 0 ? null : drops.get(count % drops.size());
         section.getEntitiesWithin(exclude, box, mixed);
         count = 0;
-        for (var e : section.entities) {
-            if (e != exclude && e.bb.intersectsAABB(box) && mixed.get(count++) != e)
+        for (var entity : section.entities) {
+            if (entity != exclude && entity.bb.intersectsAABB(box) && mixed.get(count++) != entity)
                 throw new AssertionError("mixed candidate order");
         }
         if (count != mixed.size()) throw new AssertionError("mixed candidate count");
         data.writeInt(count);
-        for (var e : mixed) data.writeInt(e instanceof EntityBoat ? -2 : e instanceof EntityMinecart ? -3 : ids.get(e));
+        for (var entity : mixed)
+            data.writeInt(entity instanceof EntityBoat ? -2 : entity instanceof EntityMinecart ? -3 : ids.get(entity));
     }
 
     private void edits() throws Exception {
@@ -187,8 +188,8 @@ final class DropTrial {
                     mixed.clear();
                     section.getCollidableEntitiesWithin(box, mixed);
                     int count = 0;
-                    for (Entity e : section.collidableEntities)
-                        if (e.bb.intersectsAABB(box) && (count >= mixed.size() || mixed.get(count++) != e))
+                    for (Entity entity : section.collidableEntities)
+                        if (entity.bb.intersectsAABB(box) && (count >= mixed.size() || mixed.get(count++) != entity))
                             throw new AssertionError("collidable order");
                     if (count != mixed.size()) throw new AssertionError("extra collidable");
                     if (pass == 0) moving.setPos(x, 148, z);
@@ -200,13 +201,13 @@ final class DropTrial {
         }
     }
 
-    static void run(Minecraft mc, boolean trial) throws Exception {
-        var test = new DropTrial(mc, trial ? 512 : 321);
+    static void run(Minecraft minecraft, boolean trial) throws Exception {
+        var test = new DropTrial(minecraft, trial ? 512 : 321);
         try {
             if (trial) test.time();
             else {
-                var boat = new EntityBoat(mc.currentWorld, -7.5, 148.25, 5.5);
-                var cart = new EntityMinecart(mc.currentWorld, -4, 148.25, 7, 0);
+                var boat = new EntityBoat(minecraft.currentWorld, -7.5, 148.25, 5.5);
+                var cart = new EntityMinecart(minecraft.currentWorld, -4, 148.25, 7, 0);
                 test.section.addEntity(boat);
                 test.section.addEntity(cart);
                 try {
