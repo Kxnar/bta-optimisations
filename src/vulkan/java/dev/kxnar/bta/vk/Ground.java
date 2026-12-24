@@ -45,6 +45,7 @@ final class Ground {
         g.pulled=ShaderCache.module(s,head+VERTICES,shaderc_vertex_shader,"ground");
         g.pixels=head+images+PIXELS;
         g.modules[1]=ShaderCache.module(s,g.pixels,shaderc_fragment_shader,"ground");
+        g.identity=Program.hash(head+VERTICES+g.pixels);
         linked=true;
         return g;
     }
