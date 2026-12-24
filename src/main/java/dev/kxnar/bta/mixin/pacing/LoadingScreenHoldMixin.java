@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 
 /**
  * Keeps the loading screen until there is something to see, with OpenGL: a frame that is not swapped is not shown.
- * With Vulkan, {@code GameFrame} does that.
+ * With Vulkan, {@code Swapchain} does that.
  */
 @Mixin(value = GameWindowGLFW.class, remap = false)
 abstract class LoadingScreenHoldMixin {

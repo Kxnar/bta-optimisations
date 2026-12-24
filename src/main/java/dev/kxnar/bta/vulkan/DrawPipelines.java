@@ -340,18 +340,21 @@ final class DrawPipelines {
         gpu.rendering = true;
     }
 
-    // ---- The background, drawn after what covers it.
+    // ---- The background, drawn after what covers it. See BackgroundLastMixin.
 
     private static final int UNDEFINED = 1;
     private final Target canvas = new Target();
     private final float[] ground = new float[4];
+    /** Whether the background is still to be drawn, and whether draws belong to it. */
     private boolean waiting, aside;
+
     private ShaderProgram fill, probe;
 
-    void open() {
+    /** Clears the world's image as BTA does, except that its colour waits for {@link #finishBackground}. */
+    void beginBackground() {
         var f = target(write);
-        if (!gpu.bounds
-                || PROFILE && FrameStats.without("background")
+        if (PictureComparison.withoutShortcuts()
+                || !gpu.bounds
                 || waiting
                 || scissors
                 || active(f)
@@ -374,18 +377,25 @@ final class DrawPipelines {
         waiting = true;
     }
 
-    void aside(boolean on) {
+    /** Whether draws belong to the background. They keep their order among themselves. */
+    void setAside(boolean on) {
         if (!waiting || on == aside) return;
         aside = on;
-        stream.aside(on);
+        stream.setAside(on);
         // Neither part may rely on what the other one left bound.
         resetBindings();
         gpu.lastPipeline = 0;
     }
 
-    void behind() {
+    boolean isAside() {
+        return aside;
+    }
+
+    /** Fills in the background wherever nothing has been drawn. */
+    void finishBackground() {
         if (!waiting) return;
-        aside(false);
+        if (PROFILE) FrameTimes.enter("sky");
+        setAside(false);
         waiting = false;
         try (var stack = MemoryStack.stackPush()) {
             begin(stack, canvas, 0);
@@ -689,7 +699,6 @@ final class DrawPipelines {
             to = PipelineState.NO_BLENDING;
         }
         boolean writeZ = depth && writeDepth;
-        boolean neutral = program.neutral != null && program.neutral.enabled(program.data);
         int features = graded(target) ? ColourGrade.mode(blend, src, dst) : ColourGrade.NONE, curve = GammaCurve.NONE;
         if (curved(target) && (mask & 7) != 0) {
             if (program.pixels == null || logic && gpu.logic || (src | dst) >> 10 != 0)
@@ -722,7 +731,6 @@ final class DrawPipelines {
                     && state.vertexFormats() == formats
                     && state.vertexStrides() == strides
                     && state.pullsVertices() == pulled
-                    && state.neutralPost() == neutral
                     && state.vertexOffsets() == fields
                     && state.features() == features
                     && state.onlyBackground() == aside) break;
@@ -745,7 +753,6 @@ final class DrawPipelines {
                     formats,
                     strides,
                     pulled,
-                    neutral,
                     fields,
                     features,
                     aside);
@@ -796,7 +803,6 @@ final class DrawPipelines {
     private void issued(ShaderProgram program, int n) {
         if (VulkanDevice.PROFILE) {
             categories.merge(program.name, 1L, Long::sum);
-            FrameStats.issued(program.name, n);
         }
         draws++;
         if (program.pulled != 0 && terrain++ == 0) {
@@ -839,7 +845,7 @@ final class DrawPipelines {
     /** The program that replaces BTA's terrain shader with all it needs, or null if that has to be used. */
     private ShaderProgram quick(Vector3d camera) {
         var p = programs.get(program);
-        if (p == null || p.ground == null || PROFILE && FrameStats.without("ground")) return null;
+        if (p == null || p.ground == null) return null;
         var f = target(write);
         return TerrainShaders.fill(p, p.ground, f.rgba != null && f.rgba.surface ? f.rgba.h : 0, camera)
                 ? p.ground
@@ -873,7 +879,7 @@ final class DrawPipelines {
             if (kind == 0 || OpenGlOnVulkan.ground.which != gpu.frame()) OpenGlOnVulkan.ground.claim();
             if (kind == 0) {
                 var light = GammaCurve.image(programs.get(program), "lighttex");
-                boolean isWhole = OpenGlOnVulkan.ground.whole(light) && !(PROFILE && FrameStats.without("whole"));
+                boolean isWhole = OpenGlOnVulkan.ground.whole(light);
                 int merged = mergedQuadFeatures();
                 int features = quadFlagFeatures()
                         | (isWhole ? ShaderFeatures.ALPHA_FROM_TEXTURE : 0)

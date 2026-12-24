@@ -5,7 +5,6 @@ import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.vulkan.VK13.*;
 
 import dev.kxnar.bta.mesh.MeshScheduler;
-import dev.kxnar.bta.mesh.RendererChoice;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.nio.ByteBuffer;
@@ -203,18 +202,18 @@ public final class OpenGlOnVulkan {
         return ColourGrade.active && target == drawnWorld;
     }
     /** Whether the window's image can be drawn to directly at this size. */
-    public static boolean window(int w, int h) {
+    public static boolean isWindowSize(int w, int h) {
         return Swapchain.DIRECT && w == width && h == height;
     }
-    /** Whether this is BTA's own last pass, which does nothing at its default settings. */
-    public static boolean copies(int program) {
+    /** Whether this is the program of BTA's last pass, and not one from a texture pack or mod. */
+    public static boolean isLastPassOfBta(int program) {
         ShaderProgram p = programs.get(program);
-        return p != null && p.neutral != null && p.neutral.last;
+        return p != null && p.gammaPass;
     }
-    /** Whether this is the pass that {@link ColourGrade} can stand in for. */
-    public static boolean corrects(int program) {
+    /** The same for its pass over the world. */
+    public static boolean isWorldPassOfBta(int program) {
         ShaderProgram p = programs.get(program);
-        return p != null && p.neutral != null && !p.neutral.last;
+        return p != null && p.colourPass;
     }
 
     static Target target(int id) {
@@ -237,7 +236,6 @@ public final class OpenGlOnVulkan {
         sync = interval != 0;
     }
 
-    private static long advanced;
     private static boolean presented;
 
     // On the uncapped game path the screenshot listener is the final consumer.
@@ -246,18 +244,15 @@ public final class OpenGlOnVulkan {
     public static void submitFrame() {
         if (!Swapchain.DIRECT || sync || presented || swap.invalid() || screen.rgba == null || !screen.rgba.surface)
             return;
-        if (gpu.flight == null && !Boolean.getBoolean("btaopt.earlyPresent")) return;
-        publish(gpu.flight != null);
+        if (gpu.flight == null) return;
+        publish(true);
         presented = true;
-        advanced++;
     }
 
     private static void publish(boolean parallel) {
         try (var stack = MemoryStack.stackPush()) {
             gpu.endPass();
-            if (PROFILE) FrameStats.mark(-1);
             if (!swap.present(stack, screen.rgba, width, height, parallel)) gpu.sync();
-            if (PROFILE && !parallel) FrameStats.finish();
             if (Swapchain.DIRECT) screen.rgba = null;
             if (swap.presents >= 1) VulkanSupport.shown();
         }
@@ -293,24 +288,8 @@ public final class OpenGlOnVulkan {
             for (var program : programs.values()) program.release();
             pipe.close();
             gpu.close();
-            if (PROFILE)
-                System.out.println(
-                        "POST_NEUTRAL hits=" + NeutralPostShaders.matches + " other=" + NeutralPostShaders.other);
-            if (RendererChoice.AUDIT || PROFILE)
-                System.out.println("GAME_FRAME worlds=" + GameFrame.worlds + " materials=" + MaterialUniforms.writes
-                        + " early=" + advanced
-                        + " glyph_reuse=" + HudTextCache.hits + " glyph_rebuild=" + HudTextCache.misses
-                        + " interleaved=" + pipe.interleaved + " constants=" + pipe.constantHits
-                        + " layouts=" + pipe.layoutHits + " layout_changes=" + pipe.layoutMisses + " variant_hits="
-                        + pipe.variantHits);
-            if (RendererChoice.AUDIT || PROFILE)
-                System.out.println("FRAME_EFFECTS hand=" + GameFrame.hands + " overlay=" + GameFrame.overlays
-                        + " world="
-                        + GameFrame.composites + " final=" + GameFrame.finals + " weather=" + GameFrame.rain + " sky="
-                        + GameFrame.skies + " clouds=" + GameFrame.clouds + " aurora=" + GameFrame.auroras
-                        + " models=" + ActorRecorder.models + " tiles=" + ActorRecorder.tiles);
             if (PROFILE) System.out.println(pipe.stream.stats());
-            if (PROFILE) FrameStats.report();
+            if (PROFILE) FrameTimes.report(swap.presents);
             if (PROFILE) System.out.println("VULKAN_PROGRAMS " + pipe.categories);
             System.out.println(
                     "VULKAN_EXIT presents=" + swap.presents + " draws=" + draws + " terrain=" + terrain + " first="
@@ -421,20 +400,17 @@ public final class OpenGlOnVulkan {
     public static void clear(int bits) {
         pipe.clear(bits);
     }
-    /**
-     * Clears the world's image like {@link #clear}, except that its colour waits
-     * for {@link #behind}. The background is mostly covered by then.
-     */
-    public static void open() {
-        pipe.open();
+    /** See {@link DrawPipelines#beginBackground}. */
+    public static void beginBackground() {
+        pipe.beginBackground();
     }
-    /** Whether draws belong to the background. They keep their order among themselves. */
-    public static void aside(boolean on) {
-        pipe.aside(on);
+    /** See {@link DrawPipelines#setAside}. */
+    public static void setAside(boolean on) {
+        pipe.setAside(on);
     }
-    /** Fills in the background wherever nothing has been drawn. */
-    public static void behind() {
-        pipe.behind();
+    /** See {@link DrawPipelines#finishBackground}. */
+    public static void finishBackground() {
+        pipe.finishBackground();
     }
 
     private static long queryPool;

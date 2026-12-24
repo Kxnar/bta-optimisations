@@ -3,10 +3,8 @@ package dev.kxnar.bta.mixin.vulkan;
 import dev.kxnar.bta.mesh.VisibleSections;
 import dev.kxnar.bta.vulkan.HudTextCache;
 import dev.kxnar.bta.vulkan.TerrainRenderer;
-import dev.kxnar.bta.vulkan.ToastTextCache;
 import net.minecraft.client.gui.hud.HudIngame;
 import net.minecraft.client.gui.hud.component.HudComponentInfoOverlay;
-import net.minecraft.client.gui.toasts.GuiElementToastsHud;
 import net.minecraft.client.render.font.FontRenderer;
 import net.minecraft.client.render.renderer.BlendFactor;
 import net.minecraft.client.render.renderer.GLRenderer;
@@ -139,41 +137,6 @@ abstract class DebugHudMixin {
                 allow = 1)
         private void opt$finish(FontRenderer font, double z) {
             opt$info.render(font, z);
-        }
-    }
-
-    @Mixin(value = GuiElementToastsHud.class, remap = false)
-    abstract static class Toasts {
-        @Unique
-        private final ToastTextCache opt$toast = new ToastTextCache();
-
-        @Redirect(
-                method = "renderToast",
-                at =
-                        @At(
-                                value = "INVOKE",
-                                target =
-                                        "Lnet/minecraft/client/gui/toasts/GuiElementToastsHud;drawStringConstrained(Lnet/minecraft/client/render/font/FontRenderer;Ljava/lang/CharSequence;IIII)V"),
-                allow = 1)
-        private void opt$constrained(
-                GuiElementToastsHud self, FontRenderer font, CharSequence chars, int x, int y, int maxWidth, int argb) {
-            if (self.zLevel != 0f || !opt$toast.draw(font, chars, x, y, maxWidth, argb, true))
-                self.drawStringConstrained(font, chars, x, y, maxWidth, argb);
-        }
-
-        @Redirect(
-                method = "renderToast",
-                at =
-                        @At(
-                                value = "INVOKE",
-                                target =
-                                        "Lnet/minecraft/client/gui/toasts/GuiElementToastsHud;drawStringNoShadow(Lnet/minecraft/client/render/font/FontRenderer;Ljava/lang/CharSequence;III)V"),
-                require = 2,
-                allow = 2)
-        private void opt$plain(
-                GuiElementToastsHud self, FontRenderer font, CharSequence chars, int x, int y, int argb) {
-            if (self.zLevel != 0f || !opt$toast.draw(font, chars, x, y, 0, argb, false))
-                self.drawStringNoShadow(font, chars, x, y, argb);
         }
     }
 }
