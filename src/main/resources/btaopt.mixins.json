@@ -136,6 +136,9 @@
     "entity.EntityGridMixin",
     "mesh.RenderListMixin",
     "world.SkyBiomeMixin",
-    "worldgen.NetherOceanMixin"
+    "worldgen.NetherOceanMixin",
+    "crafting.KeptRecipesMixin$Lists",
+    "crafting.KeptRecipesMixin$Changes",
+    "crafting.IngredientMixin"
   ]
 }

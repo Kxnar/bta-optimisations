@@ -39,7 +39,7 @@ Everything is in `src/main/java/dev/kxnar/bta`. Start with the class in bold.
 | `mesh` | **`MeshScheduler`** decides which sections need a new mesh, and `SectionMesher` builds one. |
 | `vulkan` | **`VulkanRenderer`** has the parts of the renderer. `OpenGlOnVulkan` takes the game's OpenGL calls, and `TerrainRenderer` draws the blocks. |
 | `pacing` | **`TickSlicer`** spreads a tick over several frames, so that frames come evenly. |
-| `entity`, `texture`, `audio` | Small independent improvements. |
+| `entity`, `texture`, `audio`, `crafting` | Small independent improvements. |
 | `cache` | `CacheFile` keeps results between sessions. |
 | `mixin` | The patches, in folders with the same names as above. |
 
@@ -127,7 +127,7 @@ A worker that builds a mesh reads the world **without** a lock, while the game m
    - `SolidTerrainPass` finds the sections in the picture on the thread of the `SceneRecorder`.
    - `TerrainPlanner` first draws what was visible in the last frames. Then the GPU tests the boxes around all other sections against that, and draws only those that show.
    - Water and glass come later, from back to front.
-5. **Gamma and colours.** BTA's own passes over the finished picture, unless `colours=fast` is set.
+5. **Gamma and colours.** BTA's own passes over the finished picture, unless `colours=fast` is set. By now the scene recorder is often still busy with the world. Then the game thread does not wait and goes on in a second command buffer, see `RenderPasses.leaveFor`.
 6. **The end.** `Submissions` sends the commands to the GPU, and `Swapchain` shows the picture.
 
 With OpenGL, steps 1 to 3 and 5 are the same. BTA draws our meshes by itself.

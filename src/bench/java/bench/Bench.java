@@ -30,6 +30,7 @@ public final class Bench {
         plan.add(new TitleScreen());
         plan.add(new OpeningWorld());
         plan.add(new Loading());
+        if (Options.FURNACES > 0) plan.add(new Furnaces());
         if (Options.TOUR) plan.add(new MenuTour());
         else if (Options.PICTURE_PAIRS > 0) plan.add(new PicturePairs());
         else {

@@ -24,7 +24,7 @@ MENUS = '--rd 6 --warm 2 --tour'
 # The name of a new piece of music slides into the picture.
 PICTURES = '--rd 10 --warm 3 --pairs 8 --option sound.music=0.0 --option musicToasts=false'
 CHECKS = {
-    'vulkan': ('vk', PATH + ' --flag=-Dbtaopt.audit=true'),
+    'vulkan': ('vk', PATH + ' --furnaces 20 --flag=-Dbtaopt.audit=true'),
     'opengl': ('gl', PATH),
     'menus': ('vk', MENUS + ' --flag=-Dbtaopt.audit=true'),
     'menus-opengl': ('gl', MENUS),

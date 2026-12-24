@@ -15,6 +15,7 @@ final class Options {
     static final int REOPEN = number("reopen", 0);
     static final int PICTURE_PAIRS = number("pairs", 0);
     static final boolean TOUR = isOn("tour");
+    static final int FURNACES = number("furnaces", 0);
 
     /** Play this script instead of all of the above, see {@link Play}. */
     static final String SCRIPT = text("play");
