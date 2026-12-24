@@ -1,9 +1,12 @@
 package dev.kxnar.bta.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dev.kxnar.bta.Slices;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.*;
+import net.minecraft.client.render.camera.EntityCamera;
 import net.minecraft.client.render.particle.ParticlePickupAnimation;
-import net.minecraft.core.entity.Entity;
+import net.minecraft.core.entity.*;
 import net.minecraft.core.world.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
@@ -75,6 +78,22 @@ final class PausesMixin {
     static abstract class Actors {
         @ModifyVariable(method="renderEntity",at=@At("HEAD"),argsOnly=true,allow=1)
         private float opt$entity(float part,net.minecraft.client.render.tessellator.TessellatorGeneral mesh,Entity entity) { return Slices.entity(entity,part); }
+    }
+
+    // The camera goes on moving while a tick is late.
+    @Mixin(value=EntityCamera.class,remap=false)
+    static abstract class Eyes {
+        @Shadow @Final public Mob mob;
+        @ModifyReturnValue(method="getX(F)D",at=@At("RETURN"),allow=2) private double opt$x(double x) { return opt$mine()?x+Slices.aheadX():x; }
+        @ModifyReturnValue(method="getY(F)D",at=@At("RETURN"),allow=2) private double opt$y(double y) { return opt$mine()?y+Slices.aheadY():y; }
+        @ModifyReturnValue(method="getZ(F)D",at=@At("RETURN"),allow=2) private double opt$z(double z) { return opt$mine()?z+Slices.aheadZ():z; }
+        @Unique private boolean opt$mine() { return mob==Minecraft.getMinecraft().thePlayer; }
+    }
+
+    @Mixin(value=WorldRenderer.class,remap=false)
+    static abstract class Steps {
+        @ModifyVariable(method="setupViewBobbing",at=@At("HEAD"),argsOnly=true,allow=1)
+        private float opt$bob(float part) { return Slices.sway(part); }
     }
 
     @Mixin(value=TileEntityRenderDispatcher.class,remap=false)

@@ -28,6 +28,9 @@ abstract class PaceMixin {
 
     @Shadow public net.minecraft.client.entity.player.PlayerLocal thePlayer;
 
+    /** How far the clock is into a tick, whether or not the world has got there. */
+    @Unique private float opt$part;
+
     /** Runs once the clock knows how many ticks to do. */
     @Inject(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/input/MouseInput;update()V"),allow=1)
     private void opt$due(CallbackInfo ci) {
@@ -36,13 +39,14 @@ abstract class PaceMixin {
         boolean ready=!ours || Slices.busy() || !(currentWorld.getChunkProvider() instanceof dev.kxnar.bta.StreamProvider stream)
                 || stream.settled(thePlayer.x,thePlayer.z);
         timer.frames=Slices.due(timer.frames,ours,ready);
+        opt$part=timer.partialTicks;
         if (Slices.behind()) timer.partialTicks=1;
     }
 
     @Inject(method="run",at=@At(value="INVOKE",target=
             "Lnet/minecraft/client/world/WorldClient;updatingLighting()Z"),allow=1)
     private void opt$pace(CallbackInfo ci) {
-        try { Slices.slice(timer.partialTicks,timer.ticksPerSecond); }
+        try { Slices.slice(opt$part,timer.ticksPerSecond); }
         catch (MinecraftException e) {
             // As around runTick.
             currentWorld=null;
@@ -51,6 +55,8 @@ abstract class PaceMixin {
             displayScreen(new net.minecraft.client.gui.error.ScreenConflictWarning());
             return;
         }
+        // Ticks may have caught up since, or not.
+        if (!isGamePaused) timer.partialTicks=Slices.settle(thePlayer,opt$part,net.minecraft.client.option.GameSettings.ENABLE_VSYNC.value);
         if (textureManager instanceof Animations.Sliced some) some.btaopt$slice(timer.partialTicks);
         dev.kxnar.bta.Veil.frame();
         if (!isGamePaused) Crew.frame();
