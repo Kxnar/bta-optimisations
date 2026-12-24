@@ -1,7 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
 import net.minecraft.core.world.noise.ImprovedPerlinNoise;
-import org.joml.Math;
 
 /**
  * One layer of BTA's Perlin noise, with the same results to the last bit.

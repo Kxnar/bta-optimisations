@@ -1,6 +1,9 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static org.lwjgl.opengl.GL11.GL_BACK;
+import static org.lwjgl.opengl.GL11.GL_CCW;
+import static org.lwjgl.opengl.GL11.GL_LEQUAL;
 import static org.lwjgl.vulkan.VK13.*;
 
 import dev.kxnar.bta.mesh.AtlasTransparency;
@@ -22,7 +25,6 @@ import net.minecraft.client.render.renderer.Shaders;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
 import net.minecraft.core.world.World;
-import org.joml.Math;
 import org.joml.Matrix4f;
 import org.joml.Vector3d;
 import org.lwjgl.system.MemoryStack;
@@ -64,7 +66,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
         Arrays.fill(written[1], -1);
         int size = listBytes(capacity);
         for (int i = 0; i < n; i++) {
-            lists[i] = gpu.drawBuffer(size, "btaopt.localLists");
+            lists[i] = gpu.drawBuffer(size);
             listInts[i] =
                     lists[i].mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
         }
@@ -113,7 +115,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
             int from = gpu.reserve(size, 16);
             if (packet.direct != null) gpu.slot.arena.mapped.put(from, packet.direct, 0, packet.size);
             else gpu.slot.arena.mapped.put(from, packet.data, 0, packet.size);
-            OpenGlOnVulkan.copy(gpu.slot.arena.id, buffer.id, from, at, size);
+            BufferCopies.add(gpu.slot.arena.id, buffer.id, from, at, size);
         }
         uploads++;
         bytes += size;
@@ -200,7 +202,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
      */
     @Override
     public void expect(int columns) {
-        OpenGlOnVulkan.pipe.prewarm();
+        VulkanRenderer.pipelines.prepareForWorld();
         int size = buffer.length;
         while (size < MOST && size < columns * COLUMN) size = next(size);
         if (size == buffer.length || coming != null) return;
@@ -246,9 +248,9 @@ public final class TerrainRenderer implements MeshPacket.Store {
         buffer = made != null ? made : gpu.direct((int) Math.min(MOST, Math.max(old.length * 2L, (need + M - 1) & -M)));
         int used = (int) Math.min(old.length, space.top());
         if (used > 0) {
-            OpenGlOnVulkan.settle();
-            OpenGlOnVulkan.copy(old.id, buffer.id, 0, 0, used);
-            OpenGlOnVulkan.settle();
+            BufferCopies.finish();
+            BufferCopies.add(old.id, buffer.id, 0, 0, used);
+            BufferCopies.finish();
             filler = gpu.slot;
             filling = used;
         }
@@ -271,7 +273,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
         void add(int first, int count, int instance, int copies) {
             quads += count;
             while (count > 0) {
-                int part = Math.min(count, DrawPipelines.QUADS), i = n++ * 5;
+                int part = Math.min(count, DrawCalls.MOST_QUADS), i = n++ * 5;
                 if (i == list.length) list = Arrays.copyOf(list, i * 2);
                 list[i] = part * 6;
                 list[i + 1] = copies;
@@ -469,7 +471,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
             var packet = parts[slot * 2 + 1];
             int sx = atX[slot], sz = atZ[slot];
             int at = addr[slot * 2 + 1] | (((sz >> 9) - lowZ) * wide + (sx >> 9) - lowX) << 26 | packet.flags;
-            if (wBox[slot] != 0 && packet.quads <= DrawPipelines.QUADS) {
+            if (wBox[slot] != 0 && packet.quads <= DrawCalls.MOST_QUADS) {
                 if (lake.length < lakes * 3 + 3) lake = Arrays.copyOf(lake, lake.length * 2);
                 lake[lakes * 3] = slot;
                 lake[lakes * 3 + 1] = water.n;
@@ -500,30 +502,32 @@ public final class TerrainRenderer implements MeshPacket.Store {
 
     boolean atlasMips() {
         var image = atlas("color");
-        return image != null && image.min >= 9984 && Math.min(image.max, image.levels - 1) > image.base;
+        return image != null && image.showsSeveralLevels();
     }
 
     @Override
-    public AtlasTransparency holes() {
+    public AtlasTransparency atlasTransparency() {
         var image = atlas("color");
-        if (image == null || image.cover == null) {
+        if (image == null || image.opacity == null) {
             atlasCols = atlasRows = 0;
             return holes = null;
         }
         var em = atlas("emissive");
         var mk = atlas("maskColor");
-        var result = image.cover.holes(em == null ? null : em.cover, mk == null ? null : mk.cover);
+        var result =
+                TextureOpacity.ofAtlas(image.opacity, em == null ? null : em.opacity, mk == null ? null : mk.opacity);
         for (var moving :
                 Minecraft.getMinecraft().textureManager.dynamicTextures.values()) {
             var at = moving.targetTexture;
-            if (at.parentAtlas == TextureRegistry.worldAtlas) result.add(at.iconX, at.iconY, at.width, at.height);
+            if (at.parentAtlas == TextureRegistry.worldAtlas)
+                result.addMovingPicture(at.iconX, at.iconY, at.width, at.height);
         }
         atlasCols = atlasRows = 0;
         int tile = detectTileSize(TextureRegistry.worldAtlas);
-        if (tile > 0 && image.w % tile == 0 && image.h % tile == 0) {
-            int cols = image.w / tile, rows = image.h / tile;
+        if (tile > 0 && image.width % tile == 0 && image.height % tile == 0) {
+            int cols = image.width / tile, rows = image.height / tile;
             if (cols <= 64 && rows <= 32) {
-                result.cols = atlasCols = cols;
+                result.columns = atlasCols = cols;
                 result.rows = atlasRows = rows;
             }
         }
@@ -554,20 +558,20 @@ public final class TerrainRenderer implements MeshPacket.Store {
 
     private static VulkanTexture atlas(String layer) {
         var texture = TextureRegistry.worldAtlas.layerTextureMap.get(layer);
-        return texture == null ? null : OpenGlOnVulkan.images.get(texture.id());
+        return texture == null ? null : OpenGlState.textures.get(texture.id());
     }
 
     boolean flagsValid() {
-        return holes != null && !holes.stale;
+        return holes != null && !holes.outdated;
     }
     /** Whether alpha comes from the picture alone. */
     boolean whole(VulkanTexture light) {
         return holes != null
-                && !holes.stale
+                && !holes.outdated
                 && TerrainShaders.opaque
                 && light != null
-                && light.cover != null
-                && light.cover.solid;
+                && light.opacity != null
+                && light.opacity.isSolid;
     }
 
     // ---- Sections behind others. First comes what recent frames could see. Then
@@ -744,14 +748,14 @@ public final class TerrainRenderer implements MeshPacket.Store {
     private int across, down;
 
     /** What the solid pass draws to, and with. The last one is 0 if boxes cannot be tested. */
-    void target(OpenGlOnVulkan.Target target, long pipeline, long whole, long hiddenPipe, long probe) {
+    void target(RenderTarget target, long pipeline, long whole, long hiddenPipe, long probe) {
         this.whole = whole;
         this.hiddenPipe = hiddenPipe;
-        colour = target.rgba == null ? 0 : target.rgba.target;
-        placed = target.rgba == null ? 0 : target.rgba.layout;
-        deep = target.z == null ? 0 : target.z.target;
-        across = target.rgba == null ? 0 : target.rgba.w;
-        down = target.rgba == null ? 0 : target.rgba.h;
+        colour = target.color == null ? 0 : target.color.target;
+        placed = target.color == null ? 0 : target.color.layout;
+        deep = target.depth == null ? 0 : target.depth.target;
+        across = target.color == null ? 0 : target.color.width;
+        down = target.color == null ? 0 : target.color.height;
         this.pipeline = pipeline;
         this.probe = probe;
     }
@@ -779,7 +783,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
         if (list == null || list.length < size) {
             var old = list;
             if (old != null) gpu.slot.retired.add(old::free);
-            list = lists[which] = gpu.drawBuffer(size, "btaopt.localLists");
+            list = lists[which] = gpu.drawBuffer(size);
             listInts[which] =
                     list.mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
             written[0][which] = written[1][which] = -1;
@@ -955,7 +959,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
                     .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
                     .pBufferInfo(info);
             KHRPushDescriptor.vkCmdPushDescriptorSetKHR(
-                    cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, OpenGlOnVulkan.pipe.layout, 0, set);
+                    cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, VulkanRenderer.pipelines.layout, 0, set);
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, probe);
             vkCmdDrawIndexed(cmd, boxes * 18, 1, 0, 0, room * 10);
             vkCmdEndRendering(cmd);
@@ -1192,7 +1196,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
             GLRenderer.modelM4f().translate((float) ((k % wide + lowX << 9) - camera.x), (float) -camera.y, (float)
                     ((k / wide + lowZ << 9) - camera.z));
             GLRenderer.globalSetUniforms(Shaders.TERRAIN);
-            OpenGlOnVulkan.pipe.terrain(buffer.id, part, n / 5);
+            TerrainDraws.drawListWithCurrentProgram(part, n / 5);
             commands += n / 5;
             GLRenderer.popFrame();
             calls++;
@@ -1203,7 +1207,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
 
     /** Find and draw what the camera sees. Returns the number of draw calls. */
     public static int solid(World world, Vector3d camera) {
-        var t = OpenGlOnVulkan.ground;
+        var t = VulkanRenderer.terrain;
         var view = VisibleSections.MAIN;
         view.settle();
         if (t.wantRoom > t.listRoom) t.listRoom = t.wantRoom;
@@ -1221,10 +1225,10 @@ public final class TerrainRenderer implements MeshPacket.Store {
         t.originZ = (int) Math.floor(camera.z);
         t.sealed = VisibleSections.buried(world, camera.x, camera.y, camera.z);
         t.layered = GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
-        t.culls = OpenGlOnVulkan.cull && OpenGlOnVulkan.front == 2305 && OpenGlOnVulkan.face == 1029;
+        t.culls = OpenGlState.culling && OpenGlState.frontFace == GL_CCW && OpenGlState.culledFace == GL_BACK;
         int calls = 1;
         GLRenderer.globalSetUniforms(Shaders.TERRAIN);
-        if (OpenGlOnVulkan.pipe.ground(0, camera)) view.busy(t.wait);
+        if (TerrainDraws.draw(SOLID, camera)) view.busy(t.wait);
         else {
             view.update(t.projection, t.base, t.x, t.y, t.z, t.sealed);
             calls = t.plain(0, camera);
@@ -1233,19 +1237,19 @@ public final class TerrainRenderer implements MeshPacket.Store {
         return calls;
     }
 
-    private final Runnable wait = () -> OpenGlOnVulkan.pipe.stream.drain();
+    private final Runnable wait = () -> VulkanRenderer.recorder.finish();
 
     static final int SOLID = 0, WATER = 1, FOLDED = 2;
 
     public static int water(Vector3d camera) {
         GLRenderer.globalSetUniforms(Shaders.TERRAIN);
-        boolean depth = OpenGlOnVulkan.mask == 0
-                && OpenGlOnVulkan.test
-                && OpenGlOnVulkan.writeDepth
-                && OpenGlOnVulkan.compare == 515;
-        if (OpenGlOnVulkan.pipe.ground(depth ? FOLDED : WATER, camera)) return 1;
+        boolean depth = OpenGlState.colorMask == 0
+                && OpenGlState.depthTest
+                && OpenGlState.depthWrite
+                && OpenGlState.depthFunction == GL_LEQUAL;
+        if (TerrainDraws.draw(depth ? FOLDED : WATER, camera)) return 1;
         VisibleSections.MAIN.settle();
-        return OpenGlOnVulkan.ground.plain(1, camera);
+        return VulkanRenderer.terrain.plain(1, camera);
     }
 
     long buffer() {
@@ -1266,8 +1270,8 @@ public final class TerrainRenderer implements MeshPacket.Store {
     /** Drawing every stored section on top must not reveal anything. */
     private void verify(VisibleSections view, Vector3d camera) {
         view.settle();
-        var z = OpenGlOnVulkan.target(OpenGlOnVulkan.write).z;
-        int size = z.w * z.h * 4;
+        var z = RenderTargets.current().depth;
+        int size = z.width * z.height * 4;
         if (depth == null || depth[0].capacity() != size)
             depth = new ByteBuffer[] {
                 ByteBuffer.allocateDirect(size).order(ByteOrder.nativeOrder()),
@@ -1279,13 +1283,13 @@ public final class TerrainRenderer implements MeshPacket.Store {
             var packet = view.parts[slot * 2];
             if (packet != null) all.add(0, packet.quads, instance(view, slot, 0, packet), 1);
         }
-        z.read(0, 0, 0, z.w, z.h, depth[0].clear());
-        if (!OpenGlOnVulkan.pipe.packets(all.list, all.n, camera)) {
+        z.read(0, 0, 0, z.width, z.height, depth[0].clear());
+        if (!TerrainDraws.drawList(all.list, all.n, camera)) {
             all.clear();
             for (int slot = 0; slot < view.atX.length; slot++) whole(all, view, slot, 0);
             plain(all, camera);
         }
-        z.read(0, 0, 0, z.w, z.h, depth[1].clear());
+        z.read(0, 0, 0, z.width, z.height, depth[1].clear());
         verified++;
         int bad = 0, at = -1;
         for (int i = 0; i < size; i += 4)
@@ -1295,14 +1299,15 @@ public final class TerrainRenderer implements MeshPacket.Store {
             }
         if (bad == 0) return;
         if (wrong++ < 20)
-            System.out.println("TERRAIN_HOLE pixels=" + bad + " of=" + size / 4 + " at=" + at % z.w + "," + at / z.w
+            System.out.println("TERRAIN_HOLE pixels=" + bad + " of=" + size / 4 + " at=" + at % z.width + ","
+                    + at / z.width
                     + " depth=" + depth[0].getFloat(at * 4) + ">" + depth[1].getFloat(at * 4) + " eye=" + view.eyeX
                     + "," + view.eyeY + "," + view.eyeZ + " sections=" + view.count);
     }
 
-    /** Visible and stored sections, for the debug screen. */
-    public static int shown(int pass) {
-        return (pass == 0 ? OpenGlOnVulkan.ground.solid : OpenGlOnVulkan.ground.water).sections;
+    /** For the debug screen. */
+    public static int visibleSections() {
+        return VulkanRenderer.terrain.solid.sections + VulkanRenderer.terrain.water.sections;
     }
 
     String stats() {

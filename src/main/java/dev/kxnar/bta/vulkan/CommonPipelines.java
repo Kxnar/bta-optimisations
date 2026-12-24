@@ -15,7 +15,7 @@ import dev.kxnar.bta.vulkan.PipelineState.VertexLayout;
 import java.util.List;
 
 /**
- * The pipelines that nearly every session needs, one method per kind of shader. {@link DrawPipelines} makes them while
+ * The pipelines that nearly every session needs, one method per kind of shader. {@link PipelineLibrary} makes them while
  * a world opens. Making one takes milliseconds, which would otherwise hold up the first frame that needs it.
  *
  * <p>A wrong or missing entry only costs time: whatever is not here is made when it is first drawn with.
@@ -30,23 +30,18 @@ final class CommonPipelines {
     private static final int NORMAL = VK_FORMAT_R8G8B8A8_SNORM;
     private static final int BYTE = VK_FORMAT_R8_USCALED;
 
-    private static final VertexLayout POSITION = new VertexLayout(perLocation(VEC3, VEC4), perLocation(12), 0);
-    private static final VertexLayout SKY =
-            new VertexLayout(perLocation(VEC3, VEC4, 0, VEC4, VEC4), perLocation(12), 0);
+    private static final VertexLayout POSITION = new VertexLayout(perLocation(VEC3, VEC4), perLocation(12));
+    private static final VertexLayout SKY = new VertexLayout(perLocation(VEC3, VEC4, 0, VEC4, VEC4), perLocation(12));
     private static final VertexLayout TEXTURED =
-            new VertexLayout(perLocation(VEC3, VEC4, VEC2, VEC4, VEC4), perLocation(20, 0, 20), 0);
+            new VertexLayout(perLocation(VEC3, VEC4, VEC2, VEC4, VEC4), perLocation(20, 0, 20));
     private static final VertexLayout INTERFACE =
-            new VertexLayout(perLocation(VEC3, VEC4, VEC2), perLocation(20, 0, 20), 0);
+            new VertexLayout(perLocation(VEC3, VEC4, VEC2), perLocation(20, 0, 20));
     /** Position, texture coordinates, normal and bone. */
-    private static final VertexLayout ENTITY = new VertexLayout(
-            perLocation(VEC3, VEC2, NORMAL, VK_FORMAT_R32_SFLOAT),
-            perLocation(28, 28, 28, 28),
-            perLocation(0, 12, 20, 24));
+    private static final VertexLayout ENTITY =
+            new VertexLayout(perLocation(VEC3, VEC2, NORMAL, VK_FORMAT_R32_SFLOAT), perLocation(28, 28, 28, 28));
     /** Position, colour, texture coordinates, light and normal. */
-    private static final VertexLayout LIT = new VertexLayout(
-            perLocation(VEC3, COLOUR, VEC2, BYTE, NORMAL),
-            perLocation(28, 28, 28, 28, 28),
-            perLocation(0, 12, 16, 24, 25));
+    private static final VertexLayout LIT =
+            new VertexLayout(perLocation(VEC3, COLOUR, VEC2, BYTE, NORMAL), perLocation(28, 28, 28, 28, 28));
     /** A corner from one buffer, and everything about the particle from another. */
     private static final VertexLayout PARTICLE = new VertexLayout(
             perLocation(VEC2, VEC3, VK_FORMAT_R32_SFLOAT, COLOUR, VEC2, VEC2, BYTE),
@@ -57,8 +52,7 @@ final class CommonPipelines {
                     40 | PER_INSTANCE,
                     40 | PER_INSTANCE,
                     40 | PER_INSTANCE,
-                    40 | PER_INSTANCE),
-            perLocation(0, 0, 12, 16, 20, 28, 36));
+                    40 | PER_INSTANCE));
 
     private final int colorFormat, depthFormat;
     /** Features of draws that replace pixels, that blend with them, and that only add light. */

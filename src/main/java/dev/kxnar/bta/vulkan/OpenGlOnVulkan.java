@@ -1,655 +1,385 @@
 package dev.kxnar.bta.vulkan;
 
-import static dev.kxnar.bta.vulkan.VulkanDevice.*;
-import static org.lwjgl.glfw.GLFW.*;
+import static dev.kxnar.bta.vulkan.OpenGlState.*;
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
+import static dev.kxnar.bta.vulkan.VulkanDevice.need;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.pipelines;
+import static org.lwjgl.opengl.GL41.*;
 import static org.lwjgl.vulkan.VK13.*;
 
-import dev.kxnar.bta.mesh.MeshScheduler;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import dev.kxnar.bta.startup.OpenGlCallRewriter;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
-import java.util.Arrays;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.window.GameWindowGLFW;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.vulkan.VkBufferCopy;
 import org.lwjgl.vulkan.VkImageBlit;
-import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
 
-/** Command producers for the unmodified Java renderer's window, resources,
- * draws and screenshots. IDs name only resources owned by this device. */
+/**
+ * OpenGL's functions, without the gl in front of their names, for what BTA uses of them. {@link OpenGlCallRewriter}
+ * sends all calls here. OpenGL's documentation describes what each one does.
+ *
+ * <p>Most only change {@link OpenGlState}. A few draw or copy something at once.
+ */
 public final class OpenGlOnVulkan {
-    static final Swapchain swap = new Swapchain(gpu);
-    static final DrawPipelines pipe = new DrawPipelines();
-    static final TerrainRenderer ground = new TerrainRenderer();
-    private static final UploadPool staging = new UploadPool();
-    static boolean sync;
-    static long window, draws, terrain, first, reads;
-    static int width, height;
-    static int next = 1, unit, program, array, read, write, rb;
-    static final Int2ObjectOpenHashMap<ShaderProgram.Stage> stages = new Int2ObjectOpenHashMap<>();
-    static final Int2ObjectOpenHashMap<ShaderProgram> programs = new Int2ObjectOpenHashMap<>();
-    static final Int2ObjectOpenHashMap<VulkanTexture> images = new Int2ObjectOpenHashMap<>();
-    static final Int2ObjectOpenHashMap<Data> buffers = new Int2ObjectOpenHashMap<>();
-    static final Int2ObjectOpenHashMap<Mesh> meshes = new Int2ObjectOpenHashMap<>();
-    static final Int2ObjectOpenHashMap<Target> targets = new Int2ObjectOpenHashMap<>();
-    static final Int2IntOpenHashMap bound = new Int2IntOpenHashMap();
-    static final Data[] blocks = new Data[32];
-    static final int[] blockSizes = new int[32], blockAt = new int[32], textures = new int[32];
-    static final VulkanTexture white = new VulkanTexture();
-    static final Target screen = new Target();
-    static float red, green, blue, alpha, clearZ = 1;
-    static int[] viewport = new int[4], clip = new int[4];
-    static boolean test, scissors, cull, blend, offset, logic, writeDepth = true;
-    static int front = 2305, face = 1029, compare = 513, mask = 15, src = 1, dst, operation = 3;
-    static float slope, constant;
+    private OpenGlOnVulkan() {}
 
-    static final class Target {
-        VulkanTexture rgba, z;
+    // ---- Settings.
+
+    public static void enable(int what) {
+        set(what, true);
     }
 
-    static final class Data {
-        VulkanDevice.Buffer storage;
-        int size;
-        ByteBuffer shadow;
-        boolean pooled;
+    public static void disable(int what) {
+        set(what, false);
+    }
 
-        void clearShadow() {
-            if (pooled && shadow != null) staging.release(shadow);
-            shadow = null;
-            pooled = false;
-            serial = -1;
-        }
-
-        void vertexPage(int bytes) {
-            clearShadow();
-            shadow = staging.take(bytes);
-            pooled = true;
-        }
-
-        int arenaAt, arenaStride, origin, length;
-        long serial = -1;
-        int staticStride;
-        // A buffer version may feed many text, item or terrain draws in a frame.
-        int expose(int from, int n, int stride) {
-            if (serial == gpu.sent && arenaStride == stride && origin == from && length == n) return arenaAt;
-            int padded = (stride + 3) & -4;
-            int bytes = stride == padded ? n : n / stride * padded;
-            int retained = SmallStreamCache.BYTES == 0 ? -1 : gpu.slot.streams.store(shadow, from, n, stride, bytes);
-            if (retained >= 0) {
-                arenaAt = retained;
-            } else if (stride == padded) {
-                arenaAt = retained == -1 ? gpu.reserve(n, stride == 0 ? gpu.alignment : 16) : ~retained;
-                gpu.slot.arena.mapped.put(arenaAt, shadow, from, n);
-            } else {
-                need(n % stride == 0, "partial vertex " + stride + "/" + n);
-                arenaAt = retained == -1 ? gpu.reserve(bytes, 16) : ~retained;
-                ByteBuffer dst = gpu.slot.arena.mapped;
-                for (int i = 0, j = arenaAt; i < n; i += stride, j += padded) {
-                    int k = 0;
-                    for (; k + 8 <= stride; k += 8) dst.putLong(j + k, shadow.getLong(from + i + k));
-                    for (; k < stride; k++) dst.put(j + k, shadow.get(from + i + k));
-                    // Entity positions and UVs occupy 20 bytes, followed by
-                    // three normal bytes and an unaligned float bone number.
-                    if (stride == 27) dst.putInt(j + 24, shadow.getInt(from + i + 23));
-                }
-            }
-            serial = gpu.sent;
-            arenaStride = stride;
-            origin = from;
-            length = n;
-            return arenaAt;
-        }
-
-        void free() {
-            if (storage != null) gpu.slot.retired.add(storage::free);
-            serial = -1;
-            staticStride = 0;
-            storage = null;
-            clearShadow();
+    private static void set(int what, boolean on) {
+        switch (what) {
+            case GL_DEPTH_TEST -> depthTest = on;
+            case GL_CULL_FACE -> culling = on;
+            case GL_BLEND -> blending = on;
+            case GL_SCISSOR_TEST -> scissorTest = on;
+            case GL_POLYGON_OFFSET_FILL -> polygonOffset = on;
+            case GL_COLOR_LOGIC_OP -> logicOperation = on;
+            default -> {}
         }
     }
 
-    static final class Attribute {
-        Data buffer;
-        int width = 4, type = 5126, stride, offset, divisor;
-        boolean normalized, enabled;
-    }
-
-    static final class Mesh {
-        final Attribute[] input = new Attribute[16];
-        // Only the input layout is retained. No program, native handle,
-        // upload position or mutable buffer contents belong to this cache.
-        boolean valid, terrain;
-        int attributes, sources;
-        long formats, strides, fields;
-
-        Mesh() {
-            Arrays.setAll(input, i -> new Attribute());
-        }
-    }
-
-    static final float[][] constants = new float[16][4];
-
-    public static long createWindow(int width, int height, CharSequence title, long monitor, long share) {
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        return glfwCreateWindow(width, height, title, monitor, 0);
-    }
-
-    public static void start(long handle) {
-        window = handle;
-        need(glfwGetWindowAttrib(handle, GLFW_CLIENT_API) == GLFW_NO_API, "The window has a graphics context");
-        VulkanSupport.starting();
-        gpu.open(handle);
-        ShaderProgram.init();
-        pipe.init();
-        ground.open();
-        meshes.put(0, new Mesh());
-        targets.put(0, screen);
-        images.put(0, new VulkanTexture());
-        for (var a : constants) a[3] = 1;
-        white.allocate(1, 1, VK_FORMAT_R8G8B8A8_UNORM, false);
-        white.upload(0, 0, 0, 1, 1, 6408, ByteBuffer.allocate(4).putInt(0, -1));
-        resize();
-    }
-
-    static void resize() {
-        try (var stack = MemoryStack.stackPush()) {
-            var x = stack.ints(0);
-            var y = stack.ints(0);
-            glfwGetFramebufferSize(window, x, y);
-            resize(x.get(0), y.get(0));
-        }
-    }
-
-    private static void resize(int w, int h) {
-        if (w < 1 || h < 1 || (width == w && height == h)) return;
-        width = w;
-        height = h;
-        if (screen.z == null) screen.z = new VulkanTexture();
-        if (!Swapchain.DIRECT) {
-            if (screen.rgba == null) screen.rgba = new VulkanTexture();
-            screen.rgba.allocate(w, h, VK_FORMAT_R8G8B8A8_UNORM, false);
-        }
-        screen.z.allocate(w, h, VK_FORMAT_D32_SFLOAT, false);
-        viewport(0, 0, w, h);
-        scissor(0, 0, w, h);
-        System.out.println("VULKAN_SIZE " + w + "x" + h);
-    }
-
-    private static int world = -1, game = -1, gameZ = -1, worldTo;
-    private static final Target drawnWorld = new Target(), drawnGame = new Target();
-    /** Draws to BTA's game framebuffer go to the window's image, with the framebuffer's own depth. -1 ends that. */
-    public static void redirectGame(int id) {
-        game = id;
-        gameZ = id;
-    }
-    /** From now on it also uses another framebuffer's depth, so that one render pass can go on. */
-    public static void shareDepth(int id) {
-        gameZ = id;
-    }
-    /** The same for its world framebuffer, which can also end up in the game framebuffer. */
-    public static void redirectWorld(int id, int to) {
-        world = id;
-        worldTo = to;
-    }
-    /** Whether the correction in {@link ColourGrade} applies to draws to this target. */
-    static boolean graded(Target target) {
-        return ColourGrade.active && target == drawnWorld;
-    }
-    /** Whether the window's image can be drawn to directly at this size. */
-    public static boolean isWindowSize(int w, int h) {
-        return Swapchain.DIRECT && w == width && h == height;
-    }
-    /** Whether this is the program of BTA's last pass, and not one from a texture pack or mod. */
-    public static boolean isLastPassOfBta(int program) {
-        ShaderProgram p = programs.get(program);
-        return p != null && p.gammaPass;
-    }
-    /** The same for its pass over the world. */
-    public static boolean isWorldPassOfBta(int program) {
-        ShaderProgram p = programs.get(program);
-        return p != null && p.colourPass;
-    }
-
-    static Target target(int id) {
-        if (id == world) {
-            drawnWorld.rgba = target(worldTo).rgba;
-            drawnWorld.z = targets.get(id).z;
-            return drawnWorld;
-        }
-        if (id == game) {
-            drawnGame.rgba = target(0).rgba;
-            drawnGame.z = targets.get(gameZ).z;
-            return drawnGame;
-        }
-        if (id != 0) return targets.get(id);
-        if (screen.rgba == null) screen.rgba = swap.target(width, height);
-        return screen;
-    }
-
-    public static void vsync(int interval) {
-        sync = interval != 0;
-    }
-
-    private static boolean presented;
-
-    // On the uncapped game path the screenshot listener is the final consumer.
-    // The next window update must still poll every input device and resize, and
-    // must present any new loading screen drawn in a tick.
-    public static void submitFrame() {
-        if (!Swapchain.DIRECT || sync || presented || swap.invalid() || screen.rgba == null || !screen.rgba.surface)
-            return;
-        if (gpu.flight == null) return;
-        publish(true);
-        presented = true;
-    }
-
-    private static void publish(boolean parallel) {
-        try (var stack = MemoryStack.stackPush()) {
-            gpu.endPass();
-            if (!swap.present(stack, screen.rgba, width, height, parallel)) gpu.sync();
-            if (Swapchain.DIRECT) screen.rgba = null;
-            if (swap.presents >= 1) VulkanSupport.shown();
-        }
-    }
-
-    public static void present(long handle) {
-        swap.complete();
-        if (!presented || screen.rgba != null) publish(false);
-        presented = false;
-        // GLFW just polled events. The pinned callback already published both
-        // pixel dimensions. Don't make a synchronous X11 request each frame.
-        var game = Minecraft.getMinecraft().gameWindow;
-        if (game instanceof GameWindowGLFW win
-                && win.window == window
-                && game.getWidthPixels() > 1
-                && game.getHeightPixels() > 1
-                && !swap.invalid()) resize(game.getWidthPixels(), game.getHeightPixels());
-        else resize();
-    }
-
-    public static void close(long handle) {
-        if (gpu.dev != null) {
-            gpu.sync();
-            swap.close();
-            ground.close();
-            for (var data : buffers.values()) data.free();
-            staging.close();
-            for (var tex : images.values()) tex.release();
-            white.release();
-            if (screen.rgba != null && !screen.rgba.surface) screen.rgba.release();
-            screen.z.release();
-            CloudRenderer.release();
-            for (var program : programs.values()) program.release();
-            pipe.close();
-            gpu.close();
-            if (PROFILE) System.out.println(pipe.stream.stats());
-            if (PROFILE) FrameTimes.report(swap.presents);
-            if (PROFILE) System.out.println("VULKAN_PROGRAMS " + pipe.categories);
-            System.out.println(
-                    "VULKAN_EXIT presents=" + swap.presents + " draws=" + draws + " terrain=" + terrain + " first="
-                            + first + " upload=" + gpu.upload + " peak=" + gpu.peak + " remaining=" + gpu.allocated
-                            + " waits_ns="
-                            + gpu.waitNs + " readbacks=" + reads + " pipelines=" + pipe.created + " late=" + pipe.late
-                            + " late_us=" + pipe.lateNs / 1000 + MeshScheduler.stats()
-                            + " direct=" + swap.direct + " stale=" + swap.stale + gpu.stats());
-        }
-        glfwDestroyWindow(handle);
-    }
-
-    public static void enable(int cap) {
-        flag(cap, true);
-    }
-
-    public static void disable(int cap) {
-        flag(cap, false);
-    }
-
-    static void flag(int cap, boolean flag) {
-        switch (cap) {
-            case 2929 -> test = flag;
-            case 2884 -> cull = flag;
-            case 3042 -> blend = flag;
-            case 3089 -> scissors = flag;
-            case 32823 -> offset = flag;
-            case 3058 -> logic = flag;
-        }
-    }
-
-    public static boolean isEnabled(int cap) {
-        return switch (cap) {
-            case 2929 -> test;
-            case 2884 -> cull;
-            case 3042 -> blend;
-            case 3089 -> scissors;
-            case 32823 -> offset;
-            case 3058 -> logic;
+    public static boolean isEnabled(int what) {
+        return switch (what) {
+            case GL_DEPTH_TEST -> depthTest;
+            case GL_CULL_FACE -> culling;
+            case GL_BLEND -> blending;
+            case GL_SCISSOR_TEST -> scissorTest;
+            case GL_POLYGON_OFFSET_FILL -> polygonOffset;
+            case GL_COLOR_LOGIC_OP -> logicOperation;
             default -> false;
         };
     }
 
-    public static void blendFunc(int a, int b) {
-        src = a;
-        dst = b;
-    }
-    /** A different factor for alpha goes above the one for colour. */
-    public static void blendFuncSeparate(int a, int b, int alphaA, int alphaB) {
-        src = a == alphaA ? a : a | alphaA + 1 << 10;
-        dst = b == alphaB ? b : b | alphaB + 1 << 10;
+    public static void blendFunc(int source, int destination) {
+        blendSource = source;
+        blendDestination = destination;
     }
 
-    public static void logicOp(int op) {
-        operation = op - 5376;
+    public static void blendFuncSeparate(int source, int destination, int sourceAlpha, int destinationAlpha) {
+        blendSource = PipelineState.blendFactors(source, sourceAlpha);
+        blendDestination = PipelineState.blendFactors(destination, destinationAlpha);
     }
 
-    public static void depthFunc(int target) {
-        compare = target;
+    public static void logicOp(int function) {
+        logicFunction = function;
+    }
+
+    public static void depthFunc(int function) {
+        depthFunction = function;
     }
 
     public static void depthMask(boolean write) {
-        writeDepth = write;
+        depthWrite = write;
     }
 
-    public static void colorMask(boolean r, boolean g, boolean b, boolean a) {
-        mask = (r ? 1 : 0) | (g ? 2 : 0) | (b ? 4 : 0) | (a ? 8 : 0);
+    public static void colorMask(boolean red, boolean green, boolean blue, boolean alpha) {
+        colorMask = (red ? VK_COLOR_COMPONENT_R_BIT : 0)
+                | (green ? VK_COLOR_COMPONENT_G_BIT : 0)
+                | (blue ? VK_COLOR_COMPONENT_B_BIT : 0)
+                | (alpha ? VK_COLOR_COMPONENT_A_BIT : 0);
     }
 
-    public static void frontFace(int type) {
-        front = type;
+    public static void frontFace(int direction) {
+        frontFace = direction;
     }
 
-    public static void cullFace(int type) {
-        face = type;
+    public static void cullFace(int side) {
+        culledFace = side;
     }
 
-    public static void polygonOffset(float s, float u) {
-        slope = s;
-        constant = u;
+    public static void polygonOffset(float slope, float units) {
+        offsetSlope = slope;
+        offsetUnits = units;
     }
 
     public static void viewport(int x, int y, int width, int height) {
-        viewport[0] = x;
-        viewport[1] = y;
-        viewport[2] = width;
-        viewport[3] = height;
+        put(viewport, x, y, width, height);
     }
 
     public static void scissor(int x, int y, int width, int height) {
-        clip[0] = x;
-        clip[1] = y;
-        clip[2] = width;
-        clip[3] = height;
+        put(scissor, x, y, width, height);
     }
 
-    public static void clearColor(float r, float g, float b, float a) {
-        red = r;
-        green = g;
-        blue = b;
-        alpha = a;
+    private static void put(int[] area, int x, int y, int width, int height) {
+        area[0] = x;
+        area[1] = y;
+        area[2] = width;
+        area[3] = height;
     }
 
-    public static void clearDepth(double z) {
-        clearZ = (float) z;
+    public static void clearColor(float red, float green, float blue, float alpha) {
+        clearRed = red;
+        clearGreen = green;
+        clearBlue = blue;
+        clearAlpha = alpha;
     }
 
-    public static void clear(int bits) {
-        pipe.clear(bits);
-    }
-    /** See {@link DrawPipelines#beginBackground}. */
-    public static void beginBackground() {
-        pipe.beginBackground();
-    }
-    /** See {@link DrawPipelines#setAside}. */
-    public static void setAside(boolean on) {
-        pipe.setAside(on);
-    }
-    /** See {@link DrawPipelines#finishBackground}. */
-    public static void finishBackground() {
-        pipe.finishBackground();
+    public static void clearDepth(double depth) {
+        clearDepth = (float) depth;
     }
 
-    private static long queryPool;
-    private static long[] queryFrames;
+    public static void pixelStorei(int what, int bytes) {
+        // Pixels have four bytes, so rows never have gaps between them.
+        boolean isAlignment = what == GL_PACK_ALIGNMENT || what == GL_UNPACK_ALIGNMENT;
+        need(isAlignment && (bytes == 1 || bytes == 4), "glPixelStorei " + what + " " + bytes);
+    }
 
-    public static void genQueries(int[] ids) {
-        try (var stack = MemoryStack.stackPush()) {
-            var out = stack.mallocLong(1);
-            check(vkCreateQueryPool(
-                    gpu.dev,
-                    VkQueryPoolCreateInfo.calloc(stack)
-                            .sType$Default()
-                            .queryType(VK_QUERY_TYPE_TIMESTAMP)
-                            .queryCount(ids.length),
-                    null,
-                    out));
-            queryPool = out.get(0);
-            queryFrames = new long[ids.length];
-            Arrays.setAll(ids, i -> i);
+    // ---- Questions.
+
+    public static int getError() {
+        return GL_NO_ERROR;
+    }
+
+    public static String getString(int what) {
+        return switch (what) {
+            case GL_VENDOR -> "Vulkan";
+            case GL_RENDERER -> gpu.name;
+            default -> "Vulkan 1.3";
+        };
+    }
+
+    public static int getInteger(int what) {
+        return switch (what) {
+            case GL_MAJOR_VERSION -> 4;
+            case GL_MINOR_VERSION -> 1;
+            case GL_MAX_TEXTURE_SIZE -> gpu.maximum;
+            case GL_MAX_COLOR_ATTACHMENTS, GL_MAX_DRAW_BUFFERS -> 8;
+            case GL_MAX_VERTEX_ATTRIBS -> VertexArray.MOST_ATTRIBUTES;
+            case GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> boundTextures.length;
+            case GL_MAX_SAMPLES -> 1;
+            case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> gpu.alignment;
+            case GL_CURRENT_PROGRAM -> program;
+            case GL_ARRAY_BUFFER_BINDING -> boundBuffers.get(GL_ARRAY_BUFFER);
+            case GL_DRAW_FRAMEBUFFER_BINDING -> drawFramebuffer;
+            case GL_READ_FRAMEBUFFER_BINDING -> readFramebuffer;
+            case GL_ACTIVE_TEXTURE -> GL_TEXTURE0 + textureUnit;
+            case GL_TEXTURE_BINDING_2D -> boundTextures[textureUnit];
+            case GL_VIEWPORT -> viewport[0];
+            case GL_SCISSOR_BOX -> scissor[0];
+            case GL_BLEND_SRC, GL_BLEND_SRC_RGB -> PipelineState.colorFactor(blendSource);
+            case GL_BLEND_DST, GL_BLEND_DST_RGB -> PipelineState.colorFactor(blendDestination);
+            case GL_BLEND_SRC_ALPHA -> PipelineState.alphaFactor(blendSource);
+            case GL_BLEND_DST_ALPHA -> PipelineState.alphaFactor(blendDestination);
+            case GL_DEPTH_FUNC -> depthFunction;
+            case GL_CULL_FACE_MODE -> culledFace;
+            case GL_FRONT_FACE -> frontFace;
+            default -> 0;
+        };
+    }
+
+    public static void getIntegerv(int what, IntBuffer out) {
+        int[] values = new int[what == GL_VIEWPORT || what == GL_SCISSOR_BOX ? 4 : 1];
+        getIntegerv(what, values);
+        out.put(out.position(), values);
+    }
+
+    public static void getIntegerv(int what, int[] out) {
+        switch (what) {
+            case GL_VIEWPORT -> System.arraycopy(viewport, 0, out, 0, 4);
+            case GL_SCISSOR_BOX -> System.arraycopy(scissor, 0, out, 0, 4);
+            default -> out[0] = getInteger(what);
         }
     }
 
-    public static void deleteQueries(int[] ids) {
-        long pool = queryPool;
-        gpu.slot.retired.add(() -> vkDestroyQueryPool(gpu.dev, pool, null));
-        queryPool = 0;
-    }
-
-    public static void queryCounter(int id, int type) {
-        gpu.endPass();
-        vkCmdResetQueryPool(gpu.cmd, queryPool, id, 1);
-        vkCmdWriteTimestamp(gpu.cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queryPool, id);
-        queryFrames[id] = gpu.sent;
-    }
-
-    public static int getQueryObjecti(int id, int type) {
-        return gpu.sent - queryFrames[id] >= gpu.frames.length ? 1 : 0;
-    }
-
-    public static long getQueryObjectui64(int id, int type) {
-        if (gpu.sent == queryFrames[id]) gpu.sync();
-        try (var stack = MemoryStack.stackPush()) {
-            var result = stack.mallocLong(1);
-            check(vkGetQueryPoolResults(
-                    gpu.dev, queryPool, id, 1, result, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT));
-            return Math.round(result.get(0) * (double) gpu.nsPerTick);
-        }
-    }
+    // ---- Waiting for the GPU.
 
     public static void finish() {
         gpu.sync();
     }
 
-    public static int getError() {
-        return 0;
+    public static long fenceSync(int condition, int flags) {
+        return 1;
     }
 
-    public static String getString(int what) {
-        return what == 7937 ? gpu.name : what == 7936 ? "Vulkan" : "Vulkan 1.3";
+    /** Whatever the game reads after this waits for the GPU by itself. */
+    public static int clientWaitSync(long fence, int flags, long nanoseconds) {
+        return GL_ALREADY_SIGNALED;
     }
 
-    public static int getInteger(int key) {
-        return switch (key) {
-            case 36063, 34852 -> 8;
-            case 3379 -> gpu.maximum;
-            case 34921 -> 16;
-            case 35661, 34930 -> 32;
-            case 34964 -> bound.getOrDefault(34962, 0);
-            case 35725 -> program;
-            case 36006 -> write;
-            case 36010 -> read;
-            case 32873 -> textures[unit];
-            case 34016 -> 33984 + unit;
-            case 35380 -> gpu.alignment;
-            case 33307 -> 4;
-            case 33308 -> 1;
-            case 36183 -> 1;
-            case 2978 -> viewport[0];
-            case 3088 -> clip[0];
-            case 3041, 32969 -> src & 1023;
-            case 3040, 32968 -> dst & 1023;
-            case 32971 -> src >> 10 == 0 ? src : (src >> 10) - 1;
-            case 32970 -> dst >> 10 == 0 ? dst : (dst >> 10) - 1;
-            case 2932 -> compare;
-            case 2885 -> face;
-            case 2886 -> front;
-            default -> 0;
-        };
-    }
+    public static void deleteSync(long fence) {}
 
-    public static void getIntegerv(int key, IntBuffer out) {
-        int[] values = new int[4];
-        getIntegerv(key, values);
-        out.put(out.position(), values, 0, key == 2978 || key == 3088 ? 4 : 1);
-    }
-
-    public static void getIntegerv(int key, int[] out) {
-        if (key == 2978 || key == 3088) System.arraycopy(key == 2978 ? viewport : clip, 0, out, 0, 4);
-        else out[0] = getInteger(key);
-    }
+    // ---- Textures.
 
     public static int genTextures() {
-        int id = next++;
-        images.put(id, new VulkanTexture());
+        int id = newNumber();
+        textures.put(id, new VulkanTexture());
         return id;
     }
 
     public static void deleteTextures(int id) {
         if (id == 0) return;
-        var old = images.remove(id);
-        if (old != null) old.release();
-        for (int i = 0; i < textures.length; i++) if (textures[i] == id) textures[i] = 0;
+        var texture = textures.remove(id);
+        if (texture != null) texture.release();
+        for (int unit = 0; unit < boundTextures.length; unit++) {
+            if (boundTextures[unit] == id) boundTextures[unit] = 0;
+        }
     }
 
-    public static void deleteTextures(IntBuffer list) {
-        for (int i = list.position(); i < list.limit(); i++) deleteTextures(list.get(i));
+    public static void deleteTextures(IntBuffer ids) {
+        for (int i = ids.position(); i < ids.limit(); i++) deleteTextures(ids.get(i));
     }
 
-    public static void activeTexture(int target) {
-        unit = target - 33984;
+    public static void activeTexture(int unit) {
+        textureUnit = unit - GL_TEXTURE0;
     }
 
-    public static void bindTexture(int type, int id) {
-        textures[unit] = id;
+    public static void bindTexture(int kind, int id) {
+        boundTextures[textureUnit] = id;
     }
 
-    static VulkanTexture texture() {
-        VulkanTexture result = images.get(textures[unit]);
-        if (result == null) throw new IllegalStateException("unbound texture " + textures[unit]);
-        return result;
+    public static void texParameteri(int kind, int what, int value) {
+        currentTexture().setParameter(what, value);
     }
 
-    public static void texParameteri(int target, int p, int value) {
-        texture().param(p, value);
+    public static void texParameterf(int kind, int what, float value) {
+        if (what == GL_TEXTURE_LOD_BIAS) currentTexture().setMipmapBias(value);
+        else texParameteri(kind, what, (int) value);
     }
 
-    public static void texParameterf(int target, int p, float value) {
-        if (p == 34049) {
-            texture().bias = value;
-            texture().resetSampler();
-        } else texParameteri(target, p, (int) value);
+    public static void texParameteriv(int kind, int what, int[] values) {
+        texParameteri(kind, what, values[0]);
     }
 
-    public static void texParameteriv(int target, int p, int[] data) {
-        texParameteri(target, p, data[0]);
+    public static void texParameterfv(int kind, int what, float[] values) {
+        texParameterf(kind, what, values[0]);
     }
 
-    public static void texParameterfv(int target, int p, float[] data) {
-        texParameterf(target, p, data[0]);
+    public static int getTexParameteri(int kind, int what) {
+        return currentTexture().getParameter(what);
     }
 
-    public static int getTexParameteri(int target, int p) {
-        return texture().param(p);
-    }
-
-    public static int getTexLevelParameteri(int target, int level, int p) {
-        VulkanTexture a = texture();
-        if (level >= a.levels) return 0;
-        return switch (p) {
-            case 4096 -> Math.max(1, a.w >> level);
-            case 4097 -> Math.max(1, a.h >> level);
+    public static int getTexLevelParameteri(int kind, int level, int what) {
+        var texture = currentTexture();
+        if (level >= texture.levels) return 0;
+        return switch (what) {
+            case GL_TEXTURE_WIDTH -> texture.width(level);
+            case GL_TEXTURE_HEIGHT -> texture.height(level);
             default -> 0;
         };
     }
 
-    public static void pixelStorei(int p, int value) {
-        need((p == 3333 || p == 3317) && (value == 1 || value == 4), "pixel store " + p + "/" + value);
-    }
-
-    static int format(int fmt) {
-        return switch (fmt) {
-            case 6402, 33189, 33190, 33191, 36012, 35056 -> VK_FORMAT_D32_SFLOAT;
-            case 34842 -> VK_FORMAT_R16G16B16A16_SFLOAT;
-            case 34836 -> VK_FORMAT_R32G32B32A32_SFLOAT;
+    /** The VkFormat to use for one of OpenGL's. Every GPU supports these. */
+    private static int vulkanFormat(int format) {
+        return switch (format) {
+            case GL_DEPTH_COMPONENT,
+                    GL_DEPTH_COMPONENT16,
+                    GL_DEPTH_COMPONENT24,
+                    GL_DEPTH_COMPONENT32,
+                    GL_DEPTH_COMPONENT32F,
+                    GL_DEPTH24_STENCIL8 -> VK_FORMAT_D32_SFLOAT;
+            case GL_RGBA16F -> VK_FORMAT_R16G16B16A16_SFLOAT;
+            case GL_RGBA32F -> VK_FORMAT_R32G32B32A32_SFLOAT;
             default -> VK_FORMAT_R8G8B8A8_UNORM;
         };
     }
 
     public static void texImage2D(
-            int target, int l, int fmt, int width, int height, int border, int kind, int type, ByteBuffer pixels) {
+            int kind,
+            int level,
+            int format,
+            int width,
+            int height,
+            int border,
+            int pixelFormat,
+            int type,
+            ByteBuffer pixels) {
         if (width <= 0 || height <= 0) return;
-        VulkanTexture image = texture();
-        if (l == 0) image.allocate(width, height, format(fmt), pixels != null);
-        image.upload(l, 0, 0, width, height, kind, pixels);
+        var texture = currentTexture();
+        // Textures without pixels are for framebuffers, which have no mipmaps.
+        if (level == 0) texture.allocate(width, height, vulkanFormat(format), pixels != null);
+        texture.upload(level, 0, 0, width, height, pixelFormat, pixels);
     }
 
     public static void texImage2D(
-            int target, int l, int fmt, int width, int height, int border, int kind, int type, long ptr) {
+            int kind,
+            int level,
+            int format,
+            int width,
+            int height,
+            int border,
+            int pixelFormat,
+            int type,
+            long pixels) {
         texImage2D(
-                target,
-                l,
-                fmt,
+                kind,
+                level,
+                format,
                 width,
                 height,
                 border,
-                kind,
+                pixelFormat,
                 type,
-                ptr == 0 ? null : MemoryUtil.memByteBuffer(ptr, width * height * 4));
+                pixels == 0 ? null : MemoryUtil.memByteBuffer(pixels, width * height * 4));
     }
 
     public static void texSubImage2D(
-            int target, int l, int x, int y, int width, int height, int kind, int type, ByteBuffer pixels) {
-        texture().upload(l, x, y, width, height, kind, pixels);
+            int kind, int level, int x, int y, int width, int height, int pixelFormat, int type, ByteBuffer pixels) {
+        currentTexture().upload(level, x, y, width, height, pixelFormat, pixels);
     }
 
-    public static void getTexImage(int target, int l, int kind, int type, ByteBuffer dst) {
-        var a = texture();
-        a.read(l, 0, 0, Math.max(1, a.w >> l), Math.max(1, a.h >> l), dst);
-        reads++;
+    public static void texImage2DMultisample(
+            int kind, int samples, int format, int width, int height, boolean fixedLocations) {
+        requireOneSample(samples);
+        currentTexture().allocate(width, height, vulkanFormat(format), false);
     }
+
+    private static void requireOneSample(int samples) {
+        need(samples <= 1, "several samples per pixel are not supported");
+    }
+
+    public static void getTexImage(int kind, int level, int pixelFormat, int type, ByteBuffer out) {
+        var texture = currentTexture();
+        texture.read(level, 0, 0, texture.width(level), texture.height(level), out);
+    }
+
+    // ---- Framebuffers.
 
     public static int genFramebuffers() {
-        int id = next++;
-        targets.put(id, new Target());
+        int id = newNumber();
+        framebuffers.put(id, new RenderTarget());
         return id;
     }
 
     public static void deleteFramebuffers(int id) {
-        if (id != 0) targets.remove(id);
-        if (read == id) read = 0;
-        if (write == id) write = 0;
+        if (id != 0) framebuffers.remove(id);
+        if (readFramebuffer == id) readFramebuffer = 0;
+        if (drawFramebuffer == id) drawFramebuffer = 0;
     }
 
-    public static void bindFramebuffer(int target, int id) {
-        if (target != 36009) read = id;
-        if (target != 36008) write = id;
+    /** GL_FRAMEBUFFER stands for both. */
+    public static void bindFramebuffer(int kind, int id) {
+        if (kind != GL_DRAW_FRAMEBUFFER) readFramebuffer = id;
+        if (kind != GL_READ_FRAMEBUFFER) drawFramebuffer = id;
     }
 
-    public static int checkFramebufferStatus(int target) {
-        var f = targets.get(target == 36008 ? read : write);
-        return f != null && (f.rgba != null || f.z != null) ? 36053 : 36055;
+    private static RenderTarget boundFramebuffer(int kind) {
+        return framebuffers.get(kind == GL_READ_FRAMEBUFFER ? readFramebuffer : drawFramebuffer);
     }
 
-    public static void framebufferTexture2D(int target, int point, int textureType, int id, int mip) {
-        Target f = targets.get(target == 36008 ? read : write);
-        VulkanTexture image = id == 0 ? null : images.get(id);
-        if (point == 36064) f.rgba = image;
-        else if (point == 36096 || point == 33306) f.z = image;
-        else throw new IllegalStateException("attachment " + point);
+    public static int checkFramebufferStatus(int kind) {
+        var framebuffer = boundFramebuffer(kind);
+        boolean usable = framebuffer != null && framebuffer.main() != null;
+        return usable ? GL_FRAMEBUFFER_COMPLETE : GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+    }
+
+    public static void framebufferTexture2D(int kind, int attachment, int textureKind, int texture, int level) {
+        var framebuffer = boundFramebuffer(kind);
+        var image = texture == 0 ? null : textures.get(texture);
+        switch (attachment) {
+            case GL_COLOR_ATTACHMENT0 -> framebuffer.color = image;
+            case GL_DEPTH_ATTACHMENT, GL_DEPTH_STENCIL_ATTACHMENT -> framebuffer.depth = image;
+            default -> throw new IllegalStateException("framebuffer attachment " + attachment);
+        }
     }
 
     public static int genRenderbuffers() {
@@ -660,497 +390,457 @@ public final class OpenGlOnVulkan {
         deleteTextures(id);
     }
 
-    public static void bindRenderbuffer(int target, int id) {
-        rb = id;
+    public static void bindRenderbuffer(int kind, int id) {
+        renderbuffer = id;
     }
 
-    public static void framebufferRenderbuffer(int target, int point, int t, int id) {
-        framebufferTexture2D(target, point, t, id, 0);
+    public static void renderbufferStorage(int kind, int format, int width, int height) {
+        textures.get(renderbuffer).allocate(width, height, vulkanFormat(format), false);
     }
 
-    public static void renderbufferStorage(int type, int format, int width, int height) {
-        images.get(rb).allocate(width, height, format(format), false);
+    public static void renderbufferStorageMultisample(int kind, int samples, int format, int width, int height) {
+        requireOneSample(samples);
+        renderbufferStorage(kind, format, width, height);
     }
 
-    public static void renderbufferStorageMultisample(int type, int samples, int format, int width, int height) {
-        need(samples <= 1, "MSAA requires multisample pipeline");
-        renderbufferStorage(type, format, width, height);
+    public static void framebufferRenderbuffer(int kind, int attachment, int renderbufferKind, int id) {
+        framebufferTexture2D(kind, attachment, renderbufferKind, id, 0);
     }
 
-    public static void texImage2DMultisample(int type, int samples, int fmt, int width, int height, boolean fixed) {
-        need(samples <= 1, "multisample texture");
-        texture().allocate(width, height, format(fmt), false);
+    public static void clear(int bits) {
+        RenderPasses.clear(bits);
     }
 
     public static void blitFramebuffer(
-            int x, int y, int x1, int y1, int u, int v, int u1, int v1, int bits, int filter) {
+            int fromX0,
+            int fromY0,
+            int fromX1,
+            int fromY1,
+            int toX0,
+            int toY0,
+            int toX1,
+            int toY1,
+            int bits,
+            int filter) {
         gpu.endPass();
-        Target a = target(read), b = target(write);
-        if (a.rgba != null && a.rgba.surface) {
-            y = a.rgba.h - y;
-            y1 = a.rgba.h - y1;
+        var from = RenderTargets.of(readFramebuffer);
+        var to = RenderTargets.of(drawFramebuffer);
+        if (from.isWindow()) {
+            fromY0 = from.color.height - fromY0;
+            fromY1 = from.color.height - fromY1;
         }
-        if (b.rgba != null && b.rgba.surface) {
-            v = b.rgba.h - v;
-            v1 = b.rgba.h - v1;
+        if (to.isWindow()) {
+            toY0 = to.color.height - toY0;
+            toY1 = to.color.height - toY1;
         }
-        for (int i = 0; i < 2; i++) {
-            if ((bits & (i == 0 ? 16384 : 256)) == 0) continue;
-            VulkanTexture from = i == 0 ? a.rgba : a.z, to = i == 0 ? b.rgba : b.z;
-            if (from == null || to == null) continue;
-            need(from != to, "overlapping blit");
-            to.cover = null;
-            from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            to.transfer();
-            try (var stack = MemoryStack.stackPush()) {
-                var region = VkImageBlit.calloc(1, stack);
-                var rect = region.get(0);
-                rect.srcSubresource().set(from.aspect, 0, 0, 1);
-                rect.dstSubresource().set(to.aspect, 0, 0, 1);
-                rect.srcOffsets(0).set(x, y, 0);
-                rect.srcOffsets(1).set(x1, y1, 1);
-                rect.dstOffsets(0).set(u, v, 0);
-                rect.dstOffsets(1).set(u1, v1, 1);
-                vkCmdBlitImage(
-                        gpu.cmd,
-                        from.id,
-                        from.layout,
-                        to.id,
-                        to.layout,
-                        region,
-                        filter == 9729 && i == 0 ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
-                to.loose = true;
+        try (var stack = MemoryStack.stackPush()) {
+            var area = VkImageBlit.calloc(1, stack);
+            area.get(0).srcOffsets(0).set(fromX0, fromY0, 0);
+            area.get(0).srcOffsets(1).set(fromX1, fromY1, 1);
+            area.get(0).dstOffsets(0).set(toX0, toY0, 0);
+            area.get(0).dstOffsets(1).set(toX1, toY1, 1);
+            int colorFilter = filter == GL_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
+            if ((bits & GL_COLOR_BUFFER_BIT) != 0) VulkanTexture.blit(from.color, to.color, area, colorFilter);
+            if ((bits & GL_DEPTH_BUFFER_BIT) != 0) VulkanTexture.blit(from.depth, to.depth, area, VK_FILTER_NEAREST);
+        }
+    }
+
+    public static void readBuffer(int attachment) {
+        need(attachment == GL_BACK || attachment == GL_COLOR_ATTACHMENT0, "glReadBuffer " + attachment);
+    }
+
+    public static void readPixels(int x, int y, int width, int height, int pixelFormat, int type, ByteBuffer out) {
+        var target = RenderTargets.of(readFramebuffer);
+        var texture = pixelFormat == GL_DEPTH_COMPONENT ? target.depth : target.color;
+        int start = out.position(), bytes = width * height * 4;
+        if (target.isWindow()) {
+            texture.read(0, x, texture.height - y - height, width, height, out);
+            flipRows(out, start, width, height);
+        } else {
+            texture.read(0, x, y, width, height, out);
+        }
+        // The window's image has blue first, all others have red first.
+        boolean wantsBlueFirst = pixelFormat == GL_BGRA;
+        if (wantsBlueFirst != texture.isOfWindow) {
+            for (int i = start; i < start + bytes; i += 4) {
+                byte first = out.get(i);
+                out.put(i, out.get(i + 2)).put(i + 2, first);
             }
         }
     }
 
-    public static void readBuffer(int source) {
-        need(source == 1029 || source == 36064, "read buffer " + source);
-    }
-
-    public static void readPixels(int x, int y, int width, int height, int kind, int type, ByteBuffer dst) {
-        reads++;
-        var t = target(read);
-        var texture = kind == 6402 ? t.z : t.rgba;
-        boolean flip = t.rgba != null && t.rgba.surface;
-        texture.read(0, x, flip ? texture.h - y - height : y, width, height, dst);
-        if (flip)
-            for (int row = 0; row < height / 2; row++) {
-                int j = dst.position() + row * width * 4, k = dst.position() + (height - 1 - row) * width * 4;
-                for (int col = 0; col < width; col++, j += 4, k += 4) {
-                    int value = dst.getInt(j);
-                    dst.putInt(j, dst.getInt(k)).putInt(k, value);
-                }
+    private static void flipRows(ByteBuffer pixels, int start, int width, int height) {
+        for (int row = 0; row < height / 2; row++) {
+            int upper = start + row * width * 4, lower = start + (height - 1 - row) * width * 4;
+            for (int i = 0; i < width * 4; i += 4) {
+                int pixel = pixels.getInt(upper + i);
+                pixels.putInt(upper + i, pixels.getInt(lower + i)).putInt(lower + i, pixel);
             }
-        if ((kind == 32993) != texture.surface)
-            for (int i = dst.position(); i < dst.position() + 4 * width * height; i += 4) {
-                byte red = dst.get(i);
-                dst.put(i, dst.get(i + 2)).put(i + 2, red);
-            }
+        }
     }
 
-    public static void readPixels(int x, int y, int width, int height, int kind, int type, long ptr) {
-        if (ptr == 0) {
-            Data b = data(35051);
-            b.clearShadow();
-            b.shadow = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder());
-            readPixels(x, y, width, height, kind, type, b.shadow);
-        } else readPixels(x, y, width, height, kind, type, MemoryUtil.memByteBuffer(ptr, width * height * 4));
+    /** With 0 for the address, the pixels go to the bound buffer. */
+    public static void readPixels(int x, int y, int width, int height, int pixelFormat, int type, long out) {
+        int bytes = width * height * 4;
+        ByteBuffer to;
+        if (out == 0) {
+            var buffer = currentBuffer(GL_PIXEL_PACK_BUFFER);
+            buffer.useOwnMemory(bytes);
+            to = buffer.contents;
+        } else {
+            to = MemoryUtil.memByteBuffer(out, bytes);
+        }
+        readPixels(x, y, width, height, pixelFormat, type, to);
     }
 
-    public static long fenceSync(int type, int flags) {
-        return gpu.sent + 1;
-    }
-
-    public static int clientWaitSync(long id, int flags, long timeout) {
-        return 37146;
-    }
-
-    public static void deleteSync(long id) {}
+    // ---- Buffers.
 
     public static int genBuffers() {
-        int id = next++;
-        buffers.put(id, new Data());
+        int id = newNumber();
+        buffers.put(id, new OpenGlBuffer());
         return id;
     }
 
     public static void genBuffers(int[] ids) {
-        Arrays.setAll(ids, i -> genBuffers());
+        for (int i = 0; i < ids.length; i++) ids[i] = genBuffers();
     }
 
     public static void deleteBuffers(int id) {
-        var data = buffers.remove(id);
-        if (data != null) data.free();
+        var buffer = buffers.remove(id);
+        if (buffer != null) buffer.free();
     }
 
-    public static void bindBuffer(int target, int id) {
-        bound.put(target, id);
+    public static void bindBuffer(int kind, int id) {
+        boundBuffers.put(kind, id);
     }
 
-    public static void bindBufferRange(int target, int index, int id, long offset, long size) {
-        blocks[index] = buffers.get(id);
-        blockSizes[index] = Math.toIntExact(size);
-        blockAt[index] = Math.toIntExact(offset);
-        bindBuffer(target, id);
+    public static void bindBufferRange(int kind, int slot, int id, long offset, long size) {
+        uniformBuffers[slot] = buffers.get(id);
+        uniformOffsets[slot] = Math.toIntExact(offset);
+        uniformSizes[slot] = Math.toIntExact(size);
+        bindBuffer(kind, id);
     }
 
-    static Data data(int target) {
-        Data result = buffers.get(bound.get(target));
-        if (result == null) throw new IllegalStateException("unbound buffer target " + target);
-        return result;
+    public static void bufferData(int kind, long size, int usage) {
+        var buffer = currentBuffer(kind);
+        buffer.free();
+        buffer.size = Math.toIntExact(size);
+        if (size == 0) return;
+        if (kind == GL_UNIFORM_BUFFER || kind == GL_PIXEL_PACK_BUFFER) buffer.useOwnMemory(buffer.size);
+        else buffer.storage = gpu.buffer(buffer.size, false);
     }
 
-    public static void bufferData(int target, long size, int usage) {
-        Data b = data(target);
-        b.free();
-        b.size = Math.toIntExact(size);
-        if (b.size == 0) return;
-        if (target == 35345 || target == 35051)
-            b.shadow = ByteBuffer.allocateDirect(b.size).order(ByteOrder.nativeOrder());
-        else b.storage = gpu.buffer(b.size, false);
-    }
-
-    public static void bufferData(int target, ByteBuffer src, int usage) {
-        var b = data(target);
-        int n = src.remaining();
-        if (n == 0) return;
-        b.serial = -1;
-        if (target == 34962 && usage == 35044) {
-            // Static tessellator vertices can have a non-word stride. Store
-            // them once, after the VAO establishes the exact byte layout.
-            b.free();
-            b.vertexPage(n);
-            b.staticStride = -1;
-            b.size = n;
-            b.shadow.put(0, src, src.position(), n);
-        } else if (target == 34962) {
-            if (b.shadow == null || b.shadow.capacity() < n) b.vertexPage(n);
-            b.shadow.put(0, src, src.position(), n);
-            b.size = n;
-        } else {
-            bufferData(target, n, usage);
-            bufferSubData(target, 0, src);
-        }
-    }
-
-    public static void bufferData(int target, float[] src, int usage) {
-        var buf = ByteBuffer.allocate(src.length * 4).order(ByteOrder.nativeOrder());
-        buf.asFloatBuffer().put(src);
-        bufferData(target, buf, usage);
-    }
-
-    public static void bufferSubData(int target, long at, ByteBuffer src) {
-        var b = data(target);
-        int n = src.remaining();
-        if (n == 0) return;
-        if (b.shadow != null) {
-            b.serial = -1;
-            b.shadow.put((int) at, src, src.position(), n);
+    public static void bufferData(int kind, ByteBuffer data, int usage) {
+        int size = data.remaining();
+        if (size == 0) return;
+        if (kind != GL_ARRAY_BUFFER) {
+            bufferData(kind, size, usage);
+            bufferSubData(kind, 0, data);
             return;
         }
-        int start = gpu.reserve(n, 16);
-        gpu.slot.arena.mapped.put(start, src, src.position(), n);
-        copy(gpu.slot.arena.id, b.storage.id, start, at, n);
+        var buffer = currentBuffer(kind);
+        boolean stays = usage == GL_STATIC_DRAW;
+        boolean fits = buffer.contents != null && buffer.contents.capacity() >= size;
+        if (stays || buffer.awaitsLayout || !fits) {
+            buffer.free();
+            buffer.usePooledMemory(size);
+        }
+        buffer.awaitsLayout = stays;
+        buffer.contents.put(0, data, data.position(), size);
+        buffer.size = size;
+        buffer.changed();
     }
 
-    static void freeze(Data data, int stride) {
-        int from = data.expose(0, data.size, stride);
-        int aligned = (stride + 3) & -4;
-        int n = data.size / stride * aligned;
-        need(n > 0 && data.size % stride == 0, "partial static mesh " + data.size + "/" + stride);
-        data.storage = gpu.buffer(n, false);
-        copy(gpu.slot.arena.id, data.storage.id, from, 0, n);
-        data.staticStride = aligned;
-        // The fenced arena owns the bytes after the transfer is encoded.
-        data.clearShadow();
-    }
-    // One vkCmdCopyBuffer with every region written since the last pass, between
-    // one pair of barriers. A barrier pair per section would serialize the GPU.
-    private static final int REGIONS = 512;
-    private static final VkBufferCopy.Buffer moves = VkBufferCopy.calloc(REGIONS);
-    private static long moveFrom, moveTo;
-
-    static void copy(long src, long dst, long a, long b, long n) {
-        if (moves.position() != 0 && (src != moveFrom || dst != moveTo || moves.position() == REGIONS)) settle();
-        moveFrom = src;
-        moveTo = dst;
-        moves.get().set(a, b, n);
-        if (gpu.rendering) settle();
-    }
-    /** Record the outstanding copies. Every pass, submission and buffer-to-buffer move calls this first. */
-    static void settle() {
-        if (moves.position() == 0) return;
-        moves.flip();
-        gpu.bufferBarrier();
-        vkCmdCopyBuffer(gpu.cmd, moveFrom, moveTo, moves);
-        gpu.bufferBarrier();
-        moves.clear();
+    public static void bufferData(int kind, float[] data, int usage) {
+        var bytes = ByteBuffer.allocate(data.length * Float.BYTES).order(ByteOrder.nativeOrder());
+        bytes.asFloatBuffer().put(data);
+        bufferData(kind, bytes, usage);
     }
 
-    public static void copyBufferSubData(int from, int to, long a, long b, long n) {
-        if (n <= 0) return;
-        Data src = data(from), dst = data(to);
-        settle();
-        copy(src.storage.id, dst.storage.id, a, b, n);
-        settle();
+    public static void bufferSubData(int kind, long offset, ByteBuffer data) {
+        var buffer = currentBuffer(kind);
+        int size = data.remaining();
+        if (size == 0) return;
+        if (buffer.contents != null) {
+            buffer.contents.put((int) offset, data, data.position(), size);
+            buffer.changed();
+            return;
+        }
+        int from = gpu.reserve(size, 16);
+        gpu.slot.arena.mapped.put(from, data, data.position(), size);
+        BufferCopies.add(gpu.slot.arena.id, buffer.storage.id, from, offset, size);
     }
 
-    public static ByteBuffer mapBuffer(int target, int access) {
-        var b = data(target);
-        b.pooled = false;
-        return b.shadow;
+    public static void copyBufferSubData(int fromKind, int toKind, long fromOffset, long toOffset, long size) {
+        if (size <= 0) return;
+        var from = currentBuffer(fromKind);
+        var to = currentBuffer(toKind);
+        // Vulkan may do copies of one group in any order, and this one can read what another one has written.
+        BufferCopies.finish();
+        BufferCopies.add(from.storage.id, to.storage.id, fromOffset, toOffset, size);
+        BufferCopies.finish();
     }
 
-    public static boolean unmapBuffer(int target) {
+    public static ByteBuffer mapBuffer(int kind, int access) {
+        var buffer = currentBuffer(kind);
+        buffer.keepFromPool();
+        return buffer.contents;
+    }
+
+    public static boolean unmapBuffer(int kind) {
+        currentBuffer(kind).changed();
         return true;
     }
 
-    public static void getBufferSubData(int target, long at, ByteBuffer dst) {
-        Data b = data(target);
-        if (b.shadow != null) {
-            dst.put(dst.position(), b.shadow, (int) at, dst.remaining());
+    public static void getBufferSubData(int kind, long offset, ByteBuffer out) {
+        var buffer = currentBuffer(kind);
+        int size = out.remaining();
+        if (buffer.contents != null) {
+            out.put(out.position(), buffer.contents, (int) offset, size);
             return;
         }
-        int n = dst.remaining();
-        var host = gpu.buffer(n, true);
+        var readable = gpu.buffer(size, true);
         try {
-            copy(b.storage.id, host.id, at, 0, n);
+            BufferCopies.add(buffer.storage.id, readable.id, offset, 0, size);
             gpu.sync();
-            dst.put(dst.position(), host.mapped, 0, n);
+            out.put(out.position(), readable.mapped, 0, size);
         } finally {
-            host.free();
+            readable.free();
         }
     }
 
+    // ---- Vertices.
+
     public static int genVertexArrays() {
-        int id = next++;
-        meshes.put(id, new Mesh());
+        int id = newNumber();
+        vertexArrays.put(id, new VertexArray());
         return id;
     }
 
     public static void genVertexArrays(int[] ids) {
-        Arrays.setAll(ids, i -> genVertexArrays());
+        for (int i = 0; i < ids.length; i++) ids[i] = genVertexArrays();
     }
 
     public static void deleteVertexArrays(int id) {
-        if (id != 0) meshes.remove(id);
+        if (id != 0) vertexArrays.remove(id);
     }
 
     public static void bindVertexArray(int id) {
-        array = id;
+        vertexArray = id;
     }
 
-    static Attribute input(int index) {
-        return meshes.get(array).input[index];
+    private static VertexAttribute attribute(int location) {
+        return vertexArrays.get(vertexArray).attributes[location];
     }
 
-    private static void enabled(int i, boolean value) {
-        Mesh mesh = meshes.get(array);
-        if (mesh.input[i].enabled != value) {
-            mesh.input[i].enabled = value;
-            mesh.valid = false;
-        }
+    public static void enableVertexAttribArray(int location) {
+        attribute(location).enabled = true;
     }
 
-    public static void enableVertexAttribArray(int i) {
-        enabled(i, true);
+    public static void disableVertexAttribArray(int location) {
+        attribute(location).enabled = false;
     }
 
-    public static void disableVertexAttribArray(int i) {
-        enabled(i, false);
+    public static void vertexAttribDivisor(int location, int divisor) {
+        attribute(location).divisor = divisor;
     }
 
-    public static void vertexAttribDivisor(int i, int divisor) {
-        Mesh mesh = meshes.get(array);
-        if (mesh.input[i].divisor != divisor) {
-            mesh.input[i].divisor = divisor;
-            mesh.valid = false;
-        }
-    }
-
-    public static void vertexAttribPointer(int i, int width, int type, boolean normalized, int stride, long offset) {
-        Mesh mesh = meshes.get(array);
-        Attribute attribute = mesh.input[i];
-        Data source = data(34962);
-        int bytes = stride != 0 ? stride : width * (type == 5126 ? 4 : type == 5123 || type == 5122 ? 2 : 1);
-        // BTA switches texture pages by moving all five glyph pointers by
-        // start * 17. The uploaded instance rows are padded to twenty bytes.
-        // Map the complete row index as well as the offset inside the row.
-        if (stride == 17 && offset >= 17) offset += (offset / 17) * 3;
-        int at = stride == 27 && offset == 23 && type == 5126 ? 24 : Math.toIntExact(offset);
-        if (attribute.buffer != source
-                || attribute.width != width
-                || attribute.type != type
-                || attribute.normalized != normalized
-                || attribute.stride != bytes
-                || attribute.offset != at) mesh.valid = false;
-        attribute.buffer = source;
+    public static void vertexAttribPointer(
+            int location, int width, int type, boolean normalized, int stride, long offset) {
+        var attribute = attribute(location);
+        attribute.buffer = currentBuffer(GL_ARRAY_BUFFER);
         attribute.width = width;
         attribute.type = type;
         attribute.normalized = normalized;
-        attribute.stride = bytes;
-        attribute.offset = at;
-        if ((attribute.stride & 3) != 0
-                && attribute.buffer.storage != null
-                && attribute.buffer.shadow == null
-                && attribute.buffer.size > 0) {
-            // Static interleaved meshes can be allocated before their format is specified.
-            need(attribute.type != 5126 || (attribute.offset & 3) == 0, "unaligned static vertex");
-        }
+        attribute.stride = stride != 0 ? stride : width * bytes(type);
+        attribute.offset = Math.toIntExact(offset);
     }
 
-    public static void vertexAttrib1f(int i, float f) {
-        vertexAttrib4f(i, f, 0, 0, 1);
+    private static int bytes(int type) {
+        return switch (type) {
+            case GL_FLOAT, GL_INT, GL_UNSIGNED_INT -> 4;
+            case GL_SHORT, GL_UNSIGNED_SHORT -> 2;
+            default -> 1;
+        };
     }
 
-    public static void vertexAttrib3f(int i, float x, float y, float z) {
-        vertexAttrib4f(i, x, y, z, 1);
+    public static void vertexAttrib1f(int location, float x) {
+        vertexAttrib4f(location, x, 0, 0, 1);
     }
 
-    public static void vertexAttrib4f(int i, float x, float y, float z, float w) {
-        float[] a = constants[i];
-        a[0] = x;
-        a[1] = y;
-        a[2] = z;
-        a[3] = w;
+    public static void vertexAttrib3f(int location, float x, float y, float z) {
+        vertexAttrib4f(location, x, y, z, 1);
+    }
+
+    public static void vertexAttrib4f(int location, float x, float y, float z, float w) {
+        float[] value = attributeValues[location];
+        value[0] = x;
+        value[1] = y;
+        value[2] = z;
+        value[3] = w;
+    }
+
+    // ---- Shaders.
+
+    public static int createShader(int type) {
+        int id = newNumber();
+        shaders.put(id, new ShaderProgram.Stage(type));
+        return id;
+    }
+
+    public static void shaderSource(int shader, CharSequence source) {
+        shaders.get(shader).source = source.toString();
+    }
+
+    /** Only {@link #linkProgram} compiles it, because that depends on the other stages. */
+    public static void compileShader(int shader) {
+        need(shaders.get(shader).source != null, "shader without source");
+    }
+
+    public static int getShaderi(int shader, int what) {
+        return what == GL_COMPILE_STATUS && shaders.containsKey(shader) ? GL_TRUE : 0;
+    }
+
+    public static String getShaderInfoLog(int shader, int length) {
+        return "";
+    }
+
+    public static void deleteShader(int shader) {
+        shaders.remove(shader);
     }
 
     public static int createProgram() {
-        int id = next++;
+        int id = newNumber();
         programs.put(id, new ShaderProgram());
         return id;
     }
 
-    public static int createShader(int type) {
-        int id = next++;
-        stages.put(id, new ShaderProgram.Stage(type));
-        return id;
+    public static void attachShader(int program, int shader) {
+        programs.get(program).stages.add(shaders.get(shader));
     }
 
-    public static void shaderSource(int stage, CharSequence source) {
-        stages.get(stage).text = source.toString();
+    public static void linkProgram(int program) {
+        programs.get(program).link();
     }
 
-    public static void compileShader(int stage) {
-        need(stages.get(stage).text != null, "missing shader");
+    public static int getProgrami(int program, int what) {
+        return what == GL_LINK_STATUS && programs.containsKey(program) ? GL_TRUE : 0;
     }
 
-    public static void attachShader(int id, int stage) {
-        programs.get(id).stages.add(stages.get(stage));
-    }
-
-    public static void linkProgram(int id) {
-        programs.get(id).link();
-    }
-
-    public static void deleteShader(int id) {
-        stages.remove(id);
+    public static String getProgramInfoLog(int program, int length) {
+        return "";
     }
 
     public static void deleteProgram(int id) {
-        var program = programs.remove(id);
-        if (program != null) {
-            pipe.drop(program);
-            program.release();
-        }
+        var old = programs.remove(id);
+        if (old == null) return;
+        pipelines.drop(old);
+        old.release();
     }
 
     public static void useProgram(int id) {
         program = id;
     }
 
-    public static int getShaderi(int id, int what) {
-        return what == 35713 && stages.containsKey(id) ? 1 : 0;
+    // ---- Uniforms. A location is an offset, or a texture from ShaderProgram.FIRST_TEXTURE on, or -1.
+
+    public static int getUniformLocation(int program, CharSequence name) {
+        return programs.get(program).uniformLocations.getOrDefault(name.toString(), -1);
     }
 
-    public static int getProgrami(int id, int what) {
-        return what == 35714 && programs.containsKey(id) ? 1 : 0;
+    public static int getUniformBlockIndex(int program, CharSequence name) {
+        for (int i = 0; i < ShaderProgram.BLOCKS.length; i++) {
+            if (programs.get(program).usesBlock[i] && ShaderProgram.BLOCKS[i].contentEquals(name)) return i;
+        }
+        return GL_INVALID_INDEX;
     }
 
-    public static String getShaderInfoLog(int id, int size) {
-        return "";
+    public static void uniformBlockBinding(int program, int block, int slot) {
+        if (block != GL_INVALID_INDEX) programs.get(program).blockSlots[block] = slot;
     }
 
-    public static String getProgramInfoLog(int id, int size) {
-        return "";
+    private static ByteBuffer changeUniforms() {
+        var current = currentProgram();
+        current.uniformsChanged = true;
+        return current.uniforms;
     }
 
-    public static int getUniformLocation(int id, CharSequence key) {
-        return programs.get(id).locations.getOrDefault(key.toString(), -1);
+    public static void uniform1i(int location, int x) {
+        if (location >= ShaderProgram.FIRST_TEXTURE) {
+            currentProgram().textureUnits[location - ShaderProgram.FIRST_TEXTURE] = x;
+        } else {
+            uniform(location, x);
+        }
     }
 
-    public static int getUniformBlockIndex(int id, CharSequence key) {
-        ShaderProgram program = programs.get(id);
-        for (int i = 0; i < 3; i++) if (program.blocks[i] && key.toString().equals(ShaderProgram.BLOCKS[i])) return i;
-        return -1;
+    public static void uniform2i(int location, int x, int y) {
+        uniform(location, x, y);
     }
 
-    public static void uniformBlockBinding(int id, int index, int binding) {
-        if (index >= 0) programs.get(id).bindings[index] = binding;
+    public static void uniform3i(int location, int x, int y, int z) {
+        uniform(location, x, y, z);
     }
 
-    static ByteBuffer params() {
-        ShaderProgram p = programs.get(program);
-        p.dirty = true;
-        return p.data;
+    public static void uniform4i(int location, int x, int y, int z, int w) {
+        uniform(location, x, y, z, w);
     }
 
-    public static void uniform1f(int i, float x) {
-        if (i >= 0) params().putFloat(i, x);
+    private static void uniform(int location, int... values) {
+        if (location < 0) return;
+        ByteBuffer uniforms = changeUniforms();
+        for (int i = 0; i < values.length; i++) uniforms.putInt(location + i * Integer.BYTES, values[i]);
     }
 
-    public static void uniform2f(int i, float x, float y) {
-        if (i >= 0) params().putFloat(i, x).putFloat(i + 4, y);
+    public static void uniform1f(int location, float x) {
+        uniform(location, x);
     }
 
-    public static void uniform3f(int i, float x, float y, float z) {
-        if (i >= 0) params().putFloat(i, x).putFloat(i + 4, y).putFloat(i + 8, z);
+    public static void uniform2f(int location, float x, float y) {
+        uniform(location, x, y);
     }
 
-    public static void uniform4f(int i, float x, float y, float z, float w) {
-        if (i >= 0)
-            params().putFloat(i, x).putFloat(i + 4, y).putFloat(i + 8, z).putFloat(i + 12, w);
+    public static void uniform3f(int location, float x, float y, float z) {
+        uniform(location, x, y, z);
     }
 
-    public static void uniform1i(int i, int x) {
-        if (i >= 4096) programs.get(program).units[i - 4096] = x;
-        else if (i >= 0) params().putInt(i, x);
+    public static void uniform4f(int location, float x, float y, float z, float w) {
+        uniform(location, x, y, z, w);
     }
 
-    public static void uniform2i(int i, int x, int y) {
-        if (i >= 0) params().putInt(i, x).putInt(i + 4, y);
+    private static void uniform(int location, float... values) {
+        if (location < 0) return;
+        ByteBuffer uniforms = changeUniforms();
+        for (int i = 0; i < values.length; i++) uniforms.putFloat(location + i * Float.BYTES, values[i]);
     }
 
-    public static void uniform3i(int i, int x, int y, int z) {
-        if (i >= 0) params().putInt(i, x).putInt(i + 4, y).putInt(i + 8, z);
+    public static void uniformMatrix4fv(int location, boolean transpose, FloatBuffer matrix) {
+        if (location < 0) return;
+        ByteBuffer uniforms = changeUniforms();
+        for (int i = 0; i < 16; i++) {
+            int from = transpose ? i % 4 * 4 + i / 4 : i;
+            uniforms.putFloat(location + i * Float.BYTES, matrix.get(matrix.position() + from));
+        }
     }
 
-    public static void uniform4i(int i, int x, int y, int z, int width) {
-        if (i >= 0) params().putInt(i, x).putInt(i + 4, y).putInt(i + 8, z).putInt(i + 12, width);
+    public static void getUniformfv(int program, int location, float[] out) {
+        var uniforms = programs.get(program).uniforms;
+        for (int i = 0; i < out.length; i++) out[i] = uniforms.getFloat(location + i * Float.BYTES);
     }
 
-    public static void uniformMatrix4fv(int i, boolean transpose, FloatBuffer values) {
-        if (i < 0) return;
-        var b = params();
-        for (int j = 0; j < 16; j++)
-            b.putFloat(i + 4 * j, values.get(values.position() + (transpose ? (j % 4) * 4 + j / 4 : j)));
-    }
-
-    public static void getUniformfv(int id, int location, float[] out) {
-        var src = programs.get(id).data;
-        for (int i = 0; i < out.length; i++) out[i] = src.getFloat(location + 4 * i);
-    }
+    // ---- Drawing.
 
     public static void drawArrays(int mode, int first, int count) {
-        if (count > 0) pipe.draw(mode, first, count, 1);
+        drawArraysInstanced(mode, first, count, 1);
     }
 
     public static void drawArraysInstanced(int mode, int first, int count, int instances) {
-        if (count > 0 && instances > 0) pipe.draw(mode, first, count, instances);
+        if (count > 0 && instances > 0) draws.draw(mode, first, count, instances);
     }
-    // Only BTA's terrain lists do this, and they stay empty while Terrain draws the world.
-    public static void multiDrawArrays(int mode, IntBuffer starts, IntBuffer counts) {
-        for (int i = 0; i < starts.remaining(); i++)
-            drawArrays(mode, starts.get(starts.position() + i), counts.get(counts.position() + i));
+
+    /** BTA only does this for its own chunks, which stay empty with this renderer. */
+    public static void multiDrawArrays(int mode, IntBuffer firsts, IntBuffer counts) {
+        for (int i = 0; i < firsts.remaining(); i++) {
+            drawArrays(mode, firsts.get(firsts.position() + i), counts.get(counts.position() + i));
+        }
     }
 }

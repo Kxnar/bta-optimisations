@@ -24,7 +24,6 @@ import net.minecraft.core.world.generate.chunk.ChunkGenerator;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
 import net.minecraft.core.world.save.LevelStorage;
-import org.joml.Math;
 
 /**
  * The world that BTA's own generators see while they run on a worker. It is a real World with its own noise, biomes,

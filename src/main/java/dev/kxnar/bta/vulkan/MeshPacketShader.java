@@ -14,8 +14,7 @@ final class MeshPacketShader {
         for (String name : new String[] {"Pos", "Normal", "Color", "LightShade", "UV"})
             code = code.replace("a" + name, "q" + name);
         String result = src.substring(0, start) + READ + code;
-        if (ShaderProgram.INPUT.matcher(result).find())
-            throw new IllegalStateException("terrain shader has other inputs");
+        if (ShaderProgram.hasInputs(result)) throw new IllegalStateException("terrain shader has other inputs");
         return result;
     }
 

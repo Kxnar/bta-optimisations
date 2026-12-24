@@ -1,259 +1,316 @@
 package dev.kxnar.bta.vulkan;
 
-import static dev.kxnar.bta.vulkan.VulkanDevice.*;
-import static org.lwjgl.util.shaderc.Shaderc.*;
-import static org.lwjgl.vulkan.VK13.*;
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
+import static org.lwjgl.opengl.GL20.GL_FRAGMENT_SHADER;
+import static org.lwjgl.opengl.GL20.GL_VERTEX_SHADER;
+import static org.lwjgl.opengl.GL32.GL_GEOMETRY_SHADER;
+import static org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader;
+import static org.lwjgl.util.shaderc.Shaderc.shaderc_geometry_shader;
+import static org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader;
+import static org.lwjgl.vulkan.VK10.vkDestroyShaderModule;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.lwjgl.system.MemoryStack;
 
-/** A linked BTA program owns a std140 parameter block and immutable SPIR-V stages. */
+/**
+ * A shader program of the game, translated from OpenGL's GLSL to Vulkan's.
+ *
+ * <p>Vulkan has no single uniforms, so they all go into one block, in the order in which the stages declare them. The
+ * location that the game gets for a uniform is its offset in that block. See {@link ShaderBindings} for the rest.
+ */
 public final class ShaderProgram {
+    /** A shader as the game has made it, before it is part of a program. */
     static final class Stage {
-        final int kind;
-        String text;
+        /** GL_VERTEX_SHADER, GL_FRAGMENT_SHADER or GL_GEOMETRY_SHADER. */
+        final int type;
 
-        Stage(int kind) {
-            this.kind = kind;
+        String source;
+
+        Stage(int type) {
+            this.type = type;
+        }
+
+        /** Where the program has its module. */
+        int index() {
+            return switch (type) {
+                case GL_VERTEX_SHADER -> VERTEX;
+                case GL_FRAGMENT_SHADER -> FRAGMENT;
+                case GL_GEOMETRY_SHADER -> GEOMETRY;
+                default -> throw new IllegalStateException("shader type " + type);
+            };
         }
     }
 
-    static final Pattern UNIFORM = Pattern.compile("(?m)^\\s*uniform\\s+(\\w+)\\s+(\\w+)\\s*;");
-    static final Pattern INPUT = Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+\\w+\\s+\\w+");
-    private static final Pattern COLOUR =
-            Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec4\\s+aColor;");
-    private static final Pattern PLACE =
-            Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec2\\s+aUV;");
-    /** Digests of BTA's own fragment shaders. */
-    private static final String GAMMA_PASS = "cea39ca3fa23f91b5abd3ac14fa6ce4a3dc05895eb0f3ed5cc28c7583b6d0959",
-            COLOUR_PASS = "b11307753918356349a748cb44c067db13230847efeabf7e2ef8a35fd7d8e967";
+    static final int VERTEX = 0, FRAGMENT = 1, GEOMETRY = 2;
 
+    /** Uniform blocks that BTA's shaders have in common. */
     static final String[] BLOCKS = {"Matrices", "FogState", "Bones"};
-    static long compiler, options;
-    final ArrayList<Stage> stages = new ArrayList<>();
+    /** Locations from here on stand for textures, and all below for offsets in {@link #uniforms}. */
+    static final int FIRST_TEXTURE = 4096;
+
+    private static final int MOST_UNIFORM_BYTES = 2048;
+
+    // What was attached and linked.
+
+    final List<Stage> stages = new ArrayList<>();
+    /** VkShaderModule by {@link #VERTEX}, {@link #FRAGMENT} and {@link #GEOMETRY}, or 0. */
     final long[] modules = new long[3];
-    /** The vertex stage that reads terrain packets, in programs with terrain vertices. */
-    long pulled;
-
-    /** Whether this is BTA's own last pass, or its pass that corrects the colours of the world. */
-    boolean gammaPass, colourPass;
-
-    /** The fragment stage, and the variant for {@link GammaCurve#READ}. */
-    String pixels;
-
-    private long reading;
-
-    long reading(MemoryStack stack) {
-        if (reading == 0)
-            reading = ShaderCache.module(stack, GammaCurve.reading(pixels), shaderc_fragment_shader, "reading");
-        return reading;
-    }
-    /** Where the vertices have their colour, or -1. */
-    int colour = -1;
-    /** Where they have their texture coordinates, or -1. */
-    int place = -1;
-    /** See {@link GammaCurve#alpha}. */
-    int alpha = -1;
-    /** A quicker pair with the same result, for BTA's own terrain shader. */
-    ShaderProgram ground;
-
-    MaterialUniforms material;
-    DrawPipelines.Variant variants;
-    final int[] bindings = new int[3];
-    final boolean[] blocks = new boolean[3];
-    final int[] units;
-    final HashMap<String, Integer> locations = new HashMap<>();
-    final ByteBuffer data = ByteBuffer.allocate(2048).order(ByteOrder.nativeOrder());
-    int bytes, samplers, attributes, modelAt, zAt;
-    // The mapped ring can be write-combined. Compare against a CPU copy,
-    // never read it back from the GPU allocation. Compare raw bits, including
-    // padding, signed zeros and NaNs. Offsets expire at every submission.
-    private final byte[] previous = new byte[data.capacity()];
-    private long uploaded = -1;
-    boolean dirty;
-
-    int parameters() {
-        if (uploaded != gpu.sent || dirty && !Arrays.equals(previous, 0, bytes, data.array(), 0, bytes)) {
-            parameterOffset = gpu.reserve(bytes, gpu.alignment);
-            gpu.slot.arena.mapped.put(parameterOffset, data, 0, bytes);
-            System.arraycopy(data.array(), 0, previous, 0, bytes);
-            uploaded = gpu.sent;
-        }
-        dirty = false;
-        return parameterOffset;
-    }
-
-    int parameterOffset;
-    boolean terrain, vertexIdentity;
+    /** For profiling and error messages. "font" also matters to {@link GammaCurve}. */
     String name = "";
-    /** From all of the source, or 0. See {@link PipelineHistory}. */
+    /** A hash of all sources for {@link PipelineHistory}, or 0. */
     long identity;
 
+    // Uniforms.
+
+    final HashMap<String, Integer> uniformLocations = new HashMap<>();
+    final ByteBuffer uniforms = ByteBuffer.allocate(MOST_UNIFORM_BYTES).order(ByteOrder.nativeOrder());
+    int uniformBytes;
+    /** Whether {@link #uniforms} may have changed since the last draw. */
+    boolean uniformsChanged;
+
+    /** For each of {@link #BLOCKS}, whether this program has it, and which slot of glBindBufferRange it uses. */
+    final boolean[] usesBlock = new boolean[BLOCKS.length];
+
+    final int[] blockSlots = new int[BLOCKS.length];
+
+    int textureCount;
+    /** The texture unit of each texture. */
+    final int[] textureUnits;
+
+    // Vertices.
+
+    /** A bit for each attribute that the vertex shader has. */
+    int vertexLocations;
+    /** The locations of colours and texture coordinates, or -1. */
+    int colourLocation = -1, textureLocation = -1;
+    /** Whether the vertices are those of BTA's terrain. */
+    boolean readsTerrainVertices;
+    /** The vertex stage that reads quads from a buffer by itself, or 0. */
+    long packetModule;
+
+    // Shortcuts.
+
+    /** Our program with the same result as this one, for BTA's own terrain shader. */
+    ShaderProgram terrainReplacement;
+    /** The fragment stage if it can do the work of BTA's passes over the picture, for {@link GammaCurve}. */
+    String fragmentSource;
+    /** The same stage for {@link GammaCurve#READ}. */
+    private long readingModule;
+    /** See {@link GammaCurve#alphaParts}. */
+    int alphaParts = -1;
+    /** Whether this is BTA's own last pass, or its pass over the world. */
+    private boolean isLastPass, isWorldPass;
+
+    /** What {@link PipelineLibrary} has found for the last draw. */
+    PipelineState lastState;
+
+    long lastPipeline;
+
     ShaderProgram() {
-        this(new int[8]);
+        this(new int[ShaderBindings.MOST_TEXTURES]);
     }
 
-    ShaderProgram(int[] units) {
-        this.units = units;
+    /** @param textureUnits shared with another program, so that it finds the same textures */
+    ShaderProgram(int[] textureUnits) {
+        this.textureUnits = textureUnits;
     }
 
-    static void init() {
-        compiler = shaderc_compiler_initialize();
-        options = shaderc_compile_options_initialize();
-        need(compiler != 0 && options != 0, "shaderc unavailable");
-        shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
-        shaderc_compile_options_set_auto_map_locations(options, true);
-        gpu.cleanup.push(() -> {
-            shaderc_compile_options_release(options);
-            shaderc_compiler_release(compiler);
+    // ---- Uniforms.
+
+    /** The values of the last upload. The GPU's memory is slow to read, so this is what to compare with. */
+    private final byte[] uploadedUniforms = new byte[MOST_UNIFORM_BYTES];
+
+    private int uploadedAt;
+    private long uploadedIn = -1;
+
+    /** Copies the uniforms to where this submission's draws can read them. Returns the offset. */
+    int uploadUniforms() {
+        byte[] values = uniforms.array();
+        boolean uploaded = uploadedIn == gpu.sent
+                && (!uniformsChanged || Arrays.equals(uploadedUniforms, 0, uniformBytes, values, 0, uniformBytes));
+        uniformsChanged = false;
+        if (uploaded) return uploadedAt;
+        uploadedAt = gpu.reserve(uniformBytes, gpu.alignment);
+        uploadedIn = gpu.sent;
+        gpu.slot.arena.mapped.put(uploadedAt, values, 0, uniformBytes);
+        System.arraycopy(values, 0, uploadedUniforms, 0, uniformBytes);
+        return uploadedAt;
+    }
+
+    // ---- Translating.
+
+    private static final Pattern UNIFORM = Pattern.compile("(?m)^\\s*uniform\\s+(\\w+)\\s+(\\w+)\\s*;");
+    private static final Pattern INPUT =
+            Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+(\\w+)\\s+(\\w+)");
+    /** What one stage hands to the next. */
+    private static final Pattern VARYING = Pattern.compile("(?m)^(in|out) (vec[234]|float|int) (\\w+);");
+
+    /** SHA-256 of BTA's own fragment shaders, see {@link TerrainShaders#digest}. */
+    private static final String LAST_PASS = "cea39ca3fa23f91b5abd3ac14fa6ce4a3dc05895eb0f3ed5cc28c7583b6d0959";
+
+    private static final String WORLD_PASS = "b11307753918356349a748cb44c067db13230847efeabf7e2ef8a35fd7d8e967";
+
+    /** glLinkProgram */
+    void link() {
+        for (var stage : stages) {
+            if (stage.type == GL_VERTEX_SHADER) readsTerrainVertices = stage.source.contains("aLightShade");
+        }
+        String header = "#version 450\n" + declareUniforms();
+        var varyings = new HashMap<String, Integer>();
+        try (var stack = MemoryStack.stackPush()) {
+            for (var stage : stages) {
+                String source = translate(stage.source);
+                switch (stage.index()) {
+                    case VERTEX -> {
+                        if (readsTerrainVertices) {
+                            source = source.replaceAll("(?m)^layout \\(location = [1-4]\\) in [^;]+;", "")
+                                    .replace("void main() {", PACKED_INPUT + "void main() {");
+                            String fromPackets = numberVaryings(MeshPacketShader.from(source), VERTEX, varyings);
+                            packetModule =
+                                    ShaderCache.module(stack, header + fromPackets, shaderc_vertex_shader, "terrain");
+                            source = source.replace("void main() {", "void main() {\n" + UNPACK_INPUT);
+                        }
+                        findInputs(source);
+                    }
+                    case FRAGMENT -> {
+                        examineFragmentStage(stage.source);
+                        source = withPassesOfBta(source);
+                    }
+                    default -> {}
+                }
+                source = header + numberVaryings(source, stage.index(), varyings);
+                if (stage.type == GL_FRAGMENT_SHADER && source.contains("void btaFinish()")) fragmentSource = source;
+                identity = identity * HASH_PRIME + hash(source);
+                modules[stage.index()] = ShaderCache.module(stack, source, kind(stage), "bta");
+            }
+            if (packetModule != 0) terrainReplacement = TerrainShaders.link(stack, this);
+        }
+    }
+
+    private static int kind(Stage stage) {
+        return switch (stage.index()) {
+            case VERTEX -> shaderc_vertex_shader;
+            case FRAGMENT -> shaderc_fragment_shader;
+            default -> shaderc_geometry_shader;
+        };
+    }
+
+    /** Finds a place for every uniform. Returns the block that has them. */
+    private String declareUniforms() {
+        var block = new StringBuilder("layout(std140,binding=0) uniform Parameters {\n");
+        for (var stage : stages) {
+            var uniform = UNIFORM.matcher(stage.source);
+            while (uniform.find()) {
+                String type = uniform.group(1), name = uniform.group(2);
+                if (uniformLocations.containsKey(name)) continue;
+                if (type.equals("sampler2D")) {
+                    uniformLocations.put(name, FIRST_TEXTURE + textureCount++);
+                    continue;
+                }
+                uniformLocations.put(name, uniformBytes);
+                block.append("layout(offset=%d) %s %s;\n".formatted(uniformBytes, type, renamed(name)));
+                uniformBytes += type.equals("mat4") ? 64 : 16;
+            }
+        }
+        if (uniformBytes == 0) {
+            block.append("vec4 unused;\n");
+            uniformBytes = 16;
+        }
+        return block.append("};\n").toString();
+    }
+
+    /** BTA has a uniform with the name of a function, which only OpenGL allows. */
+    private static String renamed(String uniform) {
+        return uniform.equals("texture") ? "btaTextureMatrix" : uniform;
+    }
+
+    private String translate(String source) {
+        source = source.replaceFirst("(?m)^#version[^\\n]*", "")
+                .replace("gl_VertexID", "gl_VertexIndex")
+                .replace("gl_InstanceID", "gl_InstanceIndex");
+        source = UNIFORM.matcher(source).replaceAll(uniform -> {
+            if (!uniform.group(1).equals("sampler2D")) return "\n";
+            int binding = textureBinding(uniform.group(2));
+            return "\nlayout(binding=" + binding + ") uniform sampler2D " + uniform.group(2) + ";";
+        });
+        // All that is left of that name besides the function is the uniform.
+        source = source.replaceAll("\\btexture\\b(?!\\s*\\()", renamed("texture"));
+        for (int i = 0; i < BLOCKS.length; i++) {
+            String declaration = "layout (std140) uniform " + BLOCKS[i];
+            if (!source.contains(declaration)) continue;
+            usesBlock[i] = true;
+            int binding = ShaderBindings.BLOCKS + i;
+            source = source.replace(declaration, "layout(std140,binding=" + binding + ") uniform " + BLOCKS[i]);
+        }
+        return source;
+    }
+
+    /** Where shaders find the texture with this name. */
+    int textureBinding(String uniform) {
+        return ShaderBindings.TEXTURES + uniformLocations.get(uniform) - FIRST_TEXTURE;
+    }
+
+    /**
+     * Gives a variable the same number in both stages, as Vulkan does not go by its name. A program with three stages
+     * already has numbers.
+     */
+    private String numberVaryings(String source, int stage, Map<String, Integer> numbers) {
+        if (stages.size() != 2) return source;
+        String direction = stage == VERTEX ? "out" : "in";
+        return VARYING.matcher(source).replaceAll(varying -> {
+            if (!varying.group(1).equals(direction)) return varying.group();
+            int number = numbers.computeIfAbsent(varying.group(3), name -> numbers.size());
+            return "layout(location=" + number + ") " + varying.group();
         });
     }
 
-    void link() {
-        // Assign named varying locations across stages. Some fragment programs
-        // consume only a subset of the vertex outputs.
-        var varying = new HashMap<String, Integer>();
-        Pattern fields = Pattern.compile("(?m)^(in|out) (vec[234]|float|int) (\\w+);");
-        StringBuilder header = new StringBuilder("#version 450\nlayout(std140,binding=0) uniform Parameters {\n");
-        for (var stage : stages) {
-            if (stage.kind == 35633 && stage.text.contains("aLightShade")) terrain = true;
-            var m = UNIFORM.matcher(stage.text);
-            while (m.find()) {
-                String type = m.group(1), key = m.group(2);
-                if (locations.containsKey(key)) continue;
-                if (type.equals("sampler2D")) {
-                    locations.put(key, 4096 + samplers++);
-                } else {
-                    locations.put(key, bytes);
-                    header.append("layout(offset=")
-                            .append(bytes)
-                            .append(") ")
-                            .append(type)
-                            .append(' ')
-                            .append(key.equals("texture") ? "btaTextureMatrix" : key)
-                            .append(";\n");
-                    bytes += type.equals("mat4") ? 64 : 16;
-                }
-            }
+    private void findInputs(String source) {
+        var input = INPUT.matcher(source);
+        while (input.find()) {
+            int location = Integer.parseInt(input.group(1));
+            vertexLocations |= 1 << location;
+            String declaration = input.group(2) + " " + input.group(3);
+            if (declaration.equals("vec4 aColor")) colourLocation = location;
+            if (declaration.equals("vec2 aUV")) textureLocation = location;
         }
-        modelAt = locations.getOrDefault("model", -1);
-        zAt = locations.getOrDefault("uZ", -1);
-        material = new MaterialUniforms(this);
-        if (bytes == 0) {
-            header.append("vec4 unused;\n");
-            bytes = 16;
-        }
-        header.append("};\n");
-        for (var stage : stages) {
-            vertexIdentity |= stage.text.contains("gl_Vertex")
-                    || stage.text.contains("gl_Primitive")
-                    || stage.text.contains("gl_Draw")
-                    || stage.text.contains("gl_Base");
-            String src = stage.text
-                    .replaceFirst("(?m)^#version[^\\n]*", "")
-                    .replace("gl_VertexID", "gl_VertexIndex")
-                    .replace("gl_InstanceID", "gl_InstanceIndex");
-            src = UNIFORM.matcher(src)
-                    .replaceAll(match -> match.group(1).equals("sampler2D")
-                            ? "\nlayout(binding=" + (locations.get(match.group(2)) - 4096 + 4) + ") uniform sampler2D "
-                                    + match.group(2) + ";"
-                            : "\n");
-            src = src.replaceAll("\\btexture\\b(?!\\s*\\()", "btaTextureMatrix");
-            for (int i = 0; i < 3; i++) {
-                String tag = "layout (std140) uniform " + BLOCKS[i];
-                if (src.contains(tag)) {
-                    blocks[i] = true;
-                    src = src.replace(tag, "layout(std140,binding=" + (i + 1) + ") uniform " + BLOCKS[i]);
-                }
-            }
-            int slot = switch (stage.kind) {
-                case 35633 -> 0;
-                case 35632 -> 1;
-                case 36313 -> 2;
-                default -> throw new IllegalStateException("stage");
-            };
-            if (Swapchain.DIRECT && slot == 1) {
-                src = "layout(push_constant) uniform Screen { float btaHeight; " + GammaCurve.CONSTANTS + " };\n"
-                        + src.replace(
-                                "gl_FragCoord.xy",
-                                "vec2(gl_FragCoord.x,btaHeight>0.0?btaHeight-gl_FragCoord.y:gl_FragCoord.y)");
-                if (src.contains("out vec4 FragColor;"))
-                    src = src.replaceFirst("void\\s+main\\s*\\(\\s*\\)", "void btaMain()") + GammaCurve.CODE + GRADE;
-            }
-            String packets = null;
-            if (slot == 0) {
-                // BTA stores two floats at byte 18. Fetch aligned words and
-                // reconstruct them exactly, without requiring unaligned VK input.
-                if (src.contains("aLightShade")) {
-                    src = src.replaceAll("(?m)^layout \\(location = [1-4]\\) in [^;]+;", "")
-                            .replace("void main() {", "layout(location=1) in uvec4 attributes;\nvoid main() {");
-                    packets = MeshPacketShader.from(src);
-                    src = src.replace("void main() {", "void main() {\n" + RAW);
-                }
-                var tint = COLOUR.matcher(src);
-                if (tint.find()) colour = Integer.parseInt(tint.group(1));
-                var uv = PLACE.matcher(src);
-                if (uv.find()) place = Integer.parseInt(uv.group(1));
-                var in = INPUT.matcher(src);
-                while (in.find()) attributes |= 1 << Integer.parseInt(in.group(1));
-                name = terrain
-                        ? "terrain"
-                        : src.contains("aConfig")
-                                ? "font"
-                                : src.contains("abone") ? "entity" : src.contains("aScale") ? "particle" : "draw";
-            }
-            if (stages.size() == 2) {
-                src = link(src, fields, varying, slot);
-                if (packets != null) packets = link(packets, fields, varying, slot);
-            }
-            try (var stack = MemoryStack.stackPush()) {
-                identity = identity * 0x100000001b3L + hash(header + src);
-                modules[slot] = ShaderCache.module(
-                        stack,
-                        header + src,
-                        slot == 0
-                                ? shaderc_vertex_shader
-                                : slot == 1 ? shaderc_fragment_shader : shaderc_geometry_shader,
-                        "bta");
-                if (slot == 1) {
-                    String digest = TerrainShaders.digest(stage.text);
-                    gammaPass = digest.equals(GAMMA_PASS);
-                    colourPass = digest.equals(COLOUR_PASS);
-                    alpha = GammaCurve.alpha(stage.text);
-                    if (src.contains("void btaFinish()")) pixels = header + src;
-                }
-                if (packets != null)
-                    pulled = ShaderCache.module(stack, header + packets, shaderc_vertex_shader, "terrain");
-            }
-        }
-        if (pulled != 0)
-            try (var stack = MemoryStack.stackPush()) {
-                ground = TerrainShaders.link(stack, this);
-            }
+        if (readsTerrainVertices) name = "terrain";
+        else if (source.contains("aConfig")) name = "font";
+        else if (source.contains("abone")) name = "entity";
+        else if (source.contains("aScale")) name = "particle";
+        else name = "other";
     }
 
-    public static long hash(String text) {
-        long h = 0xcbf29ce484222325L;
-        for (int i = 0; i < text.length(); i++) h = (h ^ text.charAt(i)) * 0x100000001b3L;
-        return h;
+    /** Whether a vertex stage still has inputs besides what it reads from a buffer. */
+    static boolean hasInputs(String source) {
+        return INPUT.matcher(source).find();
     }
 
-    private static final String RAW = """
-        vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
-        uint normal=(attributes.x>>24)|(attributes.y<<8);
-        vec3 aNormal=unpackSnorm4x8(normal).xyz;
-        vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
-        vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
-        """;
+    private void examineFragmentStage(String source) {
+        String digest = TerrainShaders.digest(source);
+        isLastPass = digest.equals(LAST_PASS);
+        isWorldPass = digest.equals(WORLD_PASS);
+        alphaParts = GammaCurve.alphaParts(digest);
+    }
 
-    // A pipeline sets the mode when it is built. See Grade.
-    private static final String GRADE = """
+    /** Lets a fragment stage draw to the window, and do what BTA's passes over the picture do if they are left out. */
+    private static String withPassesOfBta(String source) {
+        source = "layout(push_constant) uniform Screen { float btaHeight; " + GammaCurve.CONSTANTS + " };\n"
+                + source.replace(
+                        "gl_FragCoord.xy",
+                        "vec2(gl_FragCoord.x,btaHeight>0.0?btaHeight-gl_FragCoord.y:gl_FragCoord.y)");
+        if (!source.contains("out vec4 FragColor;")) return source;
+        return source.replaceFirst("void\\s+main\\s*\\(\\s*\\)", "void btaMain()") + GammaCurve.CODE + MAIN;
+    }
+
+    /** The constant 0 is a mode of {@link ColourGrade}. */
+    private static final String MAIN = """
 
         layout(constant_id=0) const int btaMode=0;
         void main() {
@@ -266,21 +323,57 @@ public final class ShaderProgram {
         }
         """;
 
-    // Give a varying the same location in both stages.
-    private static String link(String src, Pattern fields, Map<String, Integer> varying, int slot) {
-        return fields.matcher(src).replaceAll(match -> {
-            boolean vertexOut = slot == 0 && match.group(1).equals("out");
-            boolean fragmentIn = slot == 1 && match.group(1).equals("in");
-            if (!vertexOut && !fragmentIn) return match.group();
-            int index = varying.computeIfAbsent(match.group(3), key -> varying.size());
-            return "layout(location=" + index + ") " + match.group();
-        });
+    // BTA's terrain vertices have floats at offsets that Vulkan does not allow. So the shader gets the four words after
+    // the position as integers, and puts the floats together again.
+    private static final String PACKED_INPUT = "layout(location=1) in uvec4 attributes;\n";
+    private static final String UNPACK_INPUT = """
+        vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
+        uint normal=(attributes.x>>24)|(attributes.y<<8);
+        vec3 aNormal=unpackSnorm4x8(normal).xyz;
+        vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
+        vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
+        """;
+
+    // ---- Everything else.
+
+    /** The fragment stage for {@link GammaCurve#READ}, which few draws need. */
+    long readingModule(MemoryStack stack) {
+        if (readingModule == 0) {
+            readingModule =
+                    ShaderCache.module(stack, GammaCurve.reading(fragmentSource), shaderc_fragment_shader, "reading");
+        }
+        return readingModule;
+    }
+
+    /** Whether this is the program of BTA's last pass, and not one from a texture pack or mod. */
+    public static boolean isLastPassOfBta(int program) {
+        var p = OpenGlState.programs.get(program);
+        return p != null && p.isLastPass;
+    }
+
+    /** The same for its pass over the world. */
+    public static boolean isWorldPassOfBta(int program) {
+        var p = OpenGlState.programs.get(program);
+        return p != null && p.isWorldPass;
+    }
+
+    private static final long HASH_PRIME = 0x100000001b3L;
+
+    /** FNV-1a. A String's own hash has too few bits to rely on. */
+    static long hash(String text) {
+        long hash = 0xcbf29ce484222325L;
+        for (int i = 0; i < text.length(); i++) hash = (hash ^ text.charAt(i)) * HASH_PRIME;
+        return hash;
     }
 
     void release() {
-        if (ground != null) ground.release();
-        if (reading != 0) vkDestroyShaderModule(gpu.dev, reading, null);
-        if (pulled != 0) vkDestroyShaderModule(gpu.dev, pulled, null);
-        for (long module : modules) if (module != 0) vkDestroyShaderModule(gpu.dev, module, null);
+        if (terrainReplacement != null) terrainReplacement.release();
+        for (long module : modules) release(module);
+        release(packetModule);
+        release(readingModule);
+    }
+
+    private static void release(long module) {
+        if (module != 0) vkDestroyShaderModule(gpu.dev, module, null);
     }
 }

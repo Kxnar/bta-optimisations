@@ -3,7 +3,10 @@ package dev.kxnar.bta.mixin.vulkan;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 
-/** Marks LWJGL's OpenGL classes, so that the plugin can send calls from other mods to Vulkan. */
+/**
+ * Marks LWJGL's OpenGL classes, so that {@link dev.kxnar.bta.startup.OpenGlCallRewriter} can send every call from
+ * BTA and from other mods to {@code OpenGlOnVulkan}.
+ */
 @Pseudo
 @Mixin(
         remap = false,
@@ -27,4 +30,4 @@ import org.spongepowered.asm.mixin.Pseudo;
             "org.lwjgl.opengl.GL45", "org.lwjgl.opengl.GL45C",
             "org.lwjgl.opengl.GL46", "org.lwjgl.opengl.GL46C"
         })
-abstract class OtherModsOpenGlMixin {}
+abstract class OpenGlToVulkanMixin {}

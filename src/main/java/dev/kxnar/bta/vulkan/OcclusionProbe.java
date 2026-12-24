@@ -16,7 +16,7 @@ final class OcclusionProbe {
     static ShaderProgram link(MemoryStack stack) {
         var program = new ShaderProgram();
         program.name = "probe";
-        program.modules[0] = ShaderCache.module(
+        program.modules[ShaderProgram.VERTEX] = ShaderCache.module(
                 stack, "#version 450\n" + TerrainShaders.BLOCK + VERTEX, shaderc_vertex_shader, "probe");
         String fragHead = "#version 450\n";
         String fragBody = PIXEL;
@@ -27,7 +27,7 @@ final class OcclusionProbe {
                     "void main() {\n",
                     "void main() {\n            if (subgroupAllEqual(what.z) && !subgroupElect()) return;\n");
         }
-        program.modules[1] =
+        program.modules[ShaderProgram.FRAGMENT] =
                 ShaderCache.module(stack, fragHead + TerrainShaders.BLOCK + fragBody, shaderc_fragment_shader, "probe");
         return program;
     }

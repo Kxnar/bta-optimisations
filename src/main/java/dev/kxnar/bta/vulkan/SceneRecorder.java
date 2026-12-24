@@ -1,15 +1,18 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
-import static org.lwjgl.vulkan.KHRPushDescriptor.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.pipelines;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.terrain;
+import static org.lwjgl.vulkan.KHRPushDescriptor.vkCmdPushDescriptorSetKHR;
 import static org.lwjgl.vulkan.VK13.*;
 
-import java.nio.FloatBuffer;
-import java.nio.LongBuffer;
-import java.util.Arrays;
-import org.lwjgl.system.MemoryUtil;
+import dev.kxnar.bta.threads.HelperThread;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkClearAttachment;
-import org.lwjgl.vulkan.VkClearColorValue;
 import org.lwjgl.vulkan.VkClearRect;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkDescriptorBufferInfo;
@@ -20,543 +23,238 @@ import org.lwjgl.vulkan.VkViewport;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 /**
- * Single-producer graphics stream. Capture resolved handles, offsets and raw
- * values. No callback, entity, buffer view or client object crosses to the
- * recording thread. Vertex data and uniforms already belong to a fenced slot.
- * State deltas are relative to earlier packets in the same command buffer.
+ * Records the commands of a render pass on a second thread, while the game thread prepares the next draws.
+ *
+ * <p>Each method takes a command that is to be recorded in a moment. By then the game may have changed everything, so
+ * commands only hold on to numbers and copies. Commands go over in groups, because waking a thread takes longer than
+ * recording a few draws. When a pass ends, the game thread waits for the other one and records what is left itself.
  */
 final class SceneRecorder {
-    private static final int THRESHOLD = Math.max(1, Integer.getInteger("btaopt.recorderBatch", 24));
-    private static final int PIPE = 1,
-            VERTEX = 2,
-            SET = 3,
-            VIEW = 4,
-            RECT = 5,
-            BIAS = 6,
-            DRAW = 7,
-            INDEX = 8,
-            GRADE = 9,
-            MULTI = 10,
-            HEIGHT = 11,
-            FILL = 12,
-            GROUND = 13,
-            STAMP = 14,
-            CLEAR = 15,
-            CURVE = 16,
-            UNDER = 17;
+    private static final boolean SECOND_THREAD = !Boolean.getBoolean("btaopt.disable.recorder");
+    /** Draws that are worth waking the thread for. */
+    private static final int GROUP = 24;
 
-    private static final class Page {
-        long[] code = new long[8192];
-        VkCommandBuffer cmd;
-        long arena, layout;
-        int cursor, draws, last = -1;
-
-        void reset() {
-            cursor = draws = 0;
-            last = -1;
-            cmd = null;
-        }
-
-        void put(long v) {
-            code[cursor++] = v;
-        }
-
-        void op(int op) {
-            last = -1;
-            put(op);
-        }
+    private interface Command {
+        /** Whatever this takes from the stack is only valid until it returns. */
+        void record(VkCommandBuffer to, MemoryStack stack);
     }
 
-    private Page page = new Page(), spare = new Page();
-    // Draws set aside to be recorded behind later ones.
-    private final Page late = new Page();
-    private Page home;
-    private final Object gate = new Object();
-    private volatile Page flight;
-    private Throwable failure;
-    private Thread recorder;
-    private boolean stop;
-    private long offloaded, recorded, grouped, batches;
-    private int next, limit;
-    private long serial = -1;
-    private final Encoder encoder = new Encoder();
+    /** Commands in order, and those that {@link #setAside} keeps for later. */
+    private List<Command> commands = new ArrayList<>();
 
-    void init() {
-        if (!Boolean.getBoolean("btaopt.disable.recorder")) {
-            recorder = new Thread(null, this::run, "BTA Vulkan recorder", 0, false);
-            recorder.setDaemon(true);
-            recorder.start();
-        }
-        gpu.cleanup.push(this::close);
+    private final List<Command> late = new ArrayList<>();
+    private boolean aside;
+    private int draws;
+
+    private ExecutorService thread;
+    /** What the thread is doing or has done last. */
+    private CompletableFuture<Void> recording = CompletableFuture.completedFuture(null);
+
+    void start() {
+        if (!SECOND_THREAD) return;
+        thread = HelperThread.create("BTA Vulkan recorder");
+        gpu.cleanup.push(thread::shutdown);
     }
 
-    private void run() {
-        while (true) {
-            Page p;
-            synchronized (gate) {
-                while (flight == null && !stop) {
-                    try {
-                        gate.wait();
-                    } catch (InterruptedException ignored) {
-                        /* close always signals stop */
-                    }
-                }
-                if (stop) return;
-                p = flight;
-            }
-            try {
-                encoder.encode(p);
-            } catch (Throwable thrown) {
-                failure = thrown;
-            } finally {
-                p.reset();
-                synchronized (gate) {
-                    spare = p;
-                    flight = null;
-                    gate.notifyAll();
-                }
+    private void add(Command command) {
+        (aside ? late : commands).add(command);
+    }
+
+    private void addDraw(Command draw) {
+        add(draw);
+        if (!aside && ++draws >= GROUP && recording.isDone()) handOver();
+    }
+
+    private void handOver() {
+        if (thread == null) return;
+        recording.join();
+        var group = commands;
+        var to = gpu.cmd;
+        commands = new ArrayList<>(group.size());
+        draws = 0;
+        recording = CompletableFuture.runAsync(() -> record(group, to), thread);
+    }
+
+    private static void record(List<Command> commands, VkCommandBuffer to) {
+        try (var stack = MemoryStack.stackPush()) {
+            for (var command : commands) {
+                command.record(to, stack.push());
+                stack.pop();
             }
         }
     }
 
-    private void acquire() {
-        if (flight != null) {
-            boolean interrupted = false;
-            synchronized (gate) {
-                while (flight != null)
-                    try {
-                        gate.wait();
-                    } catch (InterruptedException e) {
-                        interrupted = true;
-                    }
-            }
-            if (interrupted) Thread.currentThread().interrupt();
-        }
-        if (failure != null) throw new IllegalStateException("Vulkan command recording failed", failure);
+    /** Returns once everything is in the command buffer, except for what was set aside. */
+    void finish() {
+        recording.join();
+        record(commands, gpu.cmd);
+        commands.clear();
+        draws = 0;
     }
 
-    private static void seal(Page page) {
-        page.cmd = gpu.cmd;
-        page.arena = gpu.slot.arena.id;
-        page.layout = OpenGlOnVulkan.pipe.layout;
-    }
-    // Pass changes, transfers, readbacks, queries and queue submission all join
-    // here. For a short tail the producer can reclaim recording ownership.
-    void drain() {
-        acquire();
-        Page p = home != null ? home : page;
-        if (p.cursor == 0) return;
-        seal(p);
-        encoder.encode(p);
-        p.reset();
-    }
-
+    /** Whether the following commands are to wait for {@link #addLate}. */
     void setAside(boolean on) {
-        if (on == (home != null)) return;
-        page.last = -1;
-        if (on) {
-            home = page;
-            page = late;
-        } else {
-            page = home;
-            home = null;
-        }
-    }
-    /** Records everything that was set aside. */
-    void splice() {
-        if (late.cursor == 0) return;
-        if (page.cursor + late.cursor > page.code.length - 192) {
-            drain();
-            seal(late);
-            encoder.encode(late);
-        } else {
-            System.arraycopy(late.code, 0, page.code, page.cursor, late.cursor);
-            page.cursor += late.cursor;
-            page.last = -1;
-            page.draws += late.draws;
-        }
-        late.reset();
+        aside = on;
     }
 
-    private void close() {
-        if (recorder != null) {
-            synchronized (gate) {
-                stop = true;
-                gate.notifyAll();
-            }
-            boolean interrupted = false;
-            while (recorder.isAlive())
-                try {
-                    recorder.join();
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                }
-            if (interrupted) Thread.currentThread().interrupt();
-        }
-        encoder.free();
+    /** Puts everything that was set aside behind the other commands. */
+    void addLate() {
+        commands.addAll(late);
+        late.clear();
     }
 
-    String stats() {
-        return "SCENE_PACKETS draws=" + recorded + " merged=" + grouped + " worker_draws=" + offloaded + " pages="
-                + batches;
+    // ---- What the next draws use.
+
+    void pipeline(long pipeline) {
+        add((to, stack) -> vkCmdBindPipeline(to, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline));
     }
 
-    private void finishDraw() {
-        recorded++;
-        int size = ++page.draws;
-        if (home != null) {
-            if (page.cursor >= page.code.length - 192) page.code = Arrays.copyOf(page.code, page.code.length * 2);
-            return;
-        }
-        if (size < THRESHOLD && page.cursor < page.code.length - 192) return;
-        if (recorder == null) {
-            if (page.cursor >= page.code.length - 192) drain();
-            return;
-        }
-        if (flight != null && page.cursor < page.code.length - 192) return;
-        hand();
+    void indexBuffer(long buffer) {
+        add((to, stack) -> vkCmdBindIndexBuffer(to, buffer, 0, VK_INDEX_TYPE_UINT16));
     }
 
-    private void hand() {
-        acquire();
-        offloaded += page.draws;
-        batches++;
-        seal(page);
-        synchronized (gate) {
-            Page sent = page;
-            page = spare;
-            spare = null;
-            flight = sent;
-            gate.notifyAll();
+    /** Vertex buffers for neighbouring locations. */
+    void vertexBuffers(int firstLocation, long[] buffers, long[] offsets) {
+        add((to, stack) -> vkCmdBindVertexBuffers(to, firstLocation, stack.longs(buffers), stack.longs(offsets)));
+    }
+
+    /** Changes some of the {@link ShaderBindings}. */
+    void bindings(List<Binding> changed) {
+        add((to, stack) -> {
+            var writes = VkWriteDescriptorSet.calloc(changed.size(), stack);
+            for (int i = 0; i < changed.size(); i++) changed.get(i).describe(writes.get(i), stack);
+            pushBindings(to, writes);
+        });
+    }
+
+    private static void pushBindings(VkCommandBuffer to, VkWriteDescriptorSet.Buffer writes) {
+        vkCmdPushDescriptorSetKHR(to, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelines.layout, 0, writes);
+    }
+
+    interface Binding {
+        void describe(VkWriteDescriptorSet to, MemoryStack stack);
+    }
+
+    /** @param type VkDescriptorType */
+    record BufferBinding(int number, int type, long buffer, long offset, long size) implements Binding {
+        @Override
+        public void describe(VkWriteDescriptorSet to, MemoryStack stack) {
+            var info = VkDescriptorBufferInfo.calloc(1, stack);
+            info.get(0).set(buffer, offset, size);
+            to.sType$Default()
+                    .dstBinding(number)
+                    .descriptorCount(1)
+                    .descriptorType(type)
+                    .pBufferInfo(info);
         }
     }
 
-    void pipeline(long handle) {
-        page.op(PIPE);
-        page.put(handle);
-    }
-
-    void index(long handle) {
-        page.op(INDEX);
-        page.put(handle);
-    }
-
-    void vertices(int first, int end, long[] buffers, int[] offsets) {
-        page.op(VERTEX);
-        page.put(first);
-        page.put(end - first);
-        for (int i = first; i < end; i++) {
-            page.put(buffers[i]);
-            page.put(offsets[i]);
+    /** @param type VkDescriptorType */
+    record ImageBinding(int number, int type, long view, long sampler, int layout) implements Binding {
+        @Override
+        public void describe(VkWriteDescriptorSet to, MemoryStack stack) {
+            var info = VkDescriptorImageInfo.calloc(1, stack);
+            info.get(0).set(sampler, view, layout);
+            to.sType$Default()
+                    .dstBinding(number)
+                    .descriptorCount(1)
+                    .descriptorType(type)
+                    .pImageInfo(info);
         }
     }
 
-    void descriptors(int mask, int[] offsets, int[] sizes, long[] views, long[] samplers, long storage) {
-        page.op(SET);
-        page.put(mask);
-        for (int m = mask; m != 0; m &= m - 1) {
-            int i = Integer.numberOfTrailingZeros(m);
-            if (i < 4) {
-                page.put(offsets[i]);
-                page.put(sizes[i]);
-            } else if (i == 12) page.put(storage);
-            else {
-                page.put(views[i - 4]);
-                page.put(samplers[i - 4]);
-            }
-        }
+    /** @param at one of the offsets in {@link ShaderBindings} */
+    void constants(int at, float... values) {
+        add((to, stack) ->
+                vkCmdPushConstants(to, pipelines.layout, VK_SHADER_STAGE_FRAGMENT_BIT, at, stack.floats(values)));
     }
 
-    void viewport(int[] v, int height, boolean origin) {
-        page.op(origin ? HEIGHT : VIEW);
-        page.put(height);
-        for (int i = 0; i < 4; i++) page.put(v[i]);
+    /** @param flippedHeight see {@link RenderTarget#flippedHeight} */
+    void viewport(int x, int y, int width, int height, int flippedHeight) {
+        add((to, stack) -> {
+            var viewport = VkViewport.calloc(1, stack);
+            // A negative height turns the picture around.
+            if (flippedHeight > 0) viewport.get(0).set(x, flippedHeight - y, width, -height, 0, 1);
+            else viewport.get(0).set(x, y, width, height, 0, 1);
+            vkCmdSetViewport(to, 0, viewport);
+        });
     }
 
-    void grade(float[] rows) {
-        page.op(GRADE);
-        for (int i = 0; i < 12; i += 2)
-            page.put(Integer.toUnsignedLong(Float.floatToRawIntBits(rows[i]))
-                    | (long) Float.floatToRawIntBits(rows[i + 1]) << 32);
+    void scissor(int x, int y, int width, int height) {
+        add((to, stack) -> {
+            var area = VkRect2D.calloc(1, stack);
+            area.get(0).offset().set(x, y);
+            area.get(0).extent().set(width, height);
+            vkCmdSetScissor(to, 0, area);
+        });
     }
 
-    void curve(float power) {
-        page.op(CURVE);
-        page.put(Float.floatToRawIntBits(power));
-    }
-    /**
-     * The next draw reads what earlier ones have written.
-     * @param view the image, or 0 if that is bound already
-     */
-    void under(long view) {
-        page.op(UNDER);
-        page.put(view);
-    }
-    /** One colour wherever the pipeline lets it through. */
-    void fill(long pipeline, float[] rgba) {
-        page.op(FILL);
-        page.put(pipeline);
-        for (int i = 0; i < 4; i++) page.put(Float.floatToRawIntBits(rgba[i]));
-        finishDraw();
+    void depthBias(float units, float slope) {
+        add((to, stack) -> vkCmdSetDepthBias(to, units, 0, slope));
     }
 
-    void scissor(int x, int y, int w, int h) {
-        page.op(RECT);
-        page.put(x);
-        page.put(y);
-        page.put(w);
-        page.put(h);
-    }
-
-    void bias(float units, float slope) {
-        page.op(BIAS);
-        page.put(Float.floatToRawIntBits(units));
-        page.put(Float.floatToRawIntBits(slope));
-    }
-
-    void terrain(int at, int n) {
-        page.op(MULTI);
-        page.put(at);
-        page.put(n);
-        finishDraw();
-    }
-
-    /** Terrain that is still to be found. The recording thread starts on it at once. */
-    void ground(int kind) {
-        page.op(GROUND);
-        page.put(kind);
-        recorded++;
-        page.draws++;
-        if (kind == 0 && recorder != null && home == null) hand();
-    }
-    /** Clears part of the attachments within the pass. */
-    void clear(int aspects, VkClearColorValue colour, float depth, VkRect2D area) {
-        page.op(CLEAR);
-        page.put(aspects);
-        for (int i = 0; i < 4; i++) page.put(Float.floatToRawIntBits(colour.float32(i)));
-        page.put(Float.floatToRawIntBits(depth));
-        page.put(area.offset().x());
-        page.put(area.offset().y());
-        page.put(area.extent().width());
-        page.put(area.extent().height());
-        finishDraw();
-    }
-
-    void stamp(long pool, int index) {
-        page.op(STAMP);
-        page.put(pool);
-        page.put(index);
-    }
-
-    // Contiguous commands share one indirect call only when no graphics
-    // state changed. A draw-ID observing shader always gets a fresh run.
-    void draw(int count, int instances, int start, boolean independent) {
-        if (serial != gpu.sent || next >= limit) {
-            serial = gpu.sent;
-            int bytes = Math.min(1024, (gpu.slot.arena.mapped.capacity() - gpu.slot.used - 15) & -16);
-            need(bytes >= 16, "no space for scene commands");
-            next = gpu.reserve(bytes, 16);
-            limit = next + bytes;
-            gpu.upload -= bytes;
-        }
-        int pos = next;
-        next += 16;
-        gpu.upload += 16;
-        gpu.slot
-                .arena
-                .mapped
-                .putInt(pos, count)
-                .putInt(pos + 4, instances)
-                .putInt(pos + 8, start)
-                .putInt(pos + 12, 0);
-        int last = page.last;
-        if (independent && last >= 0 && page.code[last] + 16 * page.code[last + 1] == pos) {
-            page.code[last + 1]++;
-            grouped++;
-        } else {
-            page.op(DRAW);
-            if (independent) page.last = page.cursor;
-            page.put(pos);
-            page.put(1);
-        }
-        finishDraw();
-    }
-
-    private static final class Encoder {
-        private final LongBuffer ids = MemoryUtil.memAllocLong(8), offsets = MemoryUtil.memAllocLong(8);
-        private final VkViewport.Buffer viewport = VkViewport.calloc(1);
-        private final VkRect2D.Buffer clip = VkRect2D.calloc(1);
-        private final VkWriteDescriptorSet.Buffer sets = VkWriteDescriptorSet.calloc(13);
-        private final VkDescriptorBufferInfo.Buffer[] buffers = new VkDescriptorBufferInfo.Buffer[5];
-        private final VkDescriptorImageInfo.Buffer[] images = new VkDescriptorImageInfo.Buffer[8];
-        private final FloatBuffer origin = MemoryUtil.memAllocFloat(1), rows = MemoryUtil.memAllocFloat(12);
-        private final VkClearAttachment.Buffer cleared = VkClearAttachment.calloc(2);
-        private final VkClearRect.Buffer area = VkClearRect.calloc(1);
-        private final VkMemoryBarrier.Buffer written = VkMemoryBarrier.calloc(1);
-
-        Encoder() {
+    /** Lets the next draw read what earlier ones have written to the image. */
+    void waitForImageBelow() {
+        add((to, stack) -> {
+            var written = VkMemoryBarrier.calloc(1, stack);
             written.get(0)
                     .sType$Default()
                     .srcAccessMask(VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT)
                     .dstAccessMask(VK_ACCESS_INPUT_ATTACHMENT_READ_BIT);
-            for (int i = 0; i < 5; i++) buffers[i] = VkDescriptorBufferInfo.calloc(1);
-            for (int i = 0; i < 8; i++) images[i] = VkDescriptorImageInfo.calloc(1);
-        }
+            vkCmdPipelineBarrier(
+                    to,
+                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                    VK_DEPENDENCY_BY_REGION_BIT,
+                    written,
+                    null,
+                    null);
+        });
+    }
 
-        void free() {
-            MemoryUtil.memFree(ids);
-            MemoryUtil.memFree(offsets);
-            MemoryUtil.memFree(origin);
-            MemoryUtil.memFree(rows);
-            viewport.free();
-            clip.free();
-            sets.free();
-            cleared.free();
-            area.free();
-            written.free();
-            for (var buffer : buffers) buffer.free();
-            for (var i : images) i.free();
-        }
+    // ---- Draws.
 
-        void encode(Page page) {
-            var cmd = page.cmd;
-            long[] a = page.code;
-            int i = 0;
-            while (i < page.cursor) {
-                int op = (int) a[i++];
-                switch (op) {
-                    case PIPE -> vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a[i++]);
-                    case INDEX -> vkCmdBindIndexBuffer(cmd, a[i++], 0, VK_INDEX_TYPE_UINT16);
-                    case VERTEX -> {
-                        int first = (int) a[i++], n = (int) a[i++];
-                        ids.limit(n);
-                        offsets.limit(n);
-                        for (int j = 0; j < n; j++) {
-                            ids.put(j, a[i++]);
-                            offsets.put(j, a[i++]);
-                        }
-                        vkCmdBindVertexBuffers(cmd, first, ids, offsets);
-                    }
-                    case SET -> {
-                        sets.clear();
-                        int n = 0;
-                        for (int mask = (int) a[i++]; mask != 0; mask &= mask - 1) {
-                            int k = Integer.numberOfTrailingZeros(mask);
-                            var w = sets.get(n++);
-                            w.clear();
-                            w.sType$Default().dstBinding(k).descriptorCount(1);
-                            if (k == 12) {
-                                buffers[4].get(0).set(a[i++], 0, VK_WHOLE_SIZE);
-                                w.descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                                        .pBufferInfo(buffers[4]);
-                            } else if (k < 4) {
-                                buffers[k].get(0).set(page.arena, a[i++], a[i++]);
-                                w.descriptorType(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER)
-                                        .pBufferInfo(buffers[k]);
-                            } else {
-                                var image = images[k - 4];
-                                long view = a[i++];
-                                image.get(0).set(a[i++], view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                                w.descriptorType(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-                                        .pImageInfo(image);
-                            }
-                        }
-                        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, page.layout, 0, sets.limit(n));
-                    }
-                    case VIEW, HEIGHT -> {
-                        int h = (int) a[i++], x = (int) a[i++], y = (int) a[i++], w = (int) a[i++], d = (int) a[i++];
-                        viewport.get(0).set(x, h > 0 ? h - y : y, w, h > 0 ? -d : d, 0, 1);
-                        vkCmdSetViewport(cmd, 0, viewport);
-                        if (op == HEIGHT)
-                            vkCmdPushConstants(cmd, page.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, origin.put(0, h));
-                    }
-                    case GRADE -> {
-                        for (int k = 0; k < 12; k += 2) {
-                            long pair = a[i++];
-                            rows.put(k, Float.intBitsToFloat((int) pair))
-                                    .put(k + 1, Float.intBitsToFloat((int) (pair >>> 32)));
-                        }
-                        vkCmdPushConstants(cmd, page.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 16, rows);
-                    }
-                    case CURVE -> {
-                        float power = Float.intBitsToFloat((int) a[i++]);
-                        rows.put(0, power).put(1, 1 / power).limit(2);
-                        vkCmdPushConstants(cmd, page.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 8, rows);
-                        rows.clear();
-                    }
-                    case UNDER -> {
-                        long view = a[i++];
-                        if (view != 0) {
-                            var image = images[0];
-                            image.get(0).set(0, view, GammaCurve.LAYOUT);
-                            sets.clear();
-                            var w = sets.get(0);
-                            w.clear();
-                            w.sType$Default()
-                                    .dstBinding(14)
-                                    .descriptorCount(1)
-                                    .descriptorType(VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT)
-                                    .pImageInfo(image);
-                            vkCmdPushDescriptorSetKHR(
-                                    cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, page.layout, 0, sets.limit(1));
-                        }
-                        vkCmdPipelineBarrier(
-                                cmd,
-                                VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
-                                VK_DEPENDENCY_BY_REGION_BIT,
-                                written,
-                                null,
-                                null);
-                    }
-                    case FILL -> {
-                        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, a[i++]);
-                        for (int k = 0; k < 4; k++) rows.put(k, Float.intBitsToFloat((int) a[i++]));
-                        rows.limit(4);
-                        vkCmdPushConstants(cmd, page.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 64, rows);
-                        rows.clear();
-                        vkCmdDraw(cmd, 3, 1, 0, 0);
-                    }
-                    case RECT -> {
-                        clip.get(0).offset().set((int) a[i++], (int) a[i++]);
-                        clip.get(0).extent().set((int) a[i++], (int) a[i++]);
-                        vkCmdSetScissor(cmd, 0, clip);
-                    }
-                    case BIAS ->
-                        vkCmdSetDepthBias(
-                                cmd, Float.intBitsToFloat((int) a[i++]), 0, Float.intBitsToFloat((int) a[i++]));
-                    case DRAW, MULTI -> {
-                        int pos = (int) a[i++], n = (int) a[i++];
-                        if (op == DRAW) vkCmdDrawIndirect(cmd, page.arena, pos, n, 16);
-                        else vkCmdDrawIndexedIndirect(cmd, page.arena, pos, n, 20);
-                    }
-                    case CLEAR -> {
-                        int aspects = (int) a[i++], n = 0;
-                        var values = cleared.get(0)
-                                .aspectMask(VK_IMAGE_ASPECT_COLOR_BIT)
-                                .clearValue()
-                                .color();
-                        for (int k = 0; k < 4; k++) values.float32(k, Float.intBitsToFloat((int) a[i++]));
-                        if ((aspects & VK_IMAGE_ASPECT_COLOR_BIT) != 0) n++;
-                        float depth = Float.intBitsToFloat((int) a[i++]);
-                        if ((aspects & VK_IMAGE_ASPECT_DEPTH_BIT) != 0)
-                            cleared.get(n++)
-                                    .aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT)
-                                    .clearValue()
-                                    .depthStencil()
-                                    .depth(depth);
-                        var rect = area.get(0).layerCount(1).rect();
-                        rect.offset().set((int) a[i++], (int) a[i++]);
-                        rect.extent().set((int) a[i++], (int) a[i++]);
-                        cleared.limit(n);
-                        vkCmdClearAttachments(cmd, cleared, area);
-                        cleared.clear();
-                    }
-                    case GROUND -> OpenGlOnVulkan.ground.record(cmd, (int) a[i++]);
-                    case STAMP -> vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, a[i++], (int) a[i++]);
-                    default -> throw new AssertionError("invalid scene packet " + op);
-                }
+    void draw(int first, int count, int instances) {
+        addDraw((to, stack) -> vkCmdDraw(to, count, instances, first, 0));
+    }
+
+    /** Draws a list of VkDrawIndexedIndirectCommand. */
+    void drawList(long buffer, long offset, int count) {
+        addDraw((to, stack) -> vkCmdDrawIndexedIndirect(to, buffer, offset, count, DRAW_COMMAND_BYTES));
+    }
+
+    static final int DRAW_COMMAND_BYTES = 20;
+
+    /** Has {@link TerrainRenderer#record} find and draw the terrain. That takes a while, so it begins at once. */
+    void terrain(int pass) {
+        addDraw((to, stack) -> terrain.record(to, pass));
+        if (pass == TerrainRenderer.SOLID && !aside) handOver();
+    }
+
+    /**
+     * Clears an area in the middle of a pass.
+     * @param aspects VkImageAspectFlags
+     */
+    void clear(int aspects, float[] rgba, float depth, int x, int y, int width, int height) {
+        addDraw((to, stack) -> {
+            var parts = VkClearAttachment.calloc(2, stack);
+            if ((aspects & VK_IMAGE_ASPECT_COLOR_BIT) != 0) {
+                var part = parts.get().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT);
+                part.clearValue().color().float32(stack.floats(rgba));
             }
-        }
+            if ((aspects & VK_IMAGE_ASPECT_DEPTH_BIT) != 0) {
+                var part = parts.get().aspectMask(VK_IMAGE_ASPECT_DEPTH_BIT);
+                part.clearValue().depthStencil().depth(depth);
+            }
+            var area = VkClearRect.calloc(1, stack);
+            area.get(0).layerCount(1).rect().offset().set(x, y);
+            area.get(0).rect().extent().set(width, height);
+            vkCmdClearAttachments(to, parts.flip(), area);
+        });
+    }
+
+    /** Has the GPU write down when it gets here. */
+    void timestamp(long queries, int index) {
+        add((to, stack) -> vkCmdWriteTimestamp(to, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, index));
     }
 }

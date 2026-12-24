@@ -4,6 +4,9 @@ import dev.kxnar.bta.vulkan.ColourGrade;
 import dev.kxnar.bta.vulkan.GammaCurve;
 import dev.kxnar.bta.vulkan.OpenGlOnVulkan;
 import dev.kxnar.bta.vulkan.PictureComparison;
+import dev.kxnar.bta.vulkan.RenderTargets;
+import dev.kxnar.bta.vulkan.ShaderProgram;
+import dev.kxnar.bta.vulkan.VulkanWindow;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.modelviewer.ScreenModelViewer;
 import net.minecraft.client.option.GameSettings;
@@ -68,7 +71,7 @@ abstract class PostProcessingMixin {
     private void opt$beginGame(float partialTick, CallbackInfo ci) {
         opt$withoutLastPass = opt$canLeaveOutLastPass();
         // The framebuffer's depth stays in use, as the window has none of the right kind and size.
-        if (opt$withoutLastPass) OpenGlOnVulkan.redirectGame(gameFrameBuffer.getId());
+        if (opt$withoutLastPass) RenderTargets.redirectGame(gameFrameBuffer.getId());
     }
 
     @Inject(
@@ -82,7 +85,7 @@ abstract class PostProcessingMixin {
     private void opt$beginWorld(float partialTick, CallbackInfo ci) {
         opt$withoutWorldPass = opt$canLeaveOutWorldPass();
         if (!opt$withoutWorldPass) return;
-        OpenGlOnVulkan.redirectWorld(worldFrameBuffer.getId(), gameFrameBuffer.getId());
+        RenderTargets.redirectWorld(worldFrameBuffer.getId(), gameFrameBuffer.getId());
         ColourGrade.begin(mc.ppm.lerped, opt$seesRed());
     }
 
@@ -91,11 +94,11 @@ abstract class PostProcessingMixin {
         if (!opt$withoutWorldPass) return;
         ci.cancel();
         ColourGrade.end();
-        OpenGlOnVulkan.redirectWorld(-1, 0);
+        RenderTargets.endWorld();
         gameFrameBuffer.bind();
         if (opt$withoutLastPass) {
             // Going on with the world's depth buffer saves a change of targets. The interface expects an empty one.
-            OpenGlOnVulkan.shareDepth(worldFrameBuffer.getId());
+            RenderTargets.useDepthForGame(worldFrameBuffer.getId());
             GLRenderer.setDepthMask(true);
             OpenGlOnVulkan.clear(GL41.GL_DEPTH_BUFFER_BIT);
         }
@@ -108,7 +111,7 @@ abstract class PostProcessingMixin {
         GammaCurve.end();
         if (!opt$withoutLastPass) return;
         ci.cancel();
-        OpenGlOnVulkan.redirectGame(-1);
+        RenderTargets.endGame();
         gameFrameBuffer.unbind();
         opt$leaveStateOfPass();
     }
@@ -126,7 +129,7 @@ abstract class PostProcessingMixin {
 
     @Unique
     private boolean opt$canLeaveOutLastPass() {
-        if (!opt$isOrdinaryFrame() || !OpenGlOnVulkan.isLastPassOfBta(finalShader.id())) return false;
+        if (!opt$isOrdinaryFrame() || !ShaderProgram.isLastPassOfBta(finalShader.id())) return false;
         if (mc.currentWorld == null || mc.skipRenderWorld || GameSettings.COLORBLINDNESS_FIX.value.ordinal() != 0)
             return false;
         // The setting's middle leaves colours as they are.
@@ -136,7 +139,7 @@ abstract class PostProcessingMixin {
 
     @Unique
     private boolean opt$canLeaveOutWorldPass() {
-        if (!opt$isOrdinaryFrame() || !OpenGlOnVulkan.isWorldPassOfBta(postShader.id())) return false;
+        if (!opt$isOrdinaryFrame() || !ShaderProgram.isWorldPassOfBta(postShader.id())) return false;
         if (renderWidth != fbWidth || renderHeight != fbHeight) return false;
         if (GameSettings.FXAA.value || GameSettings.BLOOM.value != 0) return false;
         if (mc.thePlayer == null || mc.currentScreen instanceof ScreenModelViewer) return false;
@@ -152,7 +155,7 @@ abstract class PostProcessingMixin {
     @Unique
     private boolean opt$isOrdinaryFrame() {
         return ((Object) this).getClass() == ShadersRenderer.class
-                && OpenGlOnVulkan.isWindowSize(fbWidth, fbHeight)
+                && VulkanWindow.hasSize(fbWidth, fbHeight)
                 && !PictureComparison.withoutShortcuts();
     }
 

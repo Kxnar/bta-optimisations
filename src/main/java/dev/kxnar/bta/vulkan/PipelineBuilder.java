@@ -23,11 +23,10 @@ import org.lwjgl.vulkan.VkSpecializationMapEntry;
 import org.lwjgl.vulkan.VkVertexInputAttributeDescription;
 import org.lwjgl.vulkan.VkVertexInputBindingDescription;
 
-/** Turns a {@link PipelineKey} into a Vulkan pipeline. This is slow, so {@link DrawPipelines} keeps the result. */
+/** Turns a {@link PipelineKey} into a Vulkan pipeline. This is slow, so {@link PipelineLibrary} keeps the result. */
 final class PipelineBuilder {
     private PipelineBuilder() {}
 
-    private static final int VERTEX = 0, FRAGMENT = 1, GEOMETRY = 2;
     private static final int[] STAGE_BITS = {
         VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT
     };
@@ -75,7 +74,8 @@ final class PipelineBuilder {
     private static VkPipelineShaderStageCreateInfo.Buffer shaders(MemoryStack stack, PipelineKey key) {
         var program = key.shader();
         var state = key.state();
-        var stages = VkPipelineShaderStageCreateInfo.calloc(program.modules[GEOMETRY] == 0 ? 2 : 3, stack);
+        var stages =
+                VkPipelineShaderStageCreateInfo.calloc(program.modules[ShaderProgram.GEOMETRY] == 0 ? 2 : 3, stack);
         for (int i = 0; i < stages.capacity(); i++) {
             stages.get(i)
                     .sType$Default()
@@ -83,13 +83,13 @@ final class PipelineBuilder {
                     .pName(stack.UTF8("main"))
                     .stage(STAGE_BITS[i]);
         }
-        if (state.features() != 0) stages.get(FRAGMENT).pSpecializationInfo(features(stack, state));
+        if (state.features() != 0) stages.get(ShaderProgram.FRAGMENT).pSpecializationInfo(features(stack, state));
         return stages;
     }
 
     private static long module(MemoryStack stack, ShaderProgram program, PipelineState state, int stage) {
-        if (stage == VERTEX && state.pullsVertices()) return program.pulled;
-        if (stage == FRAGMENT && readsImage(state)) return program.reading(stack);
+        if (stage == ShaderProgram.VERTEX && state.pullsVertices()) return program.packetModule;
+        if (stage == ShaderProgram.FRAGMENT && readsImage(state)) return program.readingModule(stack);
         return program.modules[stage];
     }
 
@@ -98,7 +98,7 @@ final class PipelineBuilder {
         return ShaderFeatures.gammaMode(state.features()) == GammaCurve.READ;
     }
 
-    /** The constants by their constant_id in ShaderProgram.GRADE, GammaCurve.CODE and TerrainShaders.PIXELS. */
+    /** The constants by their constant_id in ShaderProgram.MAIN, GammaCurve.CODE and TerrainShaders.PIXELS. */
     private static VkSpecializationInfo features(MemoryStack stack, PipelineState state) {
         int features = state.features();
         int[] constants = {
@@ -123,32 +123,28 @@ final class PipelineBuilder {
     private static VkPipelineVertexInputStateCreateInfo vertexInput(MemoryStack stack, PipelineKey key) {
         var program = key.shader();
         var state = key.state();
-        int used = state.pullsVertices() ? 0 : program.attributes;
+        int used = state.pullsVertices() ? 0 : program.vertexLocations;
         int count = Integer.bitCount(used);
         var attributes = VkVertexInputAttributeDescription.calloc(count, stack);
         var buffers = VkVertexInputBindingDescription.calloc(count, stack);
-        int attributeCount = 0, bufferCount = 0, buffer = 0;
+        // Each attribute has a buffer binding of its own, which is often the same buffer at another offset.
         for (int location = 0; location < LOCATIONS; location++) {
             if ((used & 1 << location) == 0) continue;
-            int offset = PipelineState.at(state.vertexOffsets(), location);
-            if (offset == 0) {
-                int stride = PipelineState.at(state.vertexStrides(), location);
-                boolean perInstance = (stride & PipelineState.PER_INSTANCE) != 0;
-                buffer = location;
-                buffers.get(bufferCount++)
-                        .binding(buffer)
-                        .stride(stride & ~PipelineState.PER_INSTANCE)
-                        .inputRate(perInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
-            }
-            boolean integers = program.terrain && location == TERRAIN_INTEGERS;
+            int stride = PipelineState.at(state.vertexStrides(), location);
+            boolean perInstance = (stride & PipelineState.PER_INSTANCE) != 0;
+            buffers.get()
+                    .binding(location)
+                    .stride(stride & ~PipelineState.PER_INSTANCE)
+                    .inputRate(perInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
+            boolean integers = program.readsTerrainVertices && location == TERRAIN_INTEGERS;
             attributes
-                    .get(attributeCount++)
+                    .get()
                     .location(location)
-                    .binding(buffer)
-                    .offset(offset)
+                    .binding(location)
                     .format(integers ? VK_FORMAT_R32G32B32A32_UINT : PipelineState.at(state.vertexFormats(), location));
         }
-        buffers.limit(bufferCount);
+        buffers.flip();
+        attributes.flip();
         return VkPipelineVertexInputStateCreateInfo.calloc(stack)
                 .sType$Default()
                 .pVertexBindingDescriptions(buffers)
@@ -205,22 +201,12 @@ final class PipelineBuilder {
         } else if (source >= 0) {
             image.get(0)
                     .blendEnable(!readsImage(state))
-                    .srcColorBlendFactor(blendFactor(colorFactor(source)))
-                    .dstColorBlendFactor(blendFactor(colorFactor(destination)))
-                    .srcAlphaBlendFactor(blendFactor(alphaFactor(source)))
-                    .dstAlphaBlendFactor(blendFactor(alphaFactor(destination)));
+                    .srcColorBlendFactor(blendFactor(PipelineState.colorFactor(source)))
+                    .dstColorBlendFactor(blendFactor(PipelineState.colorFactor(destination)))
+                    .srcAlphaBlendFactor(blendFactor(PipelineState.alphaFactor(source)))
+                    .dstAlphaBlendFactor(blendFactor(PipelineState.alphaFactor(destination)));
         }
         return blending.pAttachments(image);
-    }
-
-    private static int colorFactor(int factors) {
-        return factors & 1023;
-    }
-
-    /** The separate factor for alpha if there is one, otherwise the one for colour. */
-    private static int alphaFactor(int factors) {
-        int separate = factors >> 10;
-        return separate == 0 ? factors : separate - 1;
     }
 
     private static int blendFactor(int openGl) {
@@ -241,7 +227,7 @@ final class PipelineBuilder {
     }
 
     /** The VkFormat of an OpenGL vertex attribute. */
-    static int vertexFormat(OpenGlOnVulkan.Attribute attribute) {
+    static int vertexFormat(VertexAttribute attribute) {
         if (!attribute.enabled) return VK_FORMAT_R32G32B32A32_SFLOAT;
         int width = attribute.width;
         boolean normalized = attribute.normalized;

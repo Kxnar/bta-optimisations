@@ -2,7 +2,7 @@ package dev.kxnar.bta.mixin.vulkan;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import dev.kxnar.bta.vulkan.OpenGlOnVulkan;
+import dev.kxnar.bta.vulkan.LateBackground;
 import net.minecraft.client.render.RenderGlobal;
 import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.render.camera.ICamera;
@@ -26,7 +26,7 @@ abstract class BackgroundLastMixin {
             at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL41;glClear(I)V"),
             allow = 1)
     private void opt$clearLater(int colourAndDepth) {
-        OpenGlOnVulkan.beginBackground();
+        LateBackground.begin();
     }
 
     @WrapOperation(
@@ -34,9 +34,9 @@ abstract class BackgroundLastMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/RenderGlobal;renderSky(F)V"),
             allow = 1)
     private void opt$sky(RenderGlobal scene, float partialTick, Operation<Void> draw) {
-        OpenGlOnVulkan.setAside(true);
+        LateBackground.setAside(true);
         draw.call(scene, partialTick);
-        OpenGlOnVulkan.setAside(false);
+        LateBackground.setAside(false);
     }
 
     @WrapOperation(
@@ -48,9 +48,9 @@ abstract class BackgroundLastMixin {
                                     "Lnet/minecraft/client/render/RenderGlobal;renderAurora(Lnet/minecraft/client/render/camera/ICamera;F)V"),
             allow = 1)
     private void opt$aurora(RenderGlobal scene, ICamera camera, float partialTick, Operation<Void> draw) {
-        OpenGlOnVulkan.setAside(true);
+        LateBackground.setAside(true);
         draw.call(scene, camera, partialTick);
-        OpenGlOnVulkan.setAside(false);
+        LateBackground.setAside(false);
     }
 
     /** The solid ground is complete and entities are next. */
@@ -63,6 +63,6 @@ abstract class BackgroundLastMixin {
                             args = "ldc=entities"),
             allow = 1)
     private void opt$drawBackground(CallbackInfo ci) {
-        OpenGlOnVulkan.finishBackground();
+        LateBackground.finish();
     }
 }
