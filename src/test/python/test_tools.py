@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import build
 import install
 import report
 import run
@@ -17,6 +18,26 @@ class Isolated(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+
+
+class FindInstance(Isolated):
+    def add(self, name, *files):
+        for file in files:
+            path = self.root/name/file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+
+    def test_detects_the_loader_and_prefers_the_mods(self):
+        self.add('A other loader', 'libraries/fabric-loader-0.19.5.jar')
+        self.add('B plain', build.LOADER_PATH)
+        self.add('C plain', build.LOADER_PATH)
+        self.assertEqual('B plain', build.find_instance(self.root).name)
+        self.add('D mods', build.LOADER_PATH, *build.MOD_PATHS)
+        self.assertEqual('D mods', build.find_instance(self.root).name)
+        self.assertEqual('C plain', build.find_instance(self.root, 'C plain').name)
+
+    def test_nothing_installed(self):
+        self.assertFalse(build.find_instance(self.root/'missing').exists())
 
 
 class Install(Isolated):

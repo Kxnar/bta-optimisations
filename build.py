@@ -22,16 +22,28 @@ DEFAULT_PRISM = (Path(os.environ.get('APPDATA', Path.home()))/'PrismLauncher' if
                  else Path.home()/'.local/share/PrismLauncher')
 PRISM = Path(os.environ.get('PRISM', DEFAULT_PRISM)).resolve()
 LIB = PRISM / 'libraries'
-INSTANCE = PRISM / 'instances' / os.environ.get('BTA_SOURCE', 'BTA-Legacy-Reborn')
-LOADER = INSTANCE / 'libraries/fabric-loader-0.18.4-bta.11.jar'
+LOADER_PATH = 'libraries/fabric-loader-0.18.4-bta.11.jar'
+# The benchmarks can also load these mods from the instance.
+MOD_PATHS = ('minecraft/mods/halplibe-6.2.0+8.0.1.jar', 'minecraft/mods/modmenu-bta-5.0.2.jar',
+             'minecraft/mods/legacyui-2.1.0-8.0.1.jar')
+
+
+def find_instance(instances, name=None):
+    """The named instance, or else the one with the pinned loader and the most of MOD_PATHS, first by name."""
+    if name:
+        return instances / name
+    found = sorted(p.parent.parent for p in instances.glob('*/'+LOADER_PATH))
+    return max(found, key=lambda p: sum((p/mod).is_file() for mod in MOD_PATHS), default=instances/'BTA')
+
+
+INSTANCE = find_instance(PRISM/'instances', os.environ.get('BTA_SOURCE'))
+LOADER = INSTANCE / LOADER_PATH
 CLIENT = LIB / 'net/betterthanadventure/bta-client/v8.0.1/bta-client-v8.0.1-client.jar'
 MIXIN = LIB / 'net/fabricmc/sponge-mixin/0.17.0+mixin.0.8.7/sponge-mixin-0.17.0+mixin.0.8.7.jar'
 BASE = LIB / 'com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar'
 MOD = OUT / 'libs/bta-optimisations-0.2.0.jar'
 PROBE = OUT / 'probe.jar'
-HALP = INSTANCE / 'minecraft/mods/halplibe-6.2.0+8.0.1.jar'
-MENU = INSTANCE / 'minecraft/mods/modmenu-bta-5.0.2.jar'
-LEGACY = INSTANCE / 'minecraft/mods/legacyui-2.1.0-8.0.1.jar'
+HALP, MENU, LEGACY = (INSTANCE/mod for mod in MOD_PATHS)
 PINS = {
     LOADER: 'd498d0279a4a72fbc95b56a9c9f8be4ffc5838d516423ec11f21899abe86e4f9',
     CLIENT: '389f042bfd5c02f2bb282303a679a2371e6d6d8c80c6d7afec0a9f48c749b982',
@@ -57,6 +69,9 @@ def digest(path):
 
 def verify(paths):
     for p in paths:
+        if p == LOADER and not p.is_file():
+            raise SystemExit(f'No {p.name} in {INSTANCE}. Install that loader in a BTA 8.0.1 instance, '
+                             'or set PRISM or BTA_SOURCE to where it is.')
         if not p.is_file() or (p in PINS and digest(p) != PINS[p]):
             raise SystemExit(f'Missing or unexpected file: {p}')
 
