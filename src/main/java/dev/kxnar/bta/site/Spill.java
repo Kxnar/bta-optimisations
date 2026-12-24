@@ -19,6 +19,7 @@ record Spill(int x,int z,int[] cells,List<TileEntity> tiles) {
             int at=cells[i],value=cells[i+1];
             pos.set(at&15,at>>8,at>>4&15);
             chunk.setBlockIdDataRaw(pos,value>>8,value&255);
+            Embers.touch(chunk,at);
             if (!chunk.tileEntityMap.isEmpty() && !Blocks.getBlock(value>>8).isEntityTile) chunk.tileEntityMap.remove(pos);
         }
         for (TileEntity tile:tiles) {

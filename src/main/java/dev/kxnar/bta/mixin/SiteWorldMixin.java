@@ -13,9 +13,11 @@ abstract class SiteWorldMixin implements SiteHooks {
     @Shadow @Final private TreeSet<NextTickListEntry> tickNextTickList;
     @Shadow @Final private Set<NextTickListEntry> tickNextTickSet;
     @Shadow @Final private List<Entity> entitiesToRemove;
+    @Shadow private boolean updatingTileEntities;
 
     @Override public Set<NextTickListEntry> btaopt$immediate() { return immediatelyUpdatedPositions; }
     @Override public TreeSet<NextTickListEntry> btaopt$ticks() { return tickNextTickList; }
     @Override public Set<NextTickListEntry> btaopt$tickSet() { return tickNextTickSet; }
     @Override public List<Entity> btaopt$departing() { return entitiesToRemove; }
+    @Override public boolean btaopt$ticking() { return updatingTileEntities; }
 }
