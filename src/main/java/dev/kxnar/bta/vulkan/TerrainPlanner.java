@@ -3,6 +3,7 @@ package dev.kxnar.bta.vulkan;
 import dev.kxnar.bta.mesh.MeshBounds;
 import dev.kxnar.bta.mesh.QuadFacing;
 import dev.kxnar.bta.mesh.VisibleSections;
+import java.util.BitSet;
 
 /**
  * Decides which quads of the sections in view are drawn, and in which order.
@@ -20,7 +21,9 @@ final class TerrainPlanner {
     private static final int NO_DRAWS = 0;
 
     /** What the last answer said about each mesh, by {@link #solidMesh} and {@link #waterMesh}. */
-    private boolean[] wasSeen = new boolean[0];
+    private BitSet wasSeen = new BitSet();
+
+    private int slots;
 
     private final HiddenGroups hidden = new HiddenGroups();
     private int frame;
@@ -38,14 +41,15 @@ final class TerrainPlanner {
     }
 
     /** See {@link OcclusionTests#readAnswers}. */
-    boolean[] wasSeen() {
+    BitSet wasSeen() {
         return wasSeen;
     }
 
     /** @return whether the grid has another size, so that old answers are of no use */
     boolean resize(int slots) {
-        if (wasSeen.length == slots * 2) return false;
-        wasSeen = new boolean[slots * 2];
+        if (this.slots == slots) return false;
+        this.slots = slots;
+        wasSeen = new BitSet(slots * 2);
         return true;
     }
 
@@ -92,7 +96,14 @@ final class TerrainPlanner {
             boolean isAround = facings == QuadFacing.ALL;
             boolean hasRoom = commands.tests.count + hidden.count() < OcclusionTests.MAX_BOXES;
             boolean isTested = canTest && !isAround;
-            if (isTested && !wasSeen[solidMesh(slot)] && hidden.add(slot, x, y, z, bounds, hasRoom)) continue;
+            if (isTested && !wasSeen.get(solidMesh(slot))) {
+                var group = hidden.at(x, y, z, hasRoom);
+                if (group != null) {
+                    group.add(slot, table.quads(slot), solidInstance(slot));
+                    group.include(x, y, z, bounds);
+                    continue;
+                }
+            }
 
             drawSolid(slot, backsAreHidden ? facings : QuadFacing.ALL);
             if (isTested && hasRoom && isDue(slot)) {
@@ -111,9 +122,8 @@ final class TerrainPlanner {
         }
         int first = commands.hidden.count;
         for (int i = 0; i < group.count; i++) {
-            int slot = group.slots[i];
-            commands.hidden.add(0, view.table.quads(slot), solidInstance(slot), false);
-            commands.tests.askAbout(solidMesh(slot));
+            commands.hidden.add(0, group.quads[i], group.instances[i], true);
+            commands.tests.askAbout(solidMesh(group.slots[i]));
         }
         int draws = commands.hidden.count - first;
         commands.tests.add(group.lowX, group.lowY, group.lowZ, group.highX, group.highY, group.highZ, first, draws);
@@ -174,20 +184,20 @@ final class TerrainPlanner {
      * <p>{@link TerrainCommands#water} has two draws in turn: one for the colours, and one for the depth.
      */
     private void planWater(boolean nearestFirst, boolean canTest) {
-        var table = view.table;
+        var table = view.waterTable;
         var visible = view.visibleWater;
         for (int i = 0; i < visible.count; i++) {
             int slot = visible.slots[nearestFirst ? i : visible.count - 1 - i];
-            var mesh = view.water[slot];
-            int x = table.x(slot), y = table.y(slot), z = table.z(slot);
-            int instance = regions.instance(view.waterAddress[slot], x, z);
-            boolean needsDepth = !nearestFirst || !mesh.flat;
+            int x = table.x(slot), y = table.y(slot), z = table.z(slot), quads = table.quads(slot);
+            long bounds = table.bounds(slot);
+            int instance = regions.instance(table.address(slot), x, z);
+            boolean needsDepth = !nearestFirst || !table.isFlat(slot);
 
-            boolean isTested = canTest && !commands.tests.isFull() && !isAround(x, y, z, mesh.bounds);
-            boolean isVisible = !isTested || wasSeen[waterMesh(slot)];
+            boolean isTested = canTest && !commands.tests.isFull() && !isAround(x, y, z, bounds);
+            boolean isVisible = !isTested || wasSeen.get(waterMesh(slot));
             int first = commands.water.count;
-            for (int quad = 0; quad < mesh.quads; quad += DrawCalls.MAX_QUADS) {
-                int quadsInDraw = Math.min(mesh.quads - quad, DrawCalls.MAX_QUADS);
+            for (int quad = 0; quad < quads; quad += DrawCalls.MAX_QUADS) {
+                int quadsInDraw = Math.min(quads - quad, DrawCalls.MAX_QUADS);
                 commands.water.add(quad, quadsInDraw, instance, isVisible);
                 commands.water.add(quad, quadsInDraw, instance, isVisible && needsDepth);
             }
@@ -195,9 +205,9 @@ final class TerrainPlanner {
             commands.tests.askAbout(waterMesh(slot));
             int draws = NO_DRAWS;
             // Flat water has few enough quads for one draw, so the first one is all of its colours.
-            if (!isVisible) draws = needsDepth ? commands.water.count - first : 1;
+            if (!isVisible) draws = (needsDepth ? commands.water.count - first : 1) | OcclusionTests.TURN_ON;
             // Water comes after the hidden sections, whose number is final by now.
-            commands.tests.add(x, y, z, mesh.bounds, commands.hidden.count + first, draws);
+            commands.tests.add(x, y, z, bounds, commands.hidden.count + first, draws);
         }
     }
 

@@ -36,7 +36,7 @@ class DrawListTest {
         var copy = new DrawList();
         copy.copyAll(list);
         assertEquals(3000, copy.count);
-        assertEquals(1, copy.words[DrawList.visibilityIndex(2999)]);
-        assertEquals(0, list.words[DrawList.visibilityIndex(2999)]);
+        assertEquals(1, copy.words[2999 * DrawList.WORDS + 1]);
+        assertEquals(0, list.words[2999 * DrawList.WORDS + 1]);
     }
 }

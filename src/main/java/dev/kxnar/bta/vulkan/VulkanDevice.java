@@ -21,6 +21,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
+import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkQueueFamilyProperties;
@@ -95,6 +96,8 @@ final class VulkanDevice {
     boolean fragmentsCanStore;
     /** Whether draws can read the image that they draw to. */
     boolean canReadTarget;
+    /** Whether the GPU can find out by itself how many draws a list has. */
+    boolean canCountDraws;
 
     // ---- Opening it.
 
@@ -145,8 +148,7 @@ final class VulkanDevice {
                 physical = candidate;
                 queueFamily = i;
                 int clockBits = families.get(i).timestampValidBits();
-                // -1 has all 64 bits set. For a clock of 36 bits, shifting in 28 zeros from the left leaves the lowest
-                // 36.
+                // -1 has all 64 bits set. For a clock of 36 bits, this shifts in 28 zeros from the left.
                 clockMask = clockBits == 0 ? 0 : -1L >>> 64 - clockBits;
                 return;
             }
@@ -188,9 +190,17 @@ final class VulkanDevice {
                 .depthBounds(hasDepthBounds)
                 .logicOp(hasLogicOperations)
                 .fragmentStoresAndAtomics(fragmentsCanStore);
+        var availableNew = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default();
+        vkGetPhysicalDeviceFeatures2(
+                physical,
+                VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(availableNew.address()));
+        canCountDraws = availableNew.drawIndirectCount();
+        var enabledNew =
+                VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default().drawIndirectCount(canCountDraws);
         var clipControl = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
                 .sType$Default()
-                .depthClipControl(true);
+                .depthClipControl(true)
+                .pNext(enabledNew.address());
         var rendering = VkPhysicalDeviceDynamicRenderingFeatures.calloc(stack)
                 .sType$Default()
                 .dynamicRendering(true)
@@ -202,7 +212,7 @@ final class VulkanDevice {
         canReadTarget = readFeature != 0;
         if (canReadTarget) {
             extensions.put(stack.UTF8(GammaCurve.EXTENSION));
-            clipControl.pNext(readFeature);
+            enabledNew.pNext(readFeature);
         }
 
         var queues = VkDeviceQueueCreateInfo.calloc(1, stack);

@@ -13,7 +13,7 @@ public final class SectionTable {
      * section straddling two cache lines. 16 + 12 * 4 = 64, and we are back in line. Yes, this is padding for a header you
      * cannot even fucking see.
      */
-    private static final int PADDING = 12;
+    static final int PADDING = 12;
 
     // The ints of a section.
     private static final int X = 0, Y = 1, Z = 2, ADDRESS = 3;

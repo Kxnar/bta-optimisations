@@ -1,5 +1,6 @@
 package dev.kxnar.bta.vulkan;
 
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static org.lwjgl.vulkan.KHRPushDescriptor.vkCmdPushDescriptorSetKHR;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -54,7 +55,19 @@ record SolidTerrainPass(
         if (commands.tests.count == 0) return;
         testBoxes(to);
         bind(to, pipelines.withHoles);
-        draw(to, TerrainCommands.HIDDEN_START, commands.hidden);
+        drawShown(to);
+    }
+
+    /** Draws the hidden sections that the tests have found to be visible. Usually that is a small part of them. */
+    private void drawShown(VkCommandBuffer to) {
+        int most = commands.hidden.count;
+        if (most == 0) return;
+        long buffer = commands.buffer(), start = (long) commands.shownStart * DrawList.BYTES;
+        if (gpu.canCountDraws) {
+            vkCmdDrawIndexedIndirectCount(to, buffer, start, buffer, commands.shownCountOffset(), most, DrawList.BYTES);
+        } else {
+            vkCmdDrawIndexedIndirect(to, buffer, start, most, DrawList.BYTES);
+        }
     }
 
     private static void bind(VkCommandBuffer to, long pipeline) {

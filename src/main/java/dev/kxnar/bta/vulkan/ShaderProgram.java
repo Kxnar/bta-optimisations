@@ -75,6 +75,8 @@ public final class ShaderProgram {
     int uniformBytes;
     /** Whether {@link #uniforms} may have changed since the last draw. */
     boolean uniformsChanged;
+    /** Null until the first draw that BTA sets uniforms for. */
+    StandardUniforms standardUniforms;
 
     /** For each of {@link #BLOCKS}, whether this program has it, and which slot of glBindBufferRange it uses. */
     final boolean[] usesBlock = new boolean[BLOCKS.length];

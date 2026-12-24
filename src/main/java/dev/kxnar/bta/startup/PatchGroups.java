@@ -59,6 +59,7 @@ final class PatchGroups {
     static final List<String> VULKAN = List.of(
             "VulkanWindowMixin",
             "OpenGlToVulkanMixin",
+            "StandardUniformsMixin",
             "VideoMemoryMixin",
             "PostProcessingMixin",
             "DebugHudMixin",

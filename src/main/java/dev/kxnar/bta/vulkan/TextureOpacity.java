@@ -35,19 +35,42 @@ final class TextureOpacity {
     void put(int left, int top, int areaWidth, int areaHeight, ByteBuffer pixels) {
         int offset = pixels.position();
         for (int y = top; y < top + areaHeight; y++) {
-            for (int x = left; x < left + areaWidth; x++, offset += 4) {
-                int alpha = pixels.get(offset + 3) & 255;
-                boolean hasRed = pixels.get(offset) != 0;
-                isSolid &= alpha == 255;
-                isBinary &= alpha == 255 || alpha == 0;
-                holes.set(x, y, alpha != 255);
-                translucent.set(x, y, alpha != 255 && alpha != 0);
-                red.set(x, y, hasRed);
-                redOrGreen.set(x, y, hasRed || pixels.get(offset + 1) != 0);
-                if (reliance != null && reliance.actual.get(x, y) && !reliance.expected.get(x, y)) {
-                    reliance.description.outdated = true;
-                }
+            int next;
+            for (int x = left; x < left + areaWidth; x = next) {
+                next = Math.min(left + areaWidth, holes.endOfWord(x, y));
+                putPart(x, next, y, pixels, offset);
+                offset += (next - x) * 4;
             }
+        }
+    }
+
+    /**
+     * Animated textures bring thousands of texels in every frame. So this collects the bits for up to 64 neighbours, and
+     * then stores them at once. See {@link TexelBits} for why {@code 1L << n} works for any n.
+     */
+    private void putPart(int from, int to, int y, ByteBuffer pixels, int offset) {
+        long isHole = 0, isTranslucent = 0, hasRed = 0, hasRedOrGreen = 0;
+        int number = holes.number(from, y);
+        for (int x = from; x < to; x++, number++, offset += 4) {
+            long bit = 1L << number;
+            int alpha = pixels.get(offset + 3) & 255;
+            if (alpha != 255) {
+                isHole |= bit;
+                if (alpha != 0) isTranslucent |= bit;
+            }
+            if (pixels.get(offset) != 0) hasRed |= bit;
+            if (pixels.get(offset + 1) != 0) hasRedOrGreen |= bit;
+        }
+        hasRedOrGreen |= hasRed;
+
+        isSolid &= isHole == 0;
+        isBinary &= isTranslucent == 0;
+        holes.replace(from, to, y, isHole);
+        translucent.replace(from, to, y, isTranslucent);
+        red.replace(from, to, y, hasRed);
+        redOrGreen.replace(from, to, y, hasRedOrGreen);
+        if (reliance != null && reliance.actual.hasOthersThan(reliance.expected, from, y)) {
+            reliance.description.outdated = true;
         }
     }
 
