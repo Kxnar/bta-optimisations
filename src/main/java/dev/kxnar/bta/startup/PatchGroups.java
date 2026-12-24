@@ -32,7 +32,6 @@ final class PatchGroups {
     static final List<Set<String>> TOGETHER = List.of(
             Set.of("WorldOpenMixin$Session", "WorldOpenMixin$Metadata"),
             Set.of("EntityGridMoveMixin", "EntityGridMemberMixin", "EntityGridMixin"),
-            Set.of("TextWidthMixin", "FontInitMixin"),
             Set.of("FluidModelMixin", "FluidBoundsMixin", "FluidSurfaceMixin"),
             Set.of("BoxModelMixin", "ModelReloadMixin", "AtlasCoordinatesMixin"),
             Set.of("ChunkHooksMixin$Section", "RandomTicksMixin"),

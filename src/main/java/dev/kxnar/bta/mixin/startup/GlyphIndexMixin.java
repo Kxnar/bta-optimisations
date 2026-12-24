@@ -1,4 +1,4 @@
-package dev.kxnar.bta.mixin.ui;
+package dev.kxnar.bta.mixin.startup;
 
 import java.util.Arrays;
 import net.minecraft.client.render.font.FontFile;
