@@ -9,180 +9,136 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
-/** Only a successfully finished stream may return its compressor to the pool.
- * Uses direct ByteBuffers with Deflater to avoid JNI GetPrimitiveArrayCritical (GCLocker). */
+/**
+ * Compresses a chunk for its region file. The result is that of a {@link DeflaterOutputStream}, but the
+ * compressor and its buffers are used again.
+ *
+ * <p>The buffers are outside of the Java heap. With arrays, the garbage collector would have to wait for the
+ * compressor, and the game for the garbage collector.
+ */
 public final class RegionOutput extends DeflaterOutputStream {
-    private static final int STAGE = 8192, OUT = 8192, MAX_POOL = 16;
-    private static final ByteBuffer EMPTY = ByteBuffer.allocateDirect(0);
-    private static final ConcurrentLinkedQueue<Scratch> POOL = new ConcurrentLinkedQueue<>();
-    private static final AtomicInteger POOLED = new AtomicInteger();
-    private static final ThreadLocal<Deflater> SPARE = new ThreadLocal<>();
+    private static final int BUFFER = 8192, MOST_SPARE_BUFFERS = 16;
+    private static final ByteBuffer NOTHING = ByteBuffer.allocateDirect(0);
 
-    private static final class Scratch {
-        final ByteBuffer in = ByteBuffer.allocateDirect(STAGE);
-        final ByteBuffer out = ByteBuffer.allocateDirect(OUT);
-        final byte[] copy = new byte[OUT];
+    private static final class Buffers {
+        final ByteBuffer plain = ByteBuffer.allocateDirect(BUFFER);
+        final ByteBuffer compressed = ByteBuffer.allocateDirect(BUFFER);
+        /** For the stream below, which needs an array. */
+        final byte[] array = new byte[BUFFER];
     }
 
-    private static Scratch borrow() {
-        Scratch s = POOL.poll();
-        if (s != null) {
-            POOLED.decrementAndGet();
-            s.in.clear();
-            s.out.clear();
-            return s;
-        }
-        return new Scratch();
-    }
+    private static final ConcurrentLinkedQueue<Buffers> spareBuffers = new ConcurrentLinkedQueue<>();
+    private static final AtomicInteger spareBufferCount = new AtomicInteger();
+    private static final ThreadLocal<Deflater> spareCompressor = new ThreadLocal<>();
 
-    private static void giveBack(Scratch s) {
-        if (s == null) return;
-        if (POOLED.get() < MAX_POOL) {
-            POOLED.incrementAndGet();
-            POOL.offer(s);
-        }
-    }
-
-    private static Deflater acquire() {
-        Deflater compressor = SPARE.get();
-        if (compressor == null) return new Deflater();
-        SPARE.remove();
-        compressor.reset();
-        return compressor;
-    }
-
-    private Scratch scratch;
-    private boolean finished, released;
+    private Buffers buffers = takeBuffers();
+    private boolean finished, closed;
 
     public RegionOutput(OutputStream output) {
-        super(output, acquire(), 1);
-        this.scratch = borrow();
+        super(output, takeCompressor(), 1);
     }
 
-    private void ensureOpen() throws IOException {
-        if (released || def == null) throw new IOException("Stream closed");
+    private static Buffers takeBuffers() {
+        Buffers spare = spareBuffers.poll();
+        if (spare == null) return new Buffers();
+        spareBufferCount.decrementAndGet();
+        spare.plain.clear();
+        return spare;
     }
 
-    private void flushIn() throws IOException {
-        ByteBuffer in = scratch.in;
-        if (in.position() == 0) return;
-        in.flip();
-        def.setInput(in);
-        drain();
-        def.setInput(EMPTY);
-        in.clear();
+    private static void giveBack(Buffers buffers) {
+        if (spareBufferCount.get() >= MOST_SPARE_BUFFERS) return;
+        spareBufferCount.incrementAndGet();
+        spareBuffers.offer(buffers);
     }
 
-    private void drain() throws IOException {
-        ByteBuffer outBuf = scratch.out;
-        byte[] copy = scratch.copy;
-        while (!def.needsInput()) {
-            outBuf.clear();
-            int n = def.deflate(outBuf);
-            if (n > 0) {
-                outBuf.flip();
-                outBuf.get(copy, 0, n);
-                out.write(copy, 0, n);
-            } else break;
-        }
+    private static Deflater takeCompressor() {
+        Deflater spare = spareCompressor.get();
+        if (spare == null) return new Deflater();
+        spareCompressor.remove();
+        spare.reset();
+        return spare;
+    }
+
+    private void checkWritable() throws IOException {
+        if (closed) throw new IOException("Stream closed");
+        if (def.finished()) throw new IOException("write beyond end of stream");
     }
 
     @Override
     public void write(int b) throws IOException {
-        ensureOpen();
-        if (def.finished()) throw new IOException("write beyond end of stream");
-        if (!scratch.in.hasRemaining()) flushIn();
-        scratch.in.put((byte) b);
+        checkWritable();
+        if (!buffers.plain.hasRemaining()) compressBuffer();
+        buffers.plain.put((byte) b);
     }
 
     @Override
-    public void write(byte[] bytes, int off, int len) throws IOException {
-        ensureOpen();
-        if (def.finished()) throw new IOException("write beyond end of stream");
-        Objects.checkFromIndexSize(off, len, bytes.length);
-        if (len == 0) return;
-        ByteBuffer in = scratch.in;
-        int pos = off, rem = len;
-        while (rem > 0) {
-            int take = Math.min(rem, in.remaining());
-            in.put(bytes, pos, take);
-            pos += take;
-            rem -= take;
-            if (!in.hasRemaining()) flushIn();
+    public void write(byte[] bytes, int offset, int length) throws IOException {
+        checkWritable();
+        Objects.checkFromIndexSize(offset, length, bytes.length);
+        ByteBuffer plain = buffers.plain;
+        while (length > 0) {
+            int part = Math.min(length, plain.remaining());
+            plain.put(bytes, offset, part);
+            offset += part;
+            length -= part;
+            if (!plain.hasRemaining()) compressBuffer();
         }
     }
 
-    @Override
-    public void finish() throws IOException {
-        ensureOpen();
-        if (finished) return;
-        flushIn();
-        if (!def.finished()) {
-            def.finish();
-            ByteBuffer outBuf = scratch.out;
-            byte[] copy = scratch.copy;
-            while (!def.finished()) {
-                outBuf.clear();
-                int n = def.deflate(outBuf);
-                if (n > 0) {
-                    outBuf.flip();
-                    outBuf.get(copy, 0, n);
-                    out.write(copy, 0, n);
-                }
-            }
+    private void compressBuffer() throws IOException {
+        ByteBuffer plain = buffers.plain;
+        if (plain.position() == 0) return;
+        def.setInput(plain.flip());
+        while (!def.needsInput() && writeCompressed() > 0) {}
+        def.setInput(NOTHING);
+        plain.clear();
+    }
+
+    /** Passes on what the compressor has ready, up to a buffer. */
+    private int writeCompressed() throws IOException {
+        ByteBuffer compressed = buffers.compressed.clear();
+        int count = def.deflate(compressed);
+        if (count > 0) {
+            compressed.flip().get(buffers.array, 0, count);
+            out.write(buffers.array, 0, count);
         }
-        finished = true;
+        return count;
     }
 
     @Override
     public void flush() throws IOException {
-        ensureOpen();
-        flushIn();
+        if (closed) throw new IOException("Stream closed");
+        compressBuffer();
         out.flush();
     }
 
-    /** Never close the backing region buffer after a failed page. Its close publishes. */
-    void abort() {
-        if (released) return;
-        released = true;
-        giveBack(scratch);
-        scratch = null;
-        def.end();
-        def = null;
+    @Override
+    public void finish() throws IOException {
+        if (closed) throw new IOException("Stream closed");
+        if (finished) return;
+        compressBuffer();
+        def.finish();
+        while (!def.finished()) writeCompressed();
+        finished = true;
     }
 
     @Override
     public void close() throws IOException {
-        if (released) return;
-        released = true;
-        boolean ok = false;
+        if (closed) return;
+        boolean successful = false;
         try {
-            if (!finished) {
-                flushIn();
-                if (!def.finished()) {
-                    def.finish();
-                    ByteBuffer outBuf = scratch.out;
-                    byte[] copy = scratch.copy;
-                    while (!def.finished()) {
-                        outBuf.clear();
-                        int n = def.deflate(outBuf);
-                        if (n > 0) {
-                            outBuf.flip();
-                            outBuf.get(copy, 0, n);
-                            out.write(copy, 0, n);
-                        }
-                    }
-                }
-                finished = true;
-            }
+            finish();
+            // This writes the chunk, so it must not happen after a failure.
             out.close();
-            ok = true;
+            successful = true;
         } finally {
-            giveBack(scratch);
-            scratch = null;
-            if (ok && SPARE.get() == null) SPARE.set(def);
+            closed = true;
+            giveBack(buffers);
+            buffers = null;
+            if (successful && spareCompressor.get() == null) spareCompressor.set(def);
             else def.end();
-            // A caller retaining an already-closed stream must never reach a new lease.
+            // Another stream may have it from here on.
             def = null;
         }
     }

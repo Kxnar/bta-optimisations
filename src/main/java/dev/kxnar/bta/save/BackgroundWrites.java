@@ -7,14 +7,20 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** One FIFO for the client's shared region cache. Admission includes the running job. */
-public final class WriteFence {
+/**
+ * Writes files on a thread of its own, strictly one after the other. Whoever needs these files calls
+ * {@link #await}. The first failure is final: every later {@code await} throws, so that nothing builds upon
+ * a save that is incomplete.
+ */
+public final class BackgroundWrites {
     public interface Write {
-        void publish() throws Exception;
+        void run() throws Exception;
     }
 
     private static final int CAPACITY = 64;
+    /** A write has one of these from when it is submitted until it is done. */
     private final Semaphore slots = new Semaphore(CAPACITY, true);
+
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
     private final ThreadPoolExecutor worker =
             new ThreadPoolExecutor(0, 1, 3, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
@@ -23,11 +29,12 @@ public final class WriteFence {
                 return t;
             });
 
+    /** Waits if there are too many already. */
     public void submit(Write write) {
         slots.acquireUninterruptibly();
         Runnable task = () -> {
             try {
-                write.publish();
+                write.run();
             } catch (Throwable error) {
                 fail(error);
             } finally {
@@ -36,7 +43,7 @@ public final class WriteFence {
         };
         try {
             worker.execute(task);
-        } catch (RejectedExecutionException rejected) {
+        } catch (RejectedExecutionException shuttingDown) {
             slots.release();
             await();
             slots.acquireUninterruptibly();
@@ -53,12 +60,13 @@ public final class WriteFence {
                             error);
     }
 
-    public boolean busy() {
+    public boolean isBusy() {
         return slots.availablePermits() != CAPACITY;
     }
 
+    /** Returns once everything submitted so far is written. Throws if any write has ever failed. */
     public void await() {
-        if (busy()) {
+        if (isBusy()) {
             slots.acquireUninterruptibly(CAPACITY);
             slots.release(CAPACITY);
         }

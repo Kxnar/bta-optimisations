@@ -1,7 +1,6 @@
 package dev.kxnar.bta.mixin.entity;
 
 import dev.kxnar.bta.world.ChunkStreamer;
-import dev.kxnar.bta.world.LoadedChunkLookup;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import java.util.List;
@@ -57,8 +56,8 @@ abstract class SpawnMixin {
                 && pos.inBounds(world)
                 && pos.y() < 256
                 && ((pos.x() | pos.z()) & 15) == 0
-                && world.getChunkProvider() instanceof LoadedChunkLookup provider) {
-            Chunk chunk = provider.btaopt$current(pos.x() >> 4, pos.z() >> 4);
+                && world.getChunkProvider() instanceof ChunkStreamer provider) {
+            Chunk chunk = provider.findIfLast(pos.x() >> 4, pos.z() >> 4);
             if (chunk != null && chunk.getClass() == Chunk.class) {
                 ChunkSection section = chunk.getSection(pos.y() >> 4);
                 if (section.getClass() == ChunkSection.class) {

@@ -20,7 +20,7 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 
 /** Large arrays in a save, read and written in one go, against BTA's one by one. */
-class NbtScratchTest {
+class NbtArrayCodecTest {
     private static byte[] writtenByBta(Object tag) throws Exception {
         var method = tag.getClass().getDeclaredMethod("write", DataOutput.class);
         method.setAccessible(true);
@@ -31,7 +31,7 @@ class NbtScratchTest {
 
     @Test
     void readsAndWritesLikeBta() throws Exception {
-        var scratch = new NbtScratch();
+        var codec = new NbtArrayCodec();
         var random = new Random(25151);
         var retained = new ArrayList<Object>();
         var copies = new ArrayList<byte[]>();
@@ -52,25 +52,25 @@ class NbtScratchTest {
                 byte[] expected = writtenByBta(tag);
                 var bytes = new ByteArrayOutputStream();
                 var out = new DataOutputStream(bytes);
-                assertFalse(NbtScratch.encode(tag, out));
-                boolean used = scratch.writeArray(tag, out);
+                assertFalse(NbtArrayCodec.encode(tag, out));
+                boolean used = codec.writeArray(tag, out);
                 assertTrue(used == (expected.length <= 8196));
                 assertTrue(used ? Arrays.equals(expected, bytes.toByteArray()) : bytes.size() == 0);
                 Object fresh = tag.getClass().getConstructor().newInstance();
                 var input = new DataInputStream(new ByteArrayInputStream(expected));
-                assertFalse(NbtScratch.decode(fresh, input));
-                assertTrue(scratch.readArray(fresh, input) && input.read() == -1);
+                assertFalse(NbtArrayCodec.decode(fresh, input));
+                assertTrue(codec.readArray(fresh, input) && input.read() == -1);
                 assertArrayEquals(expected, writtenByBta(fresh));
                 retained.add(fresh);
                 copies.add(expected);
                 assertThrows(
                         EOFException.class,
-                        () -> scratch.readArray(
+                        () -> codec.readArray(
                                 tag, new DataInputStream(new ByteArrayInputStream(expected, 0, expected.length - 1))),
                         "truncated array");
                 assertThrows(
                         NegativeArraySizeException.class,
-                        () -> scratch.readArray(
+                        () -> codec.readArray(
                                 tag, new DataInputStream(new ByteArrayInputStream(new byte[] {-1, -1, -1, -1}))),
                         "negative size");
             }

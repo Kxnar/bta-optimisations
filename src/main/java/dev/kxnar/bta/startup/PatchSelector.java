@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
-import net.fabricmc.loader.api.FabricLoader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -85,7 +84,6 @@ public final class PatchSelector implements IMixinConfigPlugin {
         if (!verified || !useVulkan) return null;
         var names = new ArrayList<>(PatchGroups.VULKAN);
         if (Boolean.getBoolean("btaopt.vkProfile")) names.addAll(PatchGroups.VULKAN_PROFILE);
-        if (FabricLoader.getInstance().isModLoaded("optfixture")) names.add("VulkanFixture");
         names.removeAll(off);
         names.replaceAll(name -> PatchGroups.VULKAN_PACKAGE + name);
         return names;
@@ -101,7 +99,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {
-        if (mixin.endsWith(".VulkanClient") || mixin.endsWith(".VulkanFixture")) OpenGlCallRewriter.lower(node);
+        if (mixin.endsWith(".VulkanClient")) OpenGlCallRewriter.lower(node);
         else if (mixin.endsWith(".GlBridge")) OpenGlCallRewriter.bridge(node);
     }
 

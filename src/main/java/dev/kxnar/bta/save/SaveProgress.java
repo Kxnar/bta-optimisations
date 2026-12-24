@@ -2,9 +2,10 @@ package dev.kxnar.bta.save;
 
 import net.minecraft.core.world.ProgressListener;
 
-/** Local final saves can admit the entire queue in less than one progress
- * refresh. Keep slow saves visible. Forward start and stop as a balanced pair. */
+/** The progress of the last save, which is only worth drawing if it takes longer than a frame or so. */
 public final class SaveProgress implements ProgressListener {
+    private static final long HIDDEN_NANOS = 20_000_000;
+
     private final ProgressListener screen;
     private final long start;
     private String stage;
@@ -15,35 +16,38 @@ public final class SaveProgress implements ProgressListener {
         this.start = start;
     }
 
+    @Override
     public void progressStart(String title) {
         screen.progressStart(title);
     }
 
+    @Override
     public void progressStop() {
         screen.progressStop();
     }
 
+    @Override
     public void progressStage(String text) {
         if (shown) screen.progressStage(text);
         else {
             stage = text;
-            refresh(System.nanoTime());
+            showIfSlow(System.nanoTime());
         }
     }
 
+    @Override
     public void progressStagePercentage(int percentage) {
-        if (!shown) refresh(System.nanoTime());
+        if (!shown) showIfSlow(System.nanoTime());
         if (shown) screen.progressStagePercentage(percentage);
     }
 
-    public void refresh(long now) {
-        if (now - start >= 20_000_000L) show();
+    void showIfSlow(long now) {
+        if (now - start >= HIDDEN_NANOS) show();
     }
 
     public void show() {
-        if (!shown && stage != null) {
-            shown = true;
-            screen.progressStage(stage);
-        }
+        if (shown || stage == null) return;
+        shown = true;
+        screen.progressStage(stage);
     }
 }

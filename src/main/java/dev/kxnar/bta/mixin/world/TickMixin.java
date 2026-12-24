@@ -129,7 +129,7 @@ abstract class TickMixin {
             int cX = (int) packed;
             int cZ = (int) (packed >> 32);
             TickSlicer.yieldPoint();
-            Chunk chunk = stream.findIfOwned(cX, cZ);
+            Chunk chunk = stream.find(cX, cZ);
             if (chunk == null) continue;
             int chunkBlockX = cX << 4;
             int chunkBlockZ = cZ << 4;

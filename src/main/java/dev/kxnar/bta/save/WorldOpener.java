@@ -15,83 +15,88 @@ import net.minecraft.core.world.save.LevelData;
 import net.minecraft.core.world.save.LevelStorage;
 import net.minecraft.core.world.settings.WorldConfiguration;
 
-/** The session lock has been acquired. Both readers return owned NBT, never
- * live level objects. Only the constructor that requested them may consume
- * these two results, and every exit joins the reads before changing worlds. */
+/**
+ * Reads the files with the level and the dimension at the same time, while the constructor of the world does
+ * other things. It then takes the results instead of reading the files itself ({@code WorldOpenMixin}).
+ */
 public final class WorldOpener {
-    private static final ThreadLocal<WorldOpener> ACTIVE = new ThreadLocal<>();
     private static final ThreadPoolExecutor READERS =
             new ThreadPoolExecutor(2, 2, 3, TimeUnit.SECONDS, new ArrayBlockingQueue<>(2), task -> {
-                var t = new Thread(null, task, "BTA session metadata", 0, false);
-                t.setDaemon(true);
-                return t;
+                var thread = new Thread(null, task, "BTA session metadata", 0, false);
+                thread.setDaemon(true);
+                return thread;
             });
 
     static {
         READERS.allowCoreThreadTimeOut(true);
     }
 
-    private final LevelStorage store;
-    private final Dimension dimension;
-    private final CompletableFuture<CompoundTag> level, region;
-    private boolean readLevel, readDimension;
+    /** What the world that this thread is constructing may take. */
+    private static final ThreadLocal<WorldOpener> OPENING = new ThreadLocal<>();
 
-    private WorldOpener(LevelStorage store, Dimension dimension) {
-        this.store = store;
+    private final LevelStorage storage;
+    private final Dimension dimension;
+    private final CompletableFuture<CompoundTag> levelTag, dimensionTag;
+    private boolean tookLevel, tookDimension;
+
+    private WorldOpener(LevelStorage storage, Dimension dimension) {
+        this.storage = storage;
         this.dimension = dimension;
-        level = CompletableFuture.supplyAsync(store::getLevelDataRaw, READERS);
+        levelTag = CompletableFuture.supplyAsync(storage::getLevelDataRaw, READERS);
         try {
-            region = CompletableFuture.supplyAsync(() -> store.getDimensionDataRaw(dimension), READERS);
+            dimensionTag = CompletableFuture.supplyAsync(() -> storage.getDimensionDataRaw(dimension), READERS);
         } catch (RuntimeException failure) {
-            level.join();
+            levelTag.join();
             throw failure;
         }
     }
 
+    /** Instead of BTA's {@code new WorldClient(...)}. */
     public static WorldClient open(
-            Minecraft client, LevelStorage store, WorldConfiguration config, Dimension dimension) {
-        if (config != null || store.getClass() != LevelStorageClientSP.class || ACTIVE.get() != null)
-            return new WorldClient(client, store, config, dimension);
+            Minecraft client, LevelStorage storage, WorldConfiguration config, Dimension dimension) {
+        // With a configuration, the world is a new one and has no files.
+        if (config != null || storage.getClass() != LevelStorageClientSP.class || OPENING.get() != null)
+            return new WorldClient(client, storage, config, dimension);
         WorldCloser.await();
-        store.checkSessionLock();
-        WorldOpener scope;
+        storage.checkSessionLock();
+        WorldOpener opener;
         try {
-            scope = new WorldOpener(store, dimension);
+            opener = new WorldOpener(storage, dimension);
         } catch (RejectedExecutionException busy) {
-            return new WorldClient(client, store, config, dimension);
+            return new WorldClient(client, storage, config, dimension);
         }
-        ACTIVE.set(scope);
+        OPENING.set(opener);
         try {
-            return new WorldClient(client, store, config, dimension);
+            return new WorldClient(client, storage, config, dimension);
         } finally {
-            ACTIVE.remove();
-            CompletableFuture.allOf(scope.level, scope.region).join();
-            System.out.println("WORLD_ENTRY level=" + scope.readLevel + " dimension=" + scope.readDimension);
+            OPENING.remove();
+            CompletableFuture.allOf(opener.levelTag, opener.dimensionTag).join();
         }
     }
 
-    public static WorldOpener current(Object store) {
-        var scope = ACTIVE.get();
-        return scope != null && scope.store == store ? scope : null;
+    /** The one for this storage if its world is being constructed by this thread, or null. */
+    public static WorldOpener current(Object storage) {
+        var opener = OPENING.get();
+        return opener != null && opener.storage == storage ? opener : null;
     }
 
-    public boolean needsLevel() {
-        return !readLevel;
+    public boolean hasLevel() {
+        return !tookLevel;
     }
 
-    public boolean needsDimension(Dimension key) {
-        return !readDimension && key == dimension;
+    public boolean hasDimension(Dimension wanted) {
+        return !tookDimension && wanted == dimension;
     }
 
-    public LevelData level() {
-        readLevel = true;
-        var tag = level.join();
+    public LevelData takeLevel() {
+        tookLevel = true;
+        var tag = levelTag.join();
         return tag == null ? null : LevelData.deserialize(tag);
     }
 
-    public DimensionData dimension() {
-        readDimension = true;
-        var tag = region.join();
+    public DimensionData takeDimension() {
+        tookDimension = true;
+        var tag = dimensionTag.join();
         return tag == null ? null : DimensionData.fromCompoundTag(tag, dimension);
     }
 }

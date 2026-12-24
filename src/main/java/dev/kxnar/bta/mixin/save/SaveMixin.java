@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
 import dev.kxnar.bta.save.SaveQueue;
+import dev.kxnar.bta.save.SaveThread;
 import dev.kxnar.bta.save.WorldCloser;
 import java.util.ArrayDeque;
 import java.util.LinkedList;
@@ -63,7 +63,7 @@ abstract class SaveMixin {
     // until the write returns. A bare empty check can let changeWorld unload it early.
     @Inject(method = "isSaving", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$barrier(CallbackInfoReturnable<Boolean> cir) {
-        if (WorldCloser.busy() || !lockChunksToSave.tryLock()) {
+        if (WorldCloser.isBusy() || !lockChunksToSave.tryLock()) {
             cir.setReturnValue(true);
             return;
         }
@@ -88,10 +88,11 @@ abstract class SaveMixin {
                 && chunksToSave.isEmpty()
                 && worldsToSave.isEmpty()
                 && chunkLoaders.isEmpty()) {
-            chunksToSave = new SaveQueue<>(Chunk.class);
+            var chunks = new SaveQueue<Chunk>(Chunk.class);
+            chunksToSave = chunks;
             worldsToSave = new ArrayDeque<>();
             chunkLoaders = new ArrayDeque<>();
-            ChunkSaveBatch.register(chunksToSave, worldsToSave, chunkLoaders, lockChunksToSave);
+            SaveThread.register(chunks, worldsToSave, lockChunksToSave);
         }
     }
 }

@@ -2,7 +2,6 @@ package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.pacing.TickSlicer;
 import dev.kxnar.bta.world.ChunkStreamer;
-import dev.kxnar.bta.world.LoadedChunkLookup;
 import dev.kxnar.bta.worldgen.WorkerWorld;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.world.World;
@@ -11,6 +10,7 @@ import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import net.minecraft.core.world.pos.ChunkPos;
 import net.minecraft.core.world.pos.ChunkPosc;
 import net.minecraft.core.world.pos.TilePosc;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -21,9 +21,9 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Owner-local cache of immutable ChunkPos keys for the pinned threaded provider.
- * Precomputing the provider check once avoids repeated virtual checks and
- * unstable_if deoptimizations when the chunk generation thread queries World.
+ * Asking a world for a chunk or a block. BTA creates an object for the position of the column every time, and
+ * looks for it in a hash map. Here the world remembers these objects, and a {@link ChunkStreamer} finds the
+ * column in an array.
  */
 @Mixin(value = World.class, remap = false)
 abstract class WorldKeysMixin {
@@ -34,17 +34,40 @@ abstract class WorldKeysMixin {
     @Shadow
     public boolean findingSpawnPoint;
 
+    /** Only this thread uses the remembered positions. */
     @Unique
-    private final Thread opt$reader = Thread.currentThread();
+    private final Thread opt$owner = Thread.currentThread();
+
+    /** The last positions by their lowest bits, for a square of columns that is this wide. */
+    @Unique
+    private ChunkPos[] opt$positions;
 
     @Unique
-    private ChunkPos[] opt$keys;
+    private int opt$width;
 
-    @Unique
-    private LoadedChunkLookup opt$area;
-
+    /** The provider, if it is ours. */
     @Unique
     private ChunkStreamer opt$stream;
+
+    @Inject(
+            method =
+                    "<init>(Lnet/minecraft/core/world/Dimension;Lnet/minecraft/core/world/save/LevelStorage;Lnet/minecraft/core/world/settings/WorldConfiguration;Lnet/minecraft/core/world/save/LevelData;Lnet/minecraft/core/world/save/DimensionData;)V",
+            at =
+                    @At(
+                            value = "FIELD",
+                            target =
+                                    "Lnet/minecraft/core/world/World;chunkProvider:Lnet/minecraft/core/world/chunk/provider/ChunkProvider;",
+                            opcode = Opcodes.PUTFIELD,
+                            shift = At.Shift.AFTER),
+            allow = 1)
+    private void opt$begin(CallbackInfo ci) {
+        if (((Object) this).getClass() == WorldClient.class && chunkProvider instanceof ChunkStreamer stream) {
+            opt$stream = stream;
+            opt$width = 64;
+        } else if ((Object) this instanceof WorkerWorld) opt$width = 8;
+        else return;
+        opt$positions = new ChunkPos[opt$width * opt$width];
+    }
 
     @Redirect(
             method = "getChunk(Lnet/minecraft/core/world/pos/ChunkPosc;)Lnet/minecraft/core/world/chunk/Chunk;",
@@ -54,12 +77,9 @@ abstract class WorldKeysMixin {
                             target =
                                     "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;provideChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),
             allow = 1)
-    private Chunk opt$get(ChunkProvider provider, ChunkPosc key, boolean priority) {
-        if (opt$area != null && key instanceof ChunkPos pos) {
-            Chunk hit = opt$area.btaopt$hit(pos);
-            if (hit != null) return hit;
-        }
-        return provider.provideChunk(key, priority);
+    private Chunk opt$getChunk(ChunkProvider provider, ChunkPosc position, boolean priority) {
+        Chunk loaded = opt$stream == null ? null : opt$stream.find(position.x(), position.z());
+        return loaded != null ? loaded : provider.provideChunk(position, priority);
     }
 
     @Redirect(
@@ -70,34 +90,10 @@ abstract class WorldKeysMixin {
                             target =
                                     "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"),
             allow = 1)
-    private boolean opt$test(ChunkProvider provider, ChunkPosc key) {
-        if (opt$area != null && opt$stream != null && !findingSpawnPoint && opt$stream.onGameThread())
-            return opt$stream.findOwned(key.x(), key.z()) != null;
-        return opt$area != null && key instanceof ChunkPos pos && opt$area.btaopt$hit(pos) != null
-                || provider.isChunkLoaded(key);
-    }
-
-    @Inject(
-            method =
-                    "<init>(Lnet/minecraft/core/world/Dimension;Lnet/minecraft/core/world/save/LevelStorage;Lnet/minecraft/core/world/settings/WorldConfiguration;Lnet/minecraft/core/world/save/LevelData;Lnet/minecraft/core/world/save/DimensionData;)V",
-            at =
-                    @At(
-                            value = "FIELD",
-                            target =
-                                    "Lnet/minecraft/core/world/World;chunkProvider:Lnet/minecraft/core/world/chunk/provider/ChunkProvider;",
-                            opcode = 181,
-                            shift = At.Shift.AFTER),
-            allow = 1)
-    private void opt$initKeys(CallbackInfo ci) {
-        if (((Object) this).getClass() == WorldClient.class
-                && chunkProvider != null
-                && chunkProvider instanceof ChunkStreamer stream) {
-            opt$keys = new ChunkPos[4096];
-            opt$stream = stream;
-            if (!Boolean.getBoolean("btaopt.disable.directKeys")) opt$area = stream;
-        } else if ((Object) this instanceof WorkerWorld) {
-            opt$keys = new ChunkPos[64];
-        }
+    private boolean opt$isLoaded(ChunkProvider provider, ChunkPosc position) {
+        if (opt$stream != null && !findingSpawnPoint && opt$stream.onGameThread())
+            return opt$stream.findOnGameThread(position.x(), position.z()) != null;
+        return provider.isChunkLoaded(position);
     }
 
     @Redirect(
@@ -112,8 +108,8 @@ abstract class WorldKeysMixin {
                                     "(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/world/pos/ChunkPos;"),
             require = 2,
             allow = 2)
-    private ChunkPos opt$tile(TilePosc pos) {
-        return opt$lookup(pos.x() >> 4, pos.z() >> 4);
+    private ChunkPos opt$positionOfBlock(TilePosc block) {
+        return opt$position(block.x() >> 4, block.z() >> 4);
     }
 
     @Redirect(
@@ -121,27 +117,17 @@ abstract class WorldKeysMixin {
             at = @At(value = "NEW", target = "(II)Lnet/minecraft/core/world/pos/ChunkPos;"),
             require = 2,
             allow = 2)
-    private ChunkPos opt$column(int x, int z) {
-        return opt$lookup(x, z);
+    private ChunkPos opt$position(int x, int z) {
+        ChunkPos[] known = opt$positions;
+        if (known == null || !opt$onOwnThread()) return new ChunkPos(x, z);
+        int slot = (x & opt$width - 1) + (z & opt$width - 1) * opt$width;
+        ChunkPos position = known[slot];
+        if (position == null || position.x != x || position.z != z) known[slot] = position = new ChunkPos(x, z);
+        return position;
     }
 
     @Unique
-    private ChunkPos opt$lookup(int x, int z) {
-        ChunkPos[] table;
-        if ((table = opt$keys) == null
-                || (opt$stream != null ? !opt$stream.onGameThread() : TickSlicer.logicalThread() != opt$reader))
-            return new ChunkPos(x, z);
-        int mask = table.length == 64 ? 7 : 63, shift = table.length == 64 ? 3 : 6;
-        int slot = (x & mask) | ((z & mask) << shift);
-        ChunkPos key = table[slot];
-        if (key != null && key.x == x && key.z == z) return key;
-        return opt$fill(table, slot, x, z);
-    }
-
-    @Unique
-    private static ChunkPos opt$fill(ChunkPos[] table, int slot, int x, int z) {
-        ChunkPos key = new ChunkPos(x, z);
-        table[slot] = key;
-        return key;
+    private boolean opt$onOwnThread() {
+        return opt$stream != null ? opt$stream.onGameThread() : TickSlicer.logicalThread() == opt$owner;
     }
 }

@@ -93,8 +93,8 @@ public final class TickSlicer {
     private static boolean playerMoved;
     /** Parts of the tick that are not done yet. */
     static boolean entitiesPending, blockEntitiesPending, clockPending, particlesPending;
-    /** {@link ChunkStreamer#noDemand} as the tick left it. */
-    private static boolean tickNoDemand;
+    /** {@link ChunkStreamer#neverWait} as the tick left it. */
+    private static boolean tickNeverWaits;
 
     // ---- Measured, for the budget.
 
@@ -136,7 +136,7 @@ public final class TickSlicer {
         tickCount++;
         tickStart = System.nanoTime();
         currentTick = tickBody;
-        tickNoDemand = false;
+        tickNeverWaits = false;
         tickingPlayer = player;
         playerMoved = player == null;
         entitiesPending = blockEntitiesPending = clockPending = particlesPending = true;
@@ -217,8 +217,8 @@ public final class TickSlicer {
         finishing = budget == NO_LIMIT;
         sliceRunning = true;
         // What the frame does without must not be missing in a tick.
-        boolean frameNoDemand = ChunkStreamer.noDemand;
-        ChunkStreamer.noDemand = tickNoDemand;
+        boolean frameNeverWaits = ChunkStreamer.neverWait;
+        ChunkStreamer.neverWait = tickNeverWaits;
         Debug.push("slice");
         var frameProfile = Debug.currentProfiler;
         enterTickProfile(frameProfile);
@@ -238,8 +238,8 @@ public final class TickSlicer {
             }
         } finally {
             sliceRunning = false;
-            tickNoDemand = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = frameNoDemand;
+            tickNeverWaits = ChunkStreamer.neverWait;
+            ChunkStreamer.neverWait = frameNeverWaits;
             leaveTickProfile(frameProfile);
             Debug.pop();
         }

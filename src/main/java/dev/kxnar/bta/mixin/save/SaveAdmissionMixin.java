@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.WorldCloser;
 import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
@@ -19,6 +19,6 @@ abstract class SaveAdmissionMixin {
                                     "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;saveChunks(ZLnet/minecraft/core/world/ProgressListener;)Z"),
             allow = 1)
     private boolean opt$admit(ChunkProvider provider, boolean immediate, ProgressListener progress) {
-        return ChunkSaveBatch.admit((World) (Object) this, provider, immediate, progress);
+        return WorldCloser.saveChunks((World) (Object) this, provider, immediate, progress);
     }
 }

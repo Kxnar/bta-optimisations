@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.world.BlockCursor;
-import dev.kxnar.bta.world.LoadedChunkLookup;
+import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.RandomTickBands;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
@@ -31,9 +31,9 @@ abstract class WorldMixin {
             allow = 1)
     private boolean opt$surrounded(World world, int x, int y, int z, int x1, int y1, int z1) {
         if (world.getClass() == WorldClient.class
-                && world.getChunkProvider() instanceof LoadedChunkLookup n
+                && world.getChunkProvider() instanceof ChunkStreamer n
                 && (x1 >> 4) - (x >> 4) == 4
-                && (z1 >> 4) - (z >> 4) == 4) return n.btaopt$loaded(x >> 4, z >> 4, x1 >> 4, z1 >> 4);
+                && (z1 >> 4) - (z >> 4) == 4) return n.areColumnsLoaded(x >> 4, z >> 4, x1 >> 4, z1 >> 4);
         return world.areBlocksLoaded(x, y, z, x1, y1, z1);
     }
 

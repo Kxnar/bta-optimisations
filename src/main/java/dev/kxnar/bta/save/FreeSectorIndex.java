@@ -3,7 +3,11 @@ package dev.kxnar.bta.save;
 import java.util.ArrayList;
 import java.util.BitSet;
 
-/** RegionFile appends and assigns sectors, never removes them. Keep Java's run selection. */
+/**
+ * The sectors of a region file, true for those that are free. BTA searches it for the first free sector
+ * from the start for every chunk that it writes, which a bit set answers much faster. It only ever adds and
+ * sets sectors.
+ */
 public final class FreeSectorIndex extends ArrayList<Boolean> {
     private final BitSet free;
 

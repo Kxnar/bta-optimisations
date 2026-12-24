@@ -33,13 +33,13 @@ abstract class EntryMixin {
         @Inject(method = "getLevelData", at = @At("HEAD"), cancellable = true, allow = 1)
         private void opt$level(CallbackInfoReturnable<LevelData> cir) {
             var scope = WorldOpener.current(this);
-            if (scope != null && scope.needsLevel()) cir.setReturnValue(scope.level());
+            if (scope != null && scope.hasLevel()) cir.setReturnValue(scope.takeLevel());
         }
 
         @Inject(method = "getDimensionData", at = @At("HEAD"), cancellable = true, allow = 1)
         private void opt$dimension(Dimension key, CallbackInfoReturnable<DimensionData> cir) {
             var scope = WorldOpener.current(this);
-            if (scope != null && scope.needsDimension(key)) cir.setReturnValue(scope.dimension());
+            if (scope != null && scope.hasDimension(key)) cir.setReturnValue(scope.takeDimension());
         }
     }
 }

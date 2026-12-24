@@ -2,7 +2,6 @@ package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
-import dev.kxnar.bta.world.LoadedChunkLookup;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 import java.util.HashSet;
 import java.util.Set;
@@ -146,8 +145,8 @@ abstract class ScheduleMixin {
         if (world.getClass() == WorldClient.class
                 && (maxX >> 4) - (x >> 4) == 1
                 && (maxZ >> 4) - (z >> 4) == 1
-                && world.getChunkProvider() instanceof LoadedChunkLookup provider)
-            return provider.btaopt$loaded(x >> 4, z >> 4, maxX >> 4, maxZ >> 4);
+                && world.getChunkProvider() instanceof ChunkStreamer provider)
+            return provider.areColumnsLoaded(x >> 4, z >> 4, maxX >> 4, maxZ >> 4);
         return world.areBlocksLoaded(x, y, z, maxX, maxY, maxZ);
     }
 }

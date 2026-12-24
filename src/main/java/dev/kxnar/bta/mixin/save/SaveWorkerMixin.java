@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.WorldCloser;
 import java.io.IOException;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
@@ -20,6 +20,6 @@ abstract class SaveWorkerMixin {
                                     "Lnet/minecraft/core/world/chunk/ChunkLoaderRegion;saveChunk(Lnet/minecraft/core/world/World;Lnet/minecraft/core/world/chunk/Chunk;)V"),
             allow = 1)
     private void opt$batch(ChunkLoaderRegion loader, World world, Chunk chunk) throws IOException {
-        ChunkSaveBatch.write(loader, world, chunk);
+        WorldCloser.writeChunk(loader, world, chunk);
     }
 }

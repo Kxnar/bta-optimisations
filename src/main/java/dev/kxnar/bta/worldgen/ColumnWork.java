@@ -8,7 +8,7 @@ import static dev.kxnar.bta.worldgen.Column.TERRAIN;
 import dev.kxnar.bta.lighting.ColumnLightSolver;
 import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.lighting.UnlitLava;
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.SaveThread;
 import dev.kxnar.bta.threads.Worker;
 import dev.kxnar.bta.world.ChunkHooks;
 import dev.kxnar.bta.world.ChunkMemoryPool;
@@ -99,7 +99,7 @@ final class ColumnWork {
         try {
             // An unloaded column may still be on its way to the region file.
             for (Chunk unsaved; (unsaved = claimUnsaved(x, z)) != null; ) save(unsaved);
-            while (ChunkSaveBatch.pending(world, x, z)) LockSupport.parkNanos(200_000);
+            while (SaveThread.hasToWrite(world, x, z)) LockSupport.parkNanos(200_000);
             Chunk chunk = storage.loadChunk(world, x, z);
             if (chunk == null) return null;
             ChunkMemoryPool.moveIntoPool(chunk);

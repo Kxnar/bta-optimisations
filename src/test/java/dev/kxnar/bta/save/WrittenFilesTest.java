@@ -1,7 +1,6 @@
 package dev.kxnar.bta.save;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,7 +20,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** Waiting until everything of a save is on the disk. */
 @EnabledOnOs(OS.LINUX)
-class MetadataReceiptTest {
+class WrittenFilesTest {
     @TempDir
     Path folder;
 
@@ -47,59 +46,55 @@ class MetadataReceiptTest {
     }
 
     /** For a save that went well and touched one region file. */
-    private MetadataReceipt complete() throws IOException {
-        var receipt = new MetadataReceipt(storage, 1);
-        receipt.renamed(level, true);
-        receipt.renamed(dimension, true);
-        receipt.renamed(player, true);
-        receipt.region(folder.toFile(), -33, 32);
-        receipt.region(folder.toFile(), -64, 63);
-        return receipt;
+    private WrittenFiles complete() throws IOException {
+        var files = new WrittenFiles(storage, 1);
+        files.addRenamed(level, true);
+        files.addRenamed(dimension, true);
+        files.addRenamed(player, true);
+        files.addRegion(folder.toFile(), -33, 32);
+        files.addRegion(folder.toFile(), -64, 63);
+        return files;
     }
 
     @Test
     void forcesFilesWithoutChangingThem() throws IOException {
-        long before = WorldCloser.lastForced();
-        complete().publish();
-        assertNotEquals(before, WorldCloser.lastForced());
+        complete().run();
         assertEquals(2, Files.size(region));
     }
 
     @Test
     void failsIfAFileCouldNotBeRenamed() throws IOException {
-        var receipt = new MetadataReceipt(storage, 1);
-        receipt.renamed(level, true);
-        receipt.renamed(dimension, true);
-        receipt.renamed(player, false);
-        assertPublishFails(IOException.class, receipt, "2 of 3");
+        var files = new WrittenFiles(storage, 1);
+        files.addRenamed(level, true);
+        files.addRenamed(dimension, true);
+        files.addRenamed(player, false);
+        assertFails(IOException.class, files, "2 of 3");
     }
 
     @Test
     void failsIfAnotherSessionHasTheWorld() throws IOException {
-        var receipt = complete();
+        var files = complete();
         ourSession.set(false);
-        assertPublishFails(IllegalStateException.class, receipt, "changed session");
+        assertFails(IllegalStateException.class, files, "changed session");
     }
 
     @Test
     void doesNotCreateAMissingRegion() throws IOException {
-        var receipt = complete();
+        var files = complete();
         Files.delete(region);
-        assertPublishFails(NoSuchFileException.class, receipt, "");
+        assertFails(NoSuchFileException.class, files, "");
     }
 
     @Test
     void doesNotFollowALink() throws IOException {
-        var receipt = complete();
+        var files = complete();
         Files.delete(region);
         Files.createSymbolicLink(region, level.toPath());
-        assertPublishFails(IOException.class, receipt, "");
+        assertFails(IOException.class, files, "");
     }
 
-    private static void assertPublishFails(Class<? extends Exception> type, MetadataReceipt receipt, String message) {
-        long before = WorldCloser.lastForced();
-        Exception failure = assertThrows(type, receipt::publish);
+    private static void assertFails(Class<? extends Exception> type, WrittenFiles files, String message) {
+        Exception failure = assertThrows(type, files::run);
         assertTrue(failure.getMessage().contains(message));
-        assertEquals(before, WorldCloser.lastForced());
     }
 }

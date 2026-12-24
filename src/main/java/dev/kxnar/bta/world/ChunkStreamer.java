@@ -1,6 +1,5 @@
 package dev.kxnar.bta.world;
 
-import com.mojang.nbt.tags.CompoundTag;
 import dev.kxnar.bta.lighting.LiveLightingEngine;
 import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.mesh.MeshScheduler;
@@ -11,20 +10,15 @@ import dev.kxnar.bta.threads.WorkerLimit;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
 import dev.kxnar.bta.worldgen.Column;
 import dev.kxnar.bta.worldgen.LoadArea;
-import dev.kxnar.bta.worldgen.WorkerWorldHooks;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.chunk.provider.ChunkProviderThreadedClient;
-import net.minecraft.core.block.entity.TileEntity;
-import net.minecraft.core.entity.Entity;
-import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.World;
@@ -35,39 +29,73 @@ import net.minecraft.core.world.pos.ChunkPos;
 import net.minecraft.core.world.pos.ChunkPosc;
 
 /**
- * Local provider. Loading, terrain, decoration and light all happen in a
- * {@link ChunkPipeline}. This class links finished columns into BTA's own map and
- * unlinks the ones the player has left. The superclass supplies the callback
- * and lookup ABI that the game and its patches expect.
+ * The columns of a singleplayer world, in place of BTA's chunk provider.
+ *
+ * <p>BTA generates a column when something first asks for it, and decorates it once its neighbours are there.
+ * Here all of that happens in a {@link ChunkPipeline} on other threads. This class tells the pipeline which
+ * columns are wanted, puts the finished ones into the world, and takes out those that the player has left.
+ *
+ * <p>"The game thread" also means the thread of a tick while the game thread waits for it, see
+ * {@link TickSlicer}. Other threads can only look for columns, through the methods that BTA has for that.
  */
-public final class ChunkStreamer extends ChunkProviderThreadedClient implements LoadedChunkLookup {
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
-    /** True during render-only queries that must never block waiting for ungenerated chunks. */
-    public static boolean noDemand;
-
+public final class ChunkStreamer extends ChunkProviderThreadedClient {
+    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit"), TRACE = Boolean.getBoolean("btaopt.trace");
     private static final long WORK_PER_FRAME_NANOS = Long.getLong("btaopt.publishMicros", 2000) * 1000;
+
+    /**
+     * Whoever asks for a column that is not there gets an empty one instead of waiting until it is made. For
+     * code that only draws. Only on the game thread.
+     */
+    public static boolean neverWait;
+
+    /** Runs something with {@link #neverWait}. */
+    public static void withoutWaiting(Runnable action) {
+        boolean before = neverWait;
+        neverWait = true;
+        try {
+            action.run();
+        } finally {
+            neverWait = before;
+        }
+    }
+
     private final Thread gameThread = Thread.currentThread();
     private final ChunkPipeline pipeline;
-    private final ChunkPos scratchPos = new ChunkPos();
-    /** Undecorated terrain that BTA inspects while it looks for a spawn point. */
-    private final Map<ChunkPos, Chunk> spawnSearchChunks = new HashMap<>();
-    /** Edit counts of the sketches when they were made. */
-    private final Map<Chunk, Integer> spawnSearchEdits = new IdentityHashMap<>();
+    private final UnloadedContents unloaded;
+    private boolean worldEnded;
 
-    private long publishedCount, evictedCount;
-    /** What the pipeline has been asked for. */
-    private LoadArea area = LoadArea.NOTHING;
-    /** Columns may be loaded that are not wanted any more. */
-    private boolean needsEviction;
+    // Finding columns.
 
-    // Direct-mapped, and wider than any square BTA loads. After a teleport an old
-    // column can share a slot with a new one, and then the newer one keeps it.
-    private final Chunk[] nearby = new Chunk[128 * 128];
-    /** Exact count of non-null slots in {@link #nearby} and entries in loadedChunks. When equal, misses skip the map. */
+    private static final int NEARBY_WIDTH = 128;
+    /**
+     * The columns by the lowest bits of their position, which is faster than BTA's map. This is wider than
+     * any area that can be loaded. After a teleport an old column can still share its place with a new one,
+     * which then has it.
+     */
+    private final Chunk[] nearby = new Chunk[NEARBY_WIDTH * NEARBY_WIDTH];
+    /** While these are equal, a column that is not in {@link #nearby} is not in the map either. */
     private int nearbyCount, loadedCount;
 
+    private final ChunkPos scratchPos = new ChunkPos();
+    /** The positions of all columns by x, then z. Null after a change. */
     private ChunkPos[] sortedPositions;
+    /** The lowest corners of squares of 2 and of 5 columns that are all there. */
     private final LongOpenHashSet loaded2x2 = new LongOpenHashSet(), loaded5x5 = new LongOpenHashSet();
+
+    // Choosing and publishing columns.
+
+    /** What the pipeline has been asked for. */
+    private LoadArea area = LoadArea.NOTHING;
+    /** There may be columns that are not wanted any more. */
+    private boolean needsEviction;
+
+    private long publishedCount, evictedCount;
+    private int nextEntityId = 1 << 30;
+
+    /** Terrain without decoration, which BTA looks at to find a spawn point. */
+    private final Map<ChunkPos, Chunk> spawnSearchChunks = new HashMap<>();
+    /** How many blocks had been changed in each when it was new. */
+    private final Map<Chunk, Integer> spawnSearchEdits = new IdentityHashMap<>();
 
     public ChunkStreamer(World world, ChunkLoader storage, ChunkGenerator generator) {
         super(world, storage, generator);
@@ -75,6 +103,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         ClassPreloader.end();
         ChunkMemoryPool.worldOpening();
         pipeline = new ChunkPipeline(world, storage, SharedLightPages.sunlit());
+        unloaded = new UnloadedContents(world);
         WorkerLimit.useAllWorkers();
     }
 
@@ -85,18 +114,20 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
     public ChunkPipeline pipeline() {
         return pipeline;
     }
-    /** Grows whenever a column becomes resident. */
+
+    /** Grows with every column that is added to the world. */
     public long publishedCount() {
         return publishedCount;
     }
 
-    // ---- Lookup.
+    // ---- Finding columns.
 
     private static int slot(int x, int z) {
-        return x & 127 | (z & 127) << 7;
+        return x & NEARBY_WIDTH - 1 | (z & NEARBY_WIDTH - 1) * NEARBY_WIDTH;
     }
 
-    private Chunk find(int x, int z) {
+    /** The column or null. Only on the game thread. As in BTA, it is remembered as the last one asked for. */
+    public Chunk findOnGameThread(int x, int z) {
         if (lastQueriedChunkPos.equals(x, z)) return lastQueriedChunk;
         Chunk chunk = nearby[slot(x, z)];
         if (chunk == null || chunk.pos.x != x || chunk.pos.z != z) {
@@ -115,70 +146,55 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         return chunk;
     }
 
-    /** Fast lookup on the owning thread that also updates BTA's last-query cursor, or null if absent. */
-    public Chunk findIfOwned(int x, int z) {
-        return onGameThread() ? find(x, z) : null;
-    }
-    /** Same as {@link #findIfOwned} when the caller has already verified {@link #onGameThread()}. */
-    public Chunk findOwned(int x, int z) {
-        return find(x, z);
+    /** The column, or null if it is not there or this is not the game thread. */
+    public Chunk find(int x, int z) {
+        return onGameThread() ? findOnGameThread(x, z) : null;
     }
 
-    private Chunk findFromOtherThread(ChunkPosc key) {
-        synchronized (loadedChunks) {
-            return loadedChunks.get(key);
-        }
+    /** The column if it is the last one that was asked for on the game thread, else null. */
+    public Chunk findIfLast(int x, int z) {
+        return onGameThread() && lastQueriedChunkPos.equals(x, z) ? lastQueriedChunk : null;
     }
 
-    /** The resident column or null. Never loads anything and never moves BTA's query cursor. */
+    /**
+     * The column, or null if it is not there. Does not count as asking for it. Shortly after a teleport this
+     * can miss a column.
+     */
     public Chunk peek(int x, int z) {
         Chunk chunk = nearby[slot(x, z)];
         return chunk != null && chunk.pos.x == x && chunk.pos.z == z ? chunk : null;
     }
 
-    @Override
-    public Chunk btaopt$hit(ChunkPos key) {
-        return onGameThread() ? find(key.x, key.z) : null;
-    }
-
-    @Override
-    public Chunk btaopt$current(int x, int z) {
-        return onGameThread() && lastQueriedChunkPos.equals(x, z) ? lastQueriedChunk : null;
-    }
-
-    @Override
-    public boolean btaopt$probe(int x, int z) {
-        return onGameThread() ? find(x, z) != null : world.isChunkLoaded(x, z);
-    }
-
-    public Chunk lightColumn(int x, int z) {
-        if (!onGameThread()) throw new IllegalStateException("lighting on foreign thread");
-        return find(x, z);
+    private Chunk findOnOtherThread(ChunkPosc key) {
+        synchronized (loadedChunks) {
+            return loadedChunks.get(key);
+        }
     }
 
     @Override
     public boolean isChunkLoaded(ChunkPosc key) {
-        if (!onGameThread()) return findFromOtherThread(key) != null;
-        return find(key.x(), key.z()) != null || world.findingSpawnPoint && spawnSearchChunks.containsKey(key);
+        if (!onGameThread()) return findOnOtherThread(key) != null;
+        return findOnGameThread(key.x(), key.z()) != null
+                || world.findingSpawnPoint && spawnSearchChunks.containsKey(key);
     }
 
     @Override
     public Chunk provideChunk(ChunkPosc key, boolean priority) {
         if (!onGameThread()) {
-            Chunk chunk = findFromOtherThread(key);
+            Chunk chunk = findOnOtherThread(key);
             return chunk != null ? chunk : empty;
         }
         int x = key.x(), z = key.z();
-        Chunk chunk = find(x, z);
+        Chunk chunk = findOnGameThread(x, z);
         if (chunk != null) return chunk;
         if (world.findingSpawnPoint) return chunkForSpawnSearch(key);
-        // BTA still detaches block entities from their columns after it has saved the world.
-        if (!priority || worldEnded || noDemand || !isChunkValid(key)) return empty;
-        // Something needs this column now. BTA would build it right here.
+        // After it has saved the world, BTA still takes the block entities out of their columns.
+        if (!priority || worldEnded || neverWait || !isChunkValid(key)) return empty;
+        // Something needs this column now. BTA would generate it right here.
         followPlayer();
-        dropUnloadedContents();
-        insert(pipeline.waitFor(x, z));
-        chunk = find(x, z);
+        removeUnloadedContents();
+        publish(pipeline.waitFor(x, z));
+        chunk = findOnGameThread(x, z);
         return chunk == null ? empty : chunk;
     }
 
@@ -198,14 +214,20 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         return chunk;
     }
 
-    /** Whether a level preparation read of this column can only return air. */
+    /** Whether asking for a block of this column can only return air, and does not generate it. */
     public boolean certainlyEmpty(int x, int z) {
-        return onGameThread() && !world.findingSpawnPoint && find(x, z) == null && !isChunkValid(scratchPos.set(x, z));
+        return onGameThread()
+                && !world.findingSpawnPoint
+                && findOnGameThread(x, z) == null
+                && !isChunkValid(scratchPos.set(x, z));
     }
 
-    @Override
-    public ChunkPos[] btaopt$positions(long area) {
-        if (!onGameThread() || area <= 4L * loadedChunks.size()) return null;
+    /**
+     * The positions of all columns by x, then z. Null if it would be about as fast to look for each of the
+     * given number of columns.
+     */
+    public ChunkPos[] positionsIfFewerThan(long columns) {
+        if (!onGameThread() || columns <= 4L * loadedChunks.size()) return null;
         if (sortedPositions == null) {
             ChunkPos[] keys = loadedChunks.keySet().toArray(new ChunkPos[0]);
             Arrays.sort(keys, Comparator.comparingInt((ChunkPos pos) -> pos.x).thenComparingInt(pos -> pos.z));
@@ -214,16 +236,15 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         return sortedPositions;
     }
 
-    // A positive answer holds until the next eviction. Never remember a miss.
-    @Override
-    public boolean btaopt$loaded(int x, int z, int maxX, int maxZ) {
-        LongOpenHashSet complete = !onGameThread()
-                ? null
-                : maxX - x == 4 && maxZ - z == 4 ? loaded5x5 : maxX - x == 1 && maxZ - z == 1 ? loaded2x2 : null;
+    /** Whether all columns of a square are there. Remembers the squares that BTA asks about most. */
+    public boolean areColumnsLoaded(int x, int z, int maxX, int maxZ) {
+        int width = maxX - x == maxZ - z ? maxX - x + 1 : 0;
+        LongOpenHashSet complete = !onGameThread() ? null : width == 5 ? loaded5x5 : width == 2 ? loaded2x2 : null;
         if (complete == null) return world.areBlocksLoaded(x << 4, 0, z << 4, maxX << 4, 255, maxZ << 4);
         long key = (long) x << 32 | z & 0xffffffffL;
         if (complete.contains(key)) return true;
-        for (int cx = x; cx <= maxX; cx++) for (int cz = z; cz <= maxZ; cz++) if (find(cx, cz) == null) return false;
+        for (int cx = x; cx <= maxX; cx++)
+            for (int cz = z; cz <= maxZ; cz++) if (findOnGameThread(cx, cz) == null) return false;
         complete.add(key);
         return true;
     }
@@ -245,7 +266,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         return true;
     }
 
-    // ---- Streaming.
+    // ---- Choosing which columns to load.
 
     private void followPlayer() {
         if (worldEnded) return;
@@ -258,7 +279,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         }
         var player = Minecraft.getMinecraft().thePlayer;
         int x = player == null ? 0 : (int) player.x >> 4, z = player == null ? 0 : (int) player.z >> 4;
-        // The renderer grid trails the player. Its edge needs neighbours too.
+        // What is drawn follows the player in steps, and its outermost columns need neighbours too.
         var grid = MeshScheduler.centreOfGrid();
         boolean useGrid = grid != null && Math.abs(grid.x - x) <= 2 && Math.abs(grid.z - z) <= 2;
         var wanted = new LoadArea(
@@ -278,7 +299,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         pipeline.follow(area);
     }
 
-    /** BTA's own area, and the one around the renderer grid. */
+    /** Whether a column may be loaded: in the area that BTA has, or around what is drawn. */
     @Override
     public boolean isChunkValid(ChunkPosc key) {
         return super.isChunkValid(key) || area.coversWithGrid(key.x(), key.z());
@@ -286,13 +307,29 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
 
     @Override
     public void setCurrentChunkOver(ChunkPosc key) {
-        // BTA calls this in every tick, but only another position leaves columns behind.
+        // BTA calls this in every tick. Only another position can leave columns behind.
         if (chunkOver == null || chunkOver.x != key.x() || chunkOver.z != key.z()) needsEviction = true;
         super.setCurrentChunkOver(key);
         if (onGameThread() && !world.findingSpawnPoint) followPlayer();
     }
 
-    private void insert(Column column) {
+    // ---- Adding columns to the world.
+
+    /** Once per frame, so that new terrain does not wait for the next tick. */
+    public void frame() {
+        if (!onGameThread() || world.findingSpawnPoint) return;
+        ChunkMemoryPool.betweenFrames();
+        followPlayer();
+        long deadline = System.nanoTime() + WORK_PER_FRAME_NANOS;
+        do {
+            var column = pipeline.takeFinished();
+            if (column == null) break;
+            publish(column);
+        } while (System.nanoTime() < deadline);
+        pipeline.placeDistantWrites(deadline);
+    }
+
+    private void publish(Column column) {
         Chunk chunk = column.chunk();
         synchronized (loadedChunks) {
             if (loadedChunks.putIfAbsent(chunk.pos, chunk) != null) return;
@@ -305,86 +342,28 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         chunk.lastSaveTime = world.getWorldTime();
         for (int i = 0; i < 16; i++) {
             var entities = chunk.getSection(i).entities;
-            // Several workers may have taken the same number from BTA's counter, and BTA compares entities by it.
+            // BTA compares entities by their number, and several workers may have taken the same one.
             if (!entities.isEmpty()) for (var entity : entities) entity.id = nextEntityId++;
         }
         chunk.onLoad();
         publishedCount++;
         MeshScheduler.columnArrived(world, chunk.pos.x, chunk.pos.z);
-        // A block changed on the far side of a seam while this column was being lit.
+        // Blocks may have changed next to this column after a worker had lit it.
         int sides = pipeline.staleSides(column);
         if (sides != 0) relight(chunk, sides);
         int lavaTop = column.unlitLavaHeight();
         if (lavaTop >= 0 && world.getLightingEngine() instanceof LiveLightingEngine light) {
             int x = chunk.pos.x << 4, z = chunk.pos.z << 4;
-            // Light gets no further than this from the lava.
-            light.joinColumns(x, z, -1, 0, lavaTop + 15);
-            light.joinColumns(x, z, 1, 0, lavaTop + 15);
-            light.joinColumns(x, z, 0, -1, lavaTop + 15);
-            light.joinColumns(x, z, 0, 1, lavaTop + 15);
+            int highestLit = lavaTop + 15;
+            light.joinColumns(x, z, -1, 0, highestLit);
+            light.joinColumns(x, z, 1, 0, highestLit);
+            light.joinColumns(x, z, 0, -1, highestLit);
+            light.joinColumns(x, z, 0, 1, highestLit);
         }
         pipeline.scheduleTicks(column);
     }
 
-    private int nextEntityId = 1 << 30;
-
-    /**
-     * BTA drops the contents of unloaded columns from its lists in the next entity
-     * tick. Make sure of it, because a paused game has none and because these
-     * columns stay in memory and may come back with the same objects.
-     */
-    private void dropUnloadedContents() {
-        boolean ticking = ((WorkerWorldHooks) world).btaopt$tickingBlockEntities();
-        if (vacanciesInList && !ticking) {
-            world.tileEntityList.removeIf(tile -> tile == VACANT);
-            vacanciesInList = false;
-        }
-        if (unlinked.isEmpty()) return;
-        var departing = ((WorkerWorldHooks) world).btaopt$unloadedEntities();
-        // Each look through these lists is a long one, so there is one for all columns.
-        var blockEntities = new HashSet<TileEntity>();
-        var gone = new HashSet<Entity>();
-        for (Chunk chunk : unlinked) {
-            blockEntities.addAll(chunk.tileEntityMap.values());
-            for (int i = 0; i < 16; i++) {
-                var entities = chunk.getSection(i).entities;
-                if (entities.isEmpty()) continue;
-                // BTA never takes the player off its list. They have only moved elsewhere.
-                entities.removeIf(entity -> entity instanceof Player);
-                gone.addAll(entities);
-            }
-        }
-        if (!blockEntities.isEmpty()) {
-            // A block entity needed a column in the middle of its tick. The others have to stay where they are.
-            if (ticking) {
-                vacanciesInList = true;
-                world.tileEntityList.replaceAll(tile -> blockEntities.contains(tile) ? VACANT : tile);
-            } else world.tileEntityList.removeAll(blockEntities);
-        }
-        if (!gone.isEmpty()) {
-            world.entities.removeAll(gone);
-            departing.removeAll(gone);
-        }
-        unlinked.clear();
-        pipeline.releaseRetired();
-    }
-
-    private boolean vacanciesInList;
-    /** Stands in for a block entity that is gone. It lies outside of the world, so BTA passes over it. */
-    private static final TileEntity VACANT = new TileEntity() {
-        {
-            tilePos.y = -1;
-        }
-
-        @Override
-        public void readAdditionalData(CompoundTag tag) {}
-
-        @Override
-        public void writeAdditionalData(CompoundTag tag) {}
-    };
-    /** Columns that left since the last call. */
-    private final ArrayList<Chunk> unlinked = new ArrayList<>();
-
+    /** Updates the light where the column meets others. For the bits see {@link ChunkPipeline#staleSides}. */
     private void relight(Chunk chunk, int sides) {
         int x = chunk.pos.x << 4, z = chunk.pos.z << 4;
         for (LightLayer layer : LightLayer.values()) {
@@ -404,37 +383,25 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         }
     }
 
-    private void publish(long budget) {
-        long deadline = System.nanoTime() + budget;
-        do {
-            var column = pipeline.takeFinished();
-            if (column == null) break;
-            insert(column);
-        } while (System.nanoTime() < deadline);
-        pipeline.placeDistantWrites(deadline);
-    }
-
-    /** Once per rendered frame, so new terrain does not wait for the next tick. */
-    public void frame() {
-        if (!onGameThread() || world.findingSpawnPoint) return;
-        ChunkMemoryPool.betweenFrames();
-        followPlayer();
-        publish(WORK_PER_FRAME_NANOS);
-    }
+    // ---- Taking columns out of the world.
 
     @Override
     public boolean tick() {
         ++tickCount;
         if (world.findingSpawnPoint) return false;
-        dropUnloadedContents();
+        removeUnloadedContents();
         TickSlicer.yieldPoint();
-        // The frame that follows publishes new columns, so that a frame with a tick does not do it twice.
+        // The next frame adds new columns. This one would otherwise have a tick and do that twice.
         followPlayer();
         if (needsEviction) evict();
         return false;
     }
 
-    /** Takes about as long as {@link #WORK_PER_FRAME_NANOS} at most, but frames may be drawn in between. */
+    private void removeUnloadedContents() {
+        if (unloaded.remove()) pipeline.releaseRetired();
+    }
+
+    /** Works for about {@link #WORK_PER_FRAME_NANOS}. Frames may be drawn in between. */
     private void evict() {
         needsEviction = false;
         var leaving = new ArrayList<ChunkPos>();
@@ -449,7 +416,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
             }
             TickSlicer.yieldPoint();
             long start = System.nanoTime();
-            // Between two frames others may have come, and the focus may have moved.
+            // The player may have come back in the meantime.
             if (!isChunkValid(key))
                 synchronized (loadedChunks) {
                     evict(key);
@@ -473,14 +440,18 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         sortedPositions = null;
         loaded5x5.clear();
         loaded2x2.clear();
-        if (lastQueriedChunkPos.equals(key)) {
-            lastQueriedChunkPos = MIN_POS;
-            lastQueriedChunk = empty;
-        }
+        if (lastQueriedChunkPos.equals(key)) forgetLast();
         pipeline.retire(key.x, key.z);
-        unlinked.add(chunk);
+        unloaded.add(chunk);
         evictedCount++;
     }
+
+    private void forgetLast() {
+        lastQueriedChunkPos = MIN_POS;
+        lastQueriedChunk = empty;
+    }
+
+    // ---- Saving and closing.
 
     private void save(Chunk chunk, boolean unloading) {
         if (!chunk.needsSaving(unloading)) return;
@@ -491,7 +462,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
     @Override
     public boolean saveChunks(boolean immediately, ProgressListener progress) {
         if (immediately) {
-            // BTA only knows the finished columns. Include the ones around them.
+            // BTA only knows the columns in the world. This also saves the unfinished ones around them.
             pipeline.flush(chunkGenerator);
             return super.saveChunks(true, progress);
         }
@@ -513,7 +484,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
 
     @Override
     public void unloadAllChunks() {
-        // BTA goes on to update the entities of the empty world, which would load it again.
+        // After this BTA updates the entities once more, which must not load anything again.
         worldEnded = true;
         super.unloadAllChunks();
         Arrays.fill(nearby, null);
@@ -521,12 +492,9 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         sortedPositions = null;
         loaded5x5.clear();
         loaded2x2.clear();
-        lastQueriedChunkPos = MIN_POS;
-        lastQueriedChunk = empty;
+        forgetLast();
         pipeline.forget();
     }
-
-    private boolean worldEnded;
 
     @Override
     public void close() {
@@ -534,13 +502,16 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient implements 
         MeshScheduler.stopAll();
         super.close();
         pipeline.close();
+        if (TRACE) printStats();
+        ChunkMemoryPool.worldClosed();
+    }
+
+    private void printStats() {
         if (world.getLightingEngine() instanceof LiveLightingEngine light) System.out.println(light.stats());
         System.out.println(WorkerLimit.stats());
         System.out.println(TickSlicer.stats());
         System.out.println(ChunkMemoryPool.stats());
         System.out.println(ClassPreloader.stats());
-        ChunkMemoryPool.worldClosed();
-        System.out.println(
-                "STREAM_PROVIDER ticks=" + tickCount + " published=" + publishedCount + " evictions=" + evictedCount);
+        System.out.println("COLUMNS ticks=" + tickCount + " published=" + publishedCount + " evicted=" + evictedCount);
     }
 }

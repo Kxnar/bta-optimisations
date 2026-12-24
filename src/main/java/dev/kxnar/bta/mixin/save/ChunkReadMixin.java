@@ -2,10 +2,10 @@ package dev.kxnar.bta.mixin.save;
 
 import com.mojang.nbt.NbtIo;
 import com.mojang.nbt.tags.CompoundTag;
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.NbtArrayCodec;
 import dev.kxnar.bta.save.NbtLightPages;
-import dev.kxnar.bta.save.NbtScratch;
 import dev.kxnar.bta.save.RegionInput;
+import dev.kxnar.bta.save.WorldCloser;
 import java.io.DataInput;
 import java.io.DataInputStream;
 import java.io.DataOutput;
@@ -15,6 +15,7 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.ChunkLoaderRegion;
 import net.minecraft.core.world.save.LevelData;
+import net.minecraft.core.world.save.mcregion.RegionFileCache;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -54,7 +55,7 @@ abstract class ChunkReadMixin {
                                     "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getSizeDelta(Ljava/io/File;II)I"),
             allow = 1)
     private int opt$delta(File dir, int x, int z) {
-        return ChunkSaveBatch.delta(dir, x, z);
+        return WorldCloser.isCapturing() ? 0 : RegionFileCache.getSizeDelta(dir, x, z);
     }
 
     @Redirect(
@@ -62,7 +63,7 @@ abstract class ChunkReadMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/save/LevelData;setSizeOnDisk(J)V"),
             allow = 1)
     private void opt$account(LevelData data, long size) {
-        ChunkSaveBatch.account(data, size);
+        WorldCloser.setSizeOnDisk(data, size);
     }
 
     // The region code has already copied the compressed sector into a private byte array.
@@ -78,7 +79,7 @@ abstract class ChunkReadMixin {
     private CompoundTag opt$read(DataInput input) throws IOException {
         if (!(input instanceof DataInputStream source)) return NbtIo.read(input);
         try (source) {
-            return source instanceof RegionInput.Source zlib ? zlib.readTag() : NbtScratch.read(source);
+            return source instanceof RegionInput.Source zlib ? zlib.readTag() : NbtArrayCodec.read(source);
         }
     }
 }

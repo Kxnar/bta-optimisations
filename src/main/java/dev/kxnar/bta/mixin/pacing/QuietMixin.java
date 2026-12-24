@@ -30,13 +30,7 @@ final class QuietMixin {
     abstract static class Sky {
         @WrapMethod(method = "tick")
         private void opt$quiet(Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call();
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call());
         }
     }
 
@@ -44,50 +38,26 @@ final class QuietMixin {
     abstract static class View {
         @WrapMethod(method = "getMouseOver")
         private void opt$aim(float part, Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call(part);
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call(part));
         }
 
         @WrapMethod(method = "updateRenderer")
         private void opt$rain(Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call();
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call());
         }
 
         @WrapMethod(method = "updateCameraAndRender")
         private void opt$draw(float part, Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call(part);
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call(part));
         }
     }
 
-    // Both may stop for a frame, and Slices keeps the setting of a tick apart from that of the game thread.
+    // This one and the next can pause until the next frame. TickSlicer gives a tick its own neverWait.
     @Mixin(value = World.class, remap = false)
     abstract static class Glints {
         @WrapMethod(method = "randomDisplayUpdates(III)V")
         private void opt$quiet(int x, int y, int z, Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call(x, y, z);
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call(x, y, z));
         }
     }
 
@@ -95,13 +65,7 @@ final class QuietMixin {
     abstract static class Particles {
         @WrapMethod(method = "tick")
         private void opt$quiet(Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call();
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call());
         }
     }
 
@@ -110,13 +74,7 @@ final class QuietMixin {
     abstract static class Ears {
         @WrapMethod(method = "tick")
         private void opt$quiet(Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call();
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call());
         }
     }
 
@@ -132,13 +90,7 @@ final class QuietMixin {
                                         "Lnet/minecraft/client/world/WorldClient;joinEntityInSurroundings(Lnet/minecraft/core/entity/Entity;)V"),
                 allow = 1)
         private void opt$join(WorldClient world, Entity player, Operation<Void> run) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
-            try {
-                run.call(world, player);
-            } finally {
-                ChunkStreamer.noDemand = before;
-            }
+            ChunkStreamer.withoutWaiting(() -> run.call(world, player));
         }
 
         @Redirect(
@@ -146,12 +98,12 @@ final class QuietMixin {
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/client/entity/player/PlayerLocal;isInWall()Z"),
                 allow = 1)
         private boolean opt$inside(PlayerLocal player) {
-            boolean before = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = true;
+            boolean before = ChunkStreamer.neverWait;
+            ChunkStreamer.neverWait = true;
             try {
                 return player.isInWall();
             } finally {
-                ChunkStreamer.noDemand = before;
+                ChunkStreamer.neverWait = before;
             }
         }
     }

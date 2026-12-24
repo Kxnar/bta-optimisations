@@ -2,7 +2,7 @@ package dev.kxnar.bta.mixin.save;
 
 import com.mojang.nbt.tags.DoubleArrayTag;
 import com.mojang.nbt.tags.ShortArrayTag;
-import dev.kxnar.bta.save.NbtScratch;
+import dev.kxnar.bta.save.NbtArrayCodec;
 import java.io.DataInput;
 import java.io.DataOutput;
 import java.io.IOException;
@@ -17,11 +17,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class NbtArrayMixin {
     @Inject(method = "write", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$encode(DataOutput output, CallbackInfo ci) throws IOException {
-        if (NbtScratch.encode(this, output)) ci.cancel();
+        if (NbtArrayCodec.encode(this, output)) ci.cancel();
     }
 
     @Inject(method = "read", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$decode(DataInput input, CallbackInfo ci) throws IOException {
-        if (NbtScratch.decode(this, input)) ci.cancel();
+        if (NbtArrayCodec.decode(this, input)) ci.cancel();
     }
 }

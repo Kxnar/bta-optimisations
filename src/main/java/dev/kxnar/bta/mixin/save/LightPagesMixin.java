@@ -21,6 +21,6 @@ abstract class LightPagesMixin {
             cancellable = true,
             allow = 1)
     private static void opt$light(ChunkSection section, ChunkWriter writer, CallbackInfo ci) {
-        if (NbtLightPages.section(section, writer)) ci.cancel();
+        if (NbtLightPages.storeSection(section, writer)) ci.cancel();
     }
 }

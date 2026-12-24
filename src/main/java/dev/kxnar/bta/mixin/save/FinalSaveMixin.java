@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.save;
 
+import dev.kxnar.bta.save.ChunkSnapshot;
 import dev.kxnar.bta.save.WorldCloser;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -35,7 +36,7 @@ abstract class FinalSaveMixin {
                 allow = 1)
         private void opt$leave(Minecraft minecraft, WorldClient destination) {
             if (destination != null || minecraft.isMultiplayerWorld()) minecraft.changeWorld(destination);
-            else WorldCloser.menu(minecraft.currentWorld, () -> minecraft.changeWorld(null));
+            else WorldCloser.leave(minecraft.currentWorld, () -> minecraft.changeWorld(null));
         }
     }
 
@@ -46,7 +47,7 @@ abstract class FinalSaveMixin {
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/save/LevelData;getSizeOnDisk()J"),
                 allow = 1)
         private long opt$size(LevelData level) {
-            return WorldCloser.capturing() ? 0L : level.getSizeOnDisk();
+            return WorldCloser.isCapturing() ? 0L : level.getSizeOnDisk();
         }
 
         @Redirect(
@@ -58,22 +59,22 @@ abstract class FinalSaveMixin {
                                         "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkOutputStream(Ljava/io/File;II)Ljava/io/DataOutputStream;"),
                 allow = 1)
         private DataOutputStream opt$frame(File dir, int x, int z) {
-            return WorldCloser.output(dir, x, z);
+            return WorldCloser.openChunk(dir, x, z);
         }
     }
 
     @Mixin(value = RegionFile.class, remap = false)
-    abstract static class Receipt implements WorldCloser.Region {
+    abstract static class Receipt implements ChunkSnapshot.Region {
         @Shadow
         protected abstract void write(int x, int z, byte[] data, int size);
 
-        public void btaopt$publish(int x, int z, byte[] encoded) {
-            write(x, z, encoded, encoded.length);
+        public void btaopt$write(int x, int z, byte[] compressed) {
+            write(x, z, compressed, compressed.length);
         }
 
         @Inject(method = "setChunkTimestamp", at = @At("RETURN"), allow = 1)
         private void opt$commit(int x, int z, int stamp, CallbackInfo ci) {
-            WorldCloser.committed(x, z);
+            ChunkSnapshot.wroteTimestamp(x, z);
         }
     }
 
