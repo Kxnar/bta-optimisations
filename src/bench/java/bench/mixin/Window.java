@@ -8,7 +8,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class Window {
     @Redirect(method={"init", "updateWindowState"}, at=@At(value="INVOKE",
             target="Lorg/lwjgl/glfw/GLFW;glfwShowWindow(J)V"), require=2, allow=2)
-    private void hidden(long window) {}
+    private void hidden(long window) {
+        // Xwayland shows the frames of a hidden window at a rate of its own.
+        if (Boolean.getBoolean("bench.vsync")) org.lwjgl.glfw.GLFW.glfwShowWindow(window);
+    }
 
     @Inject(method="update", at=@At("HEAD"))
     private void frame(CallbackInfo ci) { bench.Bench.frame(); }

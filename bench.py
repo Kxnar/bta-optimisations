@@ -24,11 +24,20 @@ def split_client(client):
     return client, 'auto'
 
 
+def settings(args):
+    """The options of somebody's instance, except those that decide what is measured."""
+    if not args.settings:
+        return ''
+    ours = {'renderDistance', 'downloadSoundfiles', 'pauseOnLostFocus', 'enableVsync', 'customFpsLimit', 'fullscreen',
+            'startInFullscreen', 'borderlessFullscreen', 'windowWidth', 'windowHeight', 'uuidServer', 'skin', 'lastServer'}
+    return ''.join(line+'\n' for line in args.settings.read_text().splitlines() if line.partition(':')[0] not in ours)
+
+
 def launch(client, args, wrap=()):
     jar, mode = split_client(client)
     classpath = list(DEPS)
     mods = [BENCH]
-    flags = ['-Xms'+args.heap, '-Xmx'+args.heap]
+    flags = ['-Xms'+(args.first_heap or args.heap), '-Xmx'+args.heap]
     if args.parts or args.stacks:
         flags.append('-Xlog:gc*,safepoint*:file=gc.log')
     if jar != 'stock':
@@ -49,7 +58,7 @@ def launch(client, args, wrap=()):
     else:
         os.symlink(INSTANCE/'minecraft/resources', game/'resources')
     (game/'options.txt').write_text(f'renderDistance:{args.rd}\ndownloadSoundfiles:false\npauseOnLostFocus:false\n'
-                                    'enableVsync:false\ncustomFpsLimit:0\n'+''.join(o.replace('=', ':', 1)+'\n' for o in args.option))
+                                    f'enableVsync:{str(args.vsync).lower()}\ncustomFpsLimit:0\n'+settings(args)+''.join(o.replace('=', ':', 1)+'\n' for o in args.option))
     flags += ['-Dbench.dump='+str(game/'world.gz')] if args.dump else []
     for entry in args.file:
         name, _, value = entry.partition('=')
@@ -58,17 +67,22 @@ def launch(client, args, wrap=()):
             shutil.copyfile(value[1:], game/name)
         else:
             (game/name).write_text(value+'\n')
+    if args.caches and (args.caches/'mod').exists():
+        shutil.copytree(args.caches/'mod', game/'.bta-optimisations')
     if args.open:
         (game/'saves').mkdir()
         shutil.copytree(args.open, game/'saves'/'Bench')
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
-    flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, warm=args.warm, speed=args.speed, still=args.still, fly=args.fly,
+    flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, warm=args.warm, speed=args.speed, still=args.still, fly=args.fly, glide=args.glide, hz=args.hz, look=str(args.look).lower(), vsync=str(args.vsync).lower(),
               jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts or args.stacks).lower(), stacks=str(args.stacks).lower(), heap=str(args.heap_use).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
     env = dict(os.environ, XDG_SESSION_TYPE='wayland' if args.wayland else 'x11', ALSOFT_DRIVERS='null', vblank_mode='0')
+    if args.caches:
+        args.caches.mkdir(parents=True, exist_ok=True)
+        env['MESA_SHADER_CACHE_DIR'] = str(args.caches.resolve())
     env.pop('DISPLAY' if args.wayland else 'WAYLAND_DISPLAY', None)
     with (game/'game.log').open('w') as log:
         timeout = args.limit*4+200
@@ -85,6 +99,8 @@ def launch(client, args, wrap=()):
                     status = child.wait()
     text = (game/'game.log').read_text(errors='replace')
     shutil.rmtree(game/'mods')
+    if args.caches and (game/'.bta-optimisations').exists():
+        shutil.copytree(game/'.bta-optimisations', args.caches/'mod', dirs_exist_ok=True)
     if WINDOWS:
         shutil.rmtree(game/'resources')
     else:
@@ -103,6 +119,14 @@ def parser():
     p.add_argument('--warm', type=int, default=20, help='seconds that loading takes at least')
     p.add_argument('--still', type=int, default=5)
     p.add_argument('--fly', type=int, default=8)
+    p.add_argument('--glide', type=int, default=0, help='seconds of flight with the forward key held, and how evenly the picture moves')
+    p.add_argument('--hz', type=float, default=120, help='refresh rate of the private desktop, and of the screen that --glide imagines')
+    p.add_argument('--vsync', action='store_true')
+    p.add_argument('--look', action='store_true', help='turn the head during --glide')
+    p.add_argument('--settings', type=Path, help='options.txt to play with')
+    p.add_argument('--caches', type=Path, help='directory with what the mod and the driver keep between sessions. Without it every run is the first one')
+    p.add_argument('--first-heap', default='', help='-Xms, if it is not the same as --heap')
+    p.add_argument('--load', type=int, default=0, help='threads of other programs that are busy meanwhile, with a tenth of the priority')
     p.add_argument('--jumps', type=int, default=1)
     p.add_argument('--limit', type=int, default=60)
     p.add_argument('--title', type=int, default=3, help='seconds on the title screen')
@@ -152,10 +176,19 @@ def isolate(script, args):
         import fcntl
         # Runs that only check correctness may share the machine with each other.
         fcntl.flock(lock, fcntl.LOCK_SH if args.shared else fcntl.LOCK_EX)
-        raise SystemExit(subprocess.run(['/home/kenar/.local/bin/agent-gui', 'env', 'PRISM='+prism, 'BTA_SOURCE='+INSTANCE.name, 'BTA_BUILD_DIR='+str(OUT),
+        busy = args.load and subprocess.Popen(['systemd-run', '--user', '--scope', '--quiet', '--collect', '-p', 'CPUWeight=10', '--slice=app-t3code-gui.slice',
+            'java', '-Xmx512m', str(ROOT/'tools/Churn.java'), str(args.load)], stdin=subprocess.PIPE)
+        try:
+            status = subprocess.run(['/home/kenar/.local/bin/agent-gui', 'env', 'PRISM='+prism, 'BTA_SOURCE='+INSTANCE.name, 'BTA_BUILD_DIR='+str(OUT), f'REFRESH={args.hz:g}',
             *(f'{k}={v}' for k, v in os.environ.items() if k.startswith(('RADV_', 'MESA_', 'VK_'))),
             'PYTHONDONTWRITEBYTECODE=1', 'bash', 'src/test/isolated-renderer.sh', 'python3', '-u', script, '--inside', *sys.argv[1:]],
-            cwd=Path(__file__).resolve().parent).returncode)
+            cwd=Path(__file__).resolve().parent).returncode
+        finally:
+            if busy:
+                # It ends with its input.
+                busy.stdin.close()
+                busy.wait()
+        raise SystemExit(status)
 
 
 def main():
