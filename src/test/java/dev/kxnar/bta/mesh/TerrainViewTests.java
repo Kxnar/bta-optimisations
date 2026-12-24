@@ -21,6 +21,8 @@ public final class TerrainViewTests {
         for (int world=0;world<60;world++) {
             int ys=world%3==0?16:8,firstX=random.nextInt(4000)-2000,firstZ=random.nextInt(4000)-2000;
             var view=new TerrainView();
+            assert view.all;
+            view.all=false;
             view.store(new Packet.Store() {
                 int at;
                 @Override public int put(Packet packet) { return at++; }
@@ -87,12 +89,32 @@ public final class TerrainViewTests {
                 }
                 assert solids==view.solidCount && waters==view.waterCount;
                 assert got.containsAll(must):"missing sections";
+                view.all=true;
+                view.update(new Matrix4f(projection),new Matrix4f(turn),x,y,z,sealed);
+                var every=new HashSet<Integer>();
+                for (int i=0;i<view.count;i++) assert every.add(view.visible[i]);
+                assert every.containsAll(got):"fewer sections without walls";
+                for (var s:sections.entrySet()) if (!every.contains(s.getKey())) {
+                    var c=s.getValue();
+                    if (!c.solid && !c.water) continue;
+                    assert !seen(new Matrix4f(projection).mul(turn),c.x*16-x,c.y*16-y,c.z*16-z):"left out in view";
+                }
+                view.all=false;
                 shown+=must.size();
                 extra+=got.size()-must.size();
             }
         }
         assert shown>100_000:shown;
         System.out.println("2,400 searches of "+shown+" visible sections passed, "+extra+" more for slack and geometry outside of its cube");
+    }
+
+    /** Whether some point of a section is in the picture. */
+    private static boolean seen(Matrix4f clip,double x,double y,double z) {
+        for (int i=0;i<125;i++) {
+            var p=clip.transform(new org.joml.Vector4f((float)x+i%5*4,(float)y+i/5%5*4,(float)z+i/25*4,1));
+            if (Math.abs(p.x)<p.w && Math.abs(p.y)<p.w && Math.abs(p.z)<p.w) return true;
+        }
+        return false;
     }
 
     private static int slot(int x,int y,int z,int ys) { return (Math.floorMod(z,ZS)*ys+y)*XS+Math.floorMod(x,XS); }

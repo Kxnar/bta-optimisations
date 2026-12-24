@@ -12,11 +12,15 @@ import org.joml.Vector4f;
  * can see. A search starts in the camera's section and only passes from face to
  * face where {@link Openings} connects them, always away from the camera and only
  * inside the frustum. A straight line from the eye to any visible block follows
- * such a path, so a section that is not reached cannot contribute a pixel.
+ * such a path, so a section that is not reached can only show through a gap that
+ * rounding leaves between two faces. Unless {@link #all} is off, walls do not count
+ * because of those, and the search only puts the sections in order.
  *
  * Sections come out nearest first: whatever hides part of another one comes before it. One thread at a time.
  */
 public final class TerrainView {
+    // Before the instance below, which reads it.
+    private static final boolean WALLS_HIDE="fast".equals(System.getProperty("btaopt.caves"));
     public static final TerrainView MAIN=new TerrainView();
     private static final boolean SEARCH=!Boolean.getBoolean("btaopt.disable.occlusion");
 
@@ -65,6 +69,12 @@ public final class TerrainView {
     public boolean oneEye;
     /** Whether no visible section comes before one that hides part of it. */
     public boolean ordered;
+    /**
+     * List sections behind walls as well. Two faces that meet can leave out a pixel between them,
+     * and BTA shows what is behind it, even if that is a cave no line of sight leads to.
+     */
+    public boolean all=!WALLS_HIDE;
+    private boolean before;
     /** Changes whenever {@link #visible} or something shown in it does. */
     public long version;
 
@@ -305,13 +315,14 @@ public final class TerrainView {
     public void update(Matrix4f projection,Matrix4f view,double x,double y,double z,boolean sealed) {
         if (columns.length==0) return;
         projection.mul(view,clip);
-        if (!stale && x==baseX && y==baseY && z==baseZ && clip.equals(last) && covered==!sealed) {
+        if (!stale && x==baseX && y==baseY && z==baseZ && clip.equals(last) && covered==!sealed && before==all) {
             reuses++;
             return;
         }
         searches++;
         stale=false;
         covered=!sealed;
+        before=all;
         last.set(clip);
         baseX=x;
         baseY=y;
@@ -335,7 +346,7 @@ public final class TerrainView {
         // roof one looks through it into the caves.
         ordered=oneEye && cx>=0 && cx<nx && cz>=0 && cz<nz;
         // Each step of the search leads away from the eye, and so does a line of sight.
-        if (ordered) search(cx,cy,cz,SEARCH && !sealed && cy>0 && cy<ny-1);
+        if (ordered) search(cx,cy,cz,SEARCH && !all && !sealed && cy>0 && cy<ny-1);
         else everything();
         if (looseCount!=0) strays();
     }

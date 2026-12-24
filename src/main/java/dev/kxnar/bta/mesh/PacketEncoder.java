@@ -70,11 +70,11 @@ final class PacketEncoder {
         ByteBuffer direct=PacketPool.take(size);
         if (direct!=null) {
             direct.put(0,words,0,size);
-            return new Packet(null,direct,size,n,flags,starts,box,false,flat,false);
+            return new Packet(null,direct,size,n,flags,starts,box,false,flat,n);
         }
         byte[] data=new byte[size];
         words.get(0,data);
-        return new Packet(data,null,size,n,flags,starts,box,false,flat,false);
+        return new Packet(data,null,size,n,flags,starts,box,false,flat,n);
     }
 
     /** Index into {@link #next} for a quad at this height above the section's side in its own direction. */
@@ -219,7 +219,8 @@ final class PacketEncoder {
         }
         boolean flat=!sort && low[1]==high[1] && low[1]>=originY && low[1]<=originY+16 && spread(n,originX,originZ);
         var store=TerrainView.MAIN.store();
-        boolean doGreedy=n>1 && (sort || flat) && store!=null && store.greedy();
+        // The index has 16 bits for each number.
+        boolean doGreedy=n>1 && n<65536 && (sort || flat) && store!=null && store.greedy();
         int outN=doGreedy?greedyMerge(n,originX,originY,originZ,sort):n;
         boolean anyMerged=outN<n;
         int[] starts=null;
@@ -239,19 +240,42 @@ final class PacketEncoder {
             table[base+7]=table[base+15]=table[base+23]=table[base+31]=f;
         }
         int totalBytes=outN*16+known*TEMPLATE;
+        if (anyMerged) totalBytes+=index(outN,totalBytes>>4)*16;
         ByteBuffer direct=PacketPool.take(totalBytes);
         byte[] data=null;
         if (direct!=null) {
             IntBuffer ib=direct.asIntBuffer();
             ib.put(ordered,0,outN*4).put(table,0,known*TINTS);
+            if (anyMerged) ib.put(index,0,Packet.index(outN)*4);
         } else {
             data=new byte[totalBytes];
-            ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,outN*4).put(table,0,known*TINTS);
+            var ib=ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()).asIntBuffer().put(ordered,0,outN*4).put(table,0,known*TINTS);
+            if (anyMerged) ib.put(index,0,Packet.index(outN)*4);
         }
         byte[] box={low(low[0]-originX),low(low[1]-originY),low(low[2]-originZ),
                 high(high[0]-originX),high(high[1]-originY),high(high[2]-originZ)};
         for (byte b:box) if (b==Byte.MIN_VALUE) box=null;
-        return new Packet(data,direct,totalBytes,outN,Packet.TABLE,starts,box,false,flat,anyMerged);
+        return new Packet(data,direct,totalBytes,outN,Packet.TABLE,starts,box,false,flat,n);
+    }
+
+    // BTA's own shader cannot repeat a picture across a quad, so with it every face
+    // is drawn for itself. To find the quad that a face is part of, packets with merged
+    // quads end in a word with their start, counted back from there, and the number of
+    // quads, and then the number of faces before each quad.
+    private int[] index=new int[0];
+
+    private int index(int n,int before) {
+        int words=Packet.index(n);
+        if (index.length<words*4) index=new int[words*8];
+        Arrays.fill(index,0,words*4,0);
+        index[0]=before;
+        index[1]=n;
+        for (int q=0,faces=0;q<n;q++) {
+            index[4+(q>>1)]|=faces<<16*(q&1);
+            int w=ordered[4*q+1];
+            faces+=(w>>>28&3)==0?1:((w>>>20&15)+1)*((w>>>24&15)+1);
+        }
+        return words;
     }
 
     private static int byteAt(int word,int k) { return word>>>(8*k)&255; }
@@ -505,33 +529,48 @@ final class PacketEncoder {
     /** The vertices a packet draws, for comparison with BTA's own. */
     static void restore(Packet packet,ByteBuffer out) {
         var in=packet.direct!=null?packet.direct:ByteBuffer.wrap(packet.data).order(ByteOrder.nativeOrder());
-        for (int q=0;q<packet.quads;q++) {
+        boolean merged=packet.faces>packet.quads;
+        int index=merged?packet.index()*16:0;
+        if (merged && (in.getInt(index)*16!=index || in.getInt(index+4)!=packet.quads)) throw new AssertionError("index of merged quads");
+        for (int face=0;face<packet.faces;face++) {
+            int q=face,part=0;
+            if (merged) {
+                // As in PacketShader.
+                int low=0,high=packet.quads,before=0;
+                while (high-low>1) {
+                    int half=low+high>>>1,first=in.getShort(index+16+half*2)&0xffff;
+                    if (first<=face) { low=half; before=first; }
+                    else high=half;
+                }
+                q=low;
+                part=face-before;
+            }
             if ((packet.flags&Packet.TABLE)!=0) {
                 int block=in.getInt(q*16),word1=in.getInt(q*16+4);
                 int mAxis=word1>>>28&3;
                 int off=(word1&0xfffff)*16;
                 int mw=mAxis==0?1:(word1>>>20&15)+1,mh=mAxis==0?1:(word1>>>24&15)+1;
+                if (part>=mw*mh) throw new AssertionError("face "+part+" of "+mw+"x"+mh);
                 int bx=(block&1023)-BIAS,by=(block>>10&1023)-BIAS,bz=(block>>20&1023)-BIAS;
                 int sh=in.getInt(q*16+8),li=in.getInt(q*16+12);
-                for (int dv=0;dv<mh;dv++) for (int du=0;du<mw;du++) {
-                    int dx=mAxis==1?0:du,dy=mAxis==1?du:mAxis==3?dv:0,dz=mAxis==3?0:dv;
-                    for (int i=0;i<6;i++) {
-                        int k=i<3?i:i==3?0:i-2;
-                        int at=off+k*32;
-                        out.putFloat(bx+dx+in.getFloat(at)).putFloat(by+dy+in.getFloat(at+4))
-                                .putFloat(bz+dz+in.getFloat(at+8)).putInt(in.getInt(at+12))
-                                .putShort((short)in.getInt(at+16)).putInt(in.getInt(at+20)).putInt(in.getInt(at+24))
-                                .put((byte)(sh>>>8*k)).put((byte)(li>>>8*k));
-                    }
+                int du=part%mw,dv=part/mw;
+                int dx=mAxis==1?0:du,dy=mAxis==1?du:mAxis==3?dv:0,dz=mAxis==3?0:dv;
+                for (int i=0;i<6;i++) {
+                    int k=i<3?i:i==3?0:i-2;
+                    int at=off+k*32;
+                    out.putFloat(bx+dx+in.getFloat(at)).putFloat(by+dy+in.getFloat(at+4))
+                            .putFloat(bz+dz+in.getFloat(at+8)).putInt(in.getInt(at+12))
+                            .putShort((short)in.getInt(at+16)).putInt(in.getInt(at+20)).putInt(in.getInt(at+24))
+                            .put((byte)(sh>>>8*k)).put((byte)(li>>>8*k));
                 }
             } else for (int i=0;i<6;i++) {
                 int k=i<3?i:i==3?0:i-2;
                 int at=in.getInt(12)*16+q*8,key=in.getInt(at);
-                int face=16+((key>>12&255)-1)*384+(key>>20&7)*64+k*16;
-                int corner=in.getInt(face+8)>>>3*k,normal=in.getInt(face+12)&0xffffff;
+                int side=16+((key>>12&255)-1)*384+(key>>20&7)*64+k*16;
+                int corner=in.getInt(side+8)>>>3*k,normal=in.getInt(side+12)&0xffffff;
                 out.putFloat(in.getInt(0)+(key&15)+(corner&1)).putFloat(in.getInt(4)+(key>>8&15)+(corner>>1&1))
                         .putFloat(in.getInt(8)+(key>>4&15)+(corner>>2&1)).putInt(0xffffff | normal<<24)
-                        .putShort((short)(normal>>>8)).putInt(in.getInt(face)).putInt(in.getInt(face+4))
+                        .putShort((short)(normal>>>8)).putInt(in.getInt(side)).putInt(in.getInt(side+4))
                         .put((byte)((1+(key>>>23+2*k&3))*255/4)).put((byte)(in.getInt(at+4)>>>8*k));
             }
         }

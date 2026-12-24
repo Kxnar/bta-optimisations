@@ -58,6 +58,8 @@ public final class FrameStats {
     /** For comparisons within one run. True in every other group of frames, which is counted in the second window. */
     static boolean without(String name) { return alternate && AB.equals(name); }
 
+    public static boolean other(String name) { return Device.PROFILE && without(name); }
+
     public static void mark(int stage) {
         if (!PROFILE) return;
         if (gpu.flight!=null && gpu.flight.pending()) return;

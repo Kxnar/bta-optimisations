@@ -20,6 +20,7 @@ final class PacketShader {
     // division rounds differently on some of them, two exact products do not.
     private static final String READ="""
         layout(std430,binding=12) readonly buffer TerrainPackets { uvec4 words[]; };
+        const uint FACES=0x4000000u;
         vec3 normU8(uint v) {
             vec3 f=vec3(v&255u,(v>>8u)&255u,(v>>16u)&255u);
             precise vec3 hi=f*uintBitsToFloat(0x3b808000u);
@@ -39,10 +40,29 @@ final class PacketShader {
             vec2 qLightShade,qUV;
             uint base=uint(gl_InstanceIndex)&0x03ffffffu,i=uint(gl_VertexIndex)>>2u,k=uint(gl_VertexIndex)&3u;
             if (gl_InstanceIndex<0) {
-                uvec4 quad=words[base+i];
-                uint at=base+quad.y+2u*k;
+                uvec4 quad;
+                ivec3 more=ivec3(0);
+                if (i>=FACES) {
+                    // Merged quads: this is the number of a face, and the address is that of the index.
+                    uvec4 index=words[base];
+                    uint face=i-FACES,low=0u,high=index.y,before=0u;
+                    while (high-low>1u) {
+                        uint middle=(low+high)>>1u;
+                        uint first=(words[base+1u+(middle>>3u)][(middle>>1u)&3u]>>(16u*(middle&1u)))&0xffffu;
+                        if (first<=face) { low=middle; before=first; }
+                        else high=middle;
+                    }
+                    base-=index.x;
+                    quad=words[base+low];
+                    uint axis=(quad.y>>28u)&3u,wide=((quad.y>>20u)&15u)+1u;
+                    int u=int((face-before)%wide),v=int((face-before)/wide);
+                    if (axis==1u) more=ivec3(0,u,v);
+                    else if (axis==2u) more=ivec3(u,0,v);
+                    else if (axis==3u) more=ivec3(u,v,0);
+                } else quad=words[base+i];
+                uint at=base+(quad.y&0x000fffffu)+2u*k;
                 uvec4 a=words[at],b=words[at+1u];
-                precise vec3 p=vec3(ivec3(uvec3(quad.x,quad.x>>10u,quad.x>>20u)&1023u)-16)+uintBitsToFloat(a.xyz);
+                precise vec3 p=vec3(ivec3(uvec3(quad.x,quad.x>>10u,quad.x>>20u)&1023u)-16+more)+uintBitsToFloat(a.xyz);
                 qPos=p;
                 qColor=normU8(a.w);
                 qNormal=normS8((a.w>>24u)|(b.x<<8u));

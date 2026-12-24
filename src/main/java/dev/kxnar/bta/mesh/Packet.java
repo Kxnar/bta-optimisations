@@ -22,18 +22,14 @@ public final class Packet {
     public final boolean raw;
     /** All quads are level, at the same height and next to each other, like the surface of a lake. */
     public final boolean flat;
-    /** Whether any quad in this packet was greedy-merged across multiple blocks. */
-    public final boolean tiled;
+    /** How many faces of blocks the quads stand for. More than {@link #quads} if any of them was merged across several blocks. */
+    public final int faces;
 
     Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat) {
-        this(data,null,size,quads,flags,starts,box,raw,flat,false);
+        this(data,null,size,quads,flags,starts,box,raw,flat,quads);
     }
 
-    Packet(byte[] data,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,boolean tiled) {
-        this(data,null,size,quads,flags,starts,box,raw,flat,tiled);
-    }
-
-    Packet(byte[] data,ByteBuffer direct,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,boolean tiled) {
+    Packet(byte[] data,ByteBuffer direct,int size,int quads,int flags,int[] starts,byte[] box,boolean raw,boolean flat,int faces) {
         this.data=data;
         this.direct=direct;
         this.size=size;
@@ -43,7 +39,7 @@ public final class Packet {
         this.box=box;
         this.raw=raw;
         this.flat=flat;
-        this.tiled=tiled;
+        this.faces=faces;
     }
 
     /** Return any pooled off-heap buffer once uploaded or discarded. */
@@ -56,7 +52,13 @@ public final class Packet {
     }
 
     /** The same description without the data, once that is stored. */
-    Packet trim() { return data==null && direct==null?this:new Packet(null,null,size,quads,flags,starts,box,raw,flat,tiled); }
+    Packet trim() { return data==null && direct==null?this:new Packet(null,null,size,quads,flags,starts,box,raw,flat,faces); }
+
+    /** Words of 16 bytes at the end of a packet with merged quads: see {@link PacketEncoder}. */
+    static int index(int quads) { return 1+(quads+7>>3); }
+
+    /** Where that begins, in words from the start of the packet. */
+    public int index() { return (size>>4)-index(quads); }
 
     /** Whether some of this section's geometry lies in a neighbouring section. */
     public boolean loose() {

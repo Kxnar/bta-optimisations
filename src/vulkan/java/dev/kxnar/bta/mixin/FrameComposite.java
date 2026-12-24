@@ -33,8 +33,14 @@ abstract class FrameComposite {
     }
 
     // For comparison with BTA's own passes.
-    @Unique private static final boolean opt$pairs=Boolean.getBoolean("btaopt.audit");
+    @Unique private static final boolean opt$pairs=Boolean.getBoolean("btaopt.audit") || Boolean.getBoolean("btaopt.pairs");
     @Unique private static boolean opt$passes() { return opt$pairs && Boolean.getBoolean("btaopt.passes"); }
+
+    // BTA stores bytes after the world, after its colour correction and after
+    // gamma. Doing all three in the shaders that draw saves passes, but rounds
+    // less often and so ends up a step or two away from its colours.
+    @Unique private static final boolean opt$merges="fast".equals(System.getProperty("btaopt.colours"));
+    @Unique private static boolean opt$merged() { return opt$merges!=FrameStats.other("colours"); }
 
     // Without gamma or colour blindness correction BTA's last pass copies the
     // game's image to the window. Draw to the window in the first place then.
@@ -59,7 +65,7 @@ abstract class FrameComposite {
         opt$last=!opt$passes() && Commands.window(fbWidth,fbHeight) && mc.currentWorld!=null && !mc.skipRenderWorld
                 && ((Object)this).getClass()==ShadersRenderer.class && Commands.copies(finalShader.id())
                 && GameSettings.COLORBLINDNESS_FIX.value.ordinal()==0
-                && (GameSettings.GAMMA.value==.5f || Curve.begin(GameSettings.GAMMA.value,opt$simple()));
+                && (GameSettings.GAMMA.value==.5f || opt$merged() && Curve.begin(GameSettings.GAMMA.value,opt$simple()));
         opt$destination();
         Commands.useProgram(0);
         Commands.viewport(0,0,fbWidth,fbHeight);
@@ -80,8 +86,7 @@ abstract class FrameComposite {
         opt$corrected=opt$correct();
         if (opt$corrected) {
             Commands.redirectWorld(worldFrameBuffer.getId(),gameFrameBuffer.getId());
-            var helmet=mc.thePlayer.getItemInArmorSlot(HumanArmorShape.HEAD);
-            Grade.begin(mc.ppm.lerped,helmet!=null && helmet.itemID==Blocks.PUMPKIN_REDSTONE.id());
+            Grade.begin(mc.ppm.lerped,opt$red());
         }
         Commands.viewport(0,0,renderWidth,renderHeight);
         Commands.useProgram(0);
@@ -89,14 +94,20 @@ abstract class FrameComposite {
 
     @Unique private boolean opt$corrected;
 
+    @Unique private boolean opt$red() {
+        var helmet=mc.thePlayer.getItemInArmorSlot(HumanArmorShape.HEAD);
+        return helmet!=null && helmet.itemID==Blocks.PUMPKIN_REDSTONE.id();
+    }
+
     // The world's own pass only corrects colours unless one of these effects is on.
     @Unique private boolean opt$correct() {
         return !opt$passes() && ((Object)this).getClass()==ShadersRenderer.class && Commands.window(renderWidth,renderHeight)
                 && renderWidth==fbWidth && renderHeight==fbHeight && Commands.corrects(postShader.id())
                 && !GameSettings.FXAA.value && GameSettings.BLOOM.value==0
-                // Less than a hundredth of a pixel.
-                && (GameSettings.HEAT_HAZE.value==0 || mc.ppm.lerped.heatHaze<.01f)
-                && mc.thePlayer!=null && !(mc.currentScreen instanceof ScreenModelViewer);
+                && mc.thePlayer!=null && !(mc.currentScreen instanceof ScreenModelViewer)
+                // Less than a hundredth of a pixel, or nothing at all.
+                && (GameSettings.HEAT_HAZE.value==0 || mc.ppm.lerped.heatHaze<(opt$merged()?.01f:Float.MIN_VALUE))
+                && (opt$merged() || Grade.nothing(mc.ppm.lerped,opt$red()));
     }
 
     @Unique private void opt$resolve(FrameBuffer input,Shader shader,float t,boolean world) {

@@ -19,9 +19,10 @@ final class Ground {
     private Ground() {}
     private static final String VERTEX="95276fb48a46e0a6217b20b396f77a1291dd4685dc7a9ef452da642709cb5849",FRAGMENT="060f16b14daa23bc4b0aefe7fdd2cd61ca2d814cca75e0a29f342ea74927f4eb";
     private static final boolean OFF=Boolean.getBoolean("btaopt.disable.ground");
-    private static final boolean NO_GREEDY=Boolean.getBoolean("btaopt.disable.greedy");
+    // Joined faces are drawn with their own coordinates in the picture, which moves some pixels at the edges of blocks.
+    private static final boolean GREEDY=Boolean.getBoolean("btaopt.greedy");
     private static volatile boolean linked;
-    static boolean greedyReady() { return linked && !OFF && !NO_GREEDY && Swapchain.DIRECT; }
+    static boolean greedyReady() { return linked && !OFF && GREEDY && Swapchain.DIRECT; }
 
     static String digest(String text) {
         try {
@@ -182,7 +183,8 @@ final class Ground {
         layout(std430,binding=12) readonly buffer TerrainPackets { uvec4 words[]; };
         layout(location=0) out vec4 where;
         layout(location=1) out float vShade;
-        layout(location=2) flat out uvec3 meta;
+        layout(location=2) flat out uvec2 meta;
+        layout(location=3) flat out vec3 lit;
         invariant gl_Position;
         void main() {
             uint base=uint(gl_InstanceIndex)&0x03ffffffu,i=uint(gl_VertexIndex)>>2u,k=uint(gl_VertexIndex)&3u;
@@ -249,14 +251,13 @@ final class Ground {
             }
             vShade=float(shade)*(1.0/256.0);
             where.zw=vec2(float(light&15u)+0.5,float(light>>4u)+0.5)*(1.0/16.0);
-            vec3 lit;
             if (nf<6u) {
                 lit=faceLight[nf].rgb;
             } else {
                 vec3 normal=normalize(vec3(bitfieldExtract(ivec3(int(n),int(n>>8u),int(n>>16u)),0,8)));
                 lit=tint.rgb*clamp(ambient.rgb+sun.w*(max(0.0,dot(normal,sun.xyz))+max(0.0,dot(normal,moon.xyz))),0.0,1.0);
             }
-            meta=uvec3(rgb|(flags<<24u)|((su-1u)<<28u),packHalf2x16(lit.rg),packHalf2x16(vec2(lit.b,0.0))|((sv-1u)<<16u)|tileBits);
+            meta=uvec2(rgb|(flags<<24u)|((su-1u)<<28u),((sv-1u)<<16u)|tileBits);
             gl_Position=matrix*vec4(pos+regions[uint(gl_InstanceIndex)>>26u&31u].xyz,1.0);
         }
         """;
@@ -272,26 +273,22 @@ final class Ground {
         layout(constant_id=6) const int btaFast=0;
         layout(location=0) in vec4 where;
         layout(location=1) in float vShade;
-        layout(location=2) flat in uvec3 meta;
+        layout(location=2) flat in uvec2 meta;
+        layout(location=3) flat in vec3 lit;
         layout(location=0) out vec4 FragColor;
         void main() {
             uint flags=(meta.x>>24u)&15u;
             bool merged=(btaFast&4)!=0 && (flags&8u)!=0u;
             vec2 uv=where.xy,dx=vec2(0.0),dy=vec2(0.0);
-            if ((meta.z&0x80000000u)!=0u) {
-                vec2 tileLo=vec2(float((meta.z>>20u)&63u),float((meta.z>>26u)&31u))*atlasGrid.zw;
-                if ((btaFast&4)!=0 && merged) {
-                    vec2 span=vec2(float(((meta.x>>28u)&15u)+1u),float(((meta.z>>16u)&15u)+1u));
-                    const vec2 eps=vec2(1.0/1024.0);
-                    vec2 loc=clamp(where.xy,eps,span-eps);
-                    uv=tileLo+clamp(fract(loc),eps,1.0-eps)*atlasGrid.zw;
-                    if ((btaFast&8)!=0) {
-                        dx=dFdx(where.xy)*atlasGrid.zw;
-                        dy=dFdy(where.xy)*atlasGrid.zw;
-                    }
-                } else {
-                    vec2 eps=atlasGrid.zw*(1.0/1024.0);
-                    uv=clamp(where.xy,tileLo+eps,tileLo+atlasGrid.zw-eps);
+            if (merged && (meta.y&0x80000000u)!=0u) {
+                vec2 tileLo=vec2(float((meta.y>>20u)&63u),float((meta.y>>26u)&31u))*atlasGrid.zw;
+                vec2 span=vec2(float(((meta.x>>28u)&15u)+1u),float(((meta.y>>16u)&15u)+1u));
+                const vec2 eps=vec2(1.0/1024.0);
+                vec2 loc=clamp(where.xy,eps,span-eps);
+                uv=tileLo+clamp(fract(loc),eps,1.0-eps)*atlasGrid.zw;
+                if ((btaFast&8)!=0) {
+                    dx=dFdx(where.xy)*atlasGrid.zw;
+                    dy=dFdy(where.xy)*atlasGrid.zw;
                 }
             }
             bool useGrad=(btaFast&12)==12 && merged;
@@ -307,7 +304,6 @@ final class Ground {
             float alpha=btaWhole!=0?1.0:texel.a*tint.a*light.a;
             if (btaWhole==0 && (btaFast&2)==0 && alpha<alphaTest) discard;
             float shade=hasGlow?mix(1.0,vShade,1.0-max(glow.x,glow.y)):vShade;
-            vec3 lit=vec3(unpackHalf2x16(meta.y),unpackHalf2x16(meta.z).x);
             vec3 c=texel.rgb*shade*light.rgb*lit;
             if ((btaFast&1)!=0?(flags&2u)!=0u:(flags&4u)!=0u) {
                 float m=useGrad?textureGrad(colormasktex,uv,dx,dy).r:texture(colormasktex,uv).r;
