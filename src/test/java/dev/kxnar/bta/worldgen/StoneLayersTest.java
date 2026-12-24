@@ -40,7 +40,7 @@ class StoneLayersTest {
                 }
                 int lowest = Math.max(minY, StoneLayers.lowest(prediction)), stone = StoneLayers.stone(prediction);
                 assertTrue(lowest <= y);
-                fast.skip(StoneLayers.draws(prediction) * (y - lowest + 1));
+                fast.skip(StoneLayers.draws(prediction) * (y - lowest + 1), 3);
                 for (; y >= lowest; y--, predicted++)
                     assertTrue(originalStone(layers, glacier, tundra, y, original)
                             == (stone == 0 ? StoneLayers.KEEP : stone));

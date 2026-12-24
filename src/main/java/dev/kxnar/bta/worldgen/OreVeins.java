@@ -18,7 +18,7 @@ import net.minecraft.core.world.pos.TilePosc;
  * BTA's. A vein is a row of balls along a line. This writes most blocks straight into the array of their section,
  * because veins are the larger part of all decoration. Each {@link WorkerWorld} has one of these.
  */
-final class OreVeins {
+public final class OreVeins {
     /** What BTA replaces if a vein does not say what it becomes in which stone. */
     private static final int STONE = Blocks.STONE.id(),
             NETHERRACK = Blocks.COBBLE_NETHERRACK.id(),
@@ -40,7 +40,7 @@ final class OreVeins {
      * @param length how many balls there are, less one
      * @param variants what the ore becomes in each stone, or null if it is the same in all
      */
-    void place(Random random, TilePosc pos, int ore, int length, Int2IntArrayMap variants) {
+    public void place(Random random, TilePosc pos, int ore, int length, Int2IntArrayMap variants) {
         float angle = random.nextFloat() * (float) Math.PI;
         int x = pos.x() + 8, y = pos.y(), z = pos.z() + 8;
         double fromX = (float) x + MathHelper.sin(angle) * (float) length / 8.0f;
@@ -131,7 +131,7 @@ final class OreVeins {
         section.blocks[cell] = (short) ore;
         if (section.data != null) section.data.data[cell] = 0;
         chunk.isModified = true;
-        ((ChunkHooks) (Object) chunk).btaopt$edited();
+        ChunkHooks.of(chunk).btaopt$countEdit();
         if (BlockTraits.PLACED[ore] && !world.staysUp(chunk, x, y, z, ore))
             Blocks.blocksList[ore].onPlacedByWorld(world, new TilePos(x, y, z));
     }

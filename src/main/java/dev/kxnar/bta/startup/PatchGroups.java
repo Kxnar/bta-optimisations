@@ -16,7 +16,7 @@ final class PatchGroups {
             "LightingEngineMixin",
             "WorldChangeMixin",
             "ChunkAccessMixin",
-            "WorkerWorldMixin",
+            "WorldHooksMixin",
             "NetherOceanMixin",
             "StaticFieldsMixin$World",
             "SaveChunksMixin",
@@ -35,7 +35,7 @@ final class PatchGroups {
             Set.of("TextWidthMixin", "FontInitMixin"),
             Set.of("FluidModelMixin", "FluidBoundsMixin", "FluidCornerCacheMixin"),
             Set.of("CompiledModelMixin", "AtlasCoordinatesMixin"),
-            Set.of("TickBandsMixin", "TickBandWritesMixin"),
+            Set.of("ChunkHooksMixin$Section", "RandomTicksMixin"),
             Set.of("AtlasStitchMixin", "AtlasIconSizeMixin", "AtlasReloadMixin"),
             Set.of("PlainCollisionShapeMixin", "MovementSweepMixin"),
             Set.of(

@@ -13,27 +13,30 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+/**
+ * The entities within a distance, which limits how many mobs there can be. BTA counts blocks where it means
+ * columns, so for a radius of 128 it asks for each of 66,049 columns whether it is loaded. This goes through the
+ * loaded columns instead and keeps those that BTA would have come across, in the same order.
+ */
 @Mixin(value = World.class, remap = false)
 abstract class EntityRadiusMixin {
     @Shadow
     @Final
     private List<Entity> entityBuffer;
 
-    // The game's population limit test uses block-space bounds as chunk keys.
-    // Intersect those same bounds with resident keys, in Java's x-then-z order.
     @Inject(method = "getEntitiesWithinRadius", at = @At("HEAD"), cancellable = true, allow = 1)
     @SuppressWarnings("unchecked")
-    private <T extends Entity> void opt$radius(
+    private <T extends Entity> void opt$onlyLoadedColumns(
             Class<T> type, double x, double y, double z, double radius, CallbackInfoReturnable<List<T>> cir) {
         World world = (World) (Object) this;
         if (world.getClass() != WorldClient.class
-                || !(world.getChunkProvider() instanceof ChunkStreamer index)
+                || !(world.getChunkProvider() instanceof ChunkStreamer stream)
                 || !(radius >= 16 && radius <= 4096)
                 || Math.abs(x) > 32000000
                 || Math.abs(z) > 32000000) return;
         int x0 = MathHelper.floor(x - radius), z0 = MathHelper.floor(z - radius);
         int x1 = MathHelper.ceil(x + radius), z1 = MathHelper.ceil(z + radius);
-        var positions = index.positionsIfFewerThan((long) (x1 - x0 + 1) * (z1 - z0 + 1));
+        var positions = stream.positionsIfFewerThan((long) (x1 - x0 + 1) * (z1 - z0 + 1));
         if (positions == null) return;
         List<T> result = (List<T>) (List<?>) entityBuffer;
         result.clear();

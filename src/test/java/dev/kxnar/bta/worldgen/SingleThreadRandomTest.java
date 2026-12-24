@@ -55,13 +55,14 @@ class SingleThreadRandomTest {
             var fast = new SingleThreadRandom(seed);
             for (int i = 0; i < 12; i++) assertEquals(5 >= 6 - original.nextInt(3), fast.reaches(5, 6));
             assertEquals(original.nextInt(), fast.nextInt());
-            for (int count : new int[] {0, 1, 4, 7, 8, 16}) {
-                var stepped = new Random(seed);
-                var skipped = new SingleThreadRandom(seed);
-                for (int i = 0; i < count; i++) stepped.nextInt(3);
-                skipped.skip(count);
-                assertEquals(stepped.nextInt(), skipped.nextInt());
-            }
+            for (int bound : new int[] {3, 5})
+                for (int count : new int[] {0, 1, 4, 7, 8, 16}) {
+                    var stepped = new Random(seed);
+                    var skipped = new SingleThreadRandom(seed);
+                    for (int i = 0; i < count; i++) stepped.nextInt(bound);
+                    skipped.skip(count, bound);
+                    assertEquals(stepped.nextInt(), skipped.nextInt());
+                }
         }
     }
 }

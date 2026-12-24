@@ -238,7 +238,7 @@ public final class SurfaceGenerator {
                     boolean glacier = biome == Biomes.OVERWORLD_GLACIER, tundra = biome == Biomes.OVERWORLD_TUNDRA;
                     long prediction = layers.predict(glacier, tundra, y);
                     if (prediction == 0) {
-                        random.skip(undrawn);
+                        random.skip(undrawn, 3);
                         undrawn = 0;
                         put(blocks, cell, x, y, z, layers.pick(glacier, tundra, y, random));
                         continue;
@@ -261,7 +261,7 @@ public final class SurfaceGenerator {
                     put(blocks, cell, x, y, z, soilBlock);
                 }
                 if (soilLeft == 0) {
-                    random.skip(undrawn);
+                    random.skip(undrawn, 3);
                     undrawn = 0;
                     if (biome == Biomes.OVERWORLD_DESERT && soilBlock == sand) {
                         soilLeft = random.nextInt(8) + 2;
@@ -273,7 +273,7 @@ public final class SurfaceGenerator {
                 }
             }
         }
-        random.skip(undrawn);
+        random.skip(undrawn, 3);
     }
 
     /** Chunks keep a biome for each 8 blocks of height. */

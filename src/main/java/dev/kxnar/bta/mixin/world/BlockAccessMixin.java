@@ -1,8 +1,6 @@
 package dev.kxnar.bta.mixin.world;
 
-import dev.kxnar.bta.world.BlockCursor;
-import dev.kxnar.bta.world.ChunkStreamer;
-import dev.kxnar.bta.worldgen.WorkerWorld;
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
@@ -10,11 +8,9 @@ import net.minecraft.core.block.material.Material;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.chunk.Chunk;
-import net.minecraft.core.world.chunk.provider.ChunkProvider;
-import net.minecraft.core.world.pos.ChunkTilePos;
+import net.minecraft.core.world.pos.ChunkTilePosc;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -22,132 +18,62 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Eliminate transient TilePos and ChunkTilePos allocations on hot WorldClient queries
- * without cancellable @Inject wrappers (no CallbackInfoReturnable or primitive boxing).
+ * Asking a world for a block. BTA makes three objects for its position on the way: within the world, the column
+ * and the section. This reads the array of the section right away. A world or a column of any other class than
+ * BTA's own may have its reasons to answer differently, so it is asked as before.
  */
 @Mixin(value = World.class, remap = false)
 abstract class BlockAccessMixin implements WorldSource {
-    @Shadow
-    @Final
-    private ChunkProvider chunkProvider;
-
     @Shadow
     public abstract Chunk getChunkFromChunkCoords(int x, int z);
 
     @Shadow
     public abstract Block<?> getBlockType(TilePosc pos);
 
-    @Unique
-    private static final ThreadLocal<TilePos> opt$airPos = ThreadLocal.withInitial(TilePos::new);
-
-    @Unique
-    private static final ThreadLocal<ChunkTilePos> opt$blockPos = ThreadLocal.withInitial(ChunkTilePos::new);
-
     @Redirect(
-            method = "isAirBlock(III)Z",
-            at = @At(value = "NEW", target = "(III)Lnet/minecraft/core/world/pos/TilePos;"),
-            allow = 1)
-    private TilePos opt$airPos(int x, int y, int z) {
-        // The original reads the position again after it has the column. If that has to be made first,
-        // this thread may ask the same of another world in between.
-        boolean there = ((Object) this).getClass() == WorldClient.class
-                ? chunkProvider instanceof ChunkStreamer stream && stream.find(x >> 4, z >> 4) != null
-                : (Object) this instanceof WorkerWorld;
-        return there ? opt$airPos.get().set(x, y, z) : new TilePos(x, y, z);
-    }
-
-    @Redirect(
-            method = {
-                "getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;",
-                "getBlockData(Lnet/minecraft/core/world/pos/TilePosc;)I"
-            },
+            method = "getBlockType",
             at =
                     @At(
-                            value = "NEW",
+                            value = "INVOKE",
                             target =
-                                    "(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/world/pos/ChunkTilePos;"),
-            require = 2,
-            allow = 2)
-    private ChunkTilePos opt$localPos(TilePosc pos) {
-        return ((Object) this).getClass() == WorldClient.class
-                ? opt$blockPos.get().set(pos)
-                : new ChunkTilePos(pos);
+                                    "Lnet/minecraft/core/world/chunk/Chunk;getBlock(Lnet/minecraft/core/world/pos/ChunkTilePosc;)Lnet/minecraft/core/block/Block;"),
+            allow = 1)
+    private Block<?> opt$getBlock(Chunk chunk, ChunkTilePosc pos) {
+        if (chunk.getClass() != Chunk.class) return chunk.getBlock(pos);
+        return Blocks.getBlock(BlockCells.id(chunk, pos.x(), pos.y(), pos.z()));
     }
 
+    /** The column to read this block from, or null if BTA has to do it. */
     @Unique
-    private Chunk opt$chunk(int cx, int cz) {
-        if (chunkProvider instanceof ChunkStreamer stream) {
-            Chunk chunk = stream.find(cx, cz);
-            if (chunk != null) return chunk;
-        }
-        return getChunkFromChunkCoords(cx, cz);
-    }
-
-    // The exact WorldClient uses the pinned World height (256 even on short terrain).
-    @Unique
-    private static boolean opt$inBounds(int x, int y, int z) {
-        return (y & ~255) == 0
-                && Integer.compareUnsigned(x + 32000000, 64000000) <= 0
-                && Integer.compareUnsigned(z + 32000000, 64000000) <= 0;
-    }
-
-    @Override
-    public int getBlockId(int x, int y, int z) {
-        if (((Object) this).getClass() != WorldClient.class)
-            return opt$slowBlock(x, y, z).id();
-        if (!opt$inBounds(x, y, z)) return Blocks.AIR.id();
-        Chunk chunk = opt$chunk(x >> 4, z >> 4);
-        if (chunk.getClass() != Chunk.class)
-            return opt$customBlock(chunk, x, y, z).id();
-        return Blocks.getBlock(BlockCursor.blockLocal(chunk, x & 15, y, z & 15)).id();
+    private Chunk opt$chunkAt(int x, int y, int z) {
+        if (((Object) this).getClass() != WorldClient.class || (y & ~255) != 0) return null;
+        if (x < -32000000 || x > 32000000 || z < -32000000 || z > 32000000) return null;
+        Chunk chunk = getChunkFromChunkCoords(x >> 4, z >> 4);
+        return chunk.getClass() == Chunk.class ? chunk : null;
     }
 
     @Override
     public Block<?> getBlock(int x, int y, int z) {
-        if (((Object) this).getClass() != WorldClient.class) return opt$slowBlock(x, y, z);
-        if (!opt$inBounds(x, y, z)) return Blocks.AIR;
-        Chunk chunk = opt$chunk(x >> 4, z >> 4);
-        if (chunk.getClass() != Chunk.class) return opt$customBlock(chunk, x, y, z);
-        return Blocks.getBlock(BlockCursor.blockLocal(chunk, x & 15, y, z & 15));
+        Chunk chunk = opt$chunkAt(x, y, z);
+        if (chunk == null) return getBlockType(new TilePos(x, y, z));
+        return Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15));
+    }
+
+    @Override
+    public int getBlockId(int x, int y, int z) {
+        return getBlock(x, y, z).id();
     }
 
     @Override
     public Material getBlockMaterial(int x, int y, int z) {
-        if (((Object) this).getClass() != WorldClient.class) return opt$slowMaterial(x, y, z);
+        if (((Object) this).getClass() != WorldClient.class) return getBlockMaterial(new TilePos(x, y, z));
         return getBlock(x, y, z).getMaterial();
     }
 
     @Override
     public int getBlockMetadata(int x, int y, int z) {
-        if (((Object) this).getClass() != WorldClient.class) return opt$slowData(x, y, z);
-        if (!opt$inBounds(x, y, z)) return 0;
-        Chunk chunk = opt$chunk(x >> 4, z >> 4);
-        if (chunk.getClass() != Chunk.class) return opt$customData(chunk, x, y, z);
-        return BlockCursor.dataLocal(chunk, x & 15, y, z & 15);
-    }
-
-    @Unique
-    private Block<?> opt$slowBlock(int x, int y, int z) {
-        return getBlockType(new TilePos(x, y, z));
-    }
-
-    @Unique
-    private Material opt$slowMaterial(int x, int y, int z) {
-        return getBlockMaterial(new TilePos(x, y, z));
-    }
-
-    @Unique
-    private int opt$slowData(int x, int y, int z) {
-        return getBlockData(new TilePos(x, y, z));
-    }
-
-    @Unique
-    private static Block<?> opt$customBlock(Chunk chunk, int x, int y, int z) {
-        return chunk.getBlock(new ChunkTilePos(x & 15, y, z & 15));
-    }
-
-    @Unique
-    private static int opt$customData(Chunk chunk, int x, int y, int z) {
-        return chunk.getBlockData(new ChunkTilePos(x & 15, y, z & 15));
+        Chunk chunk = opt$chunkAt(x, y, z);
+        if (chunk == null) return getBlockData(new TilePos(x, y, z));
+        return BlockCells.data(chunk, x & 15, y, z & 15);
     }
 }

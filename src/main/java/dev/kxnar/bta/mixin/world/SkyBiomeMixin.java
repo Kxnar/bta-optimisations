@@ -9,7 +9,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
-/** The sky and the fog ask for the biome around the camera in every frame, which takes three maps of noise. */
+/**
+ * The biome around the camera, for the colour of the sky and the fog. BTA works it out from noise in every frame.
+ * This does so when the camera gets to another block.
+ */
 @Mixin(value = WorldClient.class, remap = false)
 abstract class SkyBiomeMixin {
     @Unique
@@ -29,7 +32,7 @@ abstract class SkyBiomeMixin {
                             target =
                                     "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getBiome(III)Lnet/minecraft/core/world/biome/Biome;"),
             allow = 1)
-    private Biome opt$around(BiomeProvider provider, int x, int y, int z, Operation<Biome> get) {
+    private Biome opt$rememberBiome(BiomeProvider provider, int x, int y, int z, Operation<Biome> get) {
         if (opt$biome == null || provider != opt$provider || x != opt$x || y != opt$y || z != opt$z) {
             opt$biome = get.call(provider, x, y, z);
             opt$provider = provider;

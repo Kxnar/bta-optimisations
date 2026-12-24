@@ -172,7 +172,7 @@ final class ColumnWork {
             workerWorld.decorate(column.chunk, chunks);
         } finally {
             outside = workerWorld.chunks.decorationEnds();
-            ticks = workerWorld.drainTicks();
+            ticks = workerWorld.takeTicks();
             for (Chunk chunk : chunks) chunk.isLoaded = false;
         }
         lock.lock();
@@ -201,7 +201,7 @@ final class ColumnWork {
 
     /** Tells the chunk, its block entities and, once it leaves the workers, its entities which world they are in. */
     static void setOwner(Chunk chunk, World world, boolean loaded) {
-        ((ChunkHooks) (Object) chunk).btaopt$world(world);
+        ChunkHooks.of(chunk).btaopt$setWorld(world);
         chunk.isLoaded = loaded;
         if (!chunk.tileEntityMap.isEmpty())
             for (TileEntity blockEntity : chunk.tileEntityMap.values()) blockEntity.worldObj = world;
@@ -245,7 +245,7 @@ final class ColumnWork {
         for (int i = 0; i < 9; i++) {
             Column neighbour = column.neighbours[i];
             chunks[i] = neighbour.chunk;
-            int edits = ((ChunkHooks) (Object) chunks[i]).btaopt$edits();
+            int edits = ChunkHooks.of(chunks[i]).btaopt$edits();
             column.editCountsWhenLit[i] = edits;
             int[] sources = neighbour.lightSources;
             if (sources == null || neighbour.lightSourcesEditCount != edits) {
@@ -318,10 +318,10 @@ final class ColumnWork {
             if (quiet && section.blocks != null) quiet = !BlockTraits.anyReacts(section.blocks);
             if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != chunk)
                 bandsKnown = false;
-            if (bandsKnown) bands |= (long) RandomTickBands.flags(section.blocks, Blocks.shouldTick) << (i << 2);
+            if (bandsKnown) bands |= (long) RandomTickBands.inSection(section.blocks, Blocks.shouldTick) << (i << 2);
         }
-        ((ChunkHooks) (Object) chunk).btaopt$quiet(quiet);
-        if (bandsKnown) ((RandomTickBands) (Object) chunk).btaopt$seed(bands);
+        ChunkHooks.of(chunk).btaopt$setIgnoresLoading(quiet);
+        if (bandsKnown) ChunkHooks.of(chunk).btaopt$setTickBands(bands);
     }
 
     /**

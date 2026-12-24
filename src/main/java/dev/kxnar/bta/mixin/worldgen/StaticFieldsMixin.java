@@ -3,8 +3,10 @@ package dev.kxnar.bta.mixin.worldgen;
 import org.spongepowered.asm.mixin.Mixin;
 
 /**
- * Have no members. The config plugin rewrites the static scratch of these classes, see
- * Statics. Each half belongs to the feature whose threads run that code.
+ * BTA keeps some of its working memory in static fields, so two threads must never run the same code. These
+ * patches are empty. They only name the classes in which {@link dev.kxnar.bta.startup.StaticFieldRewriter} gives
+ * every thread a copy of such fields. The first half is for making worlds on several threads, the second for
+ * making meshes.
  */
 final class StaticFieldsMixin {
     private StaticFieldsMixin() {}

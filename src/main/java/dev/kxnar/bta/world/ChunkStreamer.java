@@ -10,7 +10,6 @@ import dev.kxnar.bta.threads.WorkerLimit;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
 import dev.kxnar.bta.worldgen.Column;
 import dev.kxnar.bta.worldgen.LoadArea;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -79,8 +78,6 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     private final ChunkPos scratchPos = new ChunkPos();
     /** The positions of all columns by x, then z. Null after a change. */
     private ChunkPos[] sortedPositions;
-    /** The lowest corners of squares of 2 and of 5 columns that are all there. */
-    private final LongOpenHashSet loaded2x2 = new LongOpenHashSet(), loaded5x5 = new LongOpenHashSet();
 
     // Choosing and publishing columns.
 
@@ -209,7 +206,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         chunk = chunkGenerator.generate(key.x(), key.z());
         chunk.fixMissingBlocks();
         chunk.isModified = false;
-        spawnSearchEdits.put(chunk, ((ChunkHooks) (Object) chunk).btaopt$edits());
+        spawnSearchEdits.put(chunk, ChunkHooks.of(chunk).btaopt$edits());
         spawnSearchChunks.put(new ChunkPos(key), chunk);
         return chunk;
     }
@@ -236,19 +233,6 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         return sortedPositions;
     }
 
-    /** Whether all columns of a square are there. Remembers the squares that BTA asks about most. */
-    public boolean areColumnsLoaded(int x, int z, int maxX, int maxZ) {
-        int width = maxX - x == maxZ - z ? maxX - x + 1 : 0;
-        LongOpenHashSet complete = !onGameThread() ? null : width == 5 ? loaded5x5 : width == 2 ? loaded2x2 : null;
-        if (complete == null) return world.areBlocksLoaded(x << 4, 0, z << 4, maxX << 4, 255, maxZ << 4);
-        long key = (long) x << 32 | z & 0xffffffffL;
-        if (complete.contains(key)) return true;
-        for (int cx = x; cx <= maxX; cx++)
-            for (int cz = z; cz <= maxZ; cz++) if (findOnGameThread(cx, cz) == null) return false;
-        complete.add(key);
-        return true;
-    }
-
     /**
      * Whether a tick can go on without waiting for a column around the player. If not, the
      * nearest one that is missing comes before all others. Between two ticks only.
@@ -273,7 +257,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         if (!spawnSearchChunks.isEmpty()) {
             // Some world types build at the spawn point they found, like the house in Indev worlds.
             for (Chunk chunk : spawnSearchChunks.values())
-                if (((ChunkHooks) (Object) chunk).btaopt$edits() != spawnSearchEdits.get(chunk)) pipeline.adopt(chunk);
+                if (ChunkHooks.of(chunk).btaopt$edits() != spawnSearchEdits.get(chunk)) pipeline.adopt(chunk);
             spawnSearchChunks.clear();
             spawnSearchEdits.clear();
         }
@@ -438,8 +422,6 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
             nearbyCount--;
         }
         sortedPositions = null;
-        loaded5x5.clear();
-        loaded2x2.clear();
         if (lastQueriedChunkPos.equals(key)) forgetLast();
         pipeline.retire(key.x, key.z);
         unloaded.add(chunk);
@@ -490,8 +472,6 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         Arrays.fill(nearby, null);
         nearbyCount = loadedCount = 0;
         sortedPositions = null;
-        loaded5x5.clear();
-        loaded2x2.clear();
         forgetLast();
         pipeline.forget();
     }

@@ -4,10 +4,10 @@ import dev.kxnar.bta.mesh.MeshScratch;
 import dev.kxnar.bta.threads.Worker;
 import dev.kxnar.bta.threads.WorkerPool;
 import dev.kxnar.bta.world.ChunkMemoryPool;
+import dev.kxnar.bta.world.WorldHooks;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
 import dev.kxnar.bta.worldgen.Column;
 import dev.kxnar.bta.worldgen.WorkerWorld;
-import dev.kxnar.bta.worldgen.WorkerWorldHooks;
 import java.util.ArrayDeque;
 import java.util.HashMap;
 import java.util.Map;
@@ -47,7 +47,7 @@ public final class WarmUpWorld implements WorkerPool.Source {
         // Links a hundred lambdas, otherwise in the tick that has the first particle.
         ParticleDispatcher.getInstance();
         // Without our chunk pipeline there is nothing to rehearse.
-        if (REACH < 2 || running != null || !WorkerWorldHooks.class.isAssignableFrom(World.class)) return;
+        if (REACH < 2 || running != null || !WorldHooks.class.isAssignableFrom(World.class)) return;
         running = new WarmUpWorld();
         ChunkMemoryPool.startFilling();
         WorkerPool.join(running);

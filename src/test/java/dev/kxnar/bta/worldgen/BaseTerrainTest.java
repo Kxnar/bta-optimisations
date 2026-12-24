@@ -1,7 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
@@ -11,44 +10,13 @@ import org.junit.jupiter.api.Test;
 /** The first blocks of a column, against BTA's loops. */
 class BaseTerrainTest {
     @Test
-    void floorRandomDrawsLikeJava() {
-        Random seeds = new Random(0x1462);
-        for (int i = 0; i < 128; ++i) {
-            long seed = switch (i) {
-                case 0 -> Long.MIN_VALUE;
-                case 1 -> Long.MAX_VALUE;
-                case 2 -> -1;
-                case 3 -> 0;
-                default -> seeds.nextLong();
-            };
-            var fast = new BaseTerrain.FloorRandom(seed);
-            var original = new Random(seed);
-            for (int j = 0; j < 65536; ++j) assertTrue(fast.next() == original.nextInt(5));
-        }
-    }
-
-    @Test
-    void floorRandomSkipsLikeJava() {
-        for (long seed : RejectedDraws.seeds()) {
-            var fast = new BaseTerrain.FloorRandom(seed);
-            var original = new Random(seed);
-            for (int i = 0; i < 24; i++) assertEquals(original.nextInt(5), fast.next());
-            var skipped = new BaseTerrain.FloorRandom(seed);
-            var stepped = new Random(seed);
-            skipped.skip(16);
-            for (int i = 0; i < 16; i++) stepped.nextInt(5);
-            for (int i = 0; i < 8; i++) assertEquals(stepped.nextInt(5), skipped.next());
-        }
-    }
-
-    @Test
     void evenDensityFillsWholeSections() {
         for (int height : new int[] {128, 256}) {
-            var layout = new BaseTerrain.Layout(null, -534, 108, 0, height, height / 2, 9, 1, 7);
+            var layout = new BaseTerrain.Layout(-534, 108, 0, height, height / 2, 9, 1, 7);
             var density = new double[25 * (height / 8 + 1)];
             for (double d : new double[] {-1, -0.0, 0.0, Double.MIN_VALUE, 1}) {
                 Arrays.fill(density, d);
-                var layers = new BaseTerrain.Layers(layout, density);
+                var layers = new BaseTerrain(layout, density);
                 var random = new Random(-534L * 341873128712L + 108L * 132897987541L);
                 int[] counts = new int[16];
                 for (int bx = 0; bx < 16; bx += 4)
@@ -76,7 +44,7 @@ class BaseTerrainTest {
                     stride = height / 8 + 1,
                     cx = random.nextInt(4000) - 2000,
                     cz = random.nextInt(4000) - 2000;
-            var layout = new BaseTerrain.Layout(null, cx, cz, 0, height, height / 2, 9, 1, 7);
+            var layout = new BaseTerrain.Layout(cx, cz, 0, height, height / 2, 9, 1, 7);
             var density = new double[25 * stride];
             double wide = round % 3 == 0 ? 1e-7 : round % 3 == 1 ? 1 : 200;
             for (int x = 0; x < 5; x++)
@@ -85,7 +53,7 @@ class BaseTerrainTest {
                         density[(x * 5 + z) * stride + y] = (height / 16.0 - y + random.nextGaussian() * 3)
                                 * wide
                                 * (random.nextInt(9) == 0 ? 0 : 1);
-            var made = new BaseTerrain.Layers(layout, density);
+            var made = new BaseTerrain(layout, density);
             var serial = new Random(cx * 341873128712L + cz * 132897987541L);
             int[] counts = new int[16];
             for (int bx = 0; bx < 4; bx++)

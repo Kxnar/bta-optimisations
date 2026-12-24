@@ -509,7 +509,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         for (int i = 0; i < 9; i++) {
             Column neighbour = column.neighbours[i];
             if (i == 4 || neighbour == null || neighbour.stage != LIVE || neighbour.chunk == null) continue;
-            if (((ChunkHooks) (Object) neighbour.chunk).btaopt$edits() != column.editCountsWhenLit[i]) mask |= 1 << i;
+            if (ChunkHooks.of(neighbour.chunk).btaopt$edits() != column.editCountsWhenLit[i]) mask |= 1 << i;
         }
         return mask;
     }

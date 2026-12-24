@@ -1,7 +1,9 @@
 package dev.kxnar.bta.mixin.world;
 
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import java.lang.reflect.Array;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
@@ -17,7 +19,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** A section that gets its first block, data or light takes the array from the {@link ChunkMemoryPool}. */
 @Mixin(value = ChunkSection.class, remap = false)
@@ -32,26 +33,26 @@ abstract class PooledArraysMixin {
     public byte[] lightData;
 
     @Inject(method = "setBlockId", at = @At("HEAD"), allow = 1)
-    private void opt$blocks(ChunkSectionTilePosc pos, int id, CallbackInfo ci) {
+    private void opt$takeBlocks(ChunkSectionTilePosc pos, int id, CallbackInfo ci) {
         if (blocks == null && id != 0 && pos.inBounds()) blocks = ChunkMemoryPool.takeBlocks(true);
     }
 
     @Inject(method = "setData(Lnet/minecraft/core/world/pos/ChunkSectionTilePosc;I)V", at = @At("HEAD"), allow = 1)
-    private void opt$data(ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
+    private void opt$takeData(ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
         if (data == null && blocks != null && pos.inBounds()) data = ChunkMemoryPool.takeBlockData();
     }
 
     @Inject(method = "setLightLevel", at = @At("HEAD"), allow = 1)
-    private void opt$light(LightLayer layer, ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
+    private void opt$takeLight(LightLayer layer, ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
         if (lightData == null && pos.inBounds()) lightData = ChunkMemoryPool.takePage(true);
     }
 
-    /** Reuse pooled Chunk shells and their old-gen height/climate/biome arrays when loading from disk. */
+    /**
+     * Loading a saved column. It comes from the pool as well, and what is read gets copied into the arrays that it
+     * has. Otherwise Java would have to clean up these, which are old and therefore expensive.
+     */
     @Mixin(value = ChunkLoaderLegacy.class, remap = false)
     abstract static class Load {
-        @Unique
-        private static final ThreadLocal<Chunk> opt$loading = new ThreadLocal<>();
-
         @Redirect(
                 method = "loadChunkIntoWorldFromCompound",
                 at =
@@ -59,10 +60,8 @@ abstract class PooledArraysMixin {
                                 value = "NEW",
                                 target = "(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"),
                 allow = 1)
-        private static Chunk opt$chunk(World world, int x, int z) {
-            Chunk chunk = ChunkMemoryPool.takeChunk(world, x, z);
-            opt$loading.set(chunk);
-            return chunk;
+        private static Chunk opt$takeColumn(World world, int x, int z) {
+            return ChunkMemoryPool.takeChunk(world, x, z);
         }
 
         @Redirect(
@@ -72,14 +71,8 @@ abstract class PooledArraysMixin {
                                 value = "INVOKE",
                                 target = "Lnet/minecraft/core/world/chunk/reader/ChunkReader;getHeightMap()[S"),
                 allow = 1)
-        private static short[] opt$height(ChunkReader reader) {
-            short[] src = reader.getHeightMap();
-            Chunk chunk = opt$loading.get();
-            if (src != null && chunk != null && src.length == 256 && chunk.heightMap.length == 256) {
-                System.arraycopy(src, 0, chunk.heightMap, 0, 256);
-                return chunk.heightMap;
-            }
-            return src;
+        private static short[] opt$keepHeights(ChunkReader reader, @Local Chunk chunk) {
+            return opt$copy(reader.getHeightMap(), chunk.heightMap);
         }
 
         @Redirect(
@@ -89,14 +82,8 @@ abstract class PooledArraysMixin {
                                 value = "INVOKE",
                                 target = "Lnet/minecraft/core/world/chunk/reader/ChunkReader;getTemperatureMap()[D"),
                 allow = 1)
-        private static double[] opt$temp(ChunkReader reader) {
-            double[] src = reader.getTemperatureMap();
-            Chunk chunk = opt$loading.get();
-            if (src != null && chunk != null && src.length == 256 && chunk.temperature.length == 256) {
-                System.arraycopy(src, 0, chunk.temperature, 0, 256);
-                return chunk.temperature;
-            }
-            return src;
+        private static double[] opt$keepTemperatures(ChunkReader reader, @Local Chunk chunk) {
+            return opt$copy(reader.getTemperatureMap(), chunk.temperature);
         }
 
         @Redirect(
@@ -106,19 +93,8 @@ abstract class PooledArraysMixin {
                                 value = "INVOKE",
                                 target = "Lnet/minecraft/core/world/chunk/reader/ChunkReader;getHumidityMap()[D"),
                 allow = 1)
-        private static double[] opt$humid(ChunkReader reader) {
-            double[] src = reader.getHumidityMap();
-            Chunk chunk = opt$loading.get();
-            if (src != null && chunk != null && src.length == 256 && chunk.humidity.length == 256) {
-                System.arraycopy(src, 0, chunk.humidity, 0, 256);
-                return chunk.humidity;
-            }
-            return src;
-        }
-
-        @Inject(method = "loadChunkIntoWorldFromCompound", at = @At("RETURN"), allow = 1)
-        private static void opt$done(CallbackInfoReturnable<Chunk> cir) {
-            opt$loading.set(null);
+        private static double[] opt$keepHumidities(ChunkReader reader, @Local Chunk chunk) {
+            return opt$copy(reader.getHumidityMap(), chunk.humidity);
         }
 
         @Redirect(
@@ -129,19 +105,22 @@ abstract class PooledArraysMixin {
                                 target =
                                         "Lnet/minecraft/core/world/chunk/reader/ChunkReader;getBiomeMap(ILit/unimi/dsi/fastutil/ints/Int2ObjectMap;)[B"),
                 allow = 1)
-        private static byte[] opt$biome(
+        private static byte[] opt$keepBiomes(
                 ChunkReader reader,
                 int y,
                 Int2ObjectMap<String> names,
                 ChunkSection section,
-                ChunkReader ignoredReader,
-                Int2ObjectMap<String> ignoredNames) {
-            byte[] src = reader.getBiomeMap(y, names);
-            if (src != null && src.length == 512 && section.biome.length == 512) {
-                System.arraycopy(src, 0, section.biome, 0, 512);
-                return section.biome;
-            }
-            return src;
+                ChunkReader sameReader,
+                Int2ObjectMap<String> sameNames) {
+            return opt$copy(reader.getBiomeMap(y, names), section.biome);
+        }
+
+        /** The second array with the content of the first, or the first if they do not have the same size. */
+        @Unique
+        private static <A> A opt$copy(A from, A to) {
+            if (from == null || to == null || Array.getLength(from) != Array.getLength(to)) return from;
+            System.arraycopy(from, 0, to, 0, Array.getLength(to));
+            return to;
         }
     }
 }

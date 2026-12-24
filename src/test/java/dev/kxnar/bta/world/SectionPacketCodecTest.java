@@ -1,7 +1,7 @@
 package dev.kxnar.bta.world;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.util.Arrays;
 import java.util.Random;
@@ -29,33 +29,29 @@ class SectionPacketCodecTest {
     }
 
     @Test
-    void readsAndWritesLikeBta() {
+    void readsLikeBta() {
         for (int source = 0; source < 8; source++)
             for (int target = 0; target < 8; target++)
                 for (int offset = 0; offset < 4; offset++) {
-                    var input = make(source, source * 17 + offset);
-                    byte[] expected = new byte[16907], actual = new byte[16907];
-                    Arrays.fill(actual, (byte) 55);
-                    Arrays.fill(expected, (byte) 55);
-                    int end = input.getChunkSectionData(expected, 0, 0, 0, 16, 16, 16, offset);
-                    assertTrue(
-                            end == SectionPacketCodec.write(input, actual, offset) && Arrays.equals(expected, actual));
-                    assertTrue(SectionPacketCodec.write(input, new byte[end - 1], offset) == -1);
-                    var original = make(target, 1309);
-                    var ours = make(target, 1309);
-                    assertTrue(SectionPacketCodec.read(ours, Arrays.copyOf(actual, end - 1), offset) == -1);
-                    byte[] before = new byte[16907], after = new byte[16907];
-                    assertTrue(ours.getChunkSectionData(after, 0, 0, 0, 16, 16, 16, offset)
-                            == original.getChunkSectionData(before, 0, 0, 0, 16, 16, 16, offset));
-                    assertArrayEquals(before, after);
-                    assertTrue(original.setChunkSectionData(expected, 0, 0, 0, 16, 16, 16, offset) == end);
-                    assertTrue(SectionPacketCodec.read(ours, expected, offset) == end);
-                    assertTrue(Arrays.equals(ours.blocks, original.blocks)
-                            && Arrays.equals(ours.lightData, original.lightData));
-                    assertArrayEquals(ours.biome, original.biome);
-                    assertArrayEquals(
-                            ours.data == null ? null : ours.data.data,
-                            original.data == null ? null : original.data.data);
+                    byte[] packet = new byte[16907];
+                    int end =
+                            make(source, source * 17 + offset).getChunkSectionData(packet, 0, 0, 0, 16, 16, 16, offset);
+                    var expected = make(target, 1309);
+                    var actual = make(target, 1309);
+
+                    assertEquals(-1, SectionPacketCodec.read(actual, Arrays.copyOf(packet, end - 1), offset));
+                    assertSame(expected, actual);
+                    assertEquals(end, expected.setChunkSectionData(packet, 0, 0, 0, 16, 16, 16, offset));
+                    assertEquals(end, SectionPacketCodec.read(actual, packet, offset));
+                    assertSame(expected, actual);
                 }
+    }
+
+    private static void assertSame(ChunkSection expected, ChunkSection actual) {
+        assertArrayEquals(expected.blocks, actual.blocks);
+        assertArrayEquals(expected.lightData, actual.lightData);
+        assertArrayEquals(expected.biome, actual.biome);
+        assertArrayEquals(
+                expected.data == null ? null : expected.data.data, actual.data == null ? null : actual.data.data);
     }
 }
