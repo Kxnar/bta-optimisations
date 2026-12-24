@@ -106,11 +106,11 @@ In one of the baseline flights, the view had not finished loading. On an idle ma
 [Build the mod](building.md), then run the benchmark from the repository root. Each invocation tests both clients once in disposable game directories.
 
 ```sh
-python3 bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk
+python3 tools/bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk
 ```
 
-- **Linux** — [bench.py](../bench.py) calls a local headless Sway wrapper at `/home/kenar/.local/bin/agent-gui`. The wrapper is not bundled. Its environment must match [isolated-renderer.sh](../src/test/isolated-renderer.sh).
-- **Windows** — Use `python` in PowerShell. [winbench.py](../winbench.py) uses a private Win32 desktop, which can affect frame pacing. Check the renderer and presentation mode in the log.
+- **Linux** — [bench.py](../tools/bench.py) calls a local headless Sway wrapper at `/home/kenar/.local/bin/agent-gui`. The wrapper is not bundled.
+- **Windows** — Use `python` in PowerShell. [winbench.py](../tools/winbench.py) uses a private Win32 desktop, which can affect frame pacing. Check the renderer and presentation mode in the log.
 - **Laptops** — Let the machine cool to the same temperature between runs. Forcing the GPU to its highest clock reduced CPU throughput on the 5700U.
 
 | Output | Meaning |

@@ -1,0 +1,252 @@
+/*
+ * ./gradlew build         compile, test, and make build/libs/bta-optimisations-VERSION.jar
+ * ./gradlew test --tests '*LightUpdateStack*'
+ * ./gradlew runGame       play with the mod in run/ (add --debug-jvm to attach a debugger to port 5005)
+ * ./gradlew installMod    build, then update every Prism instance that already has the mod
+ * ./gradlew spotlessApply format the code
+ * ./gradlew hashClient    after a change to targets.properties or to a new version of BTA
+ *
+ * The game itself cannot be downloaded from here. It comes from an instance in Prism Launcher.
+ */
+import groovy.json.JsonOutput
+import java.security.MessageDigest
+
+plugins {
+    id 'java'
+    id 'com.diffplug.spotless' version '8.12.0'
+}
+
+group = 'dev.kxnar.bta'
+
+// ---- Finding the game.
+
+boolean windows = System.getProperty('os.name').startsWith('Windows')
+String home = System.getProperty('user.home')
+File prism = file(property('prismDirectory') ?: windows
+        ? "${System.getenv('APPDATA')}/PrismLauncher" : "$home/.local/share/PrismLauncher")
+File libraries = new File(prism, 'libraries')
+String loaderName = 'fabric-loader-0.18.4-bta.11.jar'
+
+/** The instance that was asked for, or else the first that has the right loader. */
+File instance = new File(prism, 'instances/' + (property('prismInstance') ?: (new File(prism, 'instances').listFiles() ?: [])
+        .findAll { new File(it, "libraries/$loaderName").file }*.name.sort().find() ?: 'BTA'))
+
+File loader = new File(instance, "libraries/$loaderName")
+File client = new File(libraries, 'net/betterthanadventure/bta-client/v8.0.1/bta-client-v8.0.1-client.jar')
+File mixin = new File(libraries, 'net/fabricmc/sponge-mixin/0.17.0+mixin.0.8.7/sponge-mixin-0.17.0+mixin.0.8.7.jar')
+File beta = new File(libraries, 'com/mojang/minecraft/b1.7.3/minecraft-b1.7.3-client.jar')
+
+/** Our patches refer to exact places in these files, so a different version would fail in ways that are hard to understand. */
+def expectedHashes = [
+        (loader): 'd498d0279a4a72fbc95b56a9c9f8be4ffc5838d516423ec11f21899abe86e4f9',
+        (client): '389f042bfd5c02f2bb282303a679a2371e6d6d8c80c6d7afec0a9f48c749b982',
+        (mixin) : 'e7889fcd185e4199052dcbcf0fe2128581cbf8630aea7feb37429667b1ba49a9',
+]
+
+def sha256 = { byte[] data -> MessageDigest.getInstance('SHA-256').digest(data).encodeHex().toString() }
+
+def checkGame = tasks.register('checkGame') {
+    description = 'Checks that Prism has the versions of the game, the loader and Mixin that this mod is written for.'
+    inputs.files(expectedHashes.keySet()).optional()
+    def marker = layout.buildDirectory.file('checkGame')
+    outputs.file(marker)
+    doLast {
+        expectedHashes.each { file, hash ->
+            if (!file.file) throw new GradleException("$file is missing. Install Better than Adventure! 8.0.1 with "
+                    + "BTA Fabric Loader 0.18.4-bta.11 in Prism Launcher, or see gradle.properties if it is somewhere else.")
+            if (sha256(file.bytes) != hash) throw new GradleException("$file is not the version this mod is written for.")
+        }
+        marker.get().asFile.text = 'ok'
+    }
+}
+
+// ---- Compiling.
+
+layout.buildDirectory = file(System.getenv('BTA_BUILD_DIR') ?: 'build')
+
+repositories {
+    mavenCentral()
+}
+
+sourceSets {
+    /** The mod for tools/bench.py. It also has to work without ours, so it sees only the game. */
+    bench
+}
+
+configurations {
+    /** What the game has at run time. */
+    game
+    /** Libraries that the game lacks. They go into our jar. */
+    bundled {
+        transitive = false
+    }
+    compileOnly.extendsFrom game, bundled
+    testImplementation.extendsFrom game, bundled
+    benchCompileOnly.extendsFrom game
+}
+
+def lwjgl = '3.3.3'
+def natives = windows ? 'natives-windows' : 'natives-linux'
+
+dependencies {
+    game files(loader, client, beta, mixin)
+    ['asm', 'asm-analysis', 'asm-commons', 'asm-tree', 'asm-util'].each { game "org.ow2.asm:$it:9.9" }
+    ['lwjgl', 'lwjgl-glfw', 'lwjgl-openal', 'lwjgl-opengl', 'lwjgl-stb'].each {
+        game "org.lwjgl:$it:$lwjgl"
+        game "org.lwjgl:$it:$lwjgl:$natives"
+    }
+    // The loader brings this along inside its jar.
+    compileOnly 'io.github.llamalad7:mixinextras-common:0.5.0'
+    benchCompileOnly 'io.github.llamalad7:mixinextras-common:0.5.0'
+
+    bundled "org.lwjgl:lwjgl-vulkan:$lwjgl"
+    bundled "org.lwjgl:lwjgl-shaderc:$lwjgl"
+    bundled "org.lwjgl:lwjgl-shaderc:$lwjgl:natives-linux"
+    bundled "org.lwjgl:lwjgl-shaderc:$lwjgl:natives-windows"
+
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    dependsOn checkGame
+    options.encoding = 'UTF-8'
+    options.release = 17
+    // Mixin finds annotation processors on the class path, which only matter for obfuscated games.
+    options.compilerArgs += ['-proc:none']
+}
+
+spotless {
+    java {
+        target 'src/*/java/**/*.java', 'tools/*.java'
+        palantirJavaFormat('2.103.0').formatJavadoc(false)
+    }
+}
+
+// ---- Packing.
+
+processResources {
+    def values = [version: version.toString()]
+    inputs.properties(values)
+    filesMatching('fabric.mod.json') { expand(values) }
+}
+
+/** Fabric only loads a library from inside a mod if it has a fabric.mod.json. */
+def wrapLibraries = tasks.register('wrapLibraries')
+configurations.bundled.dependencies.each { ModuleDependency dependency ->
+    String classifier = dependency.artifacts ? '-' + dependency.artifacts.first().classifier : ''
+    String library = dependency.name + classifier
+    def wrap = tasks.register("wrap-$library", Jar) {
+        archiveFileName = "${dependency.name}-$lwjgl${classifier}.jar"
+        destinationDirectory = layout.buildDirectory.dir('wrapped')
+        def original = configurations.bundled.filter { it.name == "${dependency.name}-$lwjgl${classifier}.jar" }
+        from({ zipTree(original.singleFile) }) {
+            exclude 'META-INF/MANIFEST.MF', 'META-INF/versions/**', '**/*.git', '**/*.sha1', '**/module-info.class'
+        }
+        def info = resources.text.fromString(JsonOutput.toJson([
+                schemaVersion: 1, id: "org_lwjgl_$library".toString(), version: lwjgl, name: library.toString(),
+                custom: ['fabric-loom:generated': true]]))
+        from(info) { rename { 'fabric.mod.json' } }
+    }
+    wrapLibraries.configure { dependsOn wrap }
+}
+
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+jar {
+    dependsOn wrapLibraries
+    from(layout.buildDirectory.dir('wrapped')) { into 'META-INF/jars' }
+}
+
+def benchJar = tasks.register('benchJar', Jar) {
+    description = 'The mod that tools/bench.py loads into the game to drive and measure it.'
+    archiveFileName = 'bench.jar'
+    destinationDirectory = layout.buildDirectory
+    from sourceSets.bench.output
+}
+
+// ---- Testing and running.
+
+test {
+    useJUnitPlatform()
+    // Some classes of the game write files into the directory they are started in.
+    workingDir = temporaryDir
+    testLogging { exceptionFormat = 'full' }
+    maxParallelForks = Math.max(1, Runtime.runtime.availableProcessors().intdiv(4))
+}
+
+tasks.register('runGame', JavaExec) {
+    description = 'Starts the game with the mod, in run/. Settings: --args, or -Dbtaopt.NAME=VALUE in jvmArgs.'
+    dependsOn jar
+    File game = file('run')
+    File modJar = jar.archiveFile.get().asFile
+    classpath = configurations.game
+    mainClass = 'net.fabricmc.loader.impl.launch.knot.KnotClient'
+    args '--gameDir', game.path, '--username', 'Developer'
+    workingDir = game
+    jvmArgs '-Xmx2g'
+    systemProperties System.properties.findAll { it.key.toString().startsWith('btaopt.') }
+    File resources = new File(instance, 'minecraft/resources')
+    doFirst {
+        new File(game, 'mods').mkdirs()
+        new File(game, 'mods').listFiles().findAll { it.name.startsWith('bta-optimisations-') }*.delete()
+        java.nio.file.Files.copy(modJar.toPath(), new File(game, "mods/${modJar.name}").toPath())
+        File link = new File(game, 'resources')
+        if (!link.exists()) java.nio.file.Files.createSymbolicLink(link.toPath(), resources.toPath())
+    }
+}
+
+/** For the Python scripts in tools/, so that they do not have to look for the game themselves. */
+def describeGame = tasks.register('describeGame') {
+    def file = layout.buildDirectory.file('game.json')
+    def modJar = jar.archiveFile
+    def benchFile = benchJar.flatMap { it.archiveFile }
+    def paths = [prism: prism.path, instance: instance.path, loader: loader.path]
+    def classpath = configurations.game
+    inputs.files(classpath)
+    inputs.property('paths', paths)
+    outputs.file(file)
+    doLast {
+        file.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(paths + [
+                classpath: classpath.files*.path, mod: modJar.get().asFile.path, bench: benchFile.get().asFile.path]))
+    }
+}
+
+def testTools = tasks.register('testTools', Exec) {
+    description = 'Tests the Python scripts.'
+    dependsOn describeGame
+    workingDir 'tools'
+    environment 'PYTHONDONTWRITEBYTECODE', '1'
+    commandLine windows ? 'python' : 'python3', '-m', 'unittest', 'discover', '-s', 'tests'
+}
+
+check.dependsOn testTools, tasks.named('compileBenchJava')
+
+tasks.register('installMod', Exec) {
+    description = 'Updates every Prism instance that already has the mod.'
+    dependsOn build, describeGame
+    workingDir 'tools'
+    commandLine windows ? 'python' : 'python3', 'install.py', 'update'
+}
+
+// ---- Keeping up with BTA.
+
+tasks.register('hashClient') {
+    description = 'Writes the hashes of the client classes named in targets.properties. See docs/porting.md.'
+    dependsOn checkGame
+    File list = file('src/main/resources/dev/kxnar/bta/startup/targets.properties')
+    doLast {
+        new java.util.zip.ZipFile(client).withCloseable { zip ->
+            def names = list.readLines().findAll { it && !it.startsWith('#') }*.tokenize('=')*.first()*.trim()
+            list.text = names.toUnique().sort().collect { name ->
+                def entry = zip.getEntry(name)
+                if (entry == null) throw new GradleException("The client has no $name")
+                "$name=${sha256(zip.getInputStream(entry).bytes)}\n"
+            }.join()
+        }
+    }
+}

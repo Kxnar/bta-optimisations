@@ -1,13 +1,29 @@
 {
   "schemaVersion": 1,
   "id": "btaoptimisations",
-  "version": "0.2.0",
+  "version": "${version}",
   "name": "BTA Optimisations",
   "environment": "client",
-  "mixins": ["btaopt.mixins.json"],
+  "mixins": [
+    "btaopt.mixins.json"
+  ],
   "depends": {
     "fabricloader": ">=0.18.4-bta.11",
     "minecraft": "=8.0.1",
     "java": ">=17"
-  }
+  },
+  "jars": [
+    {
+      "file": "META-INF/jars/lwjgl-vulkan-3.3.3.jar"
+    },
+    {
+      "file": "META-INF/jars/lwjgl-shaderc-3.3.3.jar"
+    },
+    {
+      "file": "META-INF/jars/lwjgl-shaderc-3.3.3-natives-linux.jar"
+    },
+    {
+      "file": "META-INF/jars/lwjgl-shaderc-3.3.3-natives-windows.jar"
+    }
+  ]
 }
