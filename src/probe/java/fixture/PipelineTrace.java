@@ -1,7 +1,15 @@
 package fixture;
 
-import java.util.*;
-import net.minecraft.client.render.terrain.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.client.render.terrain.ChunkRenderer;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.VertexBuffer;
 
 /** Diagnostic only. Observe existing identities without changing renderer or queue decisions. */
 public final class PipelineTrace {

@@ -1,8 +1,12 @@
 package fixture;
 
 import java.util.Map;
-import net.minecraft.client.render.item.model.*;
-import net.minecraft.core.item.*;
+import net.minecraft.client.render.item.model.ItemModel;
+import net.minecraft.client.render.item.model.ItemModelDispatcher;
+import net.minecraft.client.render.item.model.ItemModelStandard;
+import net.minecraft.core.item.Item;
+import net.minecraft.core.item.ItemStack;
+import net.minecraft.core.item.Items;
 
 final class ItemModelsCheck {
     @SuppressWarnings("unchecked")

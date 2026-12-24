@@ -1,9 +1,13 @@
 package fixture;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.*;
+import net.minecraft.client.gui.ButtonElement;
+import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.gui.ScreenPause;
 import net.minecraft.client.player.controller.PlayerControllerSP;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.world.chunk.ChunkLoader;
 import net.minecraft.core.world.pos.TilePos;
 import org.lwjgl.opengl.GL41;
 
@@ -11,14 +15,13 @@ import org.lwjgl.opengl.GL41;
 public final class QuitTrial {
     private static final boolean ENABLED = Boolean.getBoolean("fixture.quitTrial");
     private static volatile int phase;
-    private static final java.util.concurrent.atomic.AtomicBoolean failed =
-            new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean failed = new AtomicBoolean();
     private static long opened, clicked, returned, deadline;
     private static boolean idleOnReturn;
     private static long titleBegin, titleEnd;
     private static int interveningSwaps;
     private static Thread generator;
-    private static net.minecraft.core.world.chunk.ChunkLoader loader;
+    private static ChunkLoader loader;
 
     public static boolean failWrite() {
         return phase >= 3
@@ -143,7 +146,7 @@ public final class QuitTrial {
                 long end = System.nanoTime();
                 if (Lifecycle.ENABLED) {
                     try {
-                        long forced = (long) Class.forName("dev.kxnar.bta.FinalWrites")
+                        long forced = (long) Class.forName("dev.kxnar.bta.save.WorldCloser")
                                 .getMethod("lastForced")
                                 .invoke(null);
                         if (forced != 0) {

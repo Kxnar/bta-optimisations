@@ -1,30 +1,97 @@
 package fixture;
 
+import com.mojang.nbt.tags.CompoundTag;
+import com.mojang.nbt.tags.ListTag;
+import it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.awt.image.BufferedImage;
-import java.io.*;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.OutputStream;
+import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
-import java.nio.file.*;
-import java.security.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
 import javax.imageio.ImageIO;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.guidebook.*;
-import net.minecraft.client.gui.guidebook.crafting.*;
-import net.minecraft.client.render.terrain.*;
-import net.minecraft.client.render.texture.stitcher.*;
+import net.minecraft.client.gui.guidebook.GuidebookPageManager;
+import net.minecraft.client.gui.guidebook.GuidebookSections;
+import net.minecraft.client.gui.guidebook.crafting.GuidebookSectionCrafting;
+import net.minecraft.client.gui.guidebook.crafting.RecipeEntryCraftingGroup;
+import net.minecraft.client.gui.guidebook.crafting.RecipePageCrafting;
+import net.minecraft.client.gui.toasts.GuiElementToastsHud;
+import net.minecraft.client.option.GameSettings;
+import net.minecraft.client.player.controller.PlayerControllerSP;
+import net.minecraft.client.render.dynamictexture.DynamicTexture;
+import net.minecraft.client.render.particle.Particle;
+import net.minecraft.client.render.terrain.ChunkRenderer;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
+import net.minecraft.client.render.terrain.VertexBuffer;
+import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
+import net.minecraft.client.render.texture.stitcher.IconCoordinate;
+import net.minecraft.client.render.texture.stitcher.TextureRegistry;
+import net.minecraft.client.sound.SoundEntry;
+import net.minecraft.client.sound.SoundRepository;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.data.registry.Registries;
 import net.minecraft.core.data.registry.recipe.RecipeSymbol;
-import net.minecraft.core.data.registry.recipe.entry.*;
+import net.minecraft.core.data.registry.recipe.SearchQuery;
+import net.minecraft.core.data.registry.recipe.entry.RecipeEntryCraftingShaped;
+import net.minecraft.core.data.registry.recipe.entry.RecipeEntryCraftingShapeless;
 import net.minecraft.core.entity.EntityItem;
-import net.minecraft.core.item.*;
+import net.minecraft.core.enums.LightLayer;
+import net.minecraft.core.item.ItemStack;
+import net.minecraft.core.item.Items;
 import net.minecraft.core.player.inventory.container.ContainerCrafting;
+import net.minecraft.core.util.collection.NamespaceID;
 import net.minecraft.core.util.debug.Debug;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.Dimension;
+import net.minecraft.core.world.PortalHandler;
+import net.minecraft.core.world.SpawnerMobs;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.biome.provider.BiomeProviderOverworld;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkCache;
+import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
+import net.minecraft.core.world.chunk.ChunkSection;
+import net.minecraft.core.world.chunk.provider.ChunkProviderThreaded;
+import net.minecraft.core.world.chunk.reader.ChunkReader;
+import net.minecraft.core.world.chunk.reader.ChunkReaderVersion2;
+import net.minecraft.core.world.chunk.reader.ChunkReaderVersion3;
+import net.minecraft.core.world.config.spawning.SpawnerConfig;
 import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
-import net.minecraft.core.world.pos.*;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld;
+import net.minecraft.core.world.pos.ChunkPos;
+import net.minecraft.core.world.pos.ChunkSectionTilePos;
+import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.save.mcregion.RegionFile;
+import net.minecraft.core.world.save.mcregion.RegionFileCache;
+import org.joml.primitives.AABBd;
+import org.joml.primitives.AABBdc;
 import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL41;
+import org.lwjgl.opengl.GL43;
 
 final class Checks {
     private final MessageDigest digest;
@@ -83,10 +150,10 @@ final class Checks {
 
     void generation(Minecraft mc) throws Exception {
         var world = mc.currentWorld;
-        if (!(world.getBiomeProvider() instanceof net.minecraft.core.world.biome.provider.BiomeProviderOverworld))
+        if (!(world.getBiomeProvider() instanceof BiomeProviderOverworld))
             throw new AssertionError("expected the overworld");
-        var generator = new net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld(world);
-        var density = new net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld(world);
+        var generator = new ChunkGeneratorOverworld(world);
+        var density = new DensityGeneratorOverworld(world);
         // The test owns this generator. These chunks never enter the provider or the save.
         Random positions = new Random(115279);
         Chunk[] chunks = new Chunk[64];
@@ -173,7 +240,7 @@ final class Checks {
         for (int batch = 0; batch < 8; batch++) {
             for (int j = 0; j < 410; j++) {
                 int x = rng.nextInt(48) - 24, z = rng.nextInt(48) - 24, y = 64 + rng.nextInt(128);
-                var layer = net.minecraft.core.enums.LightLayer.values()[j & 1];
+                var layer = LightLayer.values()[j & 1];
                 engine.scheduleLightingUpdate(layer, x, y, z, x + 1, y, z);
                 engine.scheduleLightingUpdate(layer, x, y - 1, z, x, y, z);
             }
@@ -198,7 +265,7 @@ final class Checks {
         engine.setWorld(mc.currentWorld);
         ((Random) Scenario.field(engine, "rand")).setSeed(455L);
         List<Integer> events = new ArrayList<>();
-        class TestParticle extends net.minecraft.client.render.particle.Particle {
+        class TestParticle extends Particle {
             final int id;
             int remaining;
 
@@ -316,7 +383,7 @@ final class Checks {
 
     void guide() throws Exception {
         GuidebookSections.init();
-        var recipes = net.minecraft.core.data.registry.Registries.RECIPES.getAllCraftingRecipes();
+        var recipes = Registries.RECIPES.getAllCraftingRecipes();
         var index = new IdentityHashMap<Object, Integer>();
         for (int i = 0; i < recipes.size(); i++) index.put(recipes.get(i), i);
         var manager = new GuidebookPageManager();
@@ -337,8 +404,7 @@ final class Checks {
                 "stone",
                 ""
             }) {
-                GuidebookPageManager.searchQuery =
-                        text.isEmpty() ? null : net.minecraft.core.data.registry.recipe.SearchQuery.resolve(text);
+                GuidebookPageManager.searchQuery = text.isEmpty() ? null : SearchQuery.resolve(text);
                 manager.updatePages();
                 for (var section : GuidebookSections.getSectionList()) data.writeInt(manager.getSectionIndex(section));
                 for (var page : manager.getPages()) {
@@ -393,7 +459,7 @@ final class Checks {
     }
 
     void recipes() throws Exception {
-        var registry = net.minecraft.core.data.registry.Registries.RECIPES;
+        var registry = Registries.RECIPES;
         var recipes = registry.getAllCraftingRecipes();
         int cases = 0;
         var index = new IdentityHashMap<Object, Integer>();
@@ -468,43 +534,36 @@ final class Checks {
     }
 
     void reads(Minecraft mc) throws Exception {
-        var names = new it.unimi.dsi.fastutil.ints.Int2ObjectArrayMap<String>();
+        var names = new Int2ObjectArrayMap<String>();
         names.put(0, "minecraft:overworld.plains");
         names.put(2, "not-present");
         names.put(4, "minecraft:overworld.forest");
         for (int version : new int[] {2, 3}) {
-            var tag = new com.mojang.nbt.tags.CompoundTag();
-            var sections = new com.mojang.nbt.tags.ListTag();
+            var tag = new CompoundTag();
+            var sections = new ListTag();
             tag.putList("Sections", sections);
-            var section = new com.mojang.nbt.tags.CompoundTag();
+            var section = new CompoundTag();
             sections.addTag(section);
             section.putInt("yPos", 3);
             byte[] bytes = new byte[512];
             for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) ((i / 13) % 7 - 2);
             section.putByteArray("BiomeMap", bytes);
-            net.minecraft.core.world.chunk.reader.ChunkReader reader = version == 2
-                    ? new net.minecraft.core.world.chunk.reader.ChunkReaderVersion2(tag)
-                    : new net.minecraft.core.world.chunk.reader.ChunkReaderVersion3(tag);
+            ChunkReader reader = version == 2 ? new ChunkReaderVersion2(tag) : new ChunkReaderVersion3(tag);
             digest.update(reader.getBiomeMap(3, names));
             digest.update(reader.getBiomeMap(4, names));
         }
         File root = new File("region-check");
-        var region = net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -1, 1);
-        if (region != net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -2, 2))
+        var region = RegionFileCache.loadRegionFileFromCoords(root, -1, 1);
+        if (region != RegionFileCache.loadRegionFileFromCoords(root, -2, 2))
             throw new AssertionError("region identity");
-        if (region == net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, 0, 1))
-            throw new AssertionError("stale region");
-        net.minecraft.core.world.save.mcregion.RegionFileCache.flushCache();
-        if (region == net.minecraft.core.world.save.mcregion.RegionFileCache.loadRegionFileFromCoords(root, -1, 1))
-            throw new AssertionError("closed region");
+        if (region == RegionFileCache.loadRegionFileFromCoords(root, 0, 1)) throw new AssertionError("stale region");
+        RegionFileCache.flushCache();
+        if (region == RegionFileCache.loadRegionFileFromCoords(root, -1, 1)) throw new AssertionError("closed region");
         // No portal may be generated by a lookup in an empty flat world.
-        if (new net.minecraft.core.world.PortalHandler()
+        if (new PortalHandler()
                 .attemptToTeleportToClosestPortal(
-                        mc.currentWorld,
-                        mc.thePlayer,
-                        null,
-                        net.minecraft.core.world.Dimension.OVERWORLD,
-                        net.minecraft.core.world.Dimension.NETHER)) throw new AssertionError("unexpected portal");
+                        mc.currentWorld, mc.thePlayer, null, Dimension.OVERWORLD, Dimension.NETHER))
+            throw new AssertionError("unexpected portal");
         report("readers");
     }
 
@@ -524,7 +583,7 @@ final class Checks {
                 .filter(i -> i.width == 16 && i.height == 16)
                 .min(Comparator.comparing(i -> i.namespaceId.toString()))
                 .orElseThrow();
-        var anim = new net.minecraft.client.render.dynamictexture.DynamicTexture(icon) {
+        var anim = new DynamicTexture(icon) {
             public void postInit() {}
 
             public void update() {}
@@ -534,7 +593,7 @@ final class Checks {
         inset.iconX = icon.iconX + 4;
         inset.iconY = icon.iconY + 4;
         inset.setDimension(8, 8);
-        var patch = new net.minecraft.client.render.dynamictexture.DynamicTexture(inset) {
+        var patch = new DynamicTexture(inset) {
             public void postInit() {}
 
             public void update() {}
@@ -570,12 +629,12 @@ final class Checks {
     }
 
     void spawning(Minecraft mc) throws Exception {
-        var positions = net.minecraft.core.world.SpawnerMobs.class.getDeclaredField("ELIGIBLE_CHUNKS_FOR_SPAWNING");
+        var positions = SpawnerMobs.class.getDeclaredField("ELIGIBLE_CHUNKS_FOR_SPAWNING");
         positions.setAccessible(true);
         var calls = new ArrayList<String>();
-        var config = new net.minecraft.core.world.config.spawning.SpawnerConfig() {
+        var config = new SpawnerConfig() {
             @Override
-            public boolean canMobSpawn(net.minecraft.core.util.collection.NamespaceID key) {
+            public boolean canMobSpawn(NamespaceID key) {
                 calls.add(key.toString());
                 return false;
             }
@@ -585,7 +644,7 @@ final class Checks {
         try {
             for (double position : new double[] {8.5, 8.5, -0.01, -48.5, -60, 49, 8.5, 8.5}) {
                 mc.thePlayer.x = position;
-                int n = net.minecraft.core.world.SpawnerMobs.performSpawning(mc.currentWorld, config);
+                int n = SpawnerMobs.performSpawning(mc.currentWorld, config);
                 if (n != 0) throw new AssertionError("spawning override");
                 for (Object item : (Set<?>) positions.get(null)) {
                     ChunkPos cell = (ChunkPos) item;
@@ -606,15 +665,14 @@ final class Checks {
         var w = mc.currentWorld;
         var root = Files.createDirectory(Path.of("save-barrier")).toFile();
         var loader = new ChunkLoaderRegionAsync(root);
-        var lock = (java.util.concurrent.locks.Lock) Scenario.field(loader, "lockChunksToSave");
-        var held = new java.util.concurrent.CountDownLatch(1);
-        var release = new java.util.concurrent.CountDownLatch(1);
+        var lock = (Lock) Scenario.field(loader, "lockChunksToSave");
+        var held = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
         Thread worker = new Thread(() -> {
             lock.lock();
             try {
                 held.countDown();
-                if (!release.await(10, java.util.concurrent.TimeUnit.SECONDS))
-                    throw new AssertionError("fixture lock timeout");
+                if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("fixture lock timeout");
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } finally {
@@ -623,10 +681,10 @@ final class Checks {
         });
         worker.start();
         try {
-            if (!held.await(10, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError();
+            if (!held.await(10, TimeUnit.SECONDS)) throw new AssertionError();
             boolean busy = loader.isSaving();
             System.out.println("AUDIT empty queue with writer locked, busy=" + busy);
-            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations") && !busy)
+            if (FabricLoader.getInstance().isModLoaded("btaoptimisations") && !busy)
                 throw new AssertionError("unprotected last write");
         } finally {
             release.countDown();
@@ -683,8 +741,7 @@ final class Checks {
             var block = i == 1 ? Blocks.BASALT : Blocks.STONE;
             if (!mc.currentWorld.setBlockTypeNotify(cell, block)) throw new AssertionError("sentinel write failed");
             var provider = mc.currentWorld.getChunkProvider();
-            var worker = (net.minecraft.core.world.chunk.provider.ChunkProviderThreaded.ChunkGenThread)
-                    Scenario.field(provider, "genThread");
+            var worker = (ChunkProviderThreaded.ChunkGenThread) Scenario.field(provider, "genThread");
             // Cover sleeping, active and rapid re-entry. These requests are deliberately
             // outside the resident area and never published into a live world.
             if (i != 0) for (int k = 0; k < 48; k++) worker.queueChunk(new ChunkPos(-125 - i, 160 + k));
@@ -703,10 +760,10 @@ final class Checks {
             }
             System.out.println(
                     "CLOSE workerAlive=" + worker.isAlive() + " prepared=" + retained + " pending=" + pending);
-            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")
+            if (FabricLoader.getInstance().isModLoaded("btaoptimisations")
                     && (worker.isAlive() || retained != 0 || pending != 0))
                 throw new AssertionError("worker survived close");
-            mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
+            mc.playerController = new PlayerControllerSP(mc);
             mc.startWorld("Trial");
             mc.displayScreen(null);
             if (mc.currentWorld.getBlockType(cell) != block) throw new AssertionError("missing sentinel");
@@ -717,7 +774,7 @@ final class Checks {
     void collision(Minecraft mc) throws Exception {
         var rng = new Random(329713);
         var pos = new TilePos();
-        var out = new ArrayList<org.joml.primitives.AABBdc>();
+        var out = new ArrayList<AABBdc>();
         var types = List.of(
                 Blocks.STONE,
                 Blocks.DIRT,
@@ -737,7 +794,7 @@ final class Checks {
                 case 3 -> Math.nextUp(1.0);
                 default -> rng.nextDouble() * 4 - 2;
             };
-            var sweep = new org.joml.primitives.AABBd(x + d, y, z, x + d + 1, y + 1, z + 1);
+            var sweep = new AABBd(x + d, y, z, x + d + 1, y + 1, z + 1);
             out.clear();
             types.get((i / 5) % types.size()).getCollisionAABBs(mc.currentWorld, pos, sweep, out);
             data.writeInt(out.size());
@@ -755,9 +812,9 @@ final class Checks {
 
     void bands(Minecraft mc) throws Exception {
         Chunk sample = new Chunk(mc.currentWorld, new ChunkPos(1024, -1024));
-        java.lang.reflect.Method mask = null;
-        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")
-                && !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe"))
+        Method mask = null;
+        if (FabricLoader.getInstance().isModLoaded("btaoptimisations")
+                && !FabricLoader.getInstance().isModLoaded("halplibe"))
             mask = sample.getClass().getMethod("btaopt$bands");
         int ticking = Blocks.GRASS.id();
         if (!Blocks.shouldTick[ticking]) throw new AssertionError("grass tick flag");
@@ -805,7 +862,7 @@ final class Checks {
     }
 
     void climate() throws Exception {
-        var map = net.minecraft.core.world.biome.provider.BiomeProviderOverworld.class.getDeclaredField("brm");
+        var map = BiomeProviderOverworld.class.getDeclaredField("brm");
         map.setAccessible(true);
         var lookup = Scenario.field(map.get(null), "lookup");
         byte[] cells = (byte[]) Scenario.field(lookup, "lookup");
@@ -815,7 +872,7 @@ final class Checks {
     }
 
     void sound() throws Exception {
-        var events = net.minecraft.client.sound.SoundRepository.SOUNDS.getAllEvents();
+        var events = SoundRepository.SOUNDS.getAllEvents();
         int count = 0;
         for (var event : events)
             for (var entry : event.getEntryBag().getEntries()) {
@@ -832,7 +889,7 @@ final class Checks {
             }
         // Exercise a negative lookup, resource arrival, removal, directory and replacement.
         var event = events.get(0);
-        var test = new net.minecraft.client.sound.SoundEntry(
+        var test = new SoundEntry(
                 event,
                 Minecraft.getMinecraft().texturePackList.getDefaultTexturePack(),
                 "test.ogg",
@@ -844,7 +901,7 @@ final class Checks {
                 16,
                 false,
                 false,
-                net.minecraft.client.sound.SoundEntry.Type.FILE);
+                SoundEntry.Type.FILE);
         var field = test.getClass().getDeclaredField("file");
         field.setAccessible(true);
         Path temp = Files.createTempDirectory(Path.of("").toAbsolutePath(), "sounds");
@@ -922,7 +979,7 @@ final class Checks {
             mc.worldRenderer.fogManager.updateBrightness();
             mc.ppm.tick();
         }
-        mc.guiToasts = new net.minecraft.client.gui.toasts.GuiElementToastsHud(mc);
+        mc.guiToasts = new GuiElementToastsHud(mc);
         Debug.push("root");
         try {
             mc.renderer.beginRenderGame(1.0f);
@@ -938,16 +995,10 @@ final class Checks {
     }
 
     private static void stale(Minecraft mc, List<ChunkSection> sections, int cx) throws Exception {
-        if (!net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations")) return;
+        if (!FabricLoader.getInstance().isModLoaded("btaoptimisations")) return;
         var type = Class.forName("dev.kxnar.bta.mesh.SectionJob");
-        var prepare = type.getMethod(
-                "prepare",
-                net.minecraft.core.world.World.class,
-                ChunkCache.class,
-                TilePos.class,
-                long.class,
-                int.class);
-        var valid = type.getMethod("valid", net.minecraft.core.world.World.class, TilePos.class, long.class);
+        var prepare = type.getMethod("prepare", World.class, ChunkCache.class, TilePos.class, long.class, int.class);
+        var valid = type.getMethod("valid", World.class, TilePos.class, long.class);
         var w = mc.currentWorld;
         var origin = new TilePos(cx * 16, 96, -16);
         var cache = new ChunkCache(w, new TilePos(origin).sub(1, 1, 1), new TilePos(origin).add(17, 17, 17), true);
@@ -962,13 +1013,13 @@ final class Checks {
                                 .invoke(null));
         for (int change = 0; change < 7; change++) {
             Object pending = batch
-                    ? type.getMethod("speculate", net.minecraft.core.world.World.class, TilePos.class, long.class)
+                    ? type.getMethod("speculate", World.class, TilePos.class, long.class)
                             .invoke(null, w, origin, 11L)
                     : null;
             if (batch && pending == null) throw new AssertionError("no speculative snapshot");
             Object job = prepare.invoke(null, w, cache, origin, 11L, 2097152);
             if (job == null) throw new AssertionError("mesh capture inactive");
-            var ao = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION;
+            var ao = GameSettings.AMBIENT_OCCLUSION;
             var original = ao.value;
             var current = new TilePos(origin);
             try {
@@ -1011,27 +1062,21 @@ final class Checks {
     void meshes(Minecraft mc) throws Exception {
         var renderer = (TerrainRendererMultiDraw) mc.terrainRenderer;
         var world = mc.currentWorld;
-        var oldAO = net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value;
+        var oldAO = GameSettings.AMBIENT_OCCLUSION.value;
         var rng = new Random(134513L);
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
-        System.out.println("FIXTURE OpenGL43=" + org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
+        System.out.println("FIXTURE OpenGL43=" + GL.getCapabilities().OpenGL43);
         int[] materials = {Blocks.STONE.id(), Blocks.BASALT.id(), Blocks.GRANITE.id(), Blocks.DIRT.id()};
         var buf = BufferUtils.createByteBuffer(131072);
         int count = 0;
         try {
             for (int cx : new int[] {-1, 0}) {
-                var chunkRenderer = (ChunkRendererMultiDraw) renderer.createChunkRenderer(
-                        world, new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), cx * 16, 96, -16, 16);
+                var chunkRenderer = (ChunkRendererMultiDraw)
+                        renderer.createChunkRenderer(world, new ObjectArrayList<>(), cx * 16, 96, -16, 16);
                 // An ordinary subclass uses BTA's complete synchronous traversal. Both renderers
                 // share the same live model objects, including their per-JVM HashMap face order.
-                var reference = new ChunkRendererMultiDraw(
-                        renderer,
-                        world,
-                        new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(),
-                        cx * 16,
-                        96,
-                        -16,
-                        16) {};
+                var reference =
+                        new ChunkRendererMultiDraw(renderer, world, new ObjectArrayList<>(), cx * 16, 96, -16, 16) {};
                 List<ChunkSection> sections = new ArrayList<>();
                 List<short[]> old = new ArrayList<>();
                 List<byte[]> lights = new ArrayList<>();
@@ -1046,7 +1091,7 @@ final class Checks {
                         }
                 try {
                     for (int pass = 0; pass < 24; pass++) {
-                        net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value = (pass & 1) == 0;
+                        GameSettings.AMBIENT_OCCLUSION.value = (pass & 1) == 0;
                         for (var section : sections) {
                             section.blocks = new short[4096];
                             section.lightData = new byte[4096];
@@ -1066,22 +1111,21 @@ final class Checks {
                         chunkRenderer.reset();
                         chunkRenderer.setDirty(true);
                         boolean occupied = Boolean.getBoolean("btaopt.gpuUpload")
-                                && org.lwjgl.opengl.GL.getCapabilities().OpenGL43
+                                && GL.getCapabilities().OpenGL43
                                 && (pass == 9 || pass == 17);
                         int reserved = 0;
                         if (occupied) {
                             reserved = GL41.glGenBuffers();
-                            GL41.glBindBuffer(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER, reserved);
-                            GL41.glBufferData(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER, 64, GL41.GL_STREAM_DRAW);
+                            GL41.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, reserved);
+                            GL41.glBufferData(GL43.GL_SHADER_STORAGE_BUFFER, 64, GL41.GL_STREAM_DRAW);
                         }
                         try {
                             if (!chunkRenderer.rebuild(true)) throw new AssertionError("mesh failed");
-                            if (occupied
-                                    && GL41.glGetInteger(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER_BINDING)
-                                            != reserved) throw new AssertionError("overwrote reserved shader buffer");
+                            if (occupied && GL41.glGetInteger(GL43.GL_SHADER_STORAGE_BUFFER_BINDING) != reserved)
+                                throw new AssertionError("overwrote reserved shader buffer");
                         } finally {
                             if (occupied) {
-                                GL41.glBindBuffer(org.lwjgl.opengl.GL43.GL_SHADER_STORAGE_BUFFER, 0);
+                                GL41.glBindBuffer(GL43.GL_SHADER_STORAGE_BUFFER, 0);
                                 GL41.glDeleteBuffers(reserved);
                             }
                         }
@@ -1122,7 +1166,7 @@ final class Checks {
                 }
             }
         } finally {
-            net.minecraft.client.option.GameSettings.AMBIENT_OCCLUSION.value = oldAO;
+            GameSettings.AMBIENT_OCCLUSION.value = oldAO;
             GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, previous);
         }
         System.out.println("AUDIT ordered GPU comparisons=" + count + " crossJvmOrder="

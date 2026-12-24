@@ -1,9 +1,12 @@
 package fixture;
 
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Queue;
 import java.util.concurrent.locks.Lock;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
 import net.minecraft.core.world.pos.ChunkPos;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 
@@ -24,7 +27,7 @@ final class PendingTrial {
             if (queue.chunkExists(world, -32, -32)) throw new AssertionError("unexpected fixture chunk");
             for (Chunk c : chunks) queue.saveChunk(world, c);
             queue.saveChunk(world, chunks[0]);
-            var saved = (java.util.Queue<?>) Scenario.field(queue, "chunksToSave");
+            var saved = (Queue<?>) Scenario.field(queue, "chunksToSave");
             if (saved.size() != 128) throw new AssertionError("wrong pending count");
             for (int pass = 0; pass < (timed ? 4 : 1); pass++) {
                 var trace = new Checks();

@@ -1,7 +1,15 @@
 package dev.kxnar.bta;
 
-import java.io.*;
-import java.util.*;
+import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.CompressedChunkPage;
+import dev.kxnar.bta.save.RegionOutput;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 import java.util.zip.DeflaterOutputStream;
 
 final class CompressionPageTests {
@@ -10,12 +18,12 @@ final class CompressionPageTests {
             for (int extra = 1; extra <= 3; extra++) {
                 boolean flush = false;
                 for (int i = 0; i < extra; i++) if (open + i >= 256) flush = true;
-                assert SaveBatch.space(open, extra) != flush;
+                assert ChunkSaveBatch.space(open, extra) != flush;
             }
         Thread owner = Thread.currentThread();
         Random rng = new Random(7265);
         List<Integer> commits = new ArrayList<>();
-        List<CompressionPage> pages = new ArrayList<>();
+        List<CompressedChunkPage> pages = new ArrayList<>();
         List<ByteArrayOutputStream> targets = new ArrayList<>(), expected = new ArrayList<>();
         for (int size : new int[] {0, 1, 2, 8191, 8192, 8193, 294911, 294912, 294913, 735707}) {
             byte[] input = new byte[size];
@@ -33,7 +41,7 @@ final class CompressionPageTests {
                     commits.add(slot);
                 }
             };
-            var page = new CompressionPage(new RegionOutput(sink), new byte[288 * 1024]);
+            var page = new CompressedChunkPage(new RegionOutput(sink), new byte[288 * 1024]);
             if (size > 0) page.write(input[0]);
             if (size > 1) page.write(input, 1, size - 1);
             Arrays.fill(input, (byte) 0);
@@ -66,7 +74,7 @@ final class CompressionPageTests {
                 committed = true;
             }
         };
-        var bad = new CompressionPage(new RegionOutput(broken), new byte[1024]);
+        var bad = new CompressedChunkPage(new RegionOutput(broken), new byte[1024]);
         bad.write(42);
         try {
             bad.close();
@@ -75,7 +83,7 @@ final class CompressionPageTests {
         } catch (IOException expectedFailure) {
             assert !broken.committed;
         }
-        var incomplete = new CompressionPage(new RegionOutput(broken), new byte[12]);
+        var incomplete = new CompressedChunkPage(new RegionOutput(broken), new byte[12]);
         incomplete.write(42);
         incomplete.complete(false);
         assert !broken.committed;

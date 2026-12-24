@@ -1,13 +1,52 @@
 package bench;
 
+import bench.mixin.Compiled;
+import java.io.BufferedOutputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
-import java.nio.file.*;
-import java.util.*;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.zip.GZIPOutputStream;
+import javax.management.ObjectName;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ButtonElement;
+import net.minecraft.client.gui.Screen;
 import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.gui.ScreenPause;
+import net.minecraft.client.gui.ScreenPhotoMode;
+import net.minecraft.client.gui.chat.ScreenChat;
+import net.minecraft.client.gui.guidebook.ScreenGuidebook;
+import net.minecraft.client.gui.options.ScreenOptions;
+import net.minecraft.client.option.GameSettings;
+import net.minecraft.client.player.controller.PlayerControllerSP;
+import net.minecraft.client.render.OpenGLHelper;
 import net.minecraft.client.render.terrain.ChunkRenderer;
+import net.minecraft.client.util.helper.ScreenShot;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.block.entity.TileEntityChest;
+import net.minecraft.core.entity.EntityItem;
+import net.minecraft.core.entity.animal.MobPig;
+import net.minecraft.core.item.ItemStack;
+import net.minecraft.core.item.Items;
 import net.minecraft.core.player.gamemode.Gamemodes;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.provider.ChunkProviderThreaded;
+import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.settings.WorldConfiguration;
+import net.minecraft.core.world.type.WorldType;
+import net.minecraft.core.world.type.WorldTypeGroups;
+import net.minecraft.core.world.type.WorldTypes;
 
 /**
  * Wall clock benchmark. The same world distance and the same seconds for every
@@ -89,7 +128,7 @@ public final class Bench {
     private static int loaded(Minecraft mc) throws Exception {
         var provider = mc.currentWorld.getChunkProvider();
         // Only the default one of BTA's three providers has this.
-        if (!(provider instanceof net.minecraft.core.world.chunk.provider.ChunkProviderThreaded)) return -1;
+        if (!(provider instanceof ChunkProviderThreaded)) return -1;
         if (loadedField == null) loadedField = find(provider.getClass(), "loadedChunks");
         return ((Map<?, ?>) loadedField.get(provider)).size();
     }
@@ -97,8 +136,7 @@ public final class Bench {
     private static int missing(Minecraft mc) throws Exception {
         if (slots == null) slots = find(mc.renderGlobal.getClass(), "chunkRenderers");
         int k = 0;
-        for (ChunkRenderer r : (ChunkRenderer[]) slots.get(mc.renderGlobal))
-            if (!((bench.mixin.Compiled) r).bench$compiled()) k++;
+        for (ChunkRenderer r : (ChunkRenderer[]) slots.get(mc.renderGlobal)) if (!((Compiled) r).bench$compiled()) k++;
         return k;
     }
 
@@ -111,7 +149,7 @@ public final class Bench {
         if (slots == null) slots = find(mc.renderGlobal.getClass(), "chunkRenderers");
         var all = (ChunkRenderer[]) slots.get(mc.renderGlobal);
         int end = Math.min(all.length, cursor + 1024);
-        for (; cursor < end; cursor++) if (!((bench.mixin.Compiled) all[cursor]).bench$compiled()) counted++;
+        for (; cursor < end; cursor++) if (!((Compiled) all[cursor]).bench$compiled()) counted++;
         if (cursor < all.length) return -1;
         int found = counted;
         cursor = counted = 0;
@@ -132,7 +170,7 @@ public final class Bench {
         if (Parts.ON)
             try {
                 System.out.println("BENCH stock after=" + state + " "
-                        + Class.forName("dev.kxnar.bta.site.Stock")
+                        + Class.forName("dev.kxnar.bta.world.ChunkMemoryPool")
                                 .getMethod("stats")
                                 .invoke(null));
             } catch (Throwable absent) {
@@ -156,9 +194,9 @@ public final class Bench {
     /** What fills the heap, live and dead. */
     private static void heap(int after) {
         try {
-            var text = (String) java.lang.management.ManagementFactory.getPlatformMBeanServer()
+            var text = (String) ManagementFactory.getPlatformMBeanServer()
                     .invoke(
-                            new javax.management.ObjectName("com.sun.management:type=DiagnosticCommand"),
+                            new ObjectName("com.sun.management:type=DiagnosticCommand"),
                             "gcClassHistogram",
                             new Object[] {new String[0]},
                             new String[] {String[].class.getName()});
@@ -169,14 +207,14 @@ public final class Bench {
         }
     }
 
-    private static java.lang.reflect.Method window;
+    private static Method window;
     private static boolean absent;
     /** Our Vulkan renderer collects separate pass timings for a window. Other clients do not have one. */
     private static void profile(int i) {
         if (absent) return;
         try {
             if (window == null)
-                window = Class.forName("dev.kxnar.bta.vk.FrameStats").getMethod("window", int.class);
+                window = Class.forName("dev.kxnar.bta.vulkan.FrameStats").getMethod("window", int.class);
             window.invoke(null, i);
         } catch (Throwable t) {
             absent = true;
@@ -254,28 +292,28 @@ public final class Bench {
     private static void kit(Minecraft mc) {
         var player = mc.thePlayer;
         player.setGamemode(Gamemodes.SURVIVAL);
-        var things = new net.minecraft.core.item.ItemStack[] {
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.ICE, 3),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.GLASS_TINTED, 7),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.TORCH_COAL, 64),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.item.Items.TOOL_SWORD_DIAMOND),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.item.Items.TOOL_PICKAXE_IRON),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.block.Blocks.GRASS, 12),
-            new net.minecraft.core.item.ItemStack(net.minecraft.core.item.Items.FOOD_APPLE, 2)
+        var things = new ItemStack[] {
+            new ItemStack(Blocks.ICE, 3),
+            new ItemStack(Blocks.GLASS_TINTED, 7),
+            new ItemStack(Blocks.TORCH_COAL, 64),
+            new ItemStack(Items.TOOL_SWORD_DIAMOND),
+            new ItemStack(Items.TOOL_PICKAXE_IRON),
+            new ItemStack(Blocks.GRASS, 12),
+            new ItemStack(Items.FOOD_APPLE, 2)
         };
         things[4].setMetadata(60);
         for (int i = 0; i < things.length; i++) player.inventory.setItem(i, things[i]);
         // All around, so that every view has some of them.
         for (int i = 0; i < 12; i++) {
             double a = i * Math.PI / 6;
-            var item = new net.minecraft.core.entity.EntityItem(
+            var item = new EntityItem(
                     mc.currentWorld,
                     px - 5 * Math.sin(a),
                     py - 1.5,
                     pz + 5 * Math.cos(a),
                     things[i % things.length].copy());
             mc.currentWorld.entityJoinedWorld(item);
-            var pig = new net.minecraft.core.entity.animal.MobPig(mc.currentWorld);
+            var pig = new MobPig(mc.currentWorld);
             double x = px - 9 * Math.sin(a + .2), z = pz + 9 * Math.cos(a + .2);
             pig.moveTo(x, mc.currentWorld.getHeightValue((int) Math.floor(x), (int) Math.floor(z)), z, 30 * i, 0);
             mc.currentWorld.entityJoinedWorld(pig);
@@ -286,16 +324,16 @@ public final class Bench {
     /** Everything in a loaded column must be on the world's lists once, and belong to that world. */
     private static void lists(Minecraft mc) throws Exception {
         var world = mc.currentWorld;
-        var tiles = new java.util.IdentityHashMap<Object, Integer>();
+        var tiles = new IdentityHashMap<Object, Integer>();
         for (Object t : world.tileEntityList) tiles.merge(t, 1, Integer::sum);
-        var entities = new java.util.IdentityHashMap<Object, Integer>();
+        var entities = new IdentityHashMap<Object, Integer>();
         for (Object e : world.entities) entities.merge(e, 1, Integer::sum);
-        var ids = new java.util.HashSet<Integer>();
+        var ids = new HashSet<Integer>();
         int n = 0, m = 0, twice = 0, missing = 0, foreign = 0, same = 0;
         var provider = world.getChunkProvider();
         for (Object value :
-                ((java.util.Map<?, ?>) find(provider.getClass(), "loadedChunks").get(provider)).values()) {
-            var chunk = (net.minecraft.core.world.chunk.Chunk) value;
+                ((Map<?, ?>) find(provider.getClass(), "loadedChunks").get(provider)).values()) {
+            var chunk = (Chunk) value;
             for (var tile : chunk.tileEntityMap.values()) {
                 n++;
                 int k = tiles.getOrDefault(tile, 0);
@@ -329,8 +367,7 @@ public final class Bench {
 
     static String lastShot() {
         try {
-            var file = (java.io.File) find(net.minecraft.client.util.helper.ScreenShot.class, "destFile")
-                    .get(null);
+            var file = (File) find(ScreenShot.class, "destFile").get(null);
             return file == null ? null : file.getName();
         } catch (Exception e) {
             throw new IllegalStateException(e);
@@ -347,7 +384,7 @@ public final class Bench {
         if (!wanted) return;
         wanted = false;
         Minecraft mc = Minecraft.getMinecraft();
-        net.minecraft.client.util.helper.ScreenShot.saveScreenshot(
+        ScreenShot.saveScreenshot(
                 mc, mc.getMinecraftDir(), mc.gameWindow.getWidthPixels(), mc.gameWindow.getHeightPixels());
     }
 
@@ -416,11 +453,10 @@ public final class Bench {
     private static void dump(Minecraft mc) throws Exception {
         var provider = mc.currentWorld.getChunkProvider();
         loaded(mc);
-        var columns = new ArrayList<net.minecraft.core.world.chunk.Chunk>();
-        for (Object c : ((Map<?, ?>) loadedField.get(provider)).values())
-            columns.add((net.minecraft.core.world.chunk.Chunk) c);
-        try (var out = new java.io.DataOutputStream(new java.io.BufferedOutputStream(
-                new java.util.zip.GZIPOutputStream(new java.io.FileOutputStream(DUMP), 1 << 16) {
+        var columns = new ArrayList<Chunk>();
+        for (Object c : ((Map<?, ?>) loadedField.get(provider)).values()) columns.add((Chunk) c);
+        try (var out = new DataOutputStream(new BufferedOutputStream(
+                new GZIPOutputStream(new FileOutputStream(DUMP), 1 << 16) {
                     {
                         def.setLevel(1);
                     }
@@ -455,22 +491,22 @@ public final class Bench {
         System.out.println("BENCH dumped columns=" + columns.size());
     }
 
-    private static net.minecraft.client.gui.Screen inventory(Minecraft mc) throws Exception {
+    private static Screen inventory(Minecraft mc) throws Exception {
         var m = Minecraft.class.getDeclaredMethod("getInventoryScreen");
         m.setAccessible(true);
-        return (net.minecraft.client.gui.Screen) m.invoke(mc);
+        return (Screen) m.invoke(mc);
     }
 
     private static void visit(Minecraft mc, int stop) throws Exception {
-        net.minecraft.client.option.GameSettings.SHOW_DEBUG_SCREEN.value = stop == 1;
+        GameSettings.SHOW_DEBUG_SCREEN.value = stop == 1;
         mc.displayScreen(
                 switch (stop) {
-                    case 2 -> new net.minecraft.client.gui.ScreenPause();
-                    case 3 -> new net.minecraft.client.gui.options.ScreenOptions(null);
+                    case 2 -> new ScreenPause();
+                    case 3 -> new ScreenOptions(null);
                     case 4 -> inventory(mc);
-                    case 5 -> new net.minecraft.client.gui.chat.ScreenChat();
-                    case 6 -> new net.minecraft.client.gui.guidebook.ScreenGuidebook(null);
-                    case 7 -> new net.minecraft.client.gui.ScreenPhotoMode();
+                    case 5 -> new ScreenChat();
+                    case 6 -> new ScreenGuidebook(null);
+                    case 7 -> new ScreenPhotoMode();
                     default -> null;
                 });
     }
@@ -483,35 +519,29 @@ public final class Bench {
     private static void leave(Minecraft mc) throws Exception {
         // The mod may be in the middle of a tick, which it finishes before it saves.
         try {
-            Class.forName("dev.kxnar.bta.Slices").getMethod("finish").invoke(null);
+            Class.forName("dev.kxnar.bta.pacing.TickSlicer").getMethod("finish").invoke(null);
         } catch (ClassNotFoundException stock) {
         }
         int x = (int) Math.floor(px) >> 4, z = (int) Math.floor(pz) >> 4;
-        var at = new net.minecraft.core.world.pos.TilePos();
-        var columns = new ArrayList<net.minecraft.core.world.chunk.Chunk>();
+        var at = new TilePos();
+        var columns = new ArrayList<Chunk>();
         for (int dz = -5; dz <= 5; dz++)
             for (int dx = -5; dx <= 5; dx++) {
                 // Something to find again in every column.
                 mc.currentWorld.setBlockTypeNotify(
-                        at.set((x + dx) * 16 + dx + 7, 200 + reopens, (z + dz) * 16 + dz + 7),
-                        net.minecraft.core.block.Blocks.BRICK_GOLD);
+                        at.set((x + dx) * 16 + dx + 7, 200 + reopens, (z + dz) * 16 + dz + 7), Blocks.BRICK_GOLD);
                 columns.add(mc.currentWorld.getChunkFromChunkCoords(x + dx, z + dz));
             }
-        mc.currentWorld.setBlockTypeNotify(
-                at.set(x * 16 + 7, 210 + reopens, z * 16 + 7), net.minecraft.core.block.Blocks.CHEST_PLANKS_OAK);
-        ((net.minecraft.core.block.entity.TileEntityChest) mc.currentWorld.getTileEntity(at))
-                .setItem(
-                        3,
-                        new net.minecraft.core.item.ItemStack(net.minecraft.core.item.Items.FOOD_APPLE, 2 + reopens));
+        mc.currentWorld.setBlockTypeNotify(at.set(x * 16 + 7, 210 + reopens, z * 16 + 7), Blocks.CHEST_PLANKS_OAK);
+        ((TileEntityChest) mc.currentWorld.getTileEntity(at)).setItem(3, new ItemStack(Items.FOOD_APPLE, 2 + reopens));
         Reopen.leave(mc.currentWorld, columns);
-        mc.displayScreen(new net.minecraft.client.gui.ScreenPause());
-        var click = net.minecraft.client.gui.ScreenPause.class.getDeclaredMethod(
-                "buttonClicked", net.minecraft.client.gui.ButtonElement.class);
+        mc.displayScreen(new ScreenPause());
+        var click = ScreenPause.class.getDeclaredMethod("buttonClicked", ButtonElement.class);
         click.setAccessible(true);
         long start = System.nanoTime();
         // The progress screen presents frames of its own.
         state = -2;
-        click.invoke(mc.currentScreen, new net.minecraft.client.gui.ButtonElement(1, 0, 0, ""));
+        click.invoke(mc.currentScreen, new ButtonElement(1, 0, 0, ""));
         System.out.printf(
                 Locale.ROOT,
                 "BENCH quit s=%.3f screen=%s%n",
@@ -521,10 +551,10 @@ public final class Bench {
     }
 
     private static void enter(Minecraft mc) throws Exception {
-        String name = OPEN.isEmpty() ? new java.io.File(mc.getMinecraftDir(), "saves").list()[0] : OPEN;
+        String name = OPEN.isEmpty() ? new File(mc.getMinecraftDir(), "saves").list()[0] : OPEN;
         long start = System.nanoTime();
         state = -2;
-        mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
+        mc.playerController = new PlayerControllerSP(mc);
         mc.startWorld(name);
         mc.displayScreen(null);
         System.out.printf(Locale.ROOT, "BENCH reopen s=%.3f%n", (System.nanoTime() - start) / 1e9);
@@ -549,13 +579,14 @@ public final class Bench {
         }
     }
 
-    private static java.lang.reflect.Method veil;
+    private static Method veil;
     private static long veiled;
     /** Whether the loading screen is still up while the mod draws the first frames. */
     private static boolean veiled() throws Exception {
         if (absentVeil) return false;
         try {
-            if (veil == null) veil = Class.forName("dev.kxnar.bta.Veil").getMethod("down");
+            if (veil == null)
+                veil = Class.forName("dev.kxnar.bta.pacing.LoadingScreenHold").getMethod("down");
         } catch (ClassNotFoundException stock) {
             absentVeil = true;
             return false;
@@ -589,12 +620,10 @@ public final class Bench {
             // Nobody opens a world in the first frame of the title screen.
             if (phase == 0) {
                 phase = now;
+                System.out.println("BENCH display " + mc.gameWindow.getWidthPixels() + "x"
+                        + mc.gameWindow.getHeightPixels() + " renderer=" + OpenGLHelper.renderer);
                 System.out.println(
-                        "BENCH display " + mc.gameWindow.getWidthPixels() + "x" + mc.gameWindow.getHeightPixels()
-                                + " renderer=" + net.minecraft.client.render.OpenGLHelper.renderer);
-                System.out.println("BENCH title ms="
-                        + java.lang.management.ManagementFactory.getRuntimeMXBean()
-                                .getUptime());
+                        "BENCH title ms=" + ManagementFactory.getRuntimeMXBean().getUptime());
             }
             if (TOUR && now - phase >= TITLE / 2 && n == 0) {
                 n = 1;
@@ -610,14 +639,12 @@ public final class Bench {
             config.setNumericSeed(Long.getLong("bench.seed", 12345L));
             config.getSpawnerConfig().setHostileSpawning(false);
             if (!WORLD.isEmpty())
-                config.setWorldTypeGroup(new net.minecraft.core.world.type.WorldTypeGroups.Group(
-                        (net.minecraft.core.world.type.WorldType) net.minecraft.core.world.type.WorldTypes.class
-                                .getField(WORLD)
-                                .get(null)));
+                config.setWorldTypeGroup(new WorldTypeGroups.Group(
+                        (WorldType) WorldTypes.class.getField(WORLD).get(null)));
             begin(-2);
             if (OPEN.isEmpty()) mc.createAndStartWorld(config);
             else {
-                mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
+                mc.playerController = new PlayerControllerSP(mc);
                 mc.startWorld(OPEN);
             }
             if (DIMENSION != 0) {

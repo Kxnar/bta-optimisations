@@ -1,17 +1,32 @@
 package dev.kxnar.bta;
 
-import java.io.*;
-import java.nio.file.*;
-import java.util.*;
-import java.util.concurrent.*;
+import dev.kxnar.bta.cache.CacheFile;
+import dev.kxnar.bta.save.MetadataReceipt;
+import dev.kxnar.bta.save.SaveProgress;
+import dev.kxnar.bta.save.WorldCloser;
+import dev.kxnar.bta.save.WriteFence;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.IntStream;
+import net.minecraft.core.world.ProgressListener;
+import net.minecraft.core.world.save.LevelStorage;
 
 final class LifecycleTests {
     private static void receipt(Path dir) throws Exception {
         var locked = new AtomicBoolean(true);
-        var type = net.minecraft.core.world.save.LevelStorage.class;
-        var storage = (net.minecraft.core.world.save.LevelStorage) java.lang.reflect.Proxy.newProxyInstance(
-                type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+        var type = LevelStorage.class;
+        var storage = (LevelStorage)
+                Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
                     if (!method.getName().equals("checkSessionLock")) throw new AssertionError(method);
                     if (!locked.get()) throw new IllegalStateException("changed session");
                     return null;
@@ -21,26 +36,26 @@ final class LifecycleTests {
         var player = Files.createFile(dir.resolve("player.dat")).toFile();
         var region = Files.createDirectories(dir.resolve("region")).resolve("r.-2.1.mcr");
         Files.write(region, new byte[] {12, 4});
-        var incomplete = new SaveReceipt(storage, 1);
+        var incomplete = new MetadataReceipt(storage, 1);
         incomplete.renamed(level, true);
         incomplete.renamed(dimension, true);
         incomplete.renamed(player, false);
-        long before = FinalWrites.lastForced();
+        long before = WorldCloser.lastForced();
         try {
             incomplete.publish();
             throw new AssertionError("missed failed rename");
         } catch (IOException expected) {
             assert expected.getMessage().contains("2 of 3");
         }
-        assert FinalWrites.lastForced() == before;
-        var complete = new SaveReceipt(storage, 1);
+        assert WorldCloser.lastForced() == before;
+        var complete = new MetadataReceipt(storage, 1);
         complete.renamed(level, true);
         complete.renamed(dimension, true);
         complete.renamed(player, true);
         complete.region(dir.toFile(), -33, 32);
         complete.region(dir.toFile(), -64, 63);
         complete.publish();
-        long published = FinalWrites.lastForced();
+        long published = WorldCloser.lastForced();
         assert published != before && Files.size(region) == 2;
         locked.set(false);
         try {
@@ -62,7 +77,7 @@ final class LifecycleTests {
             throw new AssertionError("followed region symlink");
         } catch (IOException expected) {
         }
-        assert FinalWrites.lastForced() == published;
+        assert WorldCloser.lastForced() == published;
         System.out.println(
                 "Signed region paths, missing files, failed rename, session change and force receipts passed");
     }
@@ -72,12 +87,12 @@ final class LifecycleTests {
         try {
             if (System.getProperty("os.name").equals("Linux")) receipt(dir);
             byte[] raw = {1, 2, 3}, result = {4, 5, 6};
-            var cache = new PreparedFile(dir, false, "trial", raw);
+            var cache = new CacheFile(dir, false, "trial", raw);
             assert cache.read() == null;
             cache.write(result);
             assert Arrays.equals(result, cache.read());
-            assert new PreparedFile(dir, false, "changed", raw).read() == null;
-            assert new PreparedFile(dir, false, "trial", new byte[] {3, 2, 1}).read() == null;
+            assert new CacheFile(dir, false, "changed", raw).read() == null;
+            assert new CacheFile(dir, false, "trial", new byte[] {3, 2, 1}).read() == null;
             var folder = dir.resolve(".bta-optimisations");
             Path target;
             try (var files = Files.list(folder)) {
@@ -107,7 +122,7 @@ final class LifecycleTests {
             }
         }
         var events = new ArrayList<String>();
-        var visible = new net.minecraft.core.world.ProgressListener() {
+        var visible = new ProgressListener() {
             public void progressStart(String title) {
                 events.add(title);
             }
@@ -165,7 +180,7 @@ final class LifecycleTests {
         release.countDown();
         opener.join(5000);
         assert !opener.isAlive() && interrupted.get() && !fence.busy();
-        assert values.equals(java.util.stream.IntStream.range(0, 63).boxed().toList());
+        assert values.equals(IntStream.range(0, 63).boxed().toList());
         var failure = new IOException("injected write failure");
         fence.submit(() -> {
             throw failure;

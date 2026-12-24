@@ -1,9 +1,12 @@
 package dev.kxnar.bta.mesh;
 
-import java.nio.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.BitSet;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import net.minecraft.core.world.World;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkCache;
 import net.minecraft.core.world.pos.TilePos;
 
 /**
@@ -11,19 +14,19 @@ import net.minecraft.core.world.pos.TilePos;
  * light arrays without a lock. Every change to them marks the section dirty again
  * afterwards, so a build that raced with an edit is always followed by another.
  */
-final class SectionMesher {
-    final MixedEmitter emitter = new MixedEmitter();
+public final class SectionMesher {
+    final SectionQuadBuilder emitter = new SectionQuadBuilder();
     private final TessellatorTerrainImpl out = new TessellatorTerrainImpl(1 << 18);
-    private final MeshLane lane = new MeshLane();
+    private final CubeQuadBuffer lane = new CubeQuadBuffer();
     private final TilePos min = new TilePos(), max = new TilePos();
-    private final PacketEncoder encoder = Backend.DIRECT ? new PacketEncoder() : null;
+    private final MeshPacketEncoder encoder = RendererChoice.DIRECT ? new MeshPacketEncoder() : null;
 
-    SectionMesh build(Scratch scratch, World world, Chunk[] near, int x, int y, int z, boolean worker) {
+    public SectionMesh build(MeshScratch scratch, World world, Chunk[] near, int x, int y, int z, boolean worker) {
         boolean draws = emitter.load(near, x, y, z);
         if (emitter.foreign && worker) return SectionMesh.RETRY;
         long openings = emitter.openings();
         if (!draws) return SectionMesh.empty(emitter.tiles(), openings);
-        Section whole = emitter.section();
+        PaddedSection whole = emitter.section();
         if (whole != null) {
             lane.whole(whole);
             return lane.size() == 0
@@ -47,24 +50,24 @@ final class SectionMesher {
         }
     }
 
-    private Packet cubes(int x, int y, int z) {
+    private MeshPacket cubes(int x, int y, int z) {
         int size = lane.size();
         if (encoder != null) {
-            var store = TerrainView.MAIN.store();
+            var store = VisibleSections.MAIN.store();
             // When greedy meshing is active, route cubes through vertices() so 2D merging collapses flat faces.
-            Packet packet = (store == null || !store.greedy())
+            MeshPacket packet = (store == null || !store.greedy())
                             && size / 168 > 8 * lane.section().shapes().length
                     ? encoder.cubes(lane)
                     : null;
             if (packet != null) {
-                if (Backend.AUDIT) audit(packet, expand(size));
+                if (RendererChoice.AUDIT) audit(packet, expand(size));
                 return packet;
             }
             return finish(expand(size), 0, x, y, z);
         }
         byte[] data = new byte[size];
         lane.write(ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()));
-        return new Packet(data, size, size / 168, 0, null, null, true, false);
+        return new MeshPacket(data, size, size / 168, 0, null, null, true, false);
     }
 
     private ByteBuffer expand(int size) {
@@ -74,7 +77,7 @@ final class SectionMesher {
         return vertices.flip();
     }
 
-    private Packet pass(int pass, int x, int y, int z) {
+    private MeshPacket pass(int pass, int x, int y, int z) {
         out.drawing = false;
         out.startDrawingQuads();
         // Coordinates are relative to a 512-block region, as in ChunkRendererMultiDraw.
@@ -86,26 +89,26 @@ final class SectionMesher {
         return vertices.hasRemaining() ? finish(vertices, pass, x, y, z) : null;
     }
 
-    private Packet finish(ByteBuffer vertices, int pass, int x, int y, int z) {
+    private MeshPacket finish(ByteBuffer vertices, int pass, int x, int y, int z) {
         int size = vertices.remaining();
         if (encoder != null) {
-            Packet packet = encoder.vertices(vertices, x & 511, y, z & 511, pass == 0);
-            if (Backend.AUDIT) audit(packet, vertices);
+            MeshPacket packet = encoder.vertices(vertices, x & 511, y, z & 511, pass == 0);
+            if (RendererChoice.AUDIT) audit(packet, vertices);
             return packet;
         }
         byte[] data = new byte[size];
         vertices.get(0, data);
-        return new Packet(data, size, size / 168, 0, null, null, true, false);
+        return new MeshPacket(data, size, size / 168, 0, null, null, true, false);
     }
 
     /** The packet has to hold exactly BTA's quads, each of them once. */
-    private static void audit(Packet packet, ByteBuffer vertices) {
+    private static void audit(MeshPacket packet, ByteBuffer vertices) {
         int rawQuads = vertices.remaining() / 168;
         var made = ByteBuffer.allocate(rawQuads * 168).order(ByteOrder.nativeOrder());
-        PacketEncoder.restore(packet, made);
+        MeshPacketEncoder.restore(packet, made);
         if (made.position() != rawQuads * 168)
             throw new AssertionError("terrain packet size " + made.position() + " vs " + rawQuads * 168);
-        var used = new java.util.BitSet();
+        var used = new BitSet();
         for (int q = 0; q < rawQuads; q++) {
             int scan = packet.starts == null && packet.quads == rawQuads ? q : 0;
             while (scan < rawQuads

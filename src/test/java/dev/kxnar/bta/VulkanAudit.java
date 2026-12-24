@@ -1,16 +1,25 @@
 package dev.kxnar.bta;
 
-import java.io.*;
+import dev.kxnar.bta.startup.OpenGlCallRewriter;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.JarURLConnection;
-import java.util.*;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import org.objectweb.asm.ClassReader;
-import org.objectweb.asm.tree.*;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 
 /** Check the pinned client even for screens that the interactive fixture never
  * opens. ASM reads the optional implementation as bytes without initializing a
  * graphics binding or requiring a device on the build host. */
 final class VulkanAudit {
-    private static final String DEVICE = "dev/kxnar/bta/vk/Commands";
+    private static final String DEVICE = "dev/kxnar/bta/vulkan/OpenGlOnVulkan";
     private static final String OPENGL = "org/lwjgl/opengl/";
     private static final Set<String> CONTEXT = Set.of(
             "glfwCreateWindow",
@@ -40,10 +49,10 @@ final class VulkanAudit {
     static void run() throws Exception {
         var loader = VulkanAudit.class.getClassLoader();
         InputStream implementation = loader.getResourceAsStream(DEVICE + ".class");
-        if (implementation == null) return;
+        if (implementation == null) throw new AssertionError("The mod jar has no " + DEVICE);
         Set<String> signatures = new HashSet<>(), targets = new HashSet<>();
         for (var m : read(implementation).methods) signatures.add(m.name + m.desc);
-        var mixin = read(loader.getResourceAsStream("dev/kxnar/bta/mixin/VulkanClient.class"));
+        var mixin = read(loader.getResourceAsStream("dev/kxnar/bta/mixin/vulkan/VulkanClient.class"));
         for (var annotation : mixin.invisibleAnnotations) {
             if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")) continue;
             for (int i = 0; i < annotation.values.size(); i += 2)
@@ -52,10 +61,11 @@ final class VulkanAudit {
                         targets.add(key.toString().replace('.', '/'));
         }
         // The client archive cannot expose GL calls introduced by our texture helpers.
-        for (String helper : List.of("MenuPixels", "MipmapFast", "TextureUploads")) {
+        for (String helper :
+                List.of("texture/MenuBackgroundPixels", "texture/MipmapGenerator", "texture/TextureUploads")) {
             ClassNode type = read(loader.getResourceAsStream("dev/kxnar/bta/" + helper + ".class"));
             if (!targets.contains(type.name)) throw new AssertionError("Missing Vulkan target " + type.name);
-            VulkanCalls.lower(type);
+            OpenGlCallRewriter.lower(type);
             for (var method : type.methods)
                 for (var op : method.instructions)
                     if (op instanceof MethodInsnNode call
@@ -85,7 +95,7 @@ final class VulkanAudit {
                 if (!graphics) continue;
                 classes++;
                 if (!targets.contains(type.name)) missing.add("target " + type.name);
-                VulkanCalls.lower(type);
+                OpenGlCallRewriter.lower(type);
                 for (var method : type.methods)
                     for (var op : method.instructions) {
                         if (op instanceof MethodInsnNode call) {

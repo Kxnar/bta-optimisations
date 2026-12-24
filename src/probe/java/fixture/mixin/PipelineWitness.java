@@ -2,10 +2,18 @@ package fixture.mixin;
 
 import fixture.PipelineTrace;
 import java.util.Set;
-import net.minecraft.client.render.terrain.*;
-import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.*;
+import net.minecraft.client.render.terrain.ChunkRenderer;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.RenderList;
+import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
+import net.minecraft.client.render.terrain.VertexBuffer;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 abstract class PipelineWitness {
     @Mixin(value = ChunkRenderer.class, remap = false)

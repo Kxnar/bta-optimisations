@@ -1,12 +1,14 @@
 package fixture.mixin;
 
+import fixture.ScheduleTrial;
 import fixture.TickAudit;
 import java.util.Random;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePosc;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(value = World.class, remap = false)
 abstract class TickWitness {
@@ -23,7 +25,7 @@ abstract class TickWitness {
             require = 2,
             allow = 2)
     private void deadline(Block<?> block, World world, TilePosc pos, Random rng, boolean random) {
-        fixture.ScheduleTrial.visit(block, world, pos, random);
+        ScheduleTrial.visit(block, world, pos, random);
         block.updateTick(world, pos, rng, random);
     }
 

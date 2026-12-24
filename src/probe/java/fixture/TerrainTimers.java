@@ -2,7 +2,9 @@ package fixture;
 
 import static org.lwjgl.opengl.GL41.*;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 /** Separate diagnostic launches only. Each sample spans both setup and submission
  * for one terrain pass. Delay consuming query results until the GPU is ready. */

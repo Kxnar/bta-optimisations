@@ -1,9 +1,14 @@
 package fixture;
 
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
 import java.security.MessageDigest;
-import java.util.*;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Random;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 
 /** Drive the real client section packet codec, independently of transport. */
@@ -52,7 +57,7 @@ final class PacketTrial {
         var bank = new ChunkSection[16];
         for (int i = 0; i < 16; i++) bank[i] = make(chunk, 7, i);
         var dest = make(chunk, 7, 121);
-        var bean = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        var bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
         for (int pass = 0; pass < 4; pass++) {
             var md = MessageDigest.getInstance("SHA-256");
             long allocated = bean.getCurrentThreadAllocatedBytes();

@@ -4,11 +4,28 @@ import static bench.Parts.*;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.hud.HudIngame;
+import net.minecraft.client.gui.toasts.GuiElementToastsHud;
+import net.minecraft.client.render.LightmapHelper;
+import net.minecraft.client.render.ParticleEngine;
+import net.minecraft.client.render.RenderGlobal;
+import net.minecraft.client.render.TextureManager;
+import net.minecraft.client.render.WorldRenderer;
+import net.minecraft.client.render.camera.ICamera;
+import net.minecraft.client.render.window.GameWindowGLFW;
+import net.minecraft.client.sound.SoundEngine;
+import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.entity.Mob;
+import net.minecraft.core.world.SpawnerMobs;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.config.spawning.SpawnerConfig;
+import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 
 /** Clocks around the parts of a frame, for {@link bench.Parts}. */
 abstract class Timed {
-    @Mixin(value = net.minecraft.client.Minecraft.class, remap = false)
+    @Mixin(value = Minecraft.class, remap = false)
     abstract static class Game {
         @WrapMethod(method = "runTick")
         private void bench$tick(Operation<Void> run) {
@@ -21,7 +38,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.world.WorldClient.class, remap = false)
+    @Mixin(value = WorldClient.class, remap = false)
     abstract static class Tiles {
         @WrapMethod(method = "updateTileEntities")
         private void bench$tiles(Operation<Void> run) {
@@ -31,7 +48,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.core.world.World.class, remap = false)
+    @Mixin(value = World.class, remap = false)
     abstract static class Worlds {
         @WrapMethod(method = "updateEntities")
         private void bench$entities(Operation<Void> run) {
@@ -78,13 +95,10 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.core.world.SpawnerMobs.class, remap = false)
+    @Mixin(value = SpawnerMobs.class, remap = false)
     abstract static class Spawns {
         @WrapMethod(method = "performSpawning")
-        private static int bench$spawn(
-                net.minecraft.core.world.World world,
-                net.minecraft.core.world.config.spawning.SpawnerConfig config,
-                Operation<Integer> run) {
+        private static int bench$spawn(World world, SpawnerConfig config, Operation<Integer> run) {
             enter(SPAWN);
             int n = run.call(world, config);
             leave(SPAWN);
@@ -92,7 +106,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.ParticleEngine.class, remap = false)
+    @Mixin(value = ParticleEngine.class, remap = false)
     abstract static class Particles {
         @WrapMethod(method = "tick")
         private void bench$particles(Operation<Void> run) {
@@ -102,7 +116,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.TextureManager.class, remap = false)
+    @Mixin(value = TextureManager.class, remap = false)
     abstract static class Pictures {
         @WrapMethod(method = "updateDynamicTextures")
         private void bench$pictures(boolean paused, Operation<Void> run) {
@@ -112,7 +126,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.window.GameWindowGLFW.class, remap = false)
+    @Mixin(value = GameWindowGLFW.class, remap = false)
     abstract static class Windows {
         @WrapMethod(method = "update")
         private void bench$window(Operation<Void> run) {
@@ -122,7 +136,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.WorldRenderer.class, remap = false)
+    @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class Scenes {
         @WrapMethod(method = "renderWorld")
         private void bench$scene(float t, long end, Operation<Void> run) {
@@ -132,7 +146,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.WorldRenderer.class, remap = false)
+    @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class Draws {
         @WrapMethod(method = "updateCameraAndRender")
         private void bench$draw(float t, Operation<Void> run) {
@@ -142,7 +156,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.StreamProvider", remap = false)
+    @Mixin(targets = "dev.kxnar.bta.world.ChunkStreamer", remap = false)
     abstract static class Publish {
         @WrapMethod(method = "frame")
         private void bench$publish(Operation<Void> run) {
@@ -152,11 +166,10 @@ abstract class Timed {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.vk.Terrain", remap = false)
+    @Mixin(targets = "dev.kxnar.bta.vulkan.TerrainRenderer", remap = false)
     abstract static class Terrain {
         @WrapMethod(method = "solid(Lnet/minecraft/core/world/World;Lorg/joml/Vector3d;)I")
-        private static int bench$terrain(
-                net.minecraft.core.world.World world, org.joml.Vector3d eye, Operation<Integer> run) {
+        private static int bench$terrain(World world, Vector3d eye, Operation<Integer> run) {
             enter(TERRAIN);
             int n = run.call(world, eye);
             leave(TERRAIN);
@@ -164,7 +177,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.vk.GameFrame", remap = false)
+    @Mixin(targets = "dev.kxnar.bta.vulkan.GameFrame", remap = false)
     abstract static class Entry {
         @WrapMethod(method = "hand")
         private void bench$hand(float t, Operation<Void> run) {
@@ -174,7 +187,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.LightmapHelper.class, remap = false)
+    @Mixin(value = LightmapHelper.class, remap = false)
     abstract static class Glows {
         @WrapMethod(method = "update")
         private void bench$glow(float t, Operation<Void> run) {
@@ -184,7 +197,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.gui.toasts.GuiElementToastsHud.class, remap = false)
+    @Mixin(value = GuiElementToastsHud.class, remap = false)
     abstract static class Toasts {
         @WrapMethod(method = "render")
         private void bench$toasts(float t, Operation<Void> run) {
@@ -194,10 +207,10 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.render.RenderGlobal.class, remap = false)
+    @Mixin(value = RenderGlobal.class, remap = false)
     abstract static class Meshes {
         @WrapMethod(method = "updateDirtyChunks")
-        private boolean bench$meshes(net.minecraft.client.render.camera.ICamera eye, Operation<Boolean> run) {
+        private boolean bench$meshes(ICamera eye, Operation<Boolean> run) {
             enter(MESHES);
             boolean done = run.call(eye);
             leave(MESHES);
@@ -205,7 +218,7 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.gui.hud.HudIngame.class, remap = false)
+    @Mixin(value = HudIngame.class, remap = false)
     abstract static class Huds {
         @WrapMethod(method = "renderGameOverlay")
         private void bench$hud(float t, boolean screen, int x, int y, Operation<Void> run) {
@@ -215,10 +228,10 @@ abstract class Timed {
         }
     }
 
-    @Mixin(value = net.minecraft.client.sound.SoundEngine.class, remap = false)
+    @Mixin(value = SoundEngine.class, remap = false)
     abstract static class Sounds {
         @WrapMethod(method = "updateListener")
-        private void bench$sound(net.minecraft.core.entity.Mob ears, float t, Operation<Void> run) {
+        private void bench$sound(Mob ears, float t, Operation<Void> run) {
             enter(SOUND);
             run.call(ears, t);
             leave(SOUND);

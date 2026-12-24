@@ -1,6 +1,6 @@
 package fixture;
 
-import java.util.*;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;

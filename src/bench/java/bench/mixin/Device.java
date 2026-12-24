@@ -1,9 +1,12 @@
 package bench.mixin;
 
+import bench.Play;
 import com.github.zarzelcow.legacylwjgl3.implementation.input.CombinedInputImplementation;
-import java.nio.*;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** The keyboard and mouse of {@link bench.Play} instead of the window's. */
@@ -11,25 +14,25 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class Device {
     @Inject(method = "pollKeyboard", at = @At("HEAD"), cancellable = true)
     private void keys(ByteBuffer to, CallbackInfo ci) {
-        bench.Play.pollKeyboard(to);
+        Play.pollKeyboard(to);
         ci.cancel();
     }
 
     @Inject(method = "readKeyboard", at = @At("HEAD"), cancellable = true)
     private void typed(ByteBuffer to, CallbackInfo ci) {
-        bench.Play.readKeyboard(to);
+        Play.readKeyboard(to);
         ci.cancel();
     }
 
     @Inject(method = "pollMouse", at = @At("HEAD"), cancellable = true)
     private void buttons(IntBuffer at, ByteBuffer to, CallbackInfo ci) {
-        bench.Play.pollMouse(at, to);
+        Play.pollMouse(at, to);
         ci.cancel();
     }
 
     @Inject(method = "readMouse", at = @At("HEAD"), cancellable = true)
     private void clicked(ByteBuffer to, CallbackInfo ci) {
-        bench.Play.readMouse(to);
+        Play.readMouse(to);
         ci.cancel();
     }
 }

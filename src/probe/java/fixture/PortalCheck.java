@@ -1,11 +1,14 @@
 package fixture;
 
-import java.util.*;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.entity.EntityItem;
 import net.minecraft.core.util.helper.DyeColor;
-import net.minecraft.core.world.*;
+import net.minecraft.core.world.Dimension;
+import net.minecraft.core.world.PortalHandler;
+import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 

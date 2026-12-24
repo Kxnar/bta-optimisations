@@ -1,8 +1,10 @@
 package fixture;
 
-import java.security.*;
-import java.util.*;
-import net.minecraft.core.world.biome.data.*;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
+import net.minecraft.core.world.biome.data.BiomeRangeLookup;
+import net.minecraft.core.world.biome.data.BiomeRangeMap;
 import net.minecraft.core.world.biome.provider.BiomeProviderOverworld;
 
 final class BiomeTrial {

@@ -1,11 +1,29 @@
 package dev.kxnar.bta;
 
-import java.awt.image.*;
-import java.io.*;
-import java.lang.reflect.*;
-import java.nio.*;
-import java.nio.file.*;
-import java.util.*;
+import dev.kxnar.bta.cache.CacheFile;
+import dev.kxnar.bta.save.WriteFence;
+import dev.kxnar.bta.texture.ColormapCache;
+import dev.kxnar.bta.texture.MipmapGenerator;
+import dev.kxnar.bta.texture.PixelCopy;
+import dev.kxnar.bta.texture.PngDecoder;
+import dev.kxnar.bta.worldgen.PerlinNoise;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipFile;
 import javax.imageio.ImageIO;
 import net.minecraft.core.world.noise.ImprovedPerlinNoise;
 
@@ -47,7 +65,7 @@ final class NeonLifecycleTests {
                         var rng = new Random(13);
                         for (int i = 0; i < n; i++) expected[i] = actual[i] = rng.nextDouble() - 0.5;
                         stock.addRegion(expected, c[0], c[1], c[2], d[0], d[1], d[2], scale, 2 * scale, scale, 1.5);
-                        PerlinFast.addRegion(
+                        PerlinNoise.addRegion(
                                 p,
                                 stock.xo,
                                 stock.yo,
@@ -92,33 +110,33 @@ final class NeonLifecycleTests {
             for (int y = 0; y < 24; y++) for (int x = 0; x < 32; x++) img.setRGB(x, y, rng.nextInt());
             byte[] raw = encodePng(img);
             var expected = ImageIO.read(new ByteArrayInputStream(raw));
-            var fast = PngFast.decode(raw);
+            var fast = PngDecoder.decode(raw);
             if (type == BufferedImage.TYPE_BYTE_INDEXED) {
                 assert fast == null;
                 continue;
             }
             byte[] bad = raw.clone();
             bad[bad.length - 1] ^= 1;
-            assert PngFast.decode(bad) == null;
+            assert PngDecoder.decode(bad) == null;
             assert fast != null && fast.width() == 32 && fast.height() == 24;
             assert Arrays.equals(expected.getRGB(0, 0, 32, 24, null, 0, 32), fast.argb());
         }
         // Grayscale must fall back cleanly (returns null).
         var gray = new BufferedImage(16, 16, BufferedImage.TYPE_BYTE_GRAY);
         for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) gray.setRGB(x, y, 0xFF808080);
-        assert PngFast.decode(encodePng(gray)) == null;
-        assert PngFast.decode(new byte[] {1, 2, 3, 4}) == null;
+        assert PngDecoder.decode(encodePng(gray)) == null;
+        assert PngDecoder.decode(new byte[] {1, 2, 3, 4}) == null;
 
-        // ColorCache 1x1 and 256x256 bit-exactness.
+        // ColormapCache 1x1 and 256x256 bit-exactness.
         var one = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         one.setRGB(0, 0, 0xFF336699);
-        int[] onePx = ColorCache.decodePixels(encodePng(one), "1x1.png");
+        int[] onePx = ColormapCache.decodePixels(encodePng(one), "1x1.png");
         assert onePx.length == 65536 && onePx[0] == 0xFF336699 && onePx[65535] == 0xFF336699;
 
         var cm = new BufferedImage(256, 256, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) cm.setRGB(x, y, rng.nextInt());
         byte[] cmRaw = encodePng(cm);
-        int[] cmPx = ColorCache.decodePixels(cmRaw, "256.png");
+        int[] cmPx = ColormapCache.decodePixels(cmRaw, "256.png");
         var cmRef = ImageIO.read(new ByteArrayInputStream(cmRaw));
         for (int x = 0; x < 256; x++) for (int y = 0; y < 256; y++) assert cmPx[y << 8 | x] == cmRef.getRGB(x, y);
     }
@@ -131,7 +149,7 @@ final class NeonLifecycleTests {
                 .toURI());
         int count = 0, menu = 0;
         long pixels = 0;
-        try (var jar = new java.util.zip.ZipFile(path.toFile())) {
+        try (var jar = new ZipFile(path.toFile())) {
             var entries = jar.entries();
             while (entries.hasMoreElements()) {
                 var entry = entries.nextElement();
@@ -140,7 +158,7 @@ final class NeonLifecycleTests {
                 try (var file = jar.getInputStream(entry)) {
                     raw = file.readAllBytes();
                 }
-                var fast = PngFast.decode(raw);
+                var fast = PngDecoder.decode(raw);
                 if (fast == null) continue;
                 var stock = ImageIO.read(new ByteArrayInputStream(raw));
                 int w = fast.width(), h = fast.height();
@@ -167,13 +185,13 @@ final class NeonLifecycleTests {
             for (int y = 0; y < 32; y++) for (int x = 0; x < 64; x++) full.setRGB(x, y, rng.nextInt());
             var crop = full.getSubimage(7, 5, 40, 20);
             ByteBuffer cropped = ByteBuffer.allocate(40 * 20 * 4);
-            Pixels.write(crop, cropped);
+            PixelCopy.write(crop, cropped);
             for (int y = 0; y < 20; y++)
                 for (int x = 0; x < 40; x++)
                     assert cropped.getInt() == Integer.rotateLeft(full.getRGB(7 + x, 5 + y), 8);
             for (var order : List.of(ByteOrder.BIG_ENDIAN, ByteOrder.LITTLE_ENDIAN)) {
                 ByteBuffer out = ByteBuffer.allocateDirect(64 * 32 * 4).order(order);
-                Pixels.write(full, out);
+                PixelCopy.write(full, out);
                 assert out.order() == order && out.position() == 0 && out.limit() == 64 * 32 * 4;
                 for (int y = 0; y < 32; y++)
                     for (int x = 0; x < 64; x++) {
@@ -192,9 +210,9 @@ final class NeonLifecycleTests {
         try {
             byte[] largeSource = new byte[40000];
             new Random(7).nextBytes(largeSource);
-            var cache = new PreparedFile(dir, false, "digest-test", largeSource);
-            var cache2 = new PreparedFile(dir, false, "digest-test", largeSource);
-            var cache3 = new PreparedFile(dir, false, "digest-test", largeSource);
+            var cache = new CacheFile(dir, false, "digest-test", largeSource);
+            var cache2 = new CacheFile(dir, false, "digest-test", largeSource);
+            var cache3 = new CacheFile(dir, false, "digest-test", largeSource);
             assert Arrays.equals(cache.keyCopy(), cache2.keyCopy());
             assert Arrays.equals(cache.keyCopy(), cache3.keyCopy());
             byte[] payload = new byte[4096];
@@ -204,11 +222,11 @@ final class NeonLifecycleTests {
             int[] ints = new int[4096];
             var rng = new Random(99);
             for (int i = 0; i < ints.length; i++) ints[i] = rng.nextInt();
-            var ic1 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
-            var ic2 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            var ic1 = CacheFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            var ic2 = CacheFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
             assert Arrays.equals(ic1.keyCopy(), ic2.keyCopy());
             ints[1234] ^= 1;
-            var ic3 = PreparedFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
+            var ic3 = CacheFile.forInts(dir, "menu-", 24, 6, 1 << 20, "mip-test", ints, ints.length);
             assert !Arrays.equals(ic1.keyCopy(), ic3.keyCopy());
         } finally {
             try (var files = Files.walk(dir)) {
@@ -230,7 +248,7 @@ final class NeonLifecycleTests {
                             : (0xFF000000 | rng.nextInt()));
         }
         for (boolean smooth : new boolean[] {true, false}) {
-            byte[] got = MipmapFast.buildPyramid(src, w, h, levels, smooth);
+            byte[] got = MipmapGenerator.buildPyramid(src, w, h, levels, smooth);
             // Reference stock algorithm from Texture.generateMipmaps
             int[] data = src.clone();
             for (int level = levels; level > 0; --level) {
@@ -267,9 +285,9 @@ final class NeonLifecycleTests {
                         if (level == 0) c = data[w * y + x];
                         else if (smooth) {
                             int x1 = x << 1, y1 = y << 1;
-                            c = MipmapFast.blendColor(
-                                    MipmapFast.blendColor(data[prevW * y1 + x1], data[prevW * y1 + x1 + 1]),
-                                    MipmapFast.blendColor(
+                            c = MipmapGenerator.blendColor(
+                                    MipmapGenerator.blendColor(data[prevW * y1 + x1], data[prevW * y1 + x1 + 1]),
+                                    MipmapGenerator.blendColor(
                                             data[prevW * (y1 + 1) + x1], data[prevW * (y1 + 1) + x1 + 1]));
                         } else c = data[prevW * (y << 1) + (x << 1)];
                         next[y * nw + x] = c;
@@ -288,19 +306,19 @@ final class NeonLifecycleTests {
             if (!Arrays.equals(got, expected.toByteArray()))
                 throw new AssertionError("MipmapFast drift smooth=" + smooth);
         }
-        // Also verify PngFast.decodeDirectRgba + get + freeRgba resets position cleanly.
+        // Also verify PngDecoder.decodeDirectRgba + get + freeRgba resets position cleanly.
         var img = new BufferedImage(32, 16, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < 16; y++) for (int x = 0; x < 32; x++) img.setRGB(x, y, rng.nextInt());
         try {
             byte[] png = encodePng(img);
             int[] wh = new int[2];
-            ByteBuffer direct = PngFast.decodeDirectRgba(png, wh);
+            ByteBuffer direct = PngDecoder.decodeDirectRgba(png, wh);
             assert direct != null && wh[0] == 32 && wh[1] == 16;
             byte[] copy = new byte[32 * 16 * 4];
             direct.get(copy);
-            PngFast.freeRgba(direct);
+            PngDecoder.freeRgba(direct);
             ByteBuffer ref = ByteBuffer.allocate(32 * 16 * 4);
-            Pixels.write(img, ref);
+            PixelCopy.write(img, ref);
             assert Arrays.equals(copy, ref.array());
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -308,7 +326,7 @@ final class NeonLifecycleTests {
     }
 
     private static void testColorCacheBundleAndFence() throws Exception {
-        // Verify ColorCache bundle (menu-30.bin) round-trip + CRC rejection for non-STB colormaps.
+        // Verify ColormapCache bundle (menu-30.bin) round-trip + CRC rejection for non-STB colormaps.
         var dir = Files.createTempDirectory("cmap-bundle-");
         try {
             var rng = new Random(31415);
@@ -319,35 +337,35 @@ final class NeonLifecycleTests {
                 for (int x = 0; x < 256; x++) gray.setRGB(x, y, 0xFF000000 | (rng.nextInt(256) * 0x010101));
             byte[] raw1 = encodePng(indexed);
             byte[] raw2 = encodePng(gray);
-            assert PngFast.decode(raw1) == null && PngFast.decode(raw2) == null;
-            ColorCache.resetForTest();
-            int[] first1 = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
-            int[] first2 = ColorCache.decodeWithDirForTest(dir, raw2, "gray.png");
+            assert PngDecoder.decode(raw1) == null && PngDecoder.decode(raw2) == null;
+            ColormapCache.resetForTest();
+            int[] first1 = ColormapCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            int[] first2 = ColormapCache.decodeWithDirForTest(dir, raw2, "gray.png");
             Path bundle = dir.resolve(".bta-optimisations/menu-30.bin");
             assert Files.isRegularFile(bundle);
             // Reload into clean in-memory caches and verify bit-exact match.
-            ColorCache.resetForTest();
-            ColorCache.preloadBundle(dir);
-            int[] hit1 = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
-            int[] hit2 = ColorCache.decodeWithDirForTest(dir, raw2, "wide.png");
+            ColormapCache.resetForTest();
+            ColormapCache.preloadBundle(dir);
+            int[] hit1 = ColormapCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            int[] hit2 = ColormapCache.decodeWithDirForTest(dir, raw2, "wide.png");
             assert Arrays.equals(first1, hit1) && Arrays.equals(first2, hit2);
             // Corrupt a single byte in menu-30.bin and confirm graceful rejection + exact fallback.
             byte[] bytes = Files.readAllBytes(bundle);
             bytes[bytes.length / 2] ^= 0x55;
             Files.write(bundle, bytes);
-            ColorCache.resetForTest();
-            ColorCache.preloadBundle(dir);
-            int[] recovered = ColorCache.decodeWithDirForTest(dir, raw1, "indexed.png");
+            ColormapCache.resetForTest();
+            ColormapCache.preloadBundle(dir);
+            int[] recovered = ColormapCache.decodeWithDirForTest(dir, raw1, "indexed.png");
             assert Arrays.equals(first1, recovered);
         } finally {
-            ColorCache.resetForTest();
+            ColormapCache.resetForTest();
             try (var files = Files.walk(dir)) {
                 for (var f : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);
             }
         }
         // Verify WriteFence completes cleanly with zero latch deadlock on immediate await().
         var fence = new WriteFence();
-        var done = new java.util.concurrent.atomic.AtomicInteger();
+        var done = new AtomicInteger();
         for (int i = 0; i < 8; i++) {
             final int id = i;
             fence.submit(() -> {

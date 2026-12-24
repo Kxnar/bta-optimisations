@@ -4,8 +4,10 @@ import fixture.PopulationShadow;
 import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.pos.ChunkSectionTilePosc;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(value = ChunkSection.class, remap = false)
 abstract class OverlayWitness {

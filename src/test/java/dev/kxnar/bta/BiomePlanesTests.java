@@ -1,24 +1,28 @@
 package dev.kxnar.bta;
 
-import java.util.*;
+import dev.kxnar.bta.worldgen.BiomeLookupBuilder;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Objects;
 import net.minecraft.core.world.biome.data.BiomeRange;
 
 final class BiomePlanesTests {
     static void run() {
         long all = (1L << 50) - 1;
-        assert BiomePlanes.axis(0, 1) == all;
-        assert BiomePlanes.axis(Double.NaN, 1) == 0;
-        assert BiomePlanes.axis(.5, .5) == 0;
-        var full = new BiomePlanes.Rule(0, all, all, all, all);
-        var small = new BiomePlanes.Rule(1, all >>> 1, all, all, all);
-        assert BiomePlanes.prepare(List.of(small)) == null;
-        assert BiomePlanes.prepare(Collections.nCopies(65, full)) == null;
+        assert BiomeLookupBuilder.axis(0, 1) == all;
+        assert BiomeLookupBuilder.axis(Double.NaN, 1) == 0;
+        assert BiomeLookupBuilder.axis(.5, .5) == 0;
+        var full = new BiomeLookupBuilder.Rule(0, all, all, all, all);
+        var small = new BiomeLookupBuilder.Rule(1, all >>> 1, all, all, all);
+        assert BiomeLookupBuilder.prepare(List.of(small)) == null;
+        assert BiomeLookupBuilder.prepare(Collections.nCopies(65, full)) == null;
         var first = new BiomeRange(.12, Math.nextUp(.3), .16, .76, 0, .82, .4, .96);
         var last = new BiomeRange(.18, .3, .22, .82, .2, .76, Math.nextDown(.5), 1);
         var rules = new ArrayList<>(Collections.nCopies(62, full));
-        rules.add(BiomePlanes.Rule.of(74, first));
-        rules.add(BiomePlanes.Rule.of(127, last));
-        var plan = Objects.requireNonNull(BiomePlanes.prepare(rules));
+        rules.add(BiomeLookupBuilder.Rule.of(74, first));
+        rules.add(BiomeLookupBuilder.Rule.of(127, last));
+        var plan = Objects.requireNonNull(BiomeLookupBuilder.prepare(rules));
         byte[] cells = new byte[6250000];
         for (int i = 0; i < 2500; i++) plan.copy(i, cells);
         int index = 0;

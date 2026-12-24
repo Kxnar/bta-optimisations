@@ -1,10 +1,14 @@
 package dev.kxnar.bta;
 
-import static dev.kxnar.bta.mesh.Section.*;
+import static dev.kxnar.bta.mesh.PaddedSection.*;
 
-import dev.kxnar.bta.mesh.*;
+import dev.kxnar.bta.mesh.PaddedSection;
+import dev.kxnar.bta.world.RandomTickBands;
 import java.nio.ByteBuffer;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 
 final class SectionTests {
     static void run() {
@@ -16,11 +20,11 @@ final class SectionTests {
             Arrays.fill(chunk, (short) 32);
             for (int group = 0; group < 4; group++)
                 if ((bits & 1 << group) != 0) chunk[group * 1024 + random.nextInt(1024)] = (short) (144 | 0xc000);
-            assert TickBands.flags(chunk, mask) == bits;
+            assert RandomTickBands.flags(chunk, mask) == bits;
         }
-        assert TickBands.flags(null, mask) == 0;
+        assert RandomTickBands.flags(null, mask) == 0;
         for (int s = 0; s < 16; s++) {
-            long reach = TickBands.sectionReach(s);
+            long reach = RandomTickBands.sectionReach(s);
             int yMask = 15 + (s << 4);
             for (int k = 0; k < 20000; k++) {
                 int seed = random.nextInt();
@@ -31,7 +35,7 @@ final class SectionTests {
                     if ((reach & 1L << (y >> 2)) == 0L)
                         throw new AssertionError("sectionReach missed y=" + y + " s=" + s);
                 }
-                if (TickBands.skip3(seed) != step) throw new AssertionError("skip3 drift");
+                if (RandomTickBands.skip3(seed) != step) throw new AssertionError("skip3 drift");
             }
         }
         var single = new Output();
@@ -64,7 +68,7 @@ final class SectionTests {
                         if (cells[p] != 0) for (int d : steps) if (cells[p + d] == 0) expected++;
                     }
             shapes[255] = shape;
-            var section = new Section(-16, 96, 16, (pass & 1) == 0, cells, light, shapes);
+            var section = new PaddedSection(-16, 96, 16, (pass & 1) == 0, cells, light, shapes);
             Arrays.fill(cells, (byte) 0);
             Arrays.fill(light, (byte) 0);
             shapes[255] = null;
@@ -81,14 +85,14 @@ final class SectionTests {
         Arrays.fill(cells, (byte) 255);
         shapes[255] = shape;
         Arrays.fill(cells, 10 * Y, 11 * Y, (byte) 0);
-        var plane = new Section(496, 128, -1024, false, cells, lights, shapes);
+        var plane = new PaddedSection(496, 128, -1024, false, cells, lights, shapes);
         assert plane.pack(0, 16, packed) && plane.mesh(0, 16, single);
         assert packed.storage() == 32 * 8 && packed.size() == 512 * 168;
         packed.write(joined.clear());
         assert joined.flip().mismatch(single.view()) == -1;
         Arrays.fill(lights, (byte) 0x80);
         for (int x = 1; x <= 16; x++) lights[10 * Y + Z + x] = (byte) x;
-        var interrupted = new Section(-512, 96, 1008, true, cells, lights, shapes);
+        var interrupted = new PaddedSection(-512, 96, 1008, true, cells, lights, shapes);
         assert interrupted.pack(0, 16, packed) && interrupted.mesh(0, 16, single);
         assert packed.storage() > 32 * 8;
         packed.write(joined.clear());

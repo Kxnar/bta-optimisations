@@ -1,7 +1,13 @@
 package bench;
 
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.concurrent.locks.LockSupport;
 
 /** Looks at what the game thread is doing while a frame takes long, and at who else uses the machine. */
 final class Sampler {
@@ -42,7 +48,7 @@ final class Sampler {
     private static void run() {
         Thread tick = null;
         for (; ; ) {
-            java.util.concurrent.locks.LockSupport.parkNanos(500_000);
+            LockSupport.parkNanos(500_000);
             long began = since, now = System.nanoTime();
             if (began == 0 || now - began < AFTER) continue;
             if (tick == null)
@@ -97,7 +103,7 @@ final class Sampler {
                     boolean lent = l.tick != null
                             && Arrays.stream(stack)
                                     .limit(8)
-                                    .anyMatch(e -> e.getClassName().equals("dev.kxnar.bta.Slices")
+                                    .anyMatch(e -> e.getClassName().equals("dev.kxnar.bta.pacing.TickSlicer")
                                             && e.getMethodName().equals("lend"));
                     seen.merge((lent ? "[tick] " : "") + text(lent ? l.tick : stack), 1, Integer::sum);
                 }

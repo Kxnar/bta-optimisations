@@ -4,6 +4,7 @@ import java.lang.management.ManagementFactory;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.render.terrain.ChunkRenderer;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.pos.ChunkPos;
 import org.lwjgl.opengl.GL41;
@@ -18,7 +19,7 @@ public final class Lifecycle {
         boolean ready(int x, int y, int z);
     }
 
-    private static net.minecraft.client.render.terrain.ChunkRenderer[] renderers;
+    private static ChunkRenderer[] renderers;
     private static int width, height, depth;
     private static int frames, holes, empty, unbuilt, afterQuit;
     private static Map<?, ?> loaded;
@@ -44,8 +45,7 @@ public final class Lifecycle {
 
     public static void entered(Minecraft mc) throws Exception {
         loaded = (Map<?, ?>) Scenario.field(mc.currentWorld.getChunkProvider(), "loadedChunks");
-        renderers =
-                (net.minecraft.client.render.terrain.ChunkRenderer[]) Scenario.field(mc.renderGlobal, "chunkRenderers");
+        renderers = (ChunkRenderer[]) Scenario.field(mc.renderGlobal, "chunkRenderers");
         width = (int) Scenario.field(mc.renderGlobal, "xChunks");
         height = (int) Scenario.field(mc.renderGlobal, "yChunks");
         depth = (int) Scenario.field(mc.renderGlobal, "zChunks");

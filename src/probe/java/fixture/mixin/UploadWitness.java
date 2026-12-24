@@ -3,12 +3,15 @@ package fixture.mixin;
 import fixture.UploadTrial;
 import java.nio.ByteBuffer;
 import org.lwjgl.opengl.GL41;
-import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Pseudo
-@Mixin(targets = "dev.kxnar.bta.TextureUploads", remap = false)
+@Mixin(targets = "dev.kxnar.bta.texture.TextureUploads", remap = false)
 abstract class UploadWitness {
     @Shadow(remap = false)
     public static void reset() {

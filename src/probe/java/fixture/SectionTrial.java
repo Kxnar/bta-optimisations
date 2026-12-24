@@ -1,10 +1,13 @@
 package fixture;
 
+import com.sun.management.ThreadMXBean;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.lang.management.ManagementFactory;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.terrain.*;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.world.pos.TilePos;
@@ -44,7 +47,7 @@ final class SectionTrial {
                 System.out.println("FIXTURE sign added retained removed");
                 return;
             }
-            var bean = (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+            var bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
             for (int pass = 0; pass < 4; pass++) {
                 var md = MessageDigest.getInstance("SHA-256");
                 GL41.glFinish();

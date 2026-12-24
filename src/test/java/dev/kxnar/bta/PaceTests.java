@@ -1,5 +1,8 @@
 package dev.kxnar.bta;
 
+import dev.kxnar.bta.pacing.RefreshBeat;
+import dev.kxnar.bta.pacing.TickSlicer;
+import java.util.Arrays;
 import java.util.Random;
 
 /** Ticks that a long frame has missed: all of them happen, but not all at once. */
@@ -7,13 +10,13 @@ final class PaceTests {
     static void run() {
         // Five at once.
         int[] begun = new int[8];
-        for (int i = 0; i < 8; i++) begun[i] = Slices.due(i == 0 ? 5 : 0, true, true);
+        for (int i = 0; i < 8; i++) begun[i] = TickSlicer.due(i == 0 ? 5 : 0, true, true);
         int most = 0, sum = 0;
         for (int n : begun) {
             most = Math.max(most, n);
             sum += n;
         }
-        if (sum != 5 || most > 2 || begun[7] != 0) throw new AssertionError(java.util.Arrays.toString(begun));
+        if (sum != 5 || most > 2 || begun[7] != 0) throw new AssertionError(Arrays.toString(begun));
 
         // Whatever the frames are like, no tick is lost or added, and none begins before its time.
         var random = new Random(7);
@@ -22,33 +25,33 @@ final class PaceTests {
             // Never so many that the original would leave some out as well.
             int due = random.nextInt(10) == 0 ? random.nextInt(4) : 0;
             asked += due;
-            int now = Slices.due(due, true, true);
+            int now = TickSlicer.due(due, true, true);
             done += now;
             if (now < 0 || done > asked || asked - done > 10)
                 throw new AssertionError("asked " + asked + " done " + done);
         }
-        for (int i = 0; i < 10; i++) done += Slices.due(0, true, true);
+        for (int i = 0; i < 10; i++) done += TickSlicer.due(0, true, true);
         if (done != asked) throw new AssertionError("asked " + asked + " done " + done);
 
         // Frames that are always this long have to do that many, and nothing is lost.
         asked = done = 0;
         for (int frame = 0; frame < 100; frame++) {
             asked += 5;
-            done += Slices.due(5, true, true);
+            done += TickSlicer.due(5, true, true);
         }
-        for (int i = 0; i < 10; i++) done += Slices.due(0, true, true);
+        for (int i = 0; i < 10; i++) done += TickSlicer.due(0, true, true);
         if (done != asked) throw new AssertionError("asked " + asked + " done " + done);
 
         // They wait for the player's surroundings, but not for so long that the clock would drop any.
         asked = done = 0;
-        for (int frame = 0; frame < 9; frame++) done += Slices.due(1, true, false);
-        if (done != 0 || Slices.due(1, true, false) != 1) throw new AssertionError("held " + done);
-        for (int i = 0; i < 9; i++) done += Slices.due(0, true, true);
+        for (int frame = 0; frame < 9; frame++) done += TickSlicer.due(1, true, false);
+        if (done != 0 || TickSlicer.due(1, true, false) != 1) throw new AssertionError("held " + done);
+        for (int i = 0; i < 9; i++) done += TickSlicer.due(0, true, true);
         if (done != 9) throw new AssertionError("after a hold " + done);
 
         // On a server the original decides, and gets what was still owed.
-        Slices.due(4, true, true);
-        if (Slices.due(1, false, true) != 4 || Slices.due(0, true, true) != 0)
+        TickSlicer.due(4, true, true);
+        if (TickSlicer.due(1, false, true) != 4 || TickSlicer.due(0, true, true) != 0)
             throw new AssertionError("owed ticks were lost");
         System.out.println("Pacing of ticks after long frames passed");
         beat();
@@ -58,7 +61,7 @@ final class PaceTests {
     private static void beat() {
         var random = new Random(3);
         for (double hz : new double[] {48, 60, 120, 165}) {
-            var beat = new Beat();
+            var beat = new RefreshBeat();
             double period = 1e9 / hz;
             long last = 0;
             double worst = 0, rough = 0;
@@ -78,7 +81,7 @@ final class PaceTests {
                 throw new AssertionError(hz + " Hz: steps are " + worst + " and " + rough / 3400 + " uneven");
         }
         // Without a rhythm the clock is right.
-        var beat = new Beat();
+        var beat = new RefreshBeat();
         long now = 0, before = 0;
         for (int i = 0; i < 2000; i++) {
             now += 1_000_000 + random.nextInt(20_000_000);

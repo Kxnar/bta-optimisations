@@ -1,11 +1,22 @@
 package fixture;
 
 import java.io.File;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.sound.*;
+import net.minecraft.client.sound.SoundEngine;
+import net.minecraft.client.sound.SoundEntry;
+import net.minecraft.client.sound.SoundRepository;
 import net.minecraft.core.sound.SoundCategory;
-import paulscode.sound.*;
+import paulscode.sound.Library;
+import paulscode.sound.SoundBuffer;
+import paulscode.sound.SoundSystem;
+import paulscode.sound.SoundSystemConfig;
+import paulscode.sound.Source;
+import paulscode.sound.codecs.CodecJOrbis;
 
 /** Exercise the client mixer through OpenAL Soft's null output in a disposable game. */
 final class AudioCheck {
@@ -97,7 +108,7 @@ final class AudioCheck {
                     trace.data.writeInt(pcm.audioData.length);
                     trace.data.write(pcm.audioData);
                 }
-                var codec = new paulscode.sound.codecs.CodecJOrbis();
+                var codec = new CodecJOrbis();
                 int at = 0;
                 try {
                     if (!codec.initialize(entry.getURL())) throw new AssertionError("stream initialization");

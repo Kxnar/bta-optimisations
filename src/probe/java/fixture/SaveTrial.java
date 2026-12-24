@@ -1,19 +1,26 @@
 package fixture;
 
-import java.io.*;
-import java.nio.file.*;
-import java.security.*;
-import java.util.*;
+import com.sun.management.ThreadMXBean;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.Method;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.concurrent.locks.Lock;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.World;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkLoader;
+import net.minecraft.core.world.chunk.ChunkLoaderRegion;
+import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 
 /** Independent region files, one fixed write order. Timings include completion of all writes. */
 final class SaveTrial {
-    private static final com.sun.management.ThreadMXBean bean =
-            (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    private static final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
 
     private static void idle(ChunkLoaderRegionAsync loader, Lock lock) throws Exception {
         long limit = System.nanoTime() + 30_000_000_000L;
@@ -42,10 +49,10 @@ final class SaveTrial {
         var saveThread = (Thread) Scenario.field(queue, "chunkSaveThread");
         var targets = async ? (ChunkLoader) queue : sync;
         long thread = async ? saveThread.getId() : Thread.currentThread().getId();
-        java.lang.reflect.Method waiter = null;
+        Method waiter = null;
         if (async && Boolean.getBoolean("btaopt.batch")) {
-            waiter = Class.forName("dev.kxnar.bta.SaveBatch")
-                    .getMethod("await", net.minecraft.core.world.World.class, ChunkLoader.class);
+            waiter = Class.forName("dev.kxnar.bta.save.ChunkSaveBatch")
+                    .getMethod("await", World.class, ChunkLoader.class);
         }
         long old = world.getWorldTime();
         try {

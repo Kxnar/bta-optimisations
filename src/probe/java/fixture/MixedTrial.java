@@ -1,9 +1,12 @@
 package fixture;
 
-import java.util.*;
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import java.util.Arrays;
+import java.util.Random;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.option.GameSettings;
-import net.minecraft.client.render.terrain.*;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 import org.lwjgl.BufferUtils;
@@ -13,8 +16,8 @@ import org.lwjgl.opengl.GL41;
 final class MixedTrial {
     static void run(Minecraft mc, boolean timed) throws Exception {
         var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
-        var renderer = (ChunkRendererMultiDraw) terrain.createChunkRenderer(
-                mc.currentWorld, new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), -16, 112, -16, 16);
+        var renderer = (ChunkRendererMultiDraw)
+                terrain.createChunkRenderer(mc.currentWorld, new ObjectArrayList<>(), -16, 112, -16, 16);
         var part = mc.currentWorld.getChunkFromChunkCoords(-1, -1).getSection(7);
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
         short[] blocks = part.blocks;

@@ -1,9 +1,21 @@
 package bench;
 
-import com.mojang.nbt.tags.*;
-import java.util.*;
-import java.util.concurrent.*;
+import com.mojang.nbt.tags.CompoundTag;
+import com.mojang.nbt.tags.ListTag;
+import com.mojang.nbt.tags.Tag;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 
@@ -38,7 +50,7 @@ public final class Reopen {
         for (int i = 0; i < 16; i++)
             for (var e : List.copyOf(c.getSection(i).entities)) {
                 var tag = new CompoundTag();
-                if (!(e instanceof net.minecraft.core.entity.player.Player) && e.save(tag)) all.add(text(tag));
+                if (!(e instanceof Player) && e.save(tag)) all.add(text(tag));
             }
         for (var t : List.copyOf(c.tileEntityMap.values())) {
             var tag = new CompoundTag();

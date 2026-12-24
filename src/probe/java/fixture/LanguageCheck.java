@@ -1,14 +1,19 @@
 package fixture;
 
-import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.util.zip.*;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.options.components.LanguagePackListComponent;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.texture.stitcher.TextureRegistry;
-import net.minecraft.core.lang.*;
+import net.minecraft.core.lang.I18n;
+import net.minecraft.core.lang.LanguageSeeker;
 
 final class LanguageCheck {
     private static String info(String id) {
@@ -71,7 +76,7 @@ final class LanguageCheck {
                 }
             }
         }
-        if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("btaoptimisations") && count != 0)
+        if (FabricLoader.getInstance().isModLoaded("btaoptimisations") && count != 0)
             throw new AssertionError("unclosed language zips " + count);
         System.out.println("FIXTURE language files open=" + count + " atlasReloads=0");
         checks.report("languages-3");

@@ -2,7 +2,8 @@ package fixture;
 
 import java.io.IOException;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.world.generate.chunk.perlin.overworld.*;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.DensityGeneratorOverworld;
 
 /** Compare before, between and after the two river modifiers on a private generator. */
 public final class TerrainStages {

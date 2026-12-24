@@ -1,11 +1,19 @@
 package fixture;
 
 import com.mojang.nbt.NbtIo;
-import java.io.*;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.ByteBuffer;
-import java.security.*;
-import java.util.*;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.Random;
+import java.util.TreeMap;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.net.command.util.CommandHelper;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
@@ -46,7 +54,7 @@ final class TerrainCheck {
             array(section.biome);
             array(section.data == null ? null : section.data.data);
         }
-        var tiles = new TreeMap<Integer, net.minecraft.core.block.entity.TileEntity>();
+        var tiles = new TreeMap<Integer, TileEntity>();
         chunk.tileEntityMap.forEach((p, te) -> tiles.put(p.x() | p.z() << 4 | p.y() << 8, te));
         out.writeInt(tiles.size());
         for (var entry : tiles.entrySet()) {

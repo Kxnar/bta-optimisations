@@ -1,7 +1,8 @@
 package fixture;
 
 import java.security.MessageDigest;
-import java.util.*;
+import java.util.HashSet;
+import java.util.HexFormat;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL41;

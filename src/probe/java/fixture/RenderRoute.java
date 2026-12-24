@@ -1,6 +1,6 @@
 package fixture;
 
-import java.util.*;
+import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 
 /** Fixed number of swap intervals. Include every interval, including ticks and
@@ -16,7 +16,7 @@ final class RenderRoute {
     static void window(int phase) {
         if (!Boolean.getBoolean("btaopt.vkProfile")) return;
         try {
-            Class.forName("dev.kxnar.bta.vk.FrameStats")
+            Class.forName("dev.kxnar.bta.vulkan.FrameStats")
                     .getMethod("window", int.class)
                     .invoke(null, phase);
         } catch (ClassNotFoundException old) {

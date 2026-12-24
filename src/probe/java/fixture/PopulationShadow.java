@@ -1,7 +1,11 @@
 package fixture;
 
-import java.io.*;
-import java.util.*;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Random;
 import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.pos.ChunkSectionTilePosc;
 

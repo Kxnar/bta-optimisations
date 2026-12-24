@@ -1,20 +1,38 @@
 package fixture;
 
+import java.awt.image.BufferedImage;
+import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
 import java.security.MessageDigest;
-import java.util.*;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.ScreenPhotoMode;
+import net.minecraft.client.input.InputDevice;
 import net.minecraft.client.option.GameSettings;
+import net.minecraft.client.render.WorldRenderer;
+import net.minecraft.client.render.font.FontRendererDefault;
+import net.minecraft.client.render.font.Fonts;
+import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.Shaders;
+import net.minecraft.client.render.renderer.State;
+import net.minecraft.client.render.shader.PhotoModeRenderer;
 import net.minecraft.core.block.Blocks;
+import net.minecraft.core.block.entity.TileEntitySign;
 import net.minecraft.core.world.pos.TilePos;
+import net.minecraft.core.world.weather.Weathers;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL41;
 
 /** Only disposable, drained worlds. The elevated pad spans the negative and positive
  * regions and supplies large coplanar quads surrounded by independently lit edges. */
 final class TerrainViews {
-    private static void save(java.nio.ByteBuffer rgba, int w, int h, String name) throws java.io.IOException {
-        var frame = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    private static void save(ByteBuffer rgba, int w, int h, String name) throws IOException {
+        var frame = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) {
                 int p = (y * w + x) * 4;
@@ -26,7 +44,7 @@ final class TerrainViews {
                                 | (rgba.get(p + 1) & 255) << 8
                                 | (rgba.get(p + 2) & 255));
             }
-        javax.imageio.ImageIO.write(frame, "png", new java.io.File(name + ".png"));
+        ImageIO.write(frame, "png", new File(name + ".png"));
     }
 
     static void run(Minecraft mc) throws Exception {
@@ -83,17 +101,15 @@ final class TerrainViews {
                 }
                 if (pass == 4) {
                     var renderer = mc.renderer;
-                    var screen = new net.minecraft.client.gui.ScreenPhotoMode();
+                    var screen = new ScreenPhotoMode();
                     int tick = mc.thePlayer.tickCount;
                     System.out.println("FIXTURE photo input tick=" + tick + " body=" + mc.thePlayer.yBodyRot + " walk="
                             + mc.thePlayer.walkAnimPos + " speed=" + mc.thePlayer.walkAnimSpeed);
                     try {
                         mc.displayScreen(screen);
-                        if (!(mc.renderer instanceof net.minecraft.client.render.shader.PhotoModeRenderer photo))
+                        if (!(mc.renderer instanceof PhotoModeRenderer photo))
                             throw new AssertionError("photo renderer");
-                        int effects = Boolean.getBoolean("fixture.allEffects")
-                                ? net.minecraft.client.render.shader.PhotoModeRenderer.shaders.length
-                                : 2;
+                        int effects = Boolean.getBoolean("fixture.allEffects") ? PhotoModeRenderer.shaders.length : 2;
                         for (int effect = 0; effect < effects; effect++) {
                             if (effect != 0) photo.next();
                             // MobRenderer.getLimbPitch uses tickCount + partialTick.
@@ -116,14 +132,14 @@ final class TerrainViews {
             if (Boolean.getBoolean("fixture.allEffects")) {
                 // Freeze only the diagnostic renderer inputs. Precipitation's UVs
                 // use WorldRenderer.tick, independent of the world clock.
-                var timer = net.minecraft.client.render.WorldRenderer.class.getDeclaredField("tick");
+                var timer = WorldRenderer.class.getDeclaredField("tick");
                 timer.setAccessible(true);
                 int saved = timer.getInt(mc.worldRenderer);
                 // RenderGlobal integrates wind independently of precipitation.
                 // Use identical non-zero displacement at both interpolation endpoints.
                 String[] cloud = {"lastCloudOffsetX", "cloudOffsetX", "lastCloudOffsetZ", "cloudOffsetZ"};
                 float[] sample = {53.25f, 54.5f, -15.5f, -16.75f}, prior = new float[4];
-                var fields = new java.lang.reflect.Field[4];
+                var fields = new Field[4];
                 for (int i = 0; i < 4; i++) {
                     fields[i] = mc.renderGlobal.getClass().getDeclaredField(cloud[i]);
                     fields[i].setAccessible(true);
@@ -138,10 +154,10 @@ final class TerrainViews {
                 long duration = wm.getWeatherDuration();
                 float strength = wm.getWeatherIntensity(), power = wm.getWeatherPower();
                 var variants = List.of(
-                        net.minecraft.core.world.weather.Weathers.OVERWORLD_CLEAR,
-                        net.minecraft.core.world.weather.Weathers.OVERWORLD_RAIN,
-                        net.minecraft.core.world.weather.Weathers.OVERWORLD_SNOW,
-                        net.minecraft.core.world.weather.Weathers.OVERWORLD_FOG);
+                        Weathers.OVERWORLD_CLEAR,
+                        Weathers.OVERWORLD_RAIN,
+                        Weathers.OVERWORLD_SNOW,
+                        Weathers.OVERWORLD_FOG);
                 try {
                     mc.thePlayer.moveTo(4.5, 118, 4.5, 0, -12);
                     mc.thePlayer.yRotO = 0;
@@ -173,7 +189,7 @@ final class TerrainViews {
         }
     }
 
-    private static void hud(Minecraft mc, int width, int height, java.nio.ByteBuffer pixels) throws Exception {
+    private static void hud(Minecraft mc, int width, int height, ByteBuffer pixels) throws Exception {
         var oldFont = GameSettings.FONT.value;
         var oldFps = GameSettings.FPS_IN_OVERLAY.value;
         var oldVignette = GameSettings.VIGNETTE.value;
@@ -186,13 +202,13 @@ final class TerrainViews {
             mc.thePlayer.moveTo(4.5, 114, 4.5, 0, 0);
             mc.thePlayer.yRotO = mc.thePlayer.xRotO = 0;
             for (int i = 1; i <= 7; i++) DenseScene.sign(world, i, 114, 9, false);
-            var sign = (net.minecraft.core.block.entity.TileEntitySign) world.getTileEntity(new TilePos(4, 114, 9));
+            var sign = (TileEntitySign) world.getTileEntity(new TilePos(4, 114, 9));
             while (world.updatingLighting()) {}
             for (int i = 0; i < 24; i++) Checks.settle(mc);
             String original = null;
             for (int i = 0; i < 7; i++) {
                 mc.lingDebugFPS = i == 2 ? "83 fps" : "431 fps";
-                GameSettings.FONT.value = i == 3 ? net.minecraft.client.render.font.Fonts.MONOSPACE : oldFont;
+                GameSettings.FONT.value = i == 3 ? Fonts.MONOSPACE : oldFont;
                 sign.signText[0] = i == 4 ? "edited" : "Row 4/9";
                 sign.lineBeingEdited = i == 5 ? 0 : -1;
                 Checks.settle(mc);
@@ -211,18 +227,17 @@ final class TerrainViews {
             for (int i = 0; i < 2; i++) {
                 Checks.settle(mc);
                 mc.worldRenderer.setupScaledResolution();
-                net.minecraft.client.render.renderer.GLRenderer.disableState(
-                        net.minecraft.client.render.renderer.State.DEPTH_TEST);
+                GLRenderer.disableState(State.DEPTH_TEST);
                 mc.hudIngame.drawRect(0, 0, 220, 50, 0xff000000);
                 if (i == 1) mc.font.startDrawingDeferred();
-                GameSettings.FONT.value = net.minecraft.client.render.font.Fonts.DEFAULT;
+                GameSettings.FONT.value = Fonts.DEFAULT;
                 mc.font.render("first", 5, 14).call();
-                GameSettings.FONT.value = net.minecraft.client.render.font.Fonts.UNICODE;
+                GameSettings.FONT.value = Fonts.UNICODE;
                 mc.font.render("water", 50, 14).call();
-                GameSettings.FONT.value = net.minecraft.client.render.font.Fonts.DEFAULT;
+                GameSettings.FONT.value = Fonts.DEFAULT;
                 mc.font.render("last", 110, 14).call();
                 if (i == 1) {
-                    var font = (net.minecraft.client.render.font.FontRendererDefault) mc.font;
+                    var font = (FontRendererDefault) mc.font;
                     var ranges = (List<?>) Scenario.field(font.getTessellator(), "renderRanges");
                     if (ranges.size() != 6
                             || !ranges.get(2).equals(5)
@@ -249,7 +264,7 @@ final class TerrainViews {
                 Checks.settle(mc);
                 GameSettings.SHOW_DEBUG_SCREEN.value = false;
                 key.bind(
-                        new net.minecraft.client.input.InputDevice() {
+                        new InputDevice() {
                             public boolean isPressed(int k) {
                                 return true;
                             }
@@ -290,7 +305,7 @@ final class TerrainViews {
                 }
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 save(pixels, width, height, "hud-atlas-reference");
-                if (java.nio.ByteBuffer.wrap(exact).mismatch(pixels) != -1) throw new AssertionError("atlas mismatch");
+                if (ByteBuffer.wrap(exact).mismatch(pixels) != -1) throw new AssertionError("atlas mismatch");
                 System.out.println("HUD_ATLAS rgba=" + exact.length + " matched=true");
             } finally {
                 if (source == null) key.unbind();
