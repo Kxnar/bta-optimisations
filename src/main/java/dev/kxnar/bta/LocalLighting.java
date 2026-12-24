@@ -164,6 +164,49 @@ public final class LocalLighting extends LightingEngineLegacy {
         return present==value?-1:value;
     }
 
+    /**
+     * Two columns that were lit on their own now lie side by side. Light on one side that
+     * the other knows nothing about goes on from there, as it would have if both had been
+     * loaded. That includes lava that is dark until light gets next to it.
+     *
+     * @param x a corner of the new column, and the direction of the other one
+     * @param top nothing above can differ
+     */
+    void meet(int x,int z,int dx,int dz,int top) {
+        for (int k=0;k<16;k++) {
+            int ax=dx==0?x+k:dx>0?x+15:x,az=dz==0?z+k:dz>0?z+15:z,bx=ax+dx,bz=az+dz;
+            Chunk a=loaded(ax,az),b=loaded(bx,bz);
+            if (a==null || b==null) return;
+            for (int y=0;y<=Math.min(top,255);y++) {
+                int here=saved(a,LightLayer.Block,ax,y,az),there=saved(b,LightLayer.Block,bx,y,bz);
+                if (here==there) continue;
+                boolean out=here>there;
+                int id=Blocks.getBlock(out?Cells.blockLocal(b,bx&15,y,bz&15):Cells.blockLocal(a,ax&15,y,az&15)).id();
+                int value=Math.max(Blocks.lightEmission[id],Math.max(here,there)-Math.max(1,Blocks.lightBlock[id]));
+                if (value<=Math.min(here,there)) continue;
+                if (out) scheduleLightingUpdate(LightLayer.Block,bx,y,bz,bx,y,bz);
+                else scheduleLightingUpdate(LightLayer.Block,ax,y,az,ax,y,az);
+            }
+        }
+    }
+
+    /** Block light that is out of date, but not lava that has been dark all along. */
+    void refresh(int x,int z,int x1,int z1) {
+        for (int bx=x;bx<=x1;bx++) for (int bz=z;bz<=z1;bz++) {
+            Chunk c=loaded(bx,bz);
+            if (c==null || c.isChunkEmpty()) continue;
+            for (int y=0;y<world.getHeightBlocks();y++) {
+                int value=relax(c,LightLayer.Block,bx,y,bz,false);
+                if (value<0) continue;
+                if (world.getSavedLightValue(LightLayer.Block,bx,y,bz)==0 && value==Blocks.lightEmission[world.getBlockId(bx,y,bz)]
+                        && edge(LightLayer.Block,bx-1,y,bz)==0 && edge(LightLayer.Block,bx+1,y,bz)==0
+                        && edge(LightLayer.Block,bx,y-1,bz)==0 && edge(LightLayer.Block,bx,y+1,bz)==0
+                        && edge(LightLayer.Block,bx,y,bz-1)==0 && edge(LightLayer.Block,bx,y,bz+1)==0) continue;
+                scheduleLightingUpdate(LightLayer.Block,bx,y,bz,bx,y,bz);
+            }
+        }
+    }
+
     private void propagate(LightLayer layer,int x,int y,int z,int expected) {
         if (layer==LightLayer.Sky && world.getWorldType().hasCeiling() || y<0 || y>=world.getHeightBlocks()) return;
         Chunk c=loaded(x,z);

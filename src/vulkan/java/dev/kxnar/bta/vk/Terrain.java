@@ -251,7 +251,7 @@ public final class Terrain implements Packet.Store {
 
     private final Pass solid=new Pass(),cut=new Pass(),hidden=new Pass(),water=new Pass(),folded=new Pass();
     private long version=-1;
-    private boolean single,nearest,layered;
+    private boolean single,nearest,layered,tested;
     // Regions of the current grid, 512 blocks wide.
     private int lowX,lowZ,wide;
 
@@ -325,6 +325,9 @@ public final class Terrain implements Packet.Store {
         // Runs may only be skipped if the rasterizer would drop them as well.
         culls&=view.oneEye;
         boolean ahead=layered && view.ordered,same=version==view.version && single==culls && nearest==ahead;
+        // Lists made for the tests leave out what is hidden until a test finds it, so they only do for more tests.
+        if (tested && !probing) same=false;
+        tested=probing;
         // What the GPU reports back changes from frame to frame.
         if (same && !probing) return;
         version=view.version;
@@ -665,10 +668,12 @@ public final class Terrain implements Packet.Store {
     }
 
     private long finding,listing;
+    private static final boolean EVERY=TerrainView.MAIN.all;
 
     private void search(boolean probing) {
         var view=TerrainView.MAIN;
         long from=System.nanoTime();
+        if (Device.PROFILE) view.all=EVERY!=FrameStats.other("walls");
         view.update(projection,base,x,y,z,sealed);
         long found=System.nanoTime();
         turn++;
@@ -934,6 +939,33 @@ public final class Terrain implements Packet.Store {
 
     private int[] part=new int[0];
 
+    /** Added to the number of a face in a packet with merged quads. {@link PacketShader} has the same. */
+    private static final int FACES=1<<26;
+    /** Whole packets, with every face for itself. */
+    private final Pass faces=new Pass();
+
+    private void whole(Pass pass,TerrainView view,int slot,int kind) {
+        var packet=view.parts[slot*2+kind];
+        if (packet==null) return;
+        int at=instance(view,slot,kind,packet);
+        if (packet.faces==packet.quads) pass.add(0,packet.quads,at,1);
+        else pass.add(FACES,packet.faces,at+packet.index(),1);
+    }
+
+    /**
+     * What the camera sees without any of the shortcuts, for BTA's shader. That cannot draw merged
+     * quads, and the lists for ours leave out what the tests on the GPU have yet to find.
+     */
+    private int plain(int kind,Vector3d camera) {
+        var view=TerrainView.MAIN;
+        faces.clear();
+        if (kind==0) for (int i=0;i<view.solidCount;i++) whole(faces,view,view.visibleSolid[i],0);
+        // Furthest first.
+        else for (int i=view.waterCount-1;i>=0;i--) whole(faces,view,view.visibleWater[i],1);
+        (kind==0?solid:water).sections=kind==0?view.solidCount:view.waterCount;
+        return plain(faces,camera);
+    }
+
     /** With BTA's shader, or another one in its place, which has one matrix per region. */
     private int plain(Pass pass,Vector3d camera) {
         int calls=0;
@@ -982,8 +1014,8 @@ public final class Terrain implements Packet.Store {
         GLRenderer.globalSetUniforms(Shaders.TERRAIN);
         if (Commands.pipe.ground(0,camera)) view.busy(t.wait);
         else {
-            t.search(false);
-            calls=t.plain(t.solid,camera)+t.plain(t.cut,camera);
+            view.update(t.projection,t.base,t.x,t.y,t.z,t.sealed);
+            calls=t.plain(0,camera);
         }
         if (Backend.AUDIT && t.frames%16==0) t.verify(view,camera);
         return calls;
@@ -998,7 +1030,7 @@ public final class Terrain implements Packet.Store {
                 && !(Device.PROFILE && FrameStats.without("layers"));
         if (Commands.pipe.ground(depth?FOLDED:WATER,camera)) return 1;
         TerrainView.MAIN.settle();
-        return Commands.ground.plain(Commands.ground.water,camera);
+        return Commands.ground.plain(1,camera);
     }
 
     long buffer() { return buffer.id; }
@@ -1025,7 +1057,11 @@ public final class Terrain implements Packet.Store {
             if (packet!=null) all.add(0,packet.quads,instance(view,slot,0,packet),1);
         }
         z.read(0,0,0,z.w,z.h,depth[0].clear());
-        if (!Commands.pipe.packets(all.list,all.n,camera)) plain(all,camera);
+        if (!Commands.pipe.packets(all.list,all.n,camera)) {
+            all.clear();
+            for (int slot=0;slot<view.atX.length;slot++) whole(all,view,slot,0);
+            plain(all,camera);
+        }
         z.read(0,0,0,z.w,z.h,depth[1].clear());
         verified++;
         int bad=0,at=-1;

@@ -513,12 +513,14 @@ public final class Bench {
             case 6 -> {
                 // The view takes a moment to stop bobbing.
                 if (n==1) { quiet=0; half=now; }
+                // Both pictures of a pair show the same moment.
+                mc.timer.fps=quiet%4==0 && now-half<500_000_000L?1:0;
                 mc.thePlayer.setNoclip(true);
                 int i=quiet/2;
                 int view=i/2%4;
                 put(mc,px,py+(view==1?-16:view==3?90:0),pz,i/2*360./PAIRS,view==0?20:view==1?5:view==2?-35:15);
                 System.setProperty("btaopt.passes",String.valueOf(i%2==1));
-                long wait=quiet%4==0?700_000_000L:quiet%2==0?40_000_000L:20_000_000L;
+                long wait=quiet%4==0?1_200_000_000L:300_000_000L;
                 if (now-half>=wait) {
                     half=now;
                     if (quiet++%2==0) shoot(mc);

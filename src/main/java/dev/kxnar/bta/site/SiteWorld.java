@@ -69,7 +69,16 @@ public final class SiteWorld extends World {
     }
 
     /** ChunkProviderThreaded.decorate on the held 3x3. */
-    void decorate(Chunk chunk) {
+    void decorate(Chunk chunk,Chunk[] held) {
+        embers.enter(chunk.pos.x,chunk.pos.z,held,getWorldType().hasCeiling());
+        boolean done=false;
+        try {
+            decorate(chunk);
+            done=true;
+        } finally { embers.leave(done); }
+    }
+
+    private void decorate(Chunk chunk) {
         hooks.btaopt$immediate().clear();
         immediateFall.clear();
         chunk.isTerrainPopulated=true;
@@ -150,9 +159,22 @@ public final class SiteWorld extends World {
     @Override public void setLightningFlicker(int value) { lightningFlicker=value; }
     @Override public int renderDistance() { return parent.renderDistance(); }
 
-    // The whole column is lit once, after every neighbour has been decorated.
-    @Override public void scheduleLightingUpdate(LightLayer layer,TilePos pos) {}
-    @Override public void scheduleLightingUpdate(LightLayer layer,TilePos min,TilePos max) {}
+    // The whole column is lit once, after every neighbour has been decorated. Only
+    // lava needs to know which updates there would have been.
+    private final Embers embers=new Embers();
+    @Override public void scheduleLightingUpdate(LightLayer layer,TilePos pos) { scheduleLightingUpdate(layer,pos,pos); }
+    @Override public void scheduleLightingUpdate(LightLayer layer,TilePos a,TilePos b) {
+        if (embers.on()) embers.add(layer==LightLayer.Sky,Math.min(a.x,b.x),Math.min(a.y,b.y),Math.min(a.z,b.z),
+                Math.max(a.x,b.x),Math.max(a.y,b.y),Math.max(a.z,b.z));
+    }
+    // Mushrooms ask for it.
+    @Override public int getSavedLightValue(LightLayer layer,TilePosc p) {
+        int value=super.getSavedLightValue(layer,p);
+        return layer==LightLayer.Block && embers.on()?Math.max(value,embers.light(p.x(),p.y(),p.z())):value;
+    }
+    public void gaps(Chunk chunk,int x,int z) {
+        if (embers.on()) embers.gaps(chunk.pos.x*16+x,chunk.pos.z*16+z,chunk.heightMap[z<<4|x]);
+    }
     @Override public boolean updatingLighting() { return false; }
 
     @Override public boolean entityJoinedWorld(Entity entity) {
@@ -317,6 +339,7 @@ public final class SiteWorld extends World {
             setBlockType(new TilePos(x,y,z),Blocks.blocksList[ore]);
             return;
         }
+        if (embers.on()) embers.change(x,y,z,chunk.heightMap[(z&15)<<4|x&15]);
         section.blocks[cell]=(short)ore;
         if (section.data!=null) section.data.data[cell]=0;
         chunk.isModified=true;

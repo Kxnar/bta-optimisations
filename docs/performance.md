@@ -127,18 +127,19 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 
 **Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world. It also reads the classes that a world uses there, or the first drop of lava or creature of a kind would hold up a tick.
 
-**What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. It takes a whole column of sections at a time, as one bit each, because a processor that has to guess at every section guesses wrong too often. The graphics card then tests the boxes of those that remain against the finished foreground, hidden ones in groups of up to eight. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
+**What gets drawn.** Everything in view that shows at least one pixel, as in the original. The graphics card tests the boxes of sections against the finished foreground, in the same frame, hidden ones in groups of up to eight. A search takes a whole column of sections at a time, as one bit each, because a processor that has to guess at every section guesses wrong too often. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
 
-**Vulkan.** It replaces the game's OpenGL calls underneath its own rendering code, so textures, models, menus and texture packs go the same way as before. A second thread records the commands. Terrain, clouds, colour correction and gamma are drawn with fewer passes and the same result. The sky comes after the terrain that covers it. If frames take less than 3 ms, the game may run up to three frames ahead of the graphics card, so that a tick does not leave it idle. With longer frames, or with vsync, it is one.
+**Vulkan.** It replaces the game's OpenGL calls underneath its own rendering code, so textures, models, menus and texture packs go the same way as before. A second thread records the commands. Terrain and clouds are drawn with fewer passes. Colour correction and gamma are the game's own passes, and are left out only where they would not change anything. The sky comes after the terrain that covers it. If frames take less than 3 ms, the game may run up to three frames ahead of the graphics card, so that a tick does not leave it idle. With longer frames, or with vsync, it is one.
 
 **Saves.** Workers read saved chunks. Changed ones are compressed and written in the background, which goes on after you have left for the title screen. The format is the original one.
 
-## What differs from the original
+## Compared with the original
 
-- Decoration depends on the order in which chunks are generated. That already differs between two runs of the original with the same seed, and it does here. Terrain, caves and biomes only depend on the seed.
-- The original sometimes leaves places near lava dark until something changes there. Here they are lit from the start.
-- Between two blocks there can be a gap of a single pixel. The original may show a cave behind it, and this shows the sky.
-- With a gamma other than 100 % colours can be off by one or two of 255 steps.
+Two runs of the original with the same seed already differ in where trees, ores and lakes end up, because decoration depends on the order in which chunks are generated. The same is true here. Terrain, caves and biomes only depend on the seed.
+
+- **Light at lava.** The original leaves some places at lava lakes dark until something changes there. The mod now follows the original's light queue for these lakes, so they stay dark here too. On one seed the result was as close to the original as two runs of the original are to each other: 2 blocks apart in 123 columns. On another the original's runs were 36 blocks apart and the mod 55 to 81. Most of that is one lake of 50 blocks that the original lit in all four runs and the mod does not.
+- **Gaps between blocks.** A gap of a single pixel shows the cave behind it, as in the original.
+- **Colours.** At every gamma, colours go through the game's own passes. The terrain shader is not the game's own but computes the same: in still pictures, at most 2 % of pixels differ from the game's shader by one step of 255, and 0.05 % by eight or more, mostly at the edges of blocks.
 
 ## Limits
 
@@ -147,9 +148,6 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 - When Java collects garbage, every 2 to 11 seconds in a measured run at render distance 24, the game stands still for 5 to 14 ms.
 - On a server, a tick is still done within one frame.
 - If other programs keep all cores busy, frames still take longer.
-- With a gamma other than 100 %, menus, rain, auroras and rainbows need one more pass over the image. That costs a tenth to a fifth of the frame rate.
-- Bloom, FXAA, a render scale other than 100 % and strong heat haze go through the game's own shaders, at their usual cost.
-- With Vulkan, up to 128 MB of memory hold the data of the frames on their way.
 
 ## Measuring
 

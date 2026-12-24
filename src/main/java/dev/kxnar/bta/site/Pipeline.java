@@ -41,6 +41,8 @@ public final class Pipeline implements Crew.Source {
         Chunk chunk;
         int stage,raws,settled,finals,readers,slot=-1;
         boolean busy,listed,dropped;
+        /** Highest block around that had dark lava next to it when this column was lit, or -1. See {@link Embers}. */
+        int dark=-1;
         long rank;
         int[] lamps;
         int lampEdits;
@@ -447,6 +449,7 @@ public final class Pipeline implements Crew.Source {
             // Identical terrain can be generated again at any time.
             chunk.isModified=false;
         }
+        Embers.find(chunk,Flood.lamps(chunk));
         lock.lock();
         try {
             cell.chunk=chunk;
@@ -516,7 +519,7 @@ public final class Pipeline implements Crew.Source {
         List<Spill> beyond;
         int[] ticks;
         site.site.enter(cell.x,cell.z,held);
-        try { site.decorate(cell.chunk); }
+        try { site.decorate(cell.chunk,held); }
         finally {
             beyond=site.site.leave();
             ticks=site.drainTicks();
@@ -595,6 +598,7 @@ public final class Pipeline implements Crew.Source {
             lamps[i]=known;
         }
         byte[][] pages=worker.flood.solve(near,lamps,!world.getWorldType().hasCeiling(),sun);
+        cell.dark=worker.flood.dark;
         Chunk chunk=cell.chunk;
         boolean quiet=true,differs=false,seedBands=chunk.getClass()==Chunk.class && !Blocks.shouldTick[0];
         long bands=0;
@@ -613,6 +617,7 @@ public final class Pipeline implements Crew.Source {
             }
         }
         if (differs) chunk.isModified=true;
+        if (Embers.of(chunk)!=null) Embers.find(chunk,lamps[4]);
         var state=(SiteChunk)(Object)chunk;
         state.btaopt$quiet(quiet);
         if (seedBands) ((TickBands)(Object)chunk).btaopt$seed(bands);
@@ -956,6 +961,9 @@ public final class Pipeline implements Crew.Source {
         finally { lock.unlock(); }
     }
 
+    /** Up to which height the sides of a new column need {@link dev.kxnar.bta.LocalLighting#meet}, or -1. */
+    public static int dark(Cell cell) { return cell.dark; }
+
     /** Whether live neighbours changed after this column's light was solved. */
     public int staleSides(Cell cell) {
         int mask=0;
@@ -978,6 +986,7 @@ public final class Pipeline implements Crew.Source {
             if (cell==null || cell.stage!=LIVE) return;
             // Queued light updates are dropped with the column. Solve it again if it returns.
             cell.lamps=null;
+            if (Embers.of(cell.chunk)!=null) Embers.find(cell.chunk,Flood.lamps(cell.chunk));
             cell.busy=true;
             retired.add(cell);
             stage(cell,DECORATED);
@@ -1108,8 +1117,10 @@ public final class Pipeline implements Crew.Source {
             for (int i=0;i<9;i++) {
                 Cell n=cell.near[i];
                 // A column that does not exist yet most likely resembles this one.
-                near[i]=n==null || n.stage<RAW?cell.chunk:n.chunk;
-                lamps[i]=Flood.lamps(near[i]);
+                boolean there=n!=null && n.stage>=RAW;
+                near[i]=there?n.chunk:cell.chunk;
+                // Its light would wake lava that is dark in the original.
+                lamps[i]=there?Flood.lamps(near[i]):new int[0];
             }
             byte[][] pages=solver.get().solve(near,lamps,!world.getWorldType().hasCeiling(),sun);
             for (int i=0;i<16;i++) cell.chunk.getSection(i).lightData=pages[i];

@@ -146,7 +146,156 @@ final class Flood {
         spread(true);
     }
 
+    /** Up to which height the last column had dark lava around it that did or did not light up, or -1. */
+    int dark=-1;
+    // One bit per block of a row along x, in rows of z and y.
+    private long[] cold,hot;
+    private int rows;
+
+    /** Which lava lights up because of what is next to it. See {@link Embers}. */
+    private void wake(Chunk[] near,int[][] lamps) {
+        dark=-1;
+        for (int i=0;i<9;i++) if (Embers.of(near[i])!=null) dark=Math.max(dark,(Embers.of(near[i]).length>>8)-1);
+        if (dark<0) return;
+        if (cold==null) {
+            cold=new long[(256+2)*SIDE];
+            hot=new long[(256+2)*SIDE];
+        }
+        // Row y starts at (y+1)*SIDE, so there is an empty one above and below.
+        rows=(dark+2)*SIDE;
+        Arrays.fill(cold,0,rows+SIDE,0);
+        Arrays.fill(hot,0,rows+SIDE,0);
+        int top=-1;
+        for (int i=0;i<9;i++) {
+            byte[] light=Embers.of(near[i]);
+            // In a live column light may have come since.
+            boolean live=near[i].isLoaded;
+            for (int lamp:lamps[i]) {
+                int y=lamp>>8;
+                if (y>dark+1) break;
+                short[] ids=blocks[(y>>4)*9+i];
+                if (ids==null || glow[ids[lamp&0xfff]&0x3fff]==0) continue;
+                int row=(y+1)*SIDE+i/3*16+(lamp>>4&15);
+                long bit=1L<<i%3*16+(lamp&15);
+                if (Embers.dark(light,lamp) && !(live && Embers.stored(near[i],lamp)!=0)) {
+                    cold[row]|=bit;
+                    top=Math.max(top,y);
+                } else hot[row]|=bit;
+            }
+        }
+        dark=top;
+        if (top<0) return;
+        kindle(top);
+    }
+
+    /** From {@link #cold} to {@link #hot}, up to this height. */
+    private void kindle(int top) {
+        rows=(top+2)*SIDE;
+        join();
+        // What is left has no lit lava beside it. Light may still get there through the air.
+        for (boolean again=true;again;) {
+            again=false;
+            for (int row=SIDE;row<rows;row++) for (long rest=cold[row];rest!=0;) {
+                int x=Long.numberOfTrailingZeros(rest);
+                rest&=rest-1;
+                if ((cold[row]>>>x&1)==0 || tried.contains((row-SIDE)*SIDE+x)) continue;
+                if (reached((row-SIDE)*SIDE+x)) {
+                    cold[row]&=~(1L<<x);
+                    hot[row]|=1L<<x;
+                    join();
+                    again=true;
+                }
+            }
+            tried.clear();
+        }
+        tried.clear();
+    }
+
+    private final it.unimi.dsi.fastutil.ints.IntOpenHashSet tried=new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
+
+    /** Lets every lake with a lit block light up as a whole. */
+    private void join() {
+        for (boolean again=true;again;) {
+            again=false;
+            for (int pass=0;pass<2;pass++) for (int k=SIDE;k<rows;k++) {
+                int row=pass==0?k:rows+SIDE-1-k,z=row%SIDE;
+                long left=cold[row];
+                if (left==0) continue;
+                long lit=hot[row],by=lit<<1|lit>>>1|hot[row-SIDE]|hot[row+SIDE]|(z>0?hot[row-1]:0)|(z<SIDE-1?hot[row+1]:0);
+                long more=by&left;
+                if (more==0) continue;
+                while (true) {
+                    left&=~more;
+                    lit|=more;
+                    more=(lit<<1|lit>>>1)&left;
+                    if (more==0) break;
+                }
+                cold[row]=left;
+                hot[row]=lit;
+                again=true;
+            }
+        }
+    }
+
+    private boolean row(long[] bits,int cell) {
+        int row=cell/SIDE+SIDE;
+        return row<rows+SIDE && (bits[row]>>>cell%SIDE&1)!=0;
+    }
+
+    /**
+     * Whether any light arrives next to the dark lake that this block belongs to.
+     * Goes from there against the light: {@code level} is what a block has to have
+     * at least, so that some of it is left at the lake.
+     */
+    private boolean reached(int start) {
+        Arrays.fill(size,0);
+        int n=0;
+        int[] lake=queue[0];
+        lake[n++]=start;
+        tried.add(start);
+        boolean found=false;
+        for (int k=0;k<n;k++) {
+            int cell=lake[k];
+            for (int d=0;d<6;d++) {
+                int next=beside(cell,d);
+                if (next<0) continue;
+                if (row(cold,next)) {
+                    if (!tried.add(next)) continue;
+                    if (n==lake.length) queue[0]=lake=Arrays.copyOf(lake,n*2);
+                    lake[n++]=next;
+                } else if (level[next]==0) push(next,1);
+            }
+        }
+        search:
+        for (int need=1;need<=15;need++) {
+            int[] list=queue[need];
+            for (int k=0;k<size[need];k++) {
+                int cell=list[k];
+                if (level[cell]!=need) continue;
+                int id=id(cell);
+                if (glow[id]>=need && !row(cold,cell)) { found=true; break search; }
+                int before=need+loss[id];
+                if (before>15) continue;
+                for (int d=0;d<6;d++) {
+                    int next=beside(cell,d);
+                    if (next<0 || level[next]!=0 && level[next]<=before) continue;
+                    push(next,before);
+                }
+                list=queue[need];
+            }
+        }
+        clear();
+        return found;
+    }
+
+    private static int beside(int cell,int d) {
+        int x=cell%SIDE,z=cell/SIDE%SIDE,y=cell/LAYER;
+        if (d==0?x==0:d==1?x==SIDE-1:d==2?z==0:d==3?z==SIDE-1:d==4?y==0:y==255) return -1;
+        return cell+STEP[d];
+    }
+
     private boolean glows(Chunk[] near,int[][] lamps) {
+        wake(near,lamps);
         Arrays.fill(size,0);
         boolean any=false;
         for (int i=0;i<9;i++) {
@@ -159,7 +308,7 @@ final class Flood {
                 int value=ids==null?0:glow[ids[lamp&0xfff]&0x3fff];
                 if (value<=AWAY[column]) continue;
                 int cell=y*LAYER+column;
-                if (level[cell]>=value) continue;
+                if (level[cell]>=value || dark>=0 && row(cold,cell)) continue;
                 push(cell,value);
                 any=true;
             }

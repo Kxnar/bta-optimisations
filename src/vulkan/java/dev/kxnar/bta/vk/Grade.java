@@ -18,6 +18,12 @@ public final class Grade {
     static int version;
     private static final float[] next=new float[12];
 
+    /** Whether BTA's pass would leave every byte as it is. */
+    public static boolean nothing(PostProcessingConfig c,boolean red) {
+        return !red && c.brightness==0 && c.contrast==0 && c.exposure==0 && c.saturation==0
+                && c.rMod==1 && c.gMod==1 && c.bMod==1;
+    }
+
     /** Until {@link #end}, everything drawn to the redirected world image is corrected. */
     public static void begin(PostProcessingConfig c,boolean red) {
         // Brightness, contrast and exposure, as scale and offset per channel.

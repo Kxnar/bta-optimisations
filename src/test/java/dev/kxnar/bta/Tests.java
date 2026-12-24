@@ -55,6 +55,7 @@ public final class Tests {
         StreamTests.run();
         dev.kxnar.bta.site.OrderTests.run();
         dev.kxnar.bta.site.LoadTests.run();
+        dev.kxnar.bta.site.EmbersTests.run();
         RegionReadTests.run();
         NbtScratchTests.run();
         CompressionPageTests.run();

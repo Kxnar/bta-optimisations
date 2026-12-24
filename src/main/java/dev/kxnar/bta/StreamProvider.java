@@ -247,6 +247,15 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         // A block changed on the far side of a seam while this column was being lit.
         int sides=pipeline.staleSides(cell);
         if (sides!=0) relight(chunk,sides);
+        int dark=Pipeline.dark(cell);
+        if (dark>=0 && world.getLightingEngine() instanceof LocalLighting light) {
+            int x=chunk.pos.x<<4,z=chunk.pos.z<<4;
+            // Light gets no further than this from the lava.
+            light.meet(x,z,-1,0,dark+15);
+            light.meet(x,z,1,0,dark+15);
+            light.meet(x,z,0,-1,dark+15);
+            light.meet(x,z,0,1,dark+15);
+        }
         pipeline.scheduleTicks(cell);
     }
 
@@ -258,6 +267,11 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
      * columns stay in memory and may come back with the same objects.
      */
     private void letGo() {
+        boolean ticking=((dev.kxnar.bta.site.SiteHooks)world).btaopt$ticking();
+        if (vacant && !ticking) {
+            world.tileEntityList.removeIf(tile->tile==VACANT);
+            vacant=false;
+        }
         if (unlinked.isEmpty()) return;
         var departing=((dev.kxnar.bta.site.SiteHooks)world).btaopt$departing();
         // Each look through these lists is a long one, so there is one for all columns.
@@ -273,7 +287,13 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
                 gone.addAll(entities);
             }
         }
-        if (!tiles.isEmpty()) world.tileEntityList.removeAll(tiles);
+        if (!tiles.isEmpty()) {
+            // A block entity needed a column in the middle of its tick. The others have to stay where they are.
+            if (ticking) {
+                vacant=true;
+                world.tileEntityList.replaceAll(tile->tiles.contains(tile)?VACANT:tile);
+            } else world.tileEntityList.removeAll(tiles);
+        }
         if (!gone.isEmpty()) {
             world.entities.removeAll(gone);
             departing.removeAll(gone);
@@ -281,12 +301,26 @@ public final class StreamProvider extends ChunkProviderThreadedClient implements
         unlinked.clear();
         pipeline.release();
     }
+    private boolean vacant;
+    /** Stands in for a block entity that is gone. It lies outside of the world, so BTA passes over it. */
+    private static final net.minecraft.core.block.entity.TileEntity VACANT=new net.minecraft.core.block.entity.TileEntity() {
+        { tilePos.y=-1; }
+        @Override public void readAdditionalData(com.mojang.nbt.tags.CompoundTag tag) {}
+        @Override public void writeAdditionalData(com.mojang.nbt.tags.CompoundTag tag) {}
+    };
     /** Columns that left since the last call. */
     private final ArrayList<Chunk> unlinked=new ArrayList<>();
 
     private void relight(Chunk c,int sides) {
         int x=c.pos.x<<4,z=c.pos.z<<4;
         for (LightLayer layer:LightLayer.values()) {
+            if (layer==LightLayer.Block && world.getLightingEngine() instanceof LocalLighting light) {
+                if ((sides&0b000_001_000)!=0) light.refresh(x-1,z,x,z+15);
+                if ((sides&0b000_100_000)!=0) light.refresh(x+15,z,x+16,z+15);
+                if ((sides&0b000_000_010)!=0) light.refresh(x,z-1,x+15,z);
+                if ((sides&0b010_000_000)!=0) light.refresh(x,z+15,x+15,z+16);
+                continue;
+            }
             // Looking at the lowest layer again would let in daylight from below the world.
             int y=layer==LightLayer.Sky?1:0;
             if ((sides&0b000_001_000)!=0) world.scheduleLightingUpdate(layer,x-1,y,z,x,255,z+15);

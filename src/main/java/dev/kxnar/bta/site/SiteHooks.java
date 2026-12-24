@@ -13,4 +13,6 @@ public interface SiteHooks {
     Set<NextTickListEntry> btaopt$tickSet();
     /** Entities of unloaded columns. BTA takes them off its list in its next tick. */
     List<Entity> btaopt$departing();
+    /** Whether BTA is going through its list of block entities, by index. */
+    boolean btaopt$ticking();
 }
