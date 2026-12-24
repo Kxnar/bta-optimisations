@@ -76,7 +76,7 @@ def launch(client, args, wrap=()):
         flags += ['-Dbench.open=Bench']
     w, h = args.size.split('x')
     flags += [f'-Dbench.{k}={v}' for k, v in dict(rd=args.rd, warm=args.warm, speed=args.speed, still=args.still, fly=args.fly, glide=args.glide, hz=args.hz, look=str(args.look).lower(), vsync=str(args.vsync).lower(),
-              jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts or args.stacks).lower(), stacks=str(args.stacks).lower(), heap=str(args.heap_use).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower()).items()]
+              jumps=args.jumps, tour=str(args.tour).lower(), parts=str(args.parts or args.stacks).lower(), stacks=str(args.stacks).lower(), heap=str(args.heap_use).lower(), title=args.title, pairs=args.pairs, reload=str(args.reload).lower(), swing=str(args.swing).lower(), reopen=args.reopen, hurry=str(args.hurry).lower(), world=args.world, dim=args.dim, time=args.time, kit=str(args.kit).lower(), seed=args.seed, limit=args.limit, shots=str(args.shots).lower(), play=args.play, port=getattr(args, 'port', 0), resize=str(args.resize).lower(), textures=str(args.textures).lower()).items()]
     command = [args.java, *flags, '-cp', os.pathsep.join(map(str, installed.classpath)),
                'net.fabricmc.loader.impl.launch.knot.KnotClient', '--gameDir', str(game), '--username', 'Bench',
                '--uuid', '00000000-0000-0000-0000-000000000001', '--width', w, '--height', h]
@@ -149,6 +149,7 @@ def parser():
     p.add_argument('--stacks', action='store_true', help='--parts, and where the game thread was during frames above 8 ms')
     p.add_argument('--heap-use', action='store_true', help='print what fills the heap after each part. Not for measurements')
     p.add_argument('--shots', action='store_true')
+    p.add_argument('--textures', action='store_true', help='print a checksum of each texture on the title screen. Only for stock and :gl')
     p.add_argument('--dump', action='store_true', help='write blocks and light to world.gz')
     p.add_argument('--open', type=Path, help='open a copy of this save instead of a new world')
     p.add_argument('--world', default='', help='constant of WorldTypes')

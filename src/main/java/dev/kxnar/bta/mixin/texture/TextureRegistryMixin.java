@@ -13,11 +13,15 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
+/**
+ * Finding all images of blocks and items. BTA opens its own archive again for each folder, and {@link
+ * TexturePackArchive} keeps it open until all are done.
+ */
 @Mixin(value = TextureRegistry.class, remap = false)
 abstract class TextureRegistryMixin {
     @WrapMethod(method = "init")
-    private static void opt$initWalk(Operation<Void> original) {
-        try (TexturePackArchive ignored = new TexturePackArchive()) {
+    private static void opt$init(Operation<Void> original) {
+        try (var archive = TexturePackArchive.begin()) {
             original.call();
         } catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -42,10 +46,10 @@ abstract class TextureRegistryMixin {
             require = 2,
             allow = 2)
     private static void opt$close(FileSystem files) throws IOException {
-        TexturePackArchive.release(files);
+        TexturePackArchive.close(files);
     }
 
-    // Only reuse the prefix. The atlas and icon are still resolved through the live maps.
+    /** The first part of a name says which atlas it is in. This avoids a new string for each lookup. */
     @Redirect(
             method = {
                 "getTexture(Lnet/minecraft/core/util/collection/NamespaceID;)Lnet/minecraft/client/render/texture/stitcher/IconCoordinate;",

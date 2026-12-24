@@ -6,25 +6,36 @@ import java.io.InputStream;
 import java.net.URL;
 import java.net.URLConnection;
 import java.util.Arrays;
-import net.fabricmc.loader.api.FabricLoader;
 import paulscode.sound.ICodec;
 import paulscode.sound.SoundBuffer;
 import paulscode.sound.SoundSystemConfig;
 
-/** Only a fresh whole-file preload can borrow PCM. Streaming and subsequent reads stay live. */
+/**
+ * A sound that BTA loads completely before it plays it. If decoding takes long, the result is kept for the next
+ * session. The decoder still opens the file itself, and we look at its content on the way.
+ */
 public final class PreloadedAudio {
-    private static final ThreadLocal<PreloadedAudio> OPEN = new ThreadLocal<>();
+    /** Sizes of a sound file in bytes. Short sounds are decoded fast enough, and long ones are music. */
+    private static final int SMALLEST = 64 << 10, LARGEST = 2 << 20;
+    /** Size of a decoded sound in bytes. */
+    private static final int WORTH_KEEPING = 512 << 10;
+
+    /** The sound that this thread is about to open. */
+    private static final ThreadLocal<PreloadedAudio> OPENING = new ThreadLocal<>();
+
+    /** The content of its file, if it is one that we keep. */
     private byte[] source;
 
+    /** Opens a sound file for the decoder. */
     public static InputStream open(URLConnection conn) throws IOException {
         InputStream stream = conn.getInputStream();
-        var load = OPEN.get();
+        var load = OPENING.get();
         if (load == null
                 || !conn.getURL().getProtocol().equals("file")
                 || conn.getClass().getClassLoader() != null
                 || !stream.markSupported()) return stream;
         long size = conn.getContentLengthLong();
-        if (size < 65536 || size > 2097152) return stream;
+        if (size < SMALLEST || size > LARGEST) return stream;
         stream.mark((int) size + 1);
         try {
             byte[] raw = stream.readNBytes((int) size + 1);
@@ -37,24 +48,23 @@ public final class PreloadedAudio {
     }
 
     public boolean initialize(ICodec codec, URL url) {
-        OPEN.set(this);
+        OPENING.set(this);
         try {
             return codec.initialize(url);
         } finally {
-            OPEN.remove();
+            OPENING.remove();
         }
     }
 
     public SoundBuffer load(ICodec codec) {
         if (source == null || codec.getAudioFormat() == null) return codec.readAll();
-        var format = codec.getAudioFormat();
-        String version = "jorbis1/" + format + "/" + SoundSystemConfig.getMaxFileSize() + "/"
+        String format = "jorbis1/" + codec.getAudioFormat() + "/" + SoundSystemConfig.getMaxFileSize() + "/"
                 + SoundSystemConfig.getStreamingBufferSize();
-        var cache = new CacheFile(FabricLoader.getInstance().getGameDir(), true, version, source);
+        var cache = new CacheFile(CacheFile.Kind.SOUND, format, source);
         byte[] ready = cache.read();
         if (ready == null) {
             var sound = codec.readAll();
-            if (sound != null && sound.audioData != null && sound.audioData.length >= 524288)
+            if (sound != null && sound.audioData != null && sound.audioData.length >= WORTH_KEEPING)
                 cache.writeAsync(sound.audioData);
             return sound;
         }
@@ -62,6 +72,6 @@ public final class PreloadedAudio {
             if (!Arrays.equals(ready, codec.readAll().audioData)) throw new AssertionError("cached PCM mismatch");
             System.out.println("AUDIT prepared PCM=" + ready.length);
         }
-        return new SoundBuffer(ready, format);
+        return new SoundBuffer(ready, codec.getAudioFormat());
     }
 }

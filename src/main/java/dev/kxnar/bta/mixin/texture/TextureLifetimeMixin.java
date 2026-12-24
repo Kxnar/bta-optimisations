@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+/** Once a texture is replaced or deleted, {@link TextureUploads} must not rely on what it knows about it. */
 @Mixin(value = Texture.class, remap = false)
 abstract class TextureLifetimeMixin {
     @Inject(method = "setupTexture(Ljava/awt/image/BufferedImage;ZZZ)V", at = @At("HEAD"), allow = 1)

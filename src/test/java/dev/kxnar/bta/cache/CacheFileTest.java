@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /** A small file that keeps a result between sessions, as long as what it was made from is the same. */
 class CacheFileTest {
+    private static final CacheFile.Kind KIND = CacheFile.Kind.COLOURS;
     private static final byte[] SOURCE = {1, 2, 3}, RESULT = {4, 5, 6};
 
     @TempDir
@@ -25,7 +26,7 @@ class CacheFileTest {
 
     @BeforeEach
     void make() {
-        cache = new CacheFile(game, false, "trial", SOURCE);
+        cache = new CacheFile(game, KIND, "trial", SOURCE);
     }
 
     private Path file() throws IOException {
@@ -39,14 +40,14 @@ class CacheFileTest {
         assertNull(cache.read());
         cache.write(RESULT);
         assertArrayEquals(RESULT, cache.read());
-        assertArrayEquals(RESULT, new CacheFile(game, false, "trial", SOURCE).read());
+        assertArrayEquals(RESULT, new CacheFile(game, KIND, "trial", SOURCE).read());
     }
 
     @Test
     void anotherSourceOrPurposeIsAnotherResult() {
         cache.write(RESULT);
-        assertNull(new CacheFile(game, false, "changed", SOURCE).read());
-        assertNull(new CacheFile(game, false, "trial", new byte[] {3, 2, 1}).read());
+        assertNull(new CacheFile(game, KIND, "changed", SOURCE).read());
+        assertNull(new CacheFile(game, KIND, "trial", new byte[] {3, 2, 1}).read());
     }
 
     @Test
@@ -68,7 +69,7 @@ class CacheFileTest {
     @Test
     void doesNotKeepLargeResults() {
         cache.write(RESULT);
-        cache.write(new byte[(2 << 20) + 1]);
+        cache.write(new byte[(256 << 10) + 1]);
         assertArrayEquals(RESULT, cache.read());
     }
 
@@ -93,7 +94,6 @@ class CacheFileTest {
     }
 
     private byte[] keyOf(int[] source) {
-        return CacheFile.forInts(game, "menu-", 24, 6, 1 << 20, "mip-test", source, source.length)
-                .keyCopy();
+        return new CacheFile(game, KIND, "trial", source).key();
     }
 }

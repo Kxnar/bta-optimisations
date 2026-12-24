@@ -3,6 +3,7 @@ package dev.kxnar.bta.cache;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -12,173 +13,179 @@ import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32C;
+import net.fabricmc.loader.api.FabricLoader;
 
-/** Direct-mapped disk slots. Collisions are misses. No object deserialization or path keys. */
+/**
+ * Keeps something between sessions that takes long to work out, in the folder {@code .bta-optimisations} of the
+ * game.
+ *
+ * <p>There is a fixed number of files for each kind of result. Which one is used depends on a hash of what the
+ * result was made from, and that hash is also in the file. So if two results need the same file, they replace
+ * each other, and an outdated result is never used. All of it can be deleted at any time: whatever is wrong
+ * with a file, {@link #read} returns null and the result is worked out again.
+ */
 public final class CacheFile {
-    public static final class SourceKey {
-        private final byte[] raw;
-        private final int hash;
+    /** What is kept, in how many files, and how large one may be. */
+    public enum Kind {
+        ATLAS("atlas-", 1, 16 << 20),
+        MIPMAPS("mipmaps-", 6, 12 << 20),
+        COLOURS("colours-", 64, 256 << 10),
+        SOUND("pcm-", 8, 12 << 20),
+        SHADER("stage-", 256, 256 << 10),
+        PIPELINES("pipelines-", 1, 64 << 10);
 
-        public SourceKey(byte[] raw) {
-            this.raw = raw;
-            this.hash = Arrays.hashCode(raw);
-        }
+        private final String name;
+        private final int files, maxBytes;
 
-        @Override
-        public int hashCode() {
-            return hash;
-        }
-
-        @Override
-        public boolean equals(Object object) {
-            return object instanceof SourceKey k && hash == k.hash && Arrays.equals(raw, k.raw);
+        Kind(String name, int files, int maxBytes) {
+            this.name = name;
+            this.files = files;
+            this.maxBytes = maxBytes;
         }
     }
 
+    private static final String FOLDER = ".bta-optimisations";
     private static final int MAGIC = 0x42545001;
-    private static final ThreadPoolExecutor ASYNC = new ThreadPoolExecutor(
+
+    /** Writes the files one after the other. If too many are waiting, the next ones are not written at all. */
+    private static final ThreadPoolExecutor WRITER = new ThreadPoolExecutor(
             0,
             1,
             3,
             TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(32),
             task -> {
-                var t = new Thread(null, task, "BTA prepared cache", 0L, false);
-                t.setDaemon(true);
-                t.setPriority(Thread.MIN_PRIORITY);
-                return t;
+                var thread = new Thread(null, task, "BTA prepared cache", 0L, false);
+                thread.setDaemon(true);
+                thread.setPriority(Thread.MIN_PRIORITY);
+                return thread;
             },
-            new ThreadPoolExecutor.AbortPolicy());
+            new ThreadPoolExecutor.DiscardPolicy());
+
+    private final Path file;
+    private final int maxBytes;
     private final byte[] key;
-    private final Path directory, file;
-    private final int limit;
 
-    public CacheFile(Path game, boolean audio, String format, byte[] source) {
-        this(game, audio ? "pcm-" : "menu-", 0, audio ? 8 : 24, audio ? (12 << 20) : (2 << 20), format, source);
+    /**
+     * @param format how the result is made and stored. Has to change whenever that does
+     * @param source everything that the result depends on
+     */
+    public CacheFile(Kind kind, String format, byte[] source) {
+        this(FabricLoader.getInstance().getGameDir(), kind, format, source);
     }
 
-    public CacheFile(Path game, String prefix, int slotBase, int slotCount, int limit, String format, byte[] source) {
-        this(game, prefix, slotBase, slotCount, limit, digestBytes(format, source));
+    public CacheFile(Path game, Kind kind, String format, byte[] source) {
+        this(game, kind, hash(format).digest(source));
     }
 
-    private CacheFile(Path game, String prefix, int slotBase, int slotCount, int limit, byte[] key) {
+    public CacheFile(Path game, Kind kind, String format, int[] source) {
+        this(game, kind, hash(format, source));
+    }
+
+    private CacheFile(Path game, Kind kind, byte[] key) {
         this.key = key;
-        this.directory = game.resolve(".bta-optimisations");
-        int rawSlot = ((key[0] & 0xFF) | ((key[1] & 0xFF) << 8));
-        int slot = slotBase + Math.floorMod(rawSlot, slotCount);
-        this.file = directory.resolve(prefix + slot + ".bin");
-        this.limit = limit;
+        maxBytes = kind.maxBytes;
+        int number = Math.floorMod(key[0] & 0xFF | (key[1] & 0xFF) << 8, kind.files);
+        file = game.resolve(FOLDER).resolve(kind.name + number + ".bin");
     }
 
-    private static byte[] digestBytes(String format, byte[] source) {
+    /** Java itself decodes images and sounds for us, so another version of it could give another result. */
+    private static MessageDigest hash(String format) {
         try {
             var hash = MessageDigest.getInstance("SHA-256");
-            hash.update((Runtime.version() + "/" + System.getProperty("java.vendor") + "/" + format + "\0")
-                    .getBytes(StandardCharsets.UTF_8));
-            return hash.digest(source);
+            String all = Runtime.version() + "/" + System.getProperty("java.vendor") + "/" + format + "\0";
+            hash.update(all.getBytes(StandardCharsets.UTF_8));
+            return hash;
         } catch (NoSuchAlgorithmException impossible) {
             throw new AssertionError(impossible);
         }
     }
 
-    /** Hash an int[] directly into a content-addressed slot without copying the full pixel array. */
-    public static CacheFile forInts(
-            Path game, String prefix, int slotBase, int slotCount, int limit, String format, int[] ints, int count) {
+    private static byte[] hash(String format, int[] source) {
+        var hash = hash(format);
+        var part = ByteBuffer.allocate(4096);
+        for (int at = 0; at < source.length; at += 1024) {
+            int count = Math.min(1024, source.length - at);
+            part.asIntBuffer().put(source, at, count);
+            hash.update(part.array(), 0, count * 4);
+        }
+        return hash.digest();
+    }
+
+    byte[] key() {
+        return key.clone();
+    }
+
+    /** What was written for the same source, or null. */
+    public byte[] read() {
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
+        try (var in = new DataInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))) {
+            if (in.readInt() != MAGIC || !Arrays.equals(key, in.readNBytes(key.length))) return null;
+            int length = in.readInt(), checksum = in.readInt();
+            if (length <= 0 || length > maxBytes) return null;
+            byte[] result = new byte[length];
+            in.readFully(result);
+            return in.read() == -1 && checksum(result) == checksum ? result : null;
+        } catch (IOException | SecurityException unreadable) {
+            return null;
+        }
+    }
+
+    /** Writes the result in the background. The array must not change any more. */
+    public void writeAsync(byte[] result) {
+        WRITER.execute(() -> write(result));
+    }
+
+    public void write(byte[] result) {
+        if (result.length == 0 || result.length > maxBytes || Files.isSymbolicLink(file)) return;
+        Path unfinished = null;
         try {
-            var hash = MessageDigest.getInstance("SHA-256");
-            hash.update((Runtime.version() + "/" + System.getProperty("java.vendor") + "/" + format + "\0")
-                    .getBytes(StandardCharsets.UTF_8));
-            byte[] buf = new byte[4096];
-            for (int i = 0; i < count; ) {
-                int n = Math.min(1024, count - i);
-                for (int j = 0; j < n; j++) putInt(buf, j << 2, ints[i + j]);
-                hash.update(buf, 0, n << 2);
-                i += n;
+            Files.createDirectories(file.getParent());
+            // Under another name first, so that nobody can find half a file.
+            unfinished = Files.createTempFile(file.getParent(), "unfinished-", ".tmp");
+            try (var out = new DataOutputStream(Files.newOutputStream(unfinished, StandardOpenOption.WRITE))) {
+                out.writeInt(MAGIC);
+                out.write(key);
+                out.writeInt(result.length);
+                out.writeInt(checksum(result));
+                out.write(result);
             }
-            return new CacheFile(game, prefix, slotBase, slotCount, limit, hash.digest());
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
+            Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | SecurityException e) {
+            // The disk may be full or read-only. Then it is worked out again next time.
+            if (unfinished != null) unfinished.toFile().delete();
         }
     }
 
-    private static void putInt(byte[] bytes, int off, int v) {
-        bytes[off] = (byte) (v >>> 24);
-        bytes[off + 1] = (byte) (v >>> 16);
-        bytes[off + 2] = (byte) (v >>> 8);
-        bytes[off + 3] = (byte) v;
+    /** Waits until everything so far has been written. For tests. */
+    public static void awaitWrites() {
+        try {
+            WRITER.submit(() -> {}).get();
+        } catch (InterruptedException | ExecutionException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    private static int crc(byte[] bytes) {
+    private static int checksum(byte[] bytes) {
         var crc = new CRC32C();
         crc.update(bytes, 0, bytes.length);
         return (int) crc.getValue();
     }
 
-    public byte[] read() {
-        try {
-            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)
-                    || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
-            try (var in = new DataInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))) {
-                if (in.readInt() != MAGIC || !Arrays.equals(key, in.readNBytes(key.length))) return null;
-                int length = in.readInt(), checksum = in.readInt();
-                if (length <= 0 || length > limit) return null;
-                byte[] bytes = new byte[length];
-                in.readFully(bytes);
-                return in.read() == -1 && crc(bytes) == checksum ? bytes : null;
+    /** Versions up to 0.2.0 also kept backgrounds of the main menu, up to 50 MB, and named some files otherwise. */
+    public static void removeOldFiles() {
+        Path folder = FabricLoader.getInstance().getGameDir().resolve(FOLDER);
+        WRITER.execute(() -> {
+            try (var old = Files.newDirectoryStream(folder, "{menu-*,atlas-v1}.bin")) {
+                for (Path file : old) Files.delete(file);
+            } catch (IOException | RuntimeException e) {
+                // They only take up space.
             }
-        } catch (IOException | SecurityException ignored) {
-            return null;
-        }
-    }
-
-    public byte[] keyCopy() {
-        return key.clone();
-    }
-
-    public static boolean runAsync(Runnable task) {
-        try {
-            ASYNC.execute(task);
-            return true;
-        } catch (RejectedExecutionException ignored) {
-            return false;
-        }
-    }
-
-    public void writeAsync(byte[] bytes) {
-        if (bytes == null || bytes.length == 0 || bytes.length > limit) return;
-        runAsync(() -> write(bytes));
-    }
-
-    public void write(byte[] bytes) {
-        if (bytes == null || bytes.length == 0 || bytes.length > limit) return;
-        Path temp = null;
-        try {
-            if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(directory);
-            if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(file)) return;
-            temp = Files.createTempFile(directory, "prepared-", ".tmp");
-            try (var out = new DataOutputStream(
-                    Files.newOutputStream(temp, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS))) {
-                out.writeInt(MAGIC);
-                out.write(key);
-                out.writeInt(bytes.length);
-                out.writeInt(crc(bytes));
-                out.write(bytes);
-            }
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            temp = null;
-        } catch (IOException | SecurityException ignored) {
-            // Optional. Always keep the live decode on a read-only or full volume.
-        } finally {
-            if (temp != null)
-                try {
-                    Files.deleteIfExists(temp);
-                } catch (IOException | SecurityException ignored) {
-                }
-        }
+        });
     }
 }

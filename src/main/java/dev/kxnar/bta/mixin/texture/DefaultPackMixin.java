@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Check classpath resource presence without opening and inflating a ZipInputStream. */
+/** Whether BTA's own textures include a file. BTA opens it to find out. */
 @Mixin(value = TexturePackDefault.class, remap = false)
 abstract class DefaultPackMixin {
     @Inject(method = "hasFile", at = @At("HEAD"), cancellable = true, allow = 1)

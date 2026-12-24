@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.kxnar.bta.cache.CacheFile;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -36,8 +37,8 @@ class AtlasPixelCacheTest {
 
     @BeforeEach
     void place() {
-        file = game.resolve(".bta-optimisations/atlas-v1.bin");
-        assertTrue(AtlasPixelCache.supported());
+        file = game.resolve(".bta-optimisations/atlas-0.bin");
+        assertTrue(PngDecoder.onlyJavaDecodes());
     }
 
     private BufferedImage original(InputStream stream) throws IOException {
@@ -57,10 +58,15 @@ class AtlasPixelCacheTest {
             }
         };
         try {
-            return cache.decode(stream, this::original);
+            return cache.read(stream, null, false, this::original);
         } finally {
             assertEquals(1, stream.closes, "the stream has to be closed once");
         }
+    }
+
+    private static void finish(AtlasPixelCache cache, boolean success) {
+        cache.finish(success);
+        CacheFile.awaitWrites();
     }
 
     private static byte[] png(int type, long seed) throws IOException {
@@ -95,7 +101,7 @@ class AtlasPixelCacheTest {
     private byte[] fill(List<byte[]> samples) throws IOException {
         var first = new AtlasPixelCache(game);
         for (var sample : samples) read(first, sample);
-        first.finish(true);
+        finish(first, true);
         decodes = 0;
         return Files.readAllBytes(file);
     }
@@ -115,9 +121,9 @@ class AtlasPixelCacheTest {
     void writesNothingAfterAFailedReload() throws IOException {
         var cache = new AtlasPixelCache(game);
         read(cache, samples().get(0));
-        cache.finish(false);
+        finish(cache, false);
         assertFalse(Files.exists(file));
-        cache.finish(true);
+        finish(cache, true);
         assertTrue(Files.exists(file));
     }
 
@@ -129,7 +135,7 @@ class AtlasPixelCacheTest {
         Collections.reverse(samples);
         for (var sample : samples) check(read(cache, sample), sample);
         assertEquals(0, decodes);
-        cache.finish(true);
+        finish(cache, true);
         assertArrayEquals(written, Files.readAllBytes(file));
     }
 
@@ -140,7 +146,7 @@ class AtlasPixelCacheTest {
         byte[] changed = png(BufferedImage.TYPE_INT_ARGB, 846);
         check(read(cache, changed), changed);
         assertEquals(1, decodes);
-        cache.finish(false);
+        finish(cache, false);
         assertArrayEquals(written, Files.readAllBytes(file));
     }
 
@@ -156,7 +162,7 @@ class AtlasPixelCacheTest {
             var cache = new AtlasPixelCache(game);
             check(read(cache, sample), sample);
             assertEquals(1, decodes);
-            cache.finish(true);
+            finish(cache, true);
             check(read(new AtlasPixelCache(game), sample), sample);
             assertEquals(1, decodes);
         }
@@ -172,7 +178,7 @@ class AtlasPixelCacheTest {
                 return 1;
             }
         };
-        check(new AtlasPixelCache(game).decode(stream, this::original), sample);
+        check(new AtlasPixelCache(game).read(stream, null, false, this::original), sample);
         assertEquals(0, decodes);
     }
 
@@ -196,7 +202,7 @@ class AtlasPixelCacheTest {
         Files.createSymbolicLink(file, elsewhere);
         var cache = new AtlasPixelCache(game);
         check(read(cache, sample), sample);
-        cache.finish(true);
+        finish(cache, true);
         assertTrue(Files.isSymbolicLink(file));
         assertEquals("test", Files.readString(elsewhere));
     }
