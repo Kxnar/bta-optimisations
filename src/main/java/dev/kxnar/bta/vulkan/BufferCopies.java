@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.vulkan.VK13.*;
 
 import org.lwjgl.vulkan.VkBufferCopy;
@@ -23,16 +24,16 @@ final class BufferCopies {
         source = from;
         destination = to;
         regions.get().set(fromOffset, toOffset, bytes);
-        if (gpu.rendering) finish();
+        if (RenderPasses.isOpen()) finish();
     }
 
     /** Records what waits. Anything that may need the results has to call this first. */
     static void finish() {
         if (regions.position() == 0) return;
         regions.flip();
-        gpu.bufferBarrier();
-        vkCmdCopyBuffer(gpu.cmd, source, destination, regions);
-        gpu.bufferBarrier();
+        Barriers.buffers();
+        vkCmdCopyBuffer(submissions.commands(), source, destination, regions);
+        Barriers.buffers();
         regions.clear();
     }
 }

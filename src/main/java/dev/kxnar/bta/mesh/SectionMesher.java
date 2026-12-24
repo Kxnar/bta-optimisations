@@ -1,7 +1,6 @@
 package dev.kxnar.bta.mesh;
 
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.BitSet;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import net.minecraft.core.world.World;
@@ -10,112 +9,88 @@ import net.minecraft.core.world.chunk.ChunkCache;
 import net.minecraft.core.world.pos.TilePos;
 
 /**
- * Builds one section into upload-ready packets. A worker reads the live block and
- * light arrays without a lock. Every change to them marks the section dirty again
- * afterwards, so a build that raced with an edit is always followed by another.
+ * Builds the meshes of a section. Each thread has its own.
+ *
+ * <p>A worker reads the blocks and the light while the game may be changing them, without a lock. Every change marks the
+ * section as outdated afterwards, so a mesh with half of a change in it is always followed by another one.
  */
 public final class SectionMesher {
-    final SectionQuadBuilder emitter = new SectionQuadBuilder();
-    private final TessellatorTerrainImpl out = new TessellatorTerrainImpl(1 << 18);
-    private final CubeQuadBuffer lane = new CubeQuadBuffer();
-    private final TilePos min = new TilePos(), max = new TilePos();
+    /** In BTA's order. */
+    private static final int SOLID = 0, TRANSLUCENT = 1;
+
+    final SectionQuadBuilder quads = new SectionQuadBuilder();
+    private final TessellatorTerrainImpl vertices = new TessellatorTerrainImpl(1 << 18);
     private final MeshPacketEncoder encoder = RendererChoice.DIRECT ? new MeshPacketEncoder() : null;
 
-    public SectionMesh build(MeshScratch scratch, World world, Chunk[] near, int x, int y, int z, boolean worker) {
-        boolean draws = emitter.load(near, x, y, z);
-        if (emitter.foreign && worker) return SectionMesh.RETRY;
-        long openings = emitter.openings();
-        if (!draws) return SectionMesh.empty(emitter.tiles(), openings);
-        PaddedSection whole = emitter.section();
-        if (whole != null) {
-            lane.whole(whole);
-            return lane.size() == 0
-                    ? SectionMesh.empty(null, openings)
-                    : new SectionMesh(cubes(x, y, z), null, null, openings);
-        }
+    /**
+     * @param near the nine columns around the section, by z and then x
+     * @param x,y,z the lowest block of the section
+     * @param onWorker whether this is not the game thread. Then the result can be {@link SectionMesh#RETRY}.
+     */
+    public SectionMesh build(MeshScratch scratch, World world, Chunk[] near, int x, int y, int z, boolean onWorker) {
+        boolean hasQuads = quads.load(near, x, y, z);
+        if (quads.needsGameThread && onWorker) return SectionMesh.RETRY;
+        long openings = quads.openings();
+        if (!hasQuads) return SectionMesh.empty(quads.blockEntities(), openings);
         scratch.near = near;
         scratch.cx = x >> 4;
         scratch.cz = z >> 4;
         try {
-            var cache = new ChunkCache(world, min.set(x - 1, y - 1, z - 1), max.set(x + 17, y + 17, z + 17), false);
-            emitter.bind(cache);
+            var reach =
+                    new ChunkCache(world, new TilePos(x - 1, y - 1, z - 1), new TilePos(x + 17, y + 17, z + 17), false);
+            quads.bind(reach);
             return new SectionMesh(
-                    (emitter.passes & 1) != 0 ? pass(0, x, y, z) : null,
-                    (emitter.passes & 2) != 0 ? pass(1, x, y, z) : null,
-                    emitter.tiles(),
+                    quads.hasPass(SOLID) ? build(SOLID, x, y, z) : null,
+                    quads.hasPass(TRANSLUCENT) ? build(TRANSLUCENT, x, y, z) : null,
+                    quads.blockEntities(),
                     openings);
         } finally {
-            emitter.bind(null);
+            quads.bind(null);
             scratch.near = null;
         }
     }
 
-    private MeshPacket cubes(int x, int y, int z) {
-        int size = lane.size();
-        if (encoder != null) {
-            var store = VisibleSections.MAIN.store();
-            // When greedy meshing is active, route cubes through vertices() so 2D merging collapses flat faces.
-            MeshPacket packet = (store == null || !store.greedy())
-                            && size / 168 > 8 * lane.section().shapes().length
-                    ? encoder.cubes(lane)
-                    : null;
-            if (packet != null) {
-                if (RendererChoice.AUDIT) audit(packet, expand(size));
-                return packet;
-            }
-            return finish(expand(size), 0, x, y, z);
-        }
-        byte[] data = new byte[size];
-        lane.write(ByteBuffer.wrap(data).order(ByteOrder.nativeOrder()));
-        return new MeshPacket(data, size, size / 168, 0, null, null, true, false);
+    private MeshPacket build(int pass, int x, int y, int z) {
+        vertices.drawing = false;
+        vertices.startDrawingQuads();
+        // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks.
+        vertices.setTranslation(-(x & ~511), 0, -(z & ~511));
+        quads.render(pass, vertices);
+        vertices.setTranslation(0, 0, 0);
+        vertices.drawing = false;
+        var made = vertices.data.getBuffer().flip();
+        if (!made.hasRemaining()) return null;
+        if (encoder == null) return copy(made);
+        var packet = encoder.encode(made, x & 511, y, z & 511, pass == SOLID);
+        if (RendererChoice.AUDIT) compare(packet, made);
+        return packet;
     }
 
-    private ByteBuffer expand(int size) {
-        out.data.resizeIfNeeded(size);
-        ByteBuffer vertices = out.data.getBuffer().clear();
-        lane.write(vertices);
-        return vertices.flip();
-    }
-
-    private MeshPacket pass(int pass, int x, int y, int z) {
-        out.drawing = false;
-        out.startDrawingQuads();
-        // Coordinates are relative to a 512-block region, as in ChunkRendererMultiDraw.
-        out.setTranslation(-((x >> 9) << 9), 0, -((z >> 9) << 9));
-        emitter.render(pass, out);
-        out.setTranslation(0, 0, 0);
-        out.drawing = false;
-        ByteBuffer vertices = out.data.getBuffer().flip();
-        return vertices.hasRemaining() ? finish(vertices, pass, x, y, z) : null;
-    }
-
-    private MeshPacket finish(ByteBuffer vertices, int pass, int x, int y, int z) {
+    /** For OpenGL, which draws BTA's vertices as they are. */
+    private static MeshPacket copy(ByteBuffer vertices) {
         int size = vertices.remaining();
-        if (encoder != null) {
-            MeshPacket packet = encoder.vertices(vertices, x & 511, y, z & 511, pass == 0);
-            if (RendererChoice.AUDIT) audit(packet, vertices);
-            return packet;
-        }
-        byte[] data = new byte[size];
-        vertices.get(0, data);
-        return new MeshPacket(data, size, size / 168, 0, null, null, true, false);
+        var data = MeshPacketPool.take(size).put(0, vertices, vertices.position(), size);
+        return new MeshPacket(data, size, size / MeshPacketEncoder.QUAD_BYTES, null, MeshBounds.UNKNOWN, false);
     }
 
-    /** The packet has to hold exactly BTA's quads, each of them once. */
-    private static void audit(MeshPacket packet, ByteBuffer vertices) {
-        int rawQuads = vertices.remaining() / 168;
-        var made = ByteBuffer.allocate(rawQuads * 168).order(ByteOrder.nativeOrder());
-        MeshPacketEncoder.restore(packet, made);
-        if (made.position() != rawQuads * 168)
-            throw new AssertionError("terrain packet size " + made.position() + " vs " + rawQuads * 168);
-        var used = new BitSet();
-        for (int q = 0; q < rawQuads; q++) {
-            int scan = packet.starts == null && packet.quads == rawQuads ? q : 0;
-            while (scan < rawQuads
-                    && (used.get(scan) || !vertices.slice(scan * 168, 168).equals(made.slice(q * 168, 168)))) scan++;
-            if (scan == rawQuads || packet.starts == null && packet.quads == rawQuads && scan != q)
-                throw new AssertionError("terrain packet differs at " + q);
-            used.set(scan);
+    /** The mesh has to have exactly BTA's quads, each of them once, and in the same order unless it is sorted. */
+    private static void compare(MeshPacket packet, ByteBuffer vertices) {
+        int size = MeshPacketEncoder.QUAD_BYTES, count = vertices.remaining() / size;
+        var decoded = MeshPacketEncoder.decode(packet);
+        if (packet.quads != count) throw new AssertionError(packet.quads + " quads in the mesh of " + count);
+        if (packet.starts == null) {
+            if (vertices.mismatch(decoded) >= 0) throw new AssertionError("a mesh differs from its vertices");
+            return;
+        }
+        var found = new BitSet(count);
+        for (int quad = 0; quad < count; quad++) {
+            var wanted = decoded.slice(quad * size, size);
+            int candidate = found.nextClearBit(0);
+            while (candidate < count && !vertices.slice(candidate * size, size).equals(wanted)) {
+                candidate = found.nextClearBit(candidate + 1);
+            }
+            if (candidate == count) throw new AssertionError("a mesh has a quad that BTA has not made");
+            found.set(candidate);
         }
     }
 }

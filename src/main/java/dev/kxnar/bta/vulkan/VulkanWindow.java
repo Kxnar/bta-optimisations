@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.glfw.GLFW.*;
 import static org.lwjgl.vulkan.VK13.VK_FORMAT_D32_SFLOAT;
 
@@ -12,7 +13,7 @@ import org.lwjgl.system.MemoryStack;
 public final class VulkanWindow {
     private VulkanWindow() {}
 
-    static final Swapchain swapchain = new Swapchain(gpu);
+    static final Swapchain swapchain = new Swapchain();
     static boolean vsync;
     static int width, height;
 
@@ -58,16 +59,16 @@ public final class VulkanWindow {
      * {@link #present} still handles the window, and shows whatever a tick has drawn, such as a loading screen.
      */
     public static void presentEarly() {
-        if (vsync || presented || swapchain.isOutdated() || !target.isWindow() || gpu.flight == null) return;
+        if (vsync || presented || swapchain.isOutdated() || !target.isWindow() || submissions.submitter == null) return;
         show(true);
         presented = true;
     }
 
     private static void show(boolean onOtherThread) {
-        gpu.endPass();
-        if (!swapchain.present(target.color, onOtherThread)) gpu.sync();
+        RenderPasses.end();
+        if (!swapchain.present(target.color, onOtherThread)) submissions.finish();
         target.color = null;
-        if (swapchain.presents > 0) VulkanSupport.shown();
+        if (swapchain.presents > 0) FailedStarts.hasShownPicture();
     }
 
     private static void askForSize() {
@@ -107,8 +108,8 @@ public final class VulkanWindow {
     }
 
     public static void close() {
-        if (gpu.dev == null) return;
-        gpu.sync();
+        if (gpu.device == null) return;
+        submissions.finish();
         swapchain.close();
         if (target.color != null && !target.isWindow()) target.color.release();
         target.depth.release();

@@ -1,70 +1,77 @@
 package dev.kxnar.bta.mesh;
 
 /**
- * Which way a quad points. Front faces of a section can only be seen from one
- * side, so quads are stored in runs of equal facing and whole runs are skipped.
+ * Which way a quad points. Only its front can be seen, so a camera to the north of a section sees none of its quads
+ * that point south. The quads of a section are sorted by this, and runs that cannot be seen are not drawn.
  */
 public final class QuadFacing {
     private QuadFacing() {}
-    /** -X +X -Y +Y -Z +Z, then everything that is not parallel to an axis. */
-    public static final int OTHER = 6, COUNT = 7;
-    /**
-     * Storage order. Neighbouring runs are usually visible together, because a
-     * camera above the ground sees tops and two adjacent sides of most sections.
-     */
-    public static final int[] ORDER = {OTHER, 3, 0, 4, 1, 5, 2};
 
+    /** The sides have the numbers of BTA's: -X +X -Y +Y -Z +Z. */
+    private static final int WEST = 0, EAST = 1, DOWN = 2, UP = 3, NORTH = 4, SOUTH = 5;
+    /** Not parallel to a side of a block. */
+    public static final int OTHER = 6;
+
+    public static final int COUNT = 7;
+
+    /**
+     * The order in which a mesh has them. From above the ground one usually sees the tops and two sides that meet, so
+     * those are next to each other and need only one draw.
+     */
+    public static final int[] ORDER = {OTHER, UP, WEST, NORTH, EAST, SOUTH, DOWN};
+    /** The place of each one in {@link #ORDER}. */
     static final int[] RANK = new int[COUNT];
 
     static {
-        for (int i = 0; i < COUNT; i++) RANK[ORDER[i]] = i;
+        for (int place = 0; place < COUNT; place++) RANK[ORDER[place]] = place;
     }
 
-    /** Runs that a camera at this offset from the section's corner may see. Bits follow {@link #ORDER}. */
-    public static int visible(float x, float y, float z, int x0, int y0, int z0, int x1, int y1, int z1) {
-        // A block of slack is far more than any rounding and costs almost nothing.
-        int mask = 1;
-        if (y > y0 - 1) mask |= 1 << 1;
-        if (x < x1 + 1) mask |= 1 << 2;
-        if (z < z1 + 1) mask |= 1 << 3;
-        if (x > x0 - 1) mask |= 1 << 4;
-        if (z > z0 - 1) mask |= 1 << 5;
-        if (y < y1 + 1) mask |= 1 << 6;
-        return mask;
-    }
-
-    /**
-     * The same without branches, for a section in {@link VisibleSections#rows}. The order in which sections
-     * come does not tell what they show, so the processor would guess wrong all the time.
-     */
-    public static int visible(float x, float y, float z, int low, int high) {
-        return 1
-                | less((byte) (low >> 8) - 1 - y) << 1
-                | less(x - ((byte) (low >> 24) + 1)) << 2
-                | less(z - ((byte) (high >> 8) + 1)) << 3
-                | less((byte) low - 1 - x) << 4
-                | less((byte) (low >> 16) - 1 - z) << 5
-                | less(y - ((byte) high + 1)) << 6;
-    }
-    /** All of them, which is only possible from inside of the box, or right next to it. */
+    /** One bit for each of them. */
     public static final int ALL = (1 << COUNT) - 1;
 
-    private static int less(float difference) {
-        return Float.floatToRawIntBits(difference) >>> 31;
+    /**
+     * Which ones may be seen, as bits in the order of {@link #ORDER}. They are all visible from inside of the bounds and
+     * right next to them, and never otherwise.
+     *
+     * <p>Sections come in no particular order, so the processor could not guess the outcome of comparisons. This takes
+     * the sign of differences instead.
+     *
+     * @param x,y,z the camera, in blocks from the corner of the section
+     */
+    public static int visible(float x, float y, float z, long bounds) {
+        // One block of tolerance is far more than any rounding, and costs almost nothing.
+        return 1
+                | isNegative(MeshBounds.lowY(bounds) - 1 - y) << 1
+                | isNegative(x - (MeshBounds.highX(bounds) + 1)) << 2
+                | isNegative(z - (MeshBounds.highZ(bounds) + 1)) << 3
+                | isNegative(MeshBounds.lowX(bounds) - 1 - x) << 4
+                | isNegative(MeshBounds.lowZ(bounds) - 1 - z) << 5
+                | isNegative(y - (MeshBounds.highY(bounds) + 1)) << 6;
     }
 
-    /** Facing of a triangulated quad from its first three corners and the last. */
-    static int of(float[] c) {
+    private static int isNegative(float number) {
+        return Float.floatToRawIntBits(number) >>> 31;
+    }
+
+    /** @param corners x, y and z of the corners in turn */
+    static int of(float[] corners) {
         for (int axis = 0; axis < 3; axis++) {
-            float at = c[axis];
-            if (c[3 + axis] != at || c[6 + axis] != at || c[9 + axis] != at) continue;
-            int u = (axis + 1) % 3, v = (axis + 2) % 3;
-            float a = (c[3 + u] - c[u]) * (c[6 + v] - c[v]) - (c[3 + v] - c[v]) * (c[6 + u] - c[u]);
-            float b = (c[6 + u] - c[u]) * (c[9 + v] - c[v]) - (c[6 + v] - c[v]) * (c[9 + u] - c[u]);
-            if (a > 0 && b >= 0 || a >= 0 && b > 0) return axis * 2 + 1;
-            if (a < 0 && b <= 0 || a <= 0 && b < 0) return axis * 2;
+            float height = corners[axis];
+            if (corners[3 + axis] != height || corners[6 + axis] != height || corners[9 + axis] != height) continue;
+            // The quad is drawn as the triangles 0 1 2 and 0 2 3. Both have to point the same way.
+            float first = turn(corners, axis, 1, 2), second = turn(corners, axis, 2, 3);
+            if (first > 0 && second >= 0 || first >= 0 && second > 0) return axis * 2 + 1;
+            if (first < 0 && second <= 0 || first <= 0 && second < 0) return axis * 2;
             return OTHER;
         }
         return OTHER;
+    }
+
+    /** The cross product of the ways from corner 0 to two others: positive if the triangle points along the axis. */
+    private static float turn(float[] corners, int axis, int second, int third) {
+        int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        float secondU = corners[second * 3 + u] - corners[u], secondV = corners[second * 3 + v] - corners[v];
+        float thirdU = corners[third * 3 + u] - corners[u], thirdV = corners[third * 3 + v] - corners[v];
+        return secondU * thirdV - secondV * thirdU;
     }
 }

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL20.GL_FRAGMENT_SHADER;
 import static org.lwjgl.opengl.GL20.GL_VERTEX_SHADER;
 import static org.lwjgl.opengl.GL32.GL_GEOMETRY_SHADER;
@@ -133,13 +134,13 @@ public final class ShaderProgram {
     /** Copies the uniforms to where this submission's draws can read them. Returns the offset. */
     int uploadUniforms() {
         byte[] values = uniforms.array();
-        boolean uploaded = uploadedIn == gpu.sent
+        boolean uploaded = uploadedIn == submissions.number()
                 && (!uniformsChanged || Arrays.equals(uploadedUniforms, 0, uniformBytes, values, 0, uniformBytes));
         uniformsChanged = false;
         if (uploaded) return uploadedAt;
-        uploadedAt = gpu.reserve(uniformBytes, gpu.alignment);
-        uploadedIn = gpu.sent;
-        gpu.slot.arena.mapped.put(uploadedAt, values, 0, uniformBytes);
+        uploadedAt = submissions.reserve(uniformBytes, gpu.uniformAlignment);
+        uploadedIn = submissions.number();
+        submissions.data().put(uploadedAt, values, 0, uniformBytes);
         System.arraycopy(values, 0, uploadedUniforms, 0, uniformBytes);
         return uploadedAt;
     }
@@ -170,12 +171,11 @@ public final class ShaderProgram {
                 switch (stage.index()) {
                     case VERTEX -> {
                         if (readsTerrainVertices) {
-                            source = source.replaceAll("(?m)^layout \\(location = [1-4]\\) in [^;]+;", "")
-                                    .replace("void main() {", PACKED_INPUT + "void main() {");
-                            String fromPackets = numberVaryings(MeshPacketShader.from(source), VERTEX, varyings);
-                            packetModule =
-                                    ShaderCache.module(stack, header + fromPackets, shaderc_vertex_shader, "terrain");
-                            source = source.replace("void main() {", "void main() {\n" + UNPACK_INPUT);
+                            String fromMeshes = MeshPacketShader.from(
+                                    TERRAIN_INPUTS.matcher(source).replaceAll(""));
+                            fromMeshes = header + numberVaryings(fromMeshes, VERTEX, varyings);
+                            packetModule = ShaderCache.module(stack, fromMeshes, shaderc_vertex_shader, "terrain");
+                            source = unpackTerrainInputs(source);
                         }
                         findInputs(source);
                     }
@@ -190,7 +190,7 @@ public final class ShaderProgram {
                 identity = identity * HASH_PRIME + hash(source);
                 modules[stage.index()] = ShaderCache.module(stack, source, kind(stage), "bta");
             }
-            if (packetModule != 0) terrainReplacement = TerrainShaders.link(stack, this);
+            if (packetModule != 0) terrainReplacement = TerrainShaders.replacementFor(stack, this);
         }
     }
 
@@ -299,40 +299,39 @@ public final class ShaderProgram {
         alphaParts = GammaCurve.alphaParts(digest);
     }
 
+    private static final Pattern MAIN = Pattern.compile("void\\s+main\\s*\\(\\s*\\)");
+
     /** Lets a fragment stage draw to the window, and do what BTA's passes over the picture do if they are left out. */
     private static String withPassesOfBta(String source) {
-        source = "layout(push_constant) uniform Screen { float btaHeight; " + GammaCurve.CONSTANTS + " };\n"
+        source = ShaderFiles.read("screen.glsl")
                 + source.replace(
                         "gl_FragCoord.xy",
                         "vec2(gl_FragCoord.x,btaHeight>0.0?btaHeight-gl_FragCoord.y:gl_FragCoord.y)");
         if (!source.contains("out vec4 FragColor;")) return source;
-        return source.replaceFirst("void\\s+main\\s*\\(\\s*\\)", "void btaMain()") + GammaCurve.CODE + MAIN;
+        return MAIN.matcher(source).replaceFirst("void btaMain()")
+                + ShaderFiles.read("passes.glsl")
+                + "void main() { btaMain(); btaFinish(); }";
     }
 
-    /** The constant 0 is a mode of {@link ColourGrade}. */
-    private static final String MAIN = """
+    /** All of BTA's terrain attributes. */
+    private static final Pattern TERRAIN_INPUTS = Pattern.compile("(?m)^layout \\(location = [0-4]\\) in [^;]+;");
 
-        layout(constant_id=0) const int btaMode=0;
-        void main() {
-            btaMain();
-            if (btaMode!=0) {
-                vec4 c=vec4(clamp(FragColor.rgb,0.0,1.0),btaMode==1?1.0:0.0);
-                FragColor.rgb=vec3(dot(btaGrade[0],c),dot(btaGrade[1],c),dot(btaGrade[2],c));
-            }
-            btaFinish();
-        }
-        """;
-
-    // BTA's terrain vertices have floats at offsets that Vulkan does not allow. So the shader gets the four words after
-    // the position as integers, and puts the floats together again.
-    private static final String PACKED_INPUT = "layout(location=1) in uvec4 attributes;\n";
-    private static final String UNPACK_INPUT = """
-        vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
-        uint normal=(attributes.x>>24)|(attributes.y<<8);
-        vec3 aNormal=unpackSnorm4x8(normal).xyz;
-        vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
-        vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
-        """;
+    /**
+     * BTA's terrain vertices have floats at offsets that Vulkan does not allow. So the shader gets the four words after
+     * the position as integers, and puts the floats together again.
+     */
+    private static String unpackTerrainInputs(String source) {
+        return TERRAIN_INPUTS.matcher(source).replaceAll("").replace("void main() {", """
+            layout(location=0) in vec3 aPos;
+            layout(location=1) in uvec4 attributes;
+            void main() {
+                vec3 aColor=vec3(uvec3(attributes.x,attributes.x>>8,attributes.x>>16)&255u)/255.0;
+                uint normal=(attributes.x>>24)|(attributes.y<<8);
+                vec3 aNormal=unpackSnorm4x8(normal).xyz;
+                vec2 aUV=uintBitsToFloat((attributes.yz>>16)|(attributes.zw<<16));
+                vec2 aLightShade=vec2((attributes.w>>16)&255u,attributes.w>>24);
+            """);
+    }
 
     // ---- Everything else.
 
@@ -374,6 +373,6 @@ public final class ShaderProgram {
     }
 
     private static void release(long module) {
-        if (module != 0) vkDestroyShaderModule(gpu.dev, module, null);
+        if (module != 0) vkDestroyShaderModule(gpu.device, module, null);
     }
 }

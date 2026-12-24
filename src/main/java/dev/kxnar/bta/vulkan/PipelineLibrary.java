@@ -2,6 +2,7 @@ package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.OpenGlState.programs;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.terrain;
 import static org.lwjgl.vulkan.KHRPushDescriptor.VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
 import static org.lwjgl.vulkan.VK13.*;
@@ -53,8 +54,8 @@ final class PipelineLibrary {
                     bindings,
                     ShaderBindings.DRAW_LISTS,
                     VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                    VK_SHADER_STAGE_VERTEX_BIT | (gpu.probes ? VK_SHADER_STAGE_FRAGMENT_BIT : 0));
-            if (gpu.local) {
+                    VK_SHADER_STAGE_VERTEX_BIT | (gpu.fragmentsCanStore ? VK_SHADER_STAGE_FRAGMENT_BIT : 0));
+            if (gpu.canReadTarget) {
                 binding(
                         bindings,
                         ShaderBindings.IMAGE_BELOW,
@@ -66,7 +67,7 @@ final class PipelineLibrary {
                     .sType$Default()
                     .flags(VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR)
                     .pBindings(bindings.flip());
-            check(vkCreateDescriptorSetLayout(gpu.dev, setInfo, null, out));
+            check(vkCreateDescriptorSetLayout(gpu.device, setInfo, null, out));
             long set = out.get(0);
             var constants = VkPushConstantRange.calloc(1, stack);
             constants.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(ShaderBindings.CONSTANT_BYTES);
@@ -74,11 +75,11 @@ final class PipelineLibrary {
                     .sType$Default()
                     .pSetLayouts(stack.longs(set))
                     .pPushConstantRanges(constants);
-            check(vkCreatePipelineLayout(gpu.dev, layoutInfo, null, out));
+            check(vkCreatePipelineLayout(gpu.device, layoutInfo, null, out));
             layout = out.get(0);
-            gpu.cleanup.push(() -> {
-                vkDestroyPipelineLayout(gpu.dev, layout, null);
-                vkDestroyDescriptorSetLayout(gpu.dev, set, null);
+            gpu.whenClosed(() -> {
+                vkDestroyPipelineLayout(gpu.device, layout, null);
+                vkDestroyDescriptorSetLayout(gpu.device, set, null);
             });
         }
     }
@@ -129,8 +130,8 @@ final class PipelineLibrary {
         int color = VK_FORMAT_B8G8R8A8_UNORM, depth = VulkanWindow.depthFormat();
         var common = new CommonPipelines(color, depth, GammaCurve.active && GammaCurve.readable);
         prepare(LateBackground.program, List.of(PipelineState.background(color, depth)));
-        prepare(TerrainDraws.probe, List.of(PipelineState.occlusionProbe(color, depth)));
-        prepare(terrainProgram(), common.terrain(TerrainShaders.greedyReady(), terrain.atlasMips()));
+        prepare(terrain.occlusionTest, List.of(PipelineState.occlusionTest(color, depth)));
+        prepare(terrainProgram(), common.terrain());
         prepare(CloudRenderer.layer, common.clouds());
         prepare(CloudRenderer.walls, common.clouds());
         prepare(linked(Shaders.COLOR_WORLD, 0b11011), common.sky());
@@ -181,7 +182,7 @@ final class PipelineLibrary {
             if (!condition.test(program)) return false;
             program.lastState = null;
             long pipeline = entry.getValue();
-            gpu.slot.retired.add(() -> vkDestroyPipeline(gpu.dev, pipeline, null));
+            submissions.whenDone(() -> vkDestroyPipeline(gpu.device, pipeline, null));
             return true;
         });
     }

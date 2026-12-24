@@ -5,6 +5,7 @@ import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static dev.kxnar.bta.vulkan.VulkanDevice.need;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.pipelines;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL41.*;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -152,12 +153,12 @@ public final class OpenGlOnVulkan {
         return switch (what) {
             case GL_MAJOR_VERSION -> 4;
             case GL_MINOR_VERSION -> 1;
-            case GL_MAX_TEXTURE_SIZE -> gpu.maximum;
+            case GL_MAX_TEXTURE_SIZE -> gpu.largestImage;
             case GL_MAX_COLOR_ATTACHMENTS, GL_MAX_DRAW_BUFFERS -> 8;
             case GL_MAX_VERTEX_ATTRIBS -> VertexArray.MOST_ATTRIBUTES;
             case GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> boundTextures.length;
             case GL_MAX_SAMPLES -> 1;
-            case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> gpu.alignment;
+            case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> gpu.uniformAlignment;
             case GL_CURRENT_PROGRAM -> program;
             case GL_ARRAY_BUFFER_BINDING -> boundBuffers.get(GL_ARRAY_BUFFER);
             case GL_DRAW_FRAMEBUFFER_BINDING -> drawFramebuffer;
@@ -194,7 +195,7 @@ public final class OpenGlOnVulkan {
     // ---- Waiting for the GPU.
 
     public static void finish() {
-        gpu.sync();
+        submissions.finish();
     }
 
     public static long fenceSync(int condition, int flags) {
@@ -422,7 +423,7 @@ public final class OpenGlOnVulkan {
             int toY1,
             int bits,
             int filter) {
-        gpu.endPass();
+        RenderPasses.end();
         var from = RenderTargets.of(readFramebuffer);
         var to = RenderTargets.of(drawFramebuffer);
         if (from.isWindow()) {
@@ -527,7 +528,7 @@ public final class OpenGlOnVulkan {
         buffer.size = Math.toIntExact(size);
         if (size == 0) return;
         if (kind == GL_UNIFORM_BUFFER || kind == GL_PIXEL_PACK_BUFFER) buffer.useOwnMemory(buffer.size);
-        else buffer.storage = gpu.buffer(buffer.size, false);
+        else buffer.storage = gpu.memory.createLocal(buffer.size);
     }
 
     public static void bufferData(int kind, ByteBuffer data, int usage) {
@@ -566,9 +567,9 @@ public final class OpenGlOnVulkan {
             buffer.changed();
             return;
         }
-        int from = gpu.reserve(size, 16);
-        gpu.slot.arena.mapped.put(from, data, data.position(), size);
-        BufferCopies.add(gpu.slot.arena.id, buffer.storage.id, from, offset, size);
+        int from = submissions.reserve(size, 16);
+        submissions.data().put(from, data, data.position(), size);
+        BufferCopies.add(submissions.uploads().id, buffer.storage.id, from, offset, size);
     }
 
     public static void copyBufferSubData(int fromKind, int toKind, long fromOffset, long toOffset, long size) {
@@ -599,10 +600,10 @@ public final class OpenGlOnVulkan {
             out.put(out.position(), buffer.contents, (int) offset, size);
             return;
         }
-        var readable = gpu.buffer(size, true);
+        var readable = gpu.memory.createMapped(size);
         try {
             BufferCopies.add(buffer.storage.id, readable.id, offset, 0, size);
-            gpu.sync();
+            submissions.finish();
             out.put(out.position(), readable.mapped, 0, size);
         } finally {
             readable.free();

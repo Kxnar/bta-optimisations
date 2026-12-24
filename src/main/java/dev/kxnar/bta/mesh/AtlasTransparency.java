@@ -13,8 +13,6 @@ public final class AtlasTransparency {
 
     /** Texels that are not opaque, that glow, and that the colour of the biome applies to. */
     public final TexelBits holes, glow, mask;
-    /** Icons per row and column if all have the same size, for merged quads. Otherwise 0. */
-    public int columns, rows;
     /** Whether a later change of the textures has put a hole, glow or mask where there was none. */
     public volatile boolean outdated;
 

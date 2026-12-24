@@ -3,8 +3,6 @@ package dev.kxnar.bta.mixin.mesh;
 import dev.kxnar.bta.mesh.BufferSpaceAllocator;
 import dev.kxnar.bta.mesh.MeshPacket;
 import dev.kxnar.bta.mesh.MeshPacketTarget;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import net.minecraft.client.render.terrain.VertexBuffer;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import org.lwjgl.opengl.GL41;
@@ -36,9 +34,6 @@ abstract class TerrainBufferMixin implements MeshPacketTarget {
     @Unique
     private int opt$count;
 
-    @Unique
-    private ByteBuffer opt$staging;
-
     @Shadow
     private int vbo;
 
@@ -52,16 +47,13 @@ abstract class TerrainBufferMixin implements MeshPacketTarget {
 
     @Override
     public VertexBuffer.Entry<?> btaopt$add(MeshPacket packet, boolean visible) {
-        int size = packet.size;
+        var data = packet.data();
+        int size = data.remaining();
         long at = opt$space.take(size);
         while (at + size >= capacity) expandVBO();
         opt$count++;
-        if (opt$staging == null || opt$staging.capacity() < size)
-            opt$staging = ByteBuffer.allocateDirect(Math.max(1 << 18, Integer.highestOneBit(size) * 2))
-                    .order(ByteOrder.nativeOrder());
-        opt$staging.clear().put(packet.data, 0, size).flip();
         GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, vbo);
-        GL41.glBufferSubData(GL41.GL_ARRAY_BUFFER, at, opt$staging);
+        GL41.glBufferSubData(GL41.GL_ARRAY_BUFFER, at, data);
         GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, 0);
         return ((VertexBuffer) (Object) this).new Entry<>(opt$config, at, size);
     }

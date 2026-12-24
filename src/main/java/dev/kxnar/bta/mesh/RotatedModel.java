@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mesh;
 
-import static dev.kxnar.bta.mesh.PaddedSection.*;
+import static dev.kxnar.bta.mesh.SectionQuadBuilder.Y;
+import static dev.kxnar.bta.mesh.SectionQuadBuilder.Z;
 
 import java.util.ArrayList;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;

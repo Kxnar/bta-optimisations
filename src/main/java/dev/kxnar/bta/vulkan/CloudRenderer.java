@@ -1,10 +1,12 @@
 package dev.kxnar.bta.vulkan;
 
-import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.BitSet;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.Shaders;
 import net.minecraft.core.util.helper.Color;
@@ -12,275 +14,231 @@ import org.joml.Matrix4d;
 import org.lwjgl.system.MemoryStack;
 
 /**
- * BTA's fancy clouds in one pass. BTA draws a wall through every row of cells
- * across the whole sky and throws away what the texture leaves out, first for
- * depth and then for colour. From outside only the border of a cloud can be
- * seen, and the layer facing the camera is in front of all walls. So draw that
- * layer, then the borders from the nearest to the furthest.
+ * Draws BTA's fancy clouds in one pass.
+ *
+ * <p>Clouds are a texture of 256 by 256 cells, 12 blocks wide each. BTA draws a wall through every row and every
+ * column of cells across the whole sky, and leaves out the pixels where the texture has no cloud, first for the depth
+ * and then once more for the colour.
+ *
+ * <p>From outside, only the borders of clouds can be seen, and the top or bottom that faces the camera is in front of
+ * all walls. So this draws that side first, and then the borders from the nearest to the furthest.
  */
 public final class CloudRenderer {
     private CloudRenderer() {}
 
+    /** Digests of the shader of BTA that this stands in for. It is not used with the shader of a texture pack. */
     private static final String VERTEX = "5aa35060aed441cf6d53b684c9812311666e5dc9d60e329b37ce8c0435c190c4",
             FRAGMENT = "fa080e268d64ca715be96e56471e34222875bb9a75355b76bd609aaba6d579d1";
-    private static final int SIZE = 192, CELLS = 256;
-    private static ShaderProgram source;
+
+    /** Width and height of the texture. */
+    private static final int CELLS = 256;
+    /** Of the uniform block in clouds.glsl. */
+    private static final int UNIFORM_BYTES = 176;
+
+    /** BTA's program that the two below were made for, whether they could be made or not. */
+    private static ShaderProgram original;
+
+    /** Null if BTA's program is not the one we know. */
     static ShaderProgram layer, walls;
-    private static boolean known;
+
+    // What the walls were made from.
 
     private static VulkanTexture texture;
-    private static int version, cellX, cellZ, radius;
-    private static float cut;
-    private static final byte[] solid = new byte[CELLS * CELLS];
-    private static int[] mesh = new int[4096], unsorted = new int[4096], starts = new int[1];
-    private static int count;
-    private static final int[] list = new int[5];
-    private static long meshes;
+    private static int textureVersion;
+    private static float alphaTest;
+    private static int cellX, cellZ, radius;
 
+    /** The cells of the texture that have a cloud, row by row. */
+    private static final BitSet clouds = new BitSet(CELLS * CELLS);
+
+    // The walls, as in cloud_walls.vert.
+
+    private static final int CENTER = 512, COORDINATE = 1023, Z_SHIFT = 10, SIDE_SHIFT = 20;
+    private static int[] sorted = new int[4096], unsorted = new int[4096];
+    private static int count;
+
+    /** Makes the programs if they are missing. Returns whether there are any. */
     static boolean link() {
-        ShaderProgram p = OpenGlState.programs.get(Shaders.CLOUDS.id());
-        if (p == null || p.modules[ShaderProgram.VERTEX] == 0) return false;
-        if (p == source) return known;
-        source = p;
-        release();
-        known = p.stages.size() == 2;
-        for (var stage : p.stages)
-            known &= TerrainShaders.digest(stage.source)
-                    .equals(stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT);
-        if (!known) return false;
-        int[] units = new int[8];
-        units[0] = p.textureUnits[p.uniformLocations.get("colortex") - ShaderProgram.FIRST_TEXTURE];
-        try (var stack = MemoryStack.stackPush()) {
-            layer = program(stack, units, "#define LAYER\n");
-            walls = program(stack, units, "");
+        var program = OpenGlState.programs.get(Shaders.CLOUDS.id());
+        if (program == null || program.modules[ShaderProgram.VERTEX] == 0) return false;
+        if (program != original) {
+            original = program;
+            release();
+            if (isOriginal(program)) {
+                int texture = program.uniformLocations.get("colortex") - ShaderProgram.FIRST_TEXTURE;
+                int[] units = new int[ShaderBindings.MOST_TEXTURES];
+                units[0] = program.textureUnits[texture];
+                layer = program("cloud_layer", units);
+                walls = program("cloud_walls", units);
+            }
+        }
+        return layer != null;
+    }
+
+    private static boolean isOriginal(ShaderProgram program) {
+        if (program.stages.size() != 2) return false;
+        for (var stage : program.stages) {
+            String expected = stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT;
+            if (!TerrainShaders.digest(stage.source).equals(expected)) return false;
         }
         return true;
     }
 
-    private static ShaderProgram program(MemoryStack stack, int[] units, String define) {
+    private static ShaderProgram program(String name, int[] units) {
         var program = new ShaderProgram(units);
-        program.name = "clouds";
-        program.uniformBytes = SIZE;
+        program.name = name;
+        program.uniformBytes = UNIFORM_BYTES;
         program.textureCount = 1;
-        program.packetModule = ShaderCache.module(
-                stack, "#version 450\n" + define + BLOCK + VERTICES, shaderc_vertex_shader, "clouds");
-        program.fragmentSource = "#version 450\n" + define + BLOCK + PIXELS;
-        program.modules[ShaderProgram.FRAGMENT] =
-                ShaderCache.module(stack, program.fragmentSource, shaderc_fragment_shader, "clouds");
+        program.fragmentSource = ShaderFiles.read(name + ".frag");
+        try (var stack = MemoryStack.stackPush()) {
+            program.packetModule =
+                    ShaderCache.module(stack, ShaderFiles.read(name + ".vert"), shaderc_vertex_shader, name);
+            program.modules[ShaderProgram.FRAGMENT] =
+                    ShaderCache.module(stack, program.fragmentSource, shaderc_fragment_shader, name);
+        }
         return program;
     }
 
     static void release() {
-        for (var program : new ShaderProgram[] {layer, walls})
-            if (program != null) {
-                VulkanRenderer.pipelines.drop(program);
-                program.release();
-            }
+        if (layer == null) return;
+        for (var program : new ShaderProgram[] {layer, walls}) {
+            VulkanRenderer.pipelines.drop(program);
+            program.release();
+        }
         layer = walls = null;
     }
 
     /**
-     * With BTA's model matrix, colour, blending and texture in place.
+     * Uses BTA's model matrix, colour, blending and texture, which have to be in place.
+     *
      * @param x,z the camera in cells, from 0 to 2048
+     * @param reach what BTA calls the radius. Each step of it is 8 cells.
      * @param above whether the camera is above the clouds. It must not be among them.
-     * @return false if BTA's own way has to be used
+     * @return false if BTA has to draw them itself
      */
     public static boolean draw(float x, float z, int reach, boolean above) {
         if (PictureComparison.withoutShortcuts() || !link()) return false;
         var image = OpenGlState.textureOfUnit(layer.textureUnits[0]);
-        if (image == null
-                || image.id == 0
-                || image.width != CELLS
-                || image.height != CELLS
-                || !image.isSampledExactly()
-                || !image.repeats()) return false;
-        if (source.uniforms.getInt(source.uniformLocations.get("isEyeInLiquid")) != 0) return true;
-        float test = GLRenderer.getAlphaTest();
-        int ix = (int) Math.floor(x), iz = (int) Math.floor(z);
-        if (image != texture || image.version != version || test != cut) {
-            read(image, test);
-            radius = -1;
-        }
-        if (ix != cellX || iz != cellZ || reach != radius) build(ix, iz, reach);
-        fill(layer.uniforms, x - ix, z - iz, ix & CELLS - 1, iz & CELLS - 1, reach, test);
-        walls.uniforms.put(0, layer.uniforms, 0, SIZE);
-        layer.uniformsChanged = walls.uniformsChanged = true;
-        boolean cull = OpenGlState.culling;
+        if (image == null || image.id == 0 || image.width != CELLS || image.height != CELLS) return false;
+        if (!image.isSampledExactly() || !image.repeats()) return false;
+
+        // BTA's shader leaves out every pixel then.
+        boolean eyeInLiquid = original.uniforms.getInt(original.uniformLocations.get("isEyeInLiquid")) != 0;
+        if (eyeInLiquid) return true;
+
+        int newX = (int) Math.floor(x), newZ = (int) Math.floor(z);
+        updateWalls(image, GLRenderer.getAlphaTest(), newX, newZ, reach);
+        setUniforms(layer, x - newX, z - newZ, reach);
+        setUniforms(walls, x - newX, z - newZ, reach);
+
+        // Both sides of a wall can face the camera.
+        boolean culling = OpenGlState.culling;
         OpenGlState.culling = false;
-        long arena = gpu.slot.arena.id;
-        list[0] = 6;
-        list[1] = 1;
-        list[2] = list[3] = 0;
-        list[4] = above ? 1 : 0;
-        VulkanRenderer.draws.drawQuads(layer, arena, list, 1, 0);
+        drawQuads(layer, 1, above ? 1 : 0);
         if (count > 0) {
-            // Leave room for everything the draw itself needs, so that the words stay in this submission.
-            gpu.ensure(count * 4 + 4096);
-            int at = gpu.reserve(count * 4, 16);
-            var out = gpu.slot.arena.mapped;
-            for (int i = 0; i < count; i++) out.putInt(at + 4 * i, mesh[i]);
-            list[0] = 6 * count;
-            list[4] = 2 + (at >> 2);
-            VulkanRenderer.draws.drawQuads(walls, gpu.slot.arena.id, list, 1, 0);
+            // With room for what the draw itself needs, so that both end up in the same submission.
+            submissions.ensure(count * Integer.BYTES + 4096);
+            int at = submissions.reserve(count * Integer.BYTES, 16);
+            for (int i = 0; i < count; i++) submissions.data().putInt(at + i * Integer.BYTES, sorted[i]);
+            drawQuads(walls, count, at / Integer.BYTES);
         }
-        OpenGlState.culling = cull;
+        OpenGlState.culling = culling;
         return true;
     }
 
-    private static void read(VulkanTexture image, float test) {
-        if (image.opacity != null && image.opacity.isBinary && test > 0 && test <= 1) {
-            for (int i = 0; i < CELLS * CELLS; i++) {
-                solid[i] = (byte) (image.opacity.isHole(i % CELLS, i / CELLS) ? 0 : 1);
-            }
-        } else {
-            var pixels = ByteBuffer.allocateDirect(4 * CELLS * CELLS);
-            image.read(0, 0, 0, CELLS, CELLS, pixels);
-            for (int i = 0; i < CELLS * CELLS; i++)
-                solid[i] = (byte) ((pixels.get(4 * i + 3) & 255) / 255f < test ? 0 : 1);
-        }
-        texture = image;
-        version = image.version;
-        cut = test;
+    private static void drawQuads(ShaderProgram program, int quads, int instance) {
+        int[] command = {quads * 6, 1, 0, 0, instance};
+        draws.drawQuads(program, submissions.uploads().id, command, 1, 0);
     }
 
-    private static boolean cloud(int i, int j) {
-        return solid[(j + cellZ & CELLS - 1) * CELLS + (i + cellX & CELLS - 1)] != 0;
-    }
-
-    private static void build(int ix, int iz, int reach) {
-        cellX = ix;
-        cellZ = iz;
-        radius = reach;
-        meshes++;
-        // BTA's walls reach further than its layers to one side.
-        int low = -(reach + 1) * 8, high = (reach + 2) * 8, edge = high - 8, n = 0;
-        int rings = 2 * high + 1;
-        if (starts.length < rings + 1) starts = new int[rings + 1];
-        Arrays.fill(starts, 0);
-        for (int j = low; j < high; j++)
-            for (int i = low; i < high; i++) {
-                if (!cloud(i, j)) continue;
-                boolean open = i >= edge || j >= edge;
-                if (n + 2 > unsorted.length) {
-                    unsorted = Arrays.copyOf(unsorted, n * 2);
-                    mesh = new int[n * 2];
-                }
-                int cell = i + 512 | j + 512 << 10, ring = Math.abs(i) + Math.abs(j);
-                // Only the sides that face the camera's cell.
-                if (i > 0 && (open || !cloud(i - 1, j))) {
-                    unsorted[n++] = cell;
-                    starts[ring + 1]++;
-                } else if (i < 0 && (open || !cloud(i + 1, j))) {
-                    unsorted[n++] = cell | 1 << 20;
-                    starts[ring + 1]++;
-                }
-                if (j > 0 && (open || !cloud(i, j - 1))) {
-                    unsorted[n++] = cell | 2 << 20;
-                    starts[ring + 1]++;
-                } else if (j < 0 && (open || !cloud(i, j + 1))) {
-                    unsorted[n++] = cell | 3 << 20;
-                    starts[ring + 1]++;
-                }
-            }
-        for (int i = 0; i < rings; i++) starts[i + 1] += starts[i];
-        for (int k = 0; k < n; k++) {
-            int w = unsorted[k], ring = Math.abs((w & 1023) - 512) + Math.abs((w >> 10 & 1023) - 512);
-            mesh[starts[ring]++] = w;
-        }
-        count = n;
-    }
-
-    private static final Matrix4d product = new Matrix4d(), part = new Matrix4d();
-    private static final float[] cells = new float[16];
-
-    private static void fill(ByteBuffer to, float fx, float fz, int ix, int iz, int reach, float test) {
-        product.set(GLRenderer.projectionM4f())
-                .mul(part.set(GLRenderer.viewM4f()))
-                .mul(part.set(GLRenderer.modelM4f()));
-        product.get(cells);
-        for (int i = 0; i < 16; i++) to.putFloat(4 * i, cells[i]);
-        GLRenderer.modelM4f().get(cells);
-        for (int i = 0; i < 16; i++) to.putFloat(64 + 4 * i, cells[i]);
-        int rgb = GLRenderer.getColor();
-        to.putFloat(128, Color.redFromInt(rgb) / 255f)
-                .putFloat(132, Color.greenFromInt(rgb) / 255f)
-                .putFloat(136, Color.blueFromInt(rgb) / 255f)
-                .putFloat(140, Color.alphaFromInt(rgb) / 255f);
-        to.putFloat(144, fx).putFloat(148, fz).putFloat(152, ix).putFloat(156, iz);
+    private static void setUniforms(ShaderProgram program, float inCellX, float inCellZ, int reach) {
+        var model = GLRenderer.modelM4f();
+        var matrix = new Matrix4d(GLRenderer.projectionM4f())
+                .mul(new Matrix4d(GLRenderer.viewM4f()))
+                .mul(new Matrix4d(model));
+        int tint = GLRenderer.getColor();
+        // BTA's shader for clouds has the fog end later, and gives its start as a part of that.
         var fog = GLRenderer.getFogState();
         float end = fog.fogEnd * 1.5f, start = fog.fogStart / end;
-        to.putFloat(160, 1 / end / (1 - start))
-                .putFloat(164, -start / (1 - start))
-                .putFloat(168, test)
-                .putFloat(172, (reach + 1) * 8);
+        new UniformWriter(program)
+                .matrix(matrix)
+                .matrix(model)
+                .floats(
+                        Color.redFromInt(tint) / 255f,
+                        Color.greenFromInt(tint) / 255f,
+                        Color.blueFromInt(tint) / 255f,
+                        Color.alphaFromInt(tint) / 255f)
+                .floats(inCellX, inCellZ)
+                .floats(cellX & CELLS - 1, cellZ & CELLS - 1)
+                .floats(1 / end / (1 - start), -start / (1 - start))
+                .floats(alphaTest, (reach + 1) * 8);
     }
 
-    private static final String BLOCK = """
-        layout(std140,binding=0) uniform Clouds {
-            mat4 matrix,model;
-            vec4 tint,offset;
-            float fogScale,fogStart,alphaTest,extent;
-        };
-        """;
-    private static final String VERTICES = """
-        layout(std430,binding=12) readonly buffer Walls { uint words[]; };
-        layout(location=0) out vec2 far;
-        #ifdef LAYER
-        layout(location=1) out vec2 uv;
-        #else
-        layout(location=1) flat out vec2 uv;
-        #endif
-        layout(location=2) flat out vec4 colour;
-        const float E=9.765625E-4;
-        void main() {
-            uint i=uint(gl_VertexIndex)>>2u,k=uint(gl_VertexIndex)&3u;
-            float a=float((k+1u)>>1u&1u),b=float(k>>1u);
-            vec3 pos;
-            float shade;
-        #ifdef LAYER
-            pos=vec3((2.0*a-1.0)*extent,gl_InstanceIndex==0?0.0:4.0-E,(2.0*b-1.0)*extent);
-            shade=gl_InstanceIndex==0?178.0:255.0;
-            uv=(pos.xz+offset.zw)/256.0;
-        #else
-            uint wall=words[uint(gl_InstanceIndex)-2u+i],side=wall>>20u;
-            vec2 cell=vec2(ivec2(uvec2(wall,wall>>10u)&1023u)-512);
-            uv=(cell+0.5+offset.zw)/256.0;
-            float inner=(side&1u)==0u?0.0:1.0-E;
-            pos=side<2u?vec3(cell.x+inner,4.0*b,cell.y+a):vec3(cell.x+a,4.0*b,cell.y+inner);
-            shade=side<2u?229.0:204.0;
-        #endif
-            pos.xz-=offset.xy;
-            colour=vec4(vec3(shade),204.0)/255.0*tint;
-            far=(model*vec4(pos,1.0)).xz;
-            gl_Position=matrix*vec4(pos,1.0);
+    // ---- Finding the walls. They stay the same until the camera enters another cell.
+
+    private static void updateWalls(VulkanTexture image, float test, int newX, int newZ, int reach) {
+        boolean sameTexture = image == texture && image.version == textureVersion && test == alphaTest;
+        if (sameTexture && newX == cellX && newZ == cellZ && reach == radius) return;
+        if (!sameTexture) {
+            texture = image;
+            textureVersion = image.version;
+            alphaTest = test;
+            readTexture();
         }
-        """;
-    private static final String PIXELS =
-            """
-            layout(push_constant) uniform Screen { CONSTANTS };
-            layout(constant_id=0) const int btaMode=0;
-            layout(binding=4) uniform sampler2D colortex;
-            layout(location=0) in vec2 far;
-            #ifdef LAYER
-            layout(location=1) in vec2 uv;
-            #else
-            layout(location=1) flat in vec2 uv;
-            #endif
-            layout(location=2) flat in vec4 colour;
-            layout(location=0) out vec4 FragColor;
-            void main() {
-                vec4 c=textureLod(colortex,uv,0.0);
-            #ifdef LAYER
-                if (c.a<alphaTest) discard;
-            #endif
-                c*=colour;
-                c.a*=1.0-clamp(length(far)*fogScale+fogStart,0.0,1.0);
-                if (btaMode!=0) {
-                    vec4 g=vec4(clamp(c.rgb,0.0,1.0),btaMode==1?1.0:0.0);
-                    c.rgb=vec3(dot(btaGrade[0],g),dot(btaGrade[1],g),dot(btaGrade[2],g));
-                }
-                FragColor=c;
-                btaFinish();
+        cellX = newX;
+        cellZ = newZ;
+        radius = reach;
+        findWalls();
+        sortWalls();
+    }
+
+    private static void readTexture() {
+        var pixels = ByteBuffer.allocateDirect(4 * CELLS * CELLS);
+        texture.read(0, 0, 0, CELLS, CELLS, pixels);
+        for (int i = 0; i < CELLS * CELLS; i++) {
+            int alpha = pixels.get(4 * i + 3) & 255;
+            clouds.set(i, alpha / 255f >= alphaTest);
+        }
+    }
+
+    /** Whether there is a cloud this many cells from the camera's. */
+    private static boolean isCloud(int x, int z) {
+        return clouds.get((z + cellZ & CELLS - 1) * CELLS + (x + cellX & CELLS - 1));
+    }
+
+    /** Finds the walls that face the camera, and have no cloud in front of them. */
+    private static void findWalls() {
+        count = 0;
+        // BTA's walls reach further than its layers to one side. There, all of them can be seen.
+        int low = -(radius + 1) * 8, high = (radius + 2) * 8, edge = high - 8;
+        for (int z = low; z < high; z++) {
+            for (int x = low; x < high; x++) {
+                if (!isCloud(x, z)) continue;
+                boolean outside = x >= edge || z >= edge;
+                if (x > 0 && (outside || !isCloud(x - 1, z))) addWall(x, z, 0);
+                if (x < 0 && (outside || !isCloud(x + 1, z))) addWall(x, z, 1);
+                if (z > 0 && (outside || !isCloud(x, z - 1))) addWall(x, z, 2);
+                if (z < 0 && (outside || !isCloud(x, z + 1))) addWall(x, z, 3);
             }
-            """.replace("CONSTANTS", GammaCurve.CONSTANTS).replace("void main()", GammaCurve.CODE + "void main()");
+        }
+    }
+
+    private static void addWall(int x, int z, int side) {
+        if (count == unsorted.length) unsorted = Arrays.copyOf(unsorted, count * 2);
+        unsorted[count++] = x + CENTER | z + CENTER << Z_SHIFT | side << SIDE_SHIFT;
+    }
+
+    /** Sorts them by their distance in cells, by counting how many there are at each one. */
+    private static void sortWalls() {
+        if (sorted.length < unsorted.length) sorted = new int[unsorted.length];
+        int[] starts = new int[2 * CENTER + 1];
+        for (int i = 0; i < count; i++) starts[distance(unsorted[i]) + 1]++;
+        for (int i = 1; i < starts.length; i++) starts[i] += starts[i - 1];
+        for (int i = 0; i < count; i++) sorted[starts[distance(unsorted[i])]++] = unsorted[i];
+    }
+
+    private static int distance(int wall) {
+        int x = (wall & COORDINATE) - CENTER, z = (wall >> Z_SHIFT & COORDINATE) - CENTER;
+        return Math.abs(x) + Math.abs(z);
+    }
 }

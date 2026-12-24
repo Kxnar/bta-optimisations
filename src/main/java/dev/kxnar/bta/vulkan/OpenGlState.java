@@ -92,7 +92,7 @@ final class OpenGlState {
 
     /** Whether glLogicOp decides the colours, which takes the place of blending. */
     static boolean usesLogicOperation() {
-        return logicOperation && gpu.logic;
+        return logicOperation && gpu.hasLogicOperations;
     }
 
     static void release() {

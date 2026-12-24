@@ -5,7 +5,6 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.BakedModelCache;
 import dev.kxnar.bta.mesh.CompiledModelView;
 import dev.kxnar.bta.mesh.CubeModels;
-import dev.kxnar.bta.mesh.PaddedSection;
 import dev.kxnar.bta.mesh.RotatedModels;
 import dev.kxnar.bta.mesh.SectionQuadBuilder;
 import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
@@ -33,7 +32,7 @@ abstract class CompiledModelMixin implements CompiledModelView {
     protected CompiledBlockModelMojangData compiled;
 
     @Unique
-    private BakedModelCache<PaddedSection.Shape> opt$shape;
+    private BakedModelCache<CubeModels.Shape> opt$shape;
 
     @Unique
     private RotatedModels opt$models;
@@ -52,7 +51,7 @@ abstract class CompiledModelMixin implements CompiledModelView {
         return opt$cullable > 0;
     }
 
-    public PaddedSection.Shape btaopt$shape(long epoch) {
+    public CubeModels.Shape btaopt$shape(long epoch) {
         var known = opt$shape;
         if (known == null || known.epoch() != epoch)
             opt$shape = known = new BakedModelCache<>(epoch, CubeModels.template(compiled));
