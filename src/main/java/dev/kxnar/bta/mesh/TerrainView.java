@@ -93,11 +93,9 @@ public final class TerrainView {
     public Packet.Store store() { return store; }
 
     /** Meshes in memory, for the debug screen. */
-    public int stored() {
-        int n=0;
-        for (int at:address) if (at>=0) n++;
-        return n;
-    }
+    public int stored() { return stored; }
+    /** Entries of {@link #address} in use. The debug screen shows this in every frame, and there are many. */
+    private int stored;
 
     // ---- Contents.
 
@@ -184,9 +182,9 @@ public final class TerrainView {
     private void clearFast(int slot) {
         int i=slot*2;
         if (address[i]<0 && address[i+1]<0 && !known[slot] && loosePos[slot]<0) return;
-        if (address[i]>=0) { store.free(address[i],words[i]); address[i]=-1; }
+        if (address[i]>=0) { store.free(address[i],words[i]); address[i]=-1; stored--; }
         parts[i]=null;
-        if (address[i+1]>=0) { store.free(address[i+1],words[i+1]); address[i+1]=-1; }
+        if (address[i+1]>=0) { store.free(address[i+1],words[i+1]); address[i+1]=-1; stored--; }
         parts[i+1]=null;
         int lp=loosePos[slot];
         if (lp>=0) {
@@ -214,6 +212,7 @@ public final class TerrainView {
             parts[i]=trimmed;
             if (store!=null) {
                 address[i]=store.put(packet);
+                if (address[i]>=0) stored++;
                 words[i]=packet.size+15>>4;
             }
             packet.release();

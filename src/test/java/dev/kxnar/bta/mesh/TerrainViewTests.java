@@ -87,6 +87,9 @@ public final class TerrainViewTests {
                 }
                 assert solids==view.solidCount && waters==view.waterCount;
                 assert got.containsAll(must):"missing sections";
+                int stored=0;
+                for (int at:view.address) if (at>=0) stored++;
+                assert stored==view.stored():stored+" sections, and not "+view.stored();
                 shown+=must.size();
                 extra+=got.size()-must.size();
             }
