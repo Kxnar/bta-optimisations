@@ -18,10 +18,13 @@ void main() {
     draws = uvec2(commands[box + 4u], commands[box + 5u]);
 
     // A little larger than the section, so that rounding cannot hide it behind its own quads.
+    // The lower three bytes of the size are the lengths along x, y and z.
     vec3 low = uintBitsToFloat(uvec3(commands[box], commands[box + 1u], commands[box + 2u])) - 1.0 / 64.0;
     vec3 high = low + vec3(uvec3(size, size >> 8, size >> 16) & 255u) + 1.0 / 32.0;
 
-    uint side = size >> (24u + 2u * axis) & 3u;  // 1 for the lower side, 2 for the higher one, 0 if neither faces us
+    // The highest byte has two bits for each axis: 1 for the lower side, 2 for the higher one, 0 if neither faces us.
+    uint side = size >> (24u + 2u * axis) & 3u;
+    // The other two axes, along which the side lies.
     uint u = (axis + 1u) % 3u, v = (axis + 2u) % 3u;
     vec3 position;
     position[axis] = side == 1u ? low[axis] : high[axis];

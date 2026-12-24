@@ -55,7 +55,7 @@ abstract class FrameStartMixin {
 
     /** How far the clock is into a tick, whether or not the world has got there. */
     @Unique
-    private float opt$part;
+    private float opt$partialTicks;
 
     /** Runs once the clock knows how many ticks to do. */
     @Inject(
@@ -63,14 +63,14 @@ abstract class FrameStartMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/input/MouseInput;update()V"),
             allow = 1)
     private void opt$due(CallbackInfo ci) {
-        boolean ours = currentWorld != null && !currentWorld.isClientSide && thePlayer != null && !isGamePaused;
+        boolean runsHere = currentWorld != null && !currentWorld.isClientSide && thePlayer != null && !isGamePaused;
         // After a teleport there may be nothing around the player yet.
-        boolean ready = !ours
+        boolean surroundingsReady = !runsHere
                 || TickSlicer.tickUnfinished()
                 || !(currentWorld.getChunkProvider() instanceof ChunkStreamer stream)
                 || stream.surroundingsReady(thePlayer.x, thePlayer.z);
-        timer.frames = TickBacklog.ticksToBegin(timer.frames, ours, ready);
-        opt$part = timer.partialTicks;
+        timer.frames = TickBacklog.ticksToBegin(timer.frames, runsHere, surroundingsReady);
+        opt$partialTicks = timer.partialTicks;
         if (TickBacklog.worldBehindClock()) timer.partialTicks = 1;
     }
 
@@ -80,19 +80,18 @@ abstract class FrameStartMixin {
             allow = 1)
     private void opt$pace(CallbackInfo ci) {
         try {
-            TickSlicer.slice(opt$part, timer.ticksPerSecond);
+            TickSlicer.slice(opt$partialTicks, timer.ticksPerSecond);
         } catch (MinecraftException e) {
-            // As around runTick.
+            // What BTA does if this happens in a tick.
             currentWorld = null;
             LOGGER.error("MinecraftException occurred while attempting to run tick, exiting world!", e);
             changeWorld(null);
             displayScreen(new ScreenConflictWarning());
             return;
         }
-        // Ticks may have caught up since, or not.
         if (!isGamePaused)
-            timer.partialTicks = LateTickView.placePlayer(thePlayer, opt$part, GameSettings.ENABLE_VSYNC.value);
-        if (textureManager instanceof AnimationScheduler.Sliced some) some.btaopt$slice(timer.partialTicks);
+            timer.partialTicks = LateTickView.placePlayer(thePlayer, opt$partialTicks, GameSettings.ENABLE_VSYNC.value);
+        if (textureManager instanceof AnimationScheduler.Sliced animations) animations.btaopt$slice(timer.partialTicks);
         LoadingScreenHold.frame();
         if (!isGamePaused) WorkerLimit.frameDone();
     }

@@ -7,9 +7,10 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Writes files on a thread of its own, strictly one after the other. Whoever needs these files calls
- * {@link #await}. The first failure is final: every later {@code await} throws, so that nothing builds upon
- * a save that is incomplete.
+ * Writes files on its own thread, strictly one after the other. Call {@link #await} before using any of these files. All
+ * methods may be called from any thread.
+ *
+ * <p>After the first failure, every {@code await} throws, so that nobody overwrites a save that is incomplete.
  */
 public final class BackgroundWrites {
     public interface Write {
@@ -17,7 +18,7 @@ public final class BackgroundWrites {
     }
 
     private static final int CAPACITY = 64;
-    /** A write has one of these from when it is submitted until it is done. */
+    /** Each write takes one when it is submitted and gives it back when it is done. */
     private final Semaphore slots = new Semaphore(CAPACITY, true);
 
     private final AtomicReference<Throwable> failure = new AtomicReference<>();

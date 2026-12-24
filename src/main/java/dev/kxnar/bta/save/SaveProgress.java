@@ -2,7 +2,7 @@ package dev.kxnar.bta.save;
 
 import net.minecraft.core.world.ProgressListener;
 
-/** The progress of the last save, which is only worth drawing if it takes longer than a frame or so. */
+/** Only shows the progress of a save if that takes longer than a frame or so. */
 public final class SaveProgress implements ProgressListener {
     private static final long HIDDEN_NANOS = 20_000_000;
 

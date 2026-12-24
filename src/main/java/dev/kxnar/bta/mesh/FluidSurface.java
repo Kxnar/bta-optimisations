@@ -13,11 +13,11 @@ import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
 
 /**
- * The surface of the block of water or lava that is being drawn. BTA works out the height of each of its corners
- * twice, and the light of its neighbours up to four times. This remembers both until the block is done.
+ * The surface of the block of water or lava that is being drawn. BTA works out the height of each corner twice, and the
+ * light of the neighbours up to four times. This remembers both until the block is done.
  */
 public final class FluidSurface {
-    /** The copy of the world that a section is built from. Each has a surface of its own, so threads cannot meet here. */
+    /** The copy of the world that a section is built from. Each has its own surface, so threads do not share one. */
     public interface Owner {
         FluidSurface btaopt$fluidSurface();
     }
@@ -26,11 +26,11 @@ public final class FluidSurface {
     private BlockLogicFluid fluid;
 
     private int x, y, z;
-    /** Of the corners at (x, z), (x + 1, z), (x, z + 1) and (x + 1, z + 1). */
+    /** Of the corners at (x, z), (x + 1, z), (x, z + 1) and (x + 1, z + 1): bit 0 of the index is x, bit 1 is z. */
     private final float[] heights = new float[4];
     /** Of the 3 x 3 blocks above, row by row from the north-west. */
     private final byte[] light = new byte[9];
-    /** A bit for each entry of {@link #light} that has been filled in. */
+    /** Bit i says that {@code light[i]} has been filled in. */
     private int knownLight;
 
     public void begin(BlockLogicFluid fluid, Block<?> block, ChunkCache world, TilePosc pos) {
@@ -56,7 +56,7 @@ public final class FluidSurface {
     private boolean measureOpenFluid(BlockLogicFluid fluid, Block<?> block, ChunkCache world, TilePosc pos) {
         if (fluid.getClass() != BlockLogicFluidFlowing.class && fluid.getClass() != BlockLogicFluidStill.class)
             return false;
-        // All nine must be in the same column.
+        // All nine blocks must be in the same column of chunks.
         int insideX = x & 15, insideZ = z & 15;
         if (insideX == 0 || insideX == 15 || insideZ == 0 || insideZ == 15) return false;
         if (y < 0 || y + 1 >= world.getHeightBlocks() || !world.isChunkLoaded(pos)) return false;
@@ -82,7 +82,7 @@ public final class FluidSurface {
     /** What {@code getFluidHeight} returns where four blocks of the same fluid meet, from their block data. */
     static float cornerHeight(int a, int b, int c, int d) {
         int weight = weight(a) + weight(b) + weight(c) + weight(d);
-        // Everything up to the division is exact, so the order in which BTA adds them does not matter.
+        // BTA adds these up as floats. Up to the division that is exact, so ints and any order give the same result.
         int eighths = weight(a) * depth(a) + weight(b) * depth(b) + weight(c) * depth(c) + weight(d) * depth(d);
         return Math.max(1 - eighths * 0.125f / weight, 0.015f);
     }

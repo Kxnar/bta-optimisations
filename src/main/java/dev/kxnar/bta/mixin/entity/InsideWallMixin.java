@@ -52,28 +52,31 @@ abstract class InsideWallMixin {
                 || world == null
                 || world.getClass() != WorldClient.class
                 || !(world.getChunkProvider() instanceof ChunkStreamer provider)) return;
-        float wide = bbWidth * 0.45F, high = 0.05F;
+        float halfWidth = bbWidth * 0.45F, halfHeight = 0.05F;
         double eyes = y + getHeadHeight();
-        int x0 = MathHelper.floor(x + -wide),
-                x1 = MathHelper.floor(x + wide),
-                y0 = MathHelper.floor(eyes + -high),
-                y1 = MathHelper.floor(eyes + high);
-        int z0 = MathHelper.floor(z + -wide), z1 = MathHelper.floor(z + wide);
-        boolean in = false;
-        for (int i = 0; i < 8 && !in; i++) {
+        int x0 = MathHelper.floor(x + -halfWidth),
+                x1 = MathHelper.floor(x + halfWidth),
+                y0 = MathHelper.floor(eyes + -halfHeight),
+                y1 = MathHelper.floor(eyes + halfHeight);
+        int z0 = MathHelper.floor(z + -halfWidth), z1 = MathHelper.floor(z + halfWidth);
+        boolean inWall = false;
+        // The lowest three bits of i say which corner it is: 1 stands for the larger x, 2 for the larger y, 4 for the
+        // larger z. So corner 5 = 4 + 1 is at x1, y0, z1. If x0 and x1 are the same block, one of them is enough.
+        for (int i = 0; i < 8 && !inWall; i++) {
             if ((i & 1) != 0 && x1 == x0 || (i & 2) != 0 && y1 == y0 || (i & 4) != 0 && z1 == z0) continue;
-            int cx = (i & 1) == 0 ? x0 : x1, cy = (i & 2) == 0 ? y0 : y1, cz = (i & 4) == 0 ? z0 : z1;
-            in = !opt$isAir(provider, cx, cy, cz)
-                    && world.shouldBlockSuffocateEntities(new TilePos(cx, cy, cz), ((Entity) (Object) this).getClass());
+            int cornerX = (i & 1) == 0 ? x0 : x1, cornerY = (i & 2) == 0 ? y0 : y1, cornerZ = (i & 4) == 0 ? z0 : z1;
+            inWall = !opt$isAir(provider, cornerX, cornerY, cornerZ)
+                    && world.shouldBlockSuffocateEntities(
+                            new TilePos(cornerX, cornerY, cornerZ), ((Entity) (Object) this).getClass());
         }
         if (Audit.ON) {
             opt$comparing = true;
             try {
-                Audit.check("entities in walls", ((Entity) (Object) this).isInWall() == in);
+                Audit.check("entities in walls", ((Entity) (Object) this).isInWall() == inWall);
             } finally {
                 opt$comparing = false;
             }
         }
-        cir.setReturnValue(in);
+        cir.setReturnValue(inWall);
     }
 }

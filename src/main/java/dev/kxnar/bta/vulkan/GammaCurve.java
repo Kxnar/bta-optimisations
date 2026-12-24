@@ -1,5 +1,6 @@
 package dev.kxnar.bta.vulkan;
 
+import static dev.kxnar.bta.vulkan.DrawCalls.VERTICES_PER_FACE;
 import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.PROFILE;
 import static org.lwjgl.opengl.GL11.*;
@@ -12,9 +13,9 @@ import java.util.Map;
  * colours=fast.
  *
  * <p>The window then holds colours after the curve. A draw that replaces pixels only has to put its own colour through
- * it, in passes.glsl. One that blends has to read the pixel below, take it back through the curve and blend in the shader. That only
- * works for draws whose own faces do not overlap, and costs time, so there must be few of them. A frame that does not
- * suit uses BTA's pass, and so do the frames after it for a while.
+ * it, in passes.glsl. One that blends has to read the pixel below, take it back through the curve and blend in the
+ * shader. That only works for draws whose own faces do not overlap, and costs time, so there must be few of them. A
+ * frame that does not suit uses BTA's pass, and so do the frames after it for a while.
  */
 public final class GammaCurve {
     private GammaCurve() {}
@@ -31,19 +32,21 @@ public final class GammaCurve {
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.curve");
     /** How many frames use BTA's pass after one that did not suit. */
-    private static final int PAUSE = 200;
+    private static final int PAUSE_FRAMES = 200;
     /** Draws in a frame that may read the pixel below. */
-    private static final int MOST_READS = 40;
+    private static final int MAX_READS = 40;
 
-    /** Whether the window's images could be read while they are drawn to, whether that is of use, and whether they are. */
-    static boolean able, wanted, readable;
+    /** Whether shaders could read the window's images while they draw to them. */
+    static boolean canBeReadable;
+    /** Whether that would be of use, and whether the current images were made for it. */
+    static boolean shouldBeReadable, isReadable;
 
     static boolean active;
     static float power = 1;
     /** Changes with the power. */
     static int version;
 
-    private static int reads, pause;
+    private static int readsThisFrame, pauseFramesLeft;
     private static boolean facesAreApart;
     private static String lastReason;
 
@@ -54,23 +57,23 @@ public final class GammaCurve {
      */
     public static boolean begin(float gamma, boolean suits) {
         active = false;
-        if (OFF || !able || !(gamma >= 0 && gamma <= 1)) return false;
-        wanted = true;
-        if (!readable) return false;
-        if (!suits || pause > 0) {
-            pause--;
+        if (OFF || !canBeReadable || !(gamma >= 0 && gamma <= 1)) return false;
+        shouldBeReadable = true;
+        if (!isReadable) return false;
+        if (!suits || pauseFramesLeft > 0) {
+            pauseFramesLeft--;
             return false;
         }
         var window = VulkanWindow.target();
         if (!window.isWindow()) return false;
         // The image needs another layout for this.
         if (RenderPasses.drawsTo(window.color)) RenderPasses.end();
-        float next = 1.5f - gamma;
-        if (next != power) {
-            power = next;
+        float newPower = 1.5f - gamma;
+        if (newPower != power) {
+            power = newPower;
             version++;
         }
-        reads = 0;
+        readsThisFrame = 0;
         facesAreApart = false;
         active = true;
         return true;
@@ -85,50 +88,56 @@ public final class GammaCurve {
         return active && target.isWindow();
     }
 
-    /** The faces of each of the following draws do not cover each other, or only where nobody can tell. */
-    public static void apart(boolean value) {
+    /** Says that the faces of each of the following draws do not cover each other, or only where nobody can tell. */
+    public static void setFacesApart(boolean value) {
         facesAreApart = value;
     }
 
-    /** This frame has something that needs one face to be done before the next. It shows slightly wrong once. */
-    public static void overlap(String reason) {
+    /** Goes back to BTA's pass from the next frame on. Whatever this frame cannot do right shows slightly wrong once. */
+    public static void pauseBecause(String reason) {
         if (!active) return;
-        pause = PAUSE;
+        pauseFramesLeft = PAUSE_FRAMES;
         if ((PROFILE || Audit.ON) && !reason.equals(lastReason)) {
             System.out.println("Gamma goes back to BTA's pass for a while: " + reason);
             lastReason = reason;
         }
     }
 
-    /** A draw reads what is below it. */
-    static void read(ShaderProgram program, boolean severalFaces) {
-        if (++reads > MOST_READS) overlap("many translucent draws");
+    /** Has to be called for every draw that reads what is below it. */
+    static void countRead(ShaderProgram program, boolean severalFaces) {
+        if (++readsThisFrame > MAX_READS) pauseBecause("many translucent draws");
         boolean onlyFrontFaceCounts = depthTest && depthFunction == GL_EQUAL;
-        // Glyphs stand side by side.
-        boolean apart = facesAreApart || program.name.equals("font") || onlyFrontFaceCounts;
-        if (severalFaces && !apart) overlap(program.name);
+        boolean areGlyphsSideBySide = program.name.equals("font");
+        if (severalFaces && !facesAreApart && !areGlyphsSideBySide && !onlyFrontFaceCounts) pauseBecause(program.name);
     }
 
-    /** Vertices of a face, and of the largest draw that {@link #step} takes apart. */
-    private static final int FACE = 6, FEW = 36;
+    /** Draws with more vertices are not taken apart by {@link #verticesPerDraw}. */
+    private static final int MAX_SPLIT_VERTICES = 36;
 
-    /** How many vertices of a draw to take at a time, so that each face finds the one below it. */
-    static int step(ShaderProgram program, VertexArray array, int first, int vertices) {
-        boolean splits = !facesAreApart && vertices > FACE && vertices <= FEW && vertices % FACE == 0;
-        return splits && !replacesPixels(program, array, first, vertices, 1) ? FACE : vertices;
+    /** Takes small draws apart into single faces, so that each face finds the one below it already drawn. */
+    static int verticesPerDraw(ShaderProgram program, VertexArray array, int first, int vertices) {
+        boolean hasFewFaces =
+                vertices > VERTICES_PER_FACE && vertices <= MAX_SPLIT_VERTICES && vertices % VERTICES_PER_FACE == 0;
+        boolean isSplit = hasFewFaces && !facesAreApart && !replacesPixels(program, array, first, vertices, 1);
+        return isSplit ? VERTICES_PER_FACE : vertices;
     }
 
     /** What BTA's two passes do to a colour. The first one stores bytes. */
-    static float map(float channel) {
+    static float apply(float channel) {
         return (float) Math.pow(Math.round(Math.max(0, Math.min(1, channel)) * 255) / 255f, power);
     }
 
     // ---- Draws that blend, but only with an alpha of 0 or 1.
 
-    // What the alpha of a BTA shader is the product of, besides uColor.
+    /** Bits for what the alpha of a BTA shader is the product of, besides uColor. */
     private static final int VERTEX = 1, TEXTURE = 2, LIGHT = 4;
 
-    /** By {@link TerrainShaders#digest} of the fragment stage. */
+    /**
+     * The digest of a fragment stage by {@link TerrainShaders#digest}, and the parts of its alpha.
+     *
+     * <p>Yes, this recognises shaders by their fucking SHA-256. One that is not in here, such as a texture pack's, is
+     * still drawn correctly, but only by blending in the shader.
+     */
     private static final Map<String, Integer> ALPHA_PARTS = Map.of(
             "79fc4c0cdfe1bbd5fa6c6aa3a7e22d831f9aec4df36faef6e32fd79afc2b38ca", VERTEX | TEXTURE | LIGHT, // world
             "e8b2238c162cb0787ff55abb9d5ca77346b579f0a1909bdc752d81e540e96b00", VERTEX | TEXTURE | LIGHT, // font
@@ -164,9 +173,9 @@ public final class GammaCurve {
             var texture = texture(program, "colortex");
             if (texture != null) {
                 if (texture.opacity == null || !texture.isSampledExactly()) return false;
-                boolean binary = texture.opacity.isBinary
+                boolean isBinary = texture.opacity.isBinary
                         || instances == 1 && showsBinaryParts(program, texture, array, first, vertices);
-                if (!binary) return false;
+                if (!isBinary) return false;
             }
         }
         return (program.alphaParts & VERTEX) == 0 || verticesAreSolid(program, array, first, vertices, instances);
@@ -176,29 +185,29 @@ public final class GammaCurve {
         return program.uniforms.getFloat(program.uniformLocations.get(name) + component * Float.BYTES);
     }
 
-    /** Vertices that {@link #showsBinaryParts} looks at. */
-    private static final int MANY = 600;
+    /** Reading the vertices of a larger draw would take longer than {@link #showsBinaryParts} can save. */
+    private static final int MAX_CHECKED_VERTICES = 600;
 
     /** Whether the parts of an atlas that these faces show have no alpha between 0 and 1. */
     private static boolean showsBinaryParts(
             ShaderProgram program, VulkanTexture texture, VertexArray array, int first, int vertices) {
-        if (program.textureLocation < 0 || vertices > MANY) return false;
+        if (program.textureLocation < 0 || vertices > MAX_CHECKED_VERTICES) return false;
         var uv = array.attributes[program.textureLocation];
         if (!uv.enabled || uv.type != GL_FLOAT || uv.width != 2 || uv.divisor != 0) return false;
         var bytes = uv.buffer.contents;
         if (bytes == null) return false;
-        int face = vertices % FACE == 0 ? FACE : vertices;
-        for (int from = first; from < first + vertices; from += face) {
-            float u0 = 1, v0 = 1, u1 = 0, v1 = 0;
-            for (int i = from; i < from + face; i++) {
-                int at = uv.offset + i * uv.stride;
-                float u = bytes.getFloat(at), v = bytes.getFloat(at + Float.BYTES);
-                u0 = Math.min(u0, u);
-                u1 = Math.max(u1, u);
-                v0 = Math.min(v0, v);
-                v1 = Math.max(v1, v);
+        int faceVertices = vertices % VERTICES_PER_FACE == 0 ? VERTICES_PER_FACE : vertices;
+        for (int from = first; from < first + vertices; from += faceVertices) {
+            float minU = 1, minV = 1, maxU = 0, maxV = 0;
+            for (int i = from; i < from + faceVertices; i++) {
+                int offset = uv.offset + i * uv.stride;
+                float u = bytes.getFloat(offset), v = bytes.getFloat(offset + Float.BYTES);
+                minU = Math.min(minU, u);
+                maxU = Math.max(maxU, u);
+                minV = Math.min(minV, v);
+                maxV = Math.max(maxV, v);
             }
-            if (!texture.opacity.isBinaryIn(u0, v0, u1, v1)) return false;
+            if (!texture.opacity.isBinaryIn(minU, minV, maxU, maxV)) return false;
         }
         return true;
     }
@@ -210,8 +219,8 @@ public final class GammaCurve {
         if (!colour.enabled) return attributeValues[program.colourLocation][3] == 1;
         var bytes = colour.buffer.contents;
         if (colour.width != 4 || colour.type != GL_UNSIGNED_BYTE || !colour.normalized || bytes == null) return false;
-        boolean perVertex = colour.divisor == 0;
-        int from = perVertex ? first : 0, count = perVertex ? vertices : instances;
+        boolean isPerVertex = colour.divisor == 0;
+        int from = isPerVertex ? first : 0, count = isPerVertex ? vertices : instances;
         for (int i = from; i < from + count; i++) {
             int alpha = bytes.get(colour.offset + i * colour.stride + 3) & 255;
             if (alpha != 255) return false;
@@ -220,7 +229,7 @@ public final class GammaCurve {
     }
 
     /** The variant of a fragment stage for {@link #READ}. */
-    static String reading(String source) {
+    static String withPixelBelow(String source) {
         return source.replaceFirst("#version 450\n", "#version 450\n#define BTA_READ\n");
     }
 }

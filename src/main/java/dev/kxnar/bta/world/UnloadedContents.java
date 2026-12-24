@@ -12,16 +12,13 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 
 /**
- * Takes the entities and block entities of unloaded columns out of the lists of the world.
+ * Takes the entities and block entities of unloaded columns out of the lists of the world. Only for the game thread.
  *
- * <p>BTA does so in the next tick of the entities. Here a column stays in memory and can come back with the
- * same objects, so they have to be gone from the lists before that. A paused game does not even have a tick.
+ * <p>BTA leaves that to its next tick. That is too late for us, because an unloaded column can come back with the same
+ * objects before then, and they would be in the lists twice.
  */
 final class UnloadedContents {
-    /**
-     * Takes the place of a block entity that is gone, while the list must not get shorter. It is outside of
-     * the world, so BTA passes over it.
-     */
+    /** Fills the gap in a list that must not get shorter now. BTA skips it, because it is below the world. */
     private static final TileEntity NOBODY = new TileEntity() {
         {
             tilePos.y = -1;
@@ -36,10 +33,8 @@ final class UnloadedContents {
 
     private final World world;
     private final WorldHooks hooks;
-    /** Columns that were unloaded since the last call of {@link #remove}. */
     private final List<Chunk> columns = new ArrayList<>();
-
-    private boolean nobodyInList;
+    private boolean isNobodyInList;
 
     UnloadedContents(World world) {
         this.world = world;
@@ -50,16 +45,15 @@ final class UnloadedContents {
         columns.add(column);
     }
 
-    /** Returns whether there were any columns. */
+    /** Handles all columns that were added since the last call. Returns false if there were none. */
     boolean remove() {
-        // A block entity can need a column in its tick, and that tick goes through the list by index.
-        boolean ticking = hooks.btaopt$tickingBlockEntities();
-        if (nobodyInList && !ticking) {
+        // The tick of a block entity can load a column and so lead to here, while BTA is still going through the list.
+        boolean isTicking = hooks.btaopt$isTickingBlockEntities();
+        if (isNobodyInList && !isTicking) {
             world.tileEntityList.removeIf(tile -> tile == NOBODY);
-            nobodyInList = false;
+            isNobodyInList = false;
         }
         if (columns.isEmpty()) return false;
-        // The lists are long, so go through them once for all columns.
         Set<TileEntity> blockEntities = new HashSet<>();
         Set<Entity> entities = new HashSet<>();
         for (Chunk column : columns) {
@@ -67,16 +61,18 @@ final class UnloadedContents {
             for (int i = 0; i < 16; i++) {
                 var inSection = column.getSection(i).entities;
                 if (inSection.isEmpty()) continue;
-                // BTA never takes the player off its list. They have only moved elsewhere.
+                // The player is still in the world, just not in this column.
                 inSection.removeIf(entity -> entity instanceof Player);
                 entities.addAll(inSection);
             }
         }
         if (!blockEntities.isEmpty()) {
-            if (ticking) {
-                nobodyInList = true;
+            if (isTicking) {
+                isNobodyInList = true;
                 world.tileEntityList.replaceAll(tile -> blockEntities.contains(tile) ? NOBODY : tile);
-            } else world.tileEntityList.removeAll(blockEntities);
+            } else {
+                world.tileEntityList.removeAll(blockEntities);
+            }
         }
         if (!entities.isEmpty()) {
             world.entities.removeAll(entities);

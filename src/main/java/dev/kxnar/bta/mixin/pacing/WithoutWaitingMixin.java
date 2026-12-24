@@ -36,8 +36,8 @@ final class WithoutWaitingMixin {
     @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class View {
         @WrapMethod(method = "getMouseOver")
-        private void opt$aim(float part, Operation<Void> run) {
-            ChunkStreamer.withoutWaiting(() -> run.call(part));
+        private void opt$aim(float partialTicks, Operation<Void> run) {
+            ChunkStreamer.withoutWaiting(() -> run.call(partialTicks));
         }
 
         @WrapMethod(method = "updateRenderer")
@@ -46,8 +46,8 @@ final class WithoutWaitingMixin {
         }
 
         @WrapMethod(method = "updateCameraAndRender")
-        private void opt$draw(float part, Operation<Void> run) {
-            ChunkStreamer.withoutWaiting(() -> run.call(part));
+        private void opt$draw(float partialTicks, Operation<Void> run) {
+            ChunkStreamer.withoutWaiting(() -> run.call(partialTicks));
         }
     }
 

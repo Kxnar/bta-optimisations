@@ -32,7 +32,7 @@ final class Barriers {
         TextureCopies.recordAll();
         try (var stack = MemoryStack.stackPush()) {
             var barriers = VkImageMemoryBarrier.calloc(textures.size(), stack);
-            int earlier = 0;
+            int earlierStages = 0;
             for (int i = 0; i < textures.size(); i++) {
                 var texture = textures.get(i);
                 int old = texture.layout;
@@ -46,12 +46,12 @@ final class Barriers {
                         .srcAccessMask(accessOf(old))
                         .dstAccessMask(accessOf(layout));
                 barrier.subresourceRange().set(texture.aspect, 0, texture.levels, 0, 1);
-                // An image of the window has no layout at first. It is only there once the semaphore of the submission
-                // says so, and commands of the coming kind wait for that.
-                earlier |= stagesOf(old == VK_IMAGE_LAYOUT_UNDEFINED ? layout : old);
+                // An image of the window has no layout at first. The submission waits for its semaphore before the
+                // stages that use it, so waiting for those same stages here also waits for the image.
+                earlierStages |= stagesOf(old == VK_IMAGE_LAYOUT_UNDEFINED ? layout : old);
                 texture.layout = layout;
             }
-            vkCmdPipelineBarrier(submissions.commands(), earlier, stagesOf(layout), 0, null, null, barriers);
+            vkCmdPipelineBarrier(submissions.commands(), earlierStages, stagesOf(layout), 0, null, null, barriers);
         }
     }
 
@@ -63,8 +63,8 @@ final class Barriers {
             int anything = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
             var barrier = VkMemoryBarrier.calloc(1, stack);
             barrier.get(0).sType$Default().srcAccessMask(anything).dstAccessMask(anything);
-            int all = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-            vkCmdPipelineBarrier(submissions.commands(), all, all, 0, barrier, null, null);
+            int allStages = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            vkCmdPipelineBarrier(submissions.commands(), allStages, allStages, 0, barrier, null, null);
         }
     }
 

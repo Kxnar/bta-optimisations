@@ -7,8 +7,8 @@ import java.util.Properties;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * config/btaoptimisations.properties. Each line "name=value" acts like
- * -Dbtaopt.name=value, and the command line wins.
+ * Reads config/btaoptimisations.properties. A line "name=value" does the same as -Dbtaopt.name=value, but if both are there,
+ * the command line wins.
  */
 final class Settings {
     private Settings() {}

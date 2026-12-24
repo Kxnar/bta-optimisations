@@ -2,8 +2,8 @@ package dev.kxnar.bta.entity;
 
 import org.joml.primitives.AABBd;
 
-/** The logic of a block. */
+/** Mixed into the logic of blocks. */
 public interface PlainCollisionShape {
-    /** Its live bounds if nothing can collide with it anywhere else, or null. */
+    /** The one box that things collide with, or null if it is not that simple. BTA may change it, so do not keep it. */
     AABBd btaopt$plain();
 }

@@ -23,12 +23,14 @@ import java.util.List;
 final class CommonPipelines {
     private static final int VEC2 = VK_FORMAT_R32G32_SFLOAT;
     private static final int VEC3 = VK_FORMAT_R32G32B32_SFLOAT;
-    /** Also the format of an attribute that is switched off and has one value for all vertices. */
     private static final int VEC4 = VK_FORMAT_R32G32B32A32_SFLOAT;
 
     private static final int COLOUR = VK_FORMAT_R8G8B8A8_UNORM;
     private static final int NORMAL = VK_FORMAT_R8G8B8A8_SNORM;
     private static final int BYTE = VK_FORMAT_R8_USCALED;
+
+    // The format of each shader location in turn, and then the stride of each. Formats without a stride are for
+    // attributes that are switched off.
 
     private static final VertexLayout POSITION = new VertexLayout(perLocation(VEC3, VEC4), perLocation(12));
     private static final VertexLayout SKY = new VertexLayout(perLocation(VEC3, VEC4, 0, VEC4, VEC4), perLocation(12));

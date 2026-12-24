@@ -36,9 +36,9 @@ import net.minecraft.core.world.save.mcregion.RegionFileCache;
  *       every file on the disk ({@link WrittenFiles}).
  * </ol>
  *
- * Whatever reads or changes a save first calls {@link #await}. {@code BackgroundSaveMixin} has all these
- * places. If a write fails, so does every later {@code await}, and no save is touched again until the game
- * is restarted.
+ * <p>Everything that reads or changes a save has to call {@link #await} first. {@code BackgroundSaveMixin} does that in all
+ * places where BTA uses one. If a write fails, every later {@code await} throws, so that no save is touched again until the
+ * game is restarted.
  */
 public final class WorldCloser {
     private static final boolean IN_BACKGROUND = !Boolean.getBoolean("btaopt.disable.detach");
@@ -72,10 +72,10 @@ public final class WorldCloser {
     /** What the thread "BTA closing world" works on. */
     private static final ThreadLocal<Session> SAVING = new ThreadLocal<>();
 
-    /** The world that still has to be unloaded. There is never more than one. */
+    /** The world that is still being saved after the title screen has appeared, or null. */
     private static volatile Session detached;
 
-    // Only with BTA's save lock held.
+    // Hold the lock of BTA's save thread to use these.
 
     /** The world whose chunks are to become snapshots, and how many of them are left. */
     private static World capturedWorld;
@@ -139,7 +139,7 @@ public final class WorldCloser {
         }
     }
 
-    /** Has a thread do the rest. It begins when the game thread gives back the save lock. */
+    /** Starts "BTA closing world". It waits until the caller releases the lock of the save thread. */
     private static boolean startSaving(World world) {
         if (FILES.get() == null || detached != null || capturedWorld != null || capturedSession != null) return false;
         var session = new Session(world);
@@ -158,7 +158,7 @@ public final class WorldCloser {
     private static void saveInBackground(Session session) {
         SAVING.set(session);
         FILES.set(session.files);
-        // Queueing a chunk takes the same lock again. The save thread begins once all of them are there.
+        // While we hold this, the save thread cannot start with the first chunks before the last ones are in the queue.
         SaveThread.lock();
         try {
             if (SaveThread.queued() != 0) throw new IllegalStateException("Another world is being saved");
@@ -272,7 +272,7 @@ public final class WorldCloser {
         return session != null && session.captured.getCount() != 0 || WRITES.isBusy();
     }
 
-    // ---- Making snapshots, on BTA's save thread. It holds the save lock.
+    // ---- Making snapshots, on BTA's save thread while it holds its lock.
 
     private static void expect(World world, int chunks, Session session) {
         capturedSession = session;

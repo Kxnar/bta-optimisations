@@ -14,7 +14,7 @@ import java.util.Objects;
  * <p>Only the methods that the {@code ParticleEngine} calls know about the gap.
  */
 public final class ParticleList<T> extends ObjectArrayList<T> {
-    /** Where the gap is and how long, if there is one. The entry with the index gapStart comes after it. */
+    /** Entries from index gapStart on are {@code gap} places further back in the array. */
     private int gapStart, gap;
 
     @Override

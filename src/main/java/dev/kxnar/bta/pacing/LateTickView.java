@@ -4,39 +4,37 @@ import net.minecraft.client.entity.player.PlayerLocal;
 import net.minecraft.core.entity.Entity;
 
 /**
- * What frames show while a tick is late or only half done.
+ * What frames show while a tick is late or only half done. All methods are for the game thread.
  *
- * The original draws everything between its place before the last tick and its place after it. A tick that comes
- * late moves the player to where the clock says they are, so until then the camera goes on as in the last one.
- * Standing still and then leaping there is what looks like a stutter, however short the frames are. The same goes
- * for whatever the tick under way has yet to move: it goes on as it did, or it would stand still for a frame or two
- * and then jump. That is seldom far off, and this tick begins where that one ended.
+ * <p>The world moves in ticks. In between, BTA draws everything on its way from where it was before the last tick to where
+ * it is now. "partialTick" says how far along that way, from 0 to 1. Once it has reached 1 and the next tick is still not
+ * done, everything would stand still and then jump, which looks like stutter however fast the frames are.
  *
- * All methods are for the game thread, and "partialTick" is how far a frame is between two ticks, from 0 to 1.
+ * <p>So this lets things go on as they moved in the last tick, for a short time. That is a guess, but seldom a bad one, and
+ * the next tick starts from the real place anyway.
  */
 public final class LateTickView {
     private LateTickView() {}
 
-    /** For how many ticks somebody who flies goes on at most. */
     private static final double MAX_AHEAD_TICKS = 3;
-    /** For how many blocks somebody who walks goes on at most, or the camera could look into a wall. */
+    /** For a player who can collide with blocks. With more, the camera could look into a wall. */
     private static final double MAX_AHEAD_BLOCKS = 0.22;
-    /** Somebody who goes this far in a tick has been put there. */
+    /** A player who moved further than this in one tick was teleported, and does not go on like that. */
     private static final double TELEPORT_BLOCKS = 30;
-    /** For how long others go on at most. */
-    private static final float OTHERS_AHEAD_TICKS = 0.3f;
+    /** For everything but the player. */
+    private static final float MAX_AHEAD_TICKS_OF_OTHERS = 0.3f;
 
     private static final RefreshBeat REFRESH_BEAT = new RefreshBeat();
 
     /** When the game last read the clock that gives it the partial tick, or 0 if FrameClockMixin is off. */
     private static long clockReadAt;
 
-    /** Where the player was before the tick that has begun, and how far the one before had moved them. */
+    /** Where the player was after the last complete tick, and how far that tick had moved them. */
     private static double baseX, baseY, baseZ, strideX, strideY, strideZ;
 
-    /** For how many ticks the player goes on in this frame, and how far that is from where the world has them. */
+    /** For how many ticks the player goes on in this frame, or 0. */
     private static float aheadTicks;
-
+    /** How far that is from where the player is in the world. */
     private static double aheadX, aheadY, aheadZ;
 
     static void tickBegins(Object player) {
@@ -52,18 +50,18 @@ public final class LateTickView {
         strideZ = player.z - player.zo;
     }
 
-    /** Reads the clock that the partial tick comes from. */
+    /** To be used in place of System.nanoTime where BTA works out the partial tick. */
     public static long readClock() {
         return clockReadAt = System.nanoTime();
     }
 
     /**
-     * After the ticks of a frame, right before it is drawn: decides how far ahead to show the player. Ticks
-     * take a different time in every frame, so this counts it in.
+     * Decides how far ahead to show the player. Call this right before the frame is drawn, because the ticks that ran since
+     * the frame began took some time as well.
      *
-     * @param partialTick how far the clock was into a tick when the frame began
-     * @param vsync whether to go by the time of the refresh that will show this frame
-     * @return how far to show the world between two ticks, at most 1
+     * @param partialTick what BTA worked out at the beginning of the frame
+     * @param vsync whether to use {@link RefreshBeat}
+     * @return the partial tick to draw the world with, at most 1
      */
     public static float placePlayer(Entity player, float partialTick, boolean vsync) {
         aheadTicks = 0;
@@ -82,7 +80,7 @@ public final class LateTickView {
         return 1;
     }
 
-    /** In ticks. */
+    /** How much time has passed since {@link #readClock}, in ticks. */
     private static double sinceClockRead(boolean vsync) {
         long now = System.nanoTime();
         if (vsync) now = REFRESH_BEAT.time(now);
@@ -98,7 +96,7 @@ public final class LateTickView {
         return collides && stride * ticks > MAX_AHEAD_BLOCKS ? MAX_AHEAD_BLOCKS / stride : ticks;
     }
 
-    // ---- What to add to the place of the player and of a camera on them.
+    // ---- What to add to the position of the player, and of a camera that follows them.
 
     public static double aheadX() {
         return aheadX;
@@ -112,37 +110,36 @@ public final class LateTickView {
         return aheadZ;
     }
 
-    // ---- The partial tick to use for different things instead of the frame's own.
+    // ---- The partial tick to use for different things. More than 1 means that they go on beyond the last tick.
 
-    /** For how a walking player's head and hand move. */
+    /** For how the head and the hand of a walking player move. */
     public static float walking(float partialTick) {
         return partialTick + Math.min(aheadTicks, 0.5f);
     }
 
     public static float entity(Object entity, float partialTick) {
-        // Beyond the last tick, partialTick is 1. The player has to stay in front of the camera.
-        if (TickSlicer.entitiesPending
-                && ((TickSlicer.TickStamped) entity).btaopt$lastTick() != TickSlicer.tickNumber())
-            return 1 + Math.min(partialTick, OTHERS_AHEAD_TICKS);
+        boolean isStillToMove = TickSlicer.entitiesPending
+                && ((TickSlicer.TickStamped) entity).btaopt$lastTick() != TickSlicer.tickNumber();
+        if (isStillToMove) return 1 + Math.min(partialTick, MAX_AHEAD_TICKS_OF_OTHERS);
         if (aheadTicks == 0) return partialTick;
-        return 1 + (entity instanceof PlayerLocal ? aheadTicks : Math.min(aheadTicks, OTHERS_AHEAD_TICKS));
+        return 1 + (entity instanceof PlayerLocal ? aheadTicks : Math.min(aheadTicks, MAX_AHEAD_TICKS_OF_OTHERS));
     }
 
     public static float blockEntity(float partialTick) {
-        if (TickSlicer.blockEntitiesPending) return 1 + Math.min(partialTick, OTHERS_AHEAD_TICKS);
-        return partialTick + Math.min(aheadTicks, OTHERS_AHEAD_TICKS);
+        if (TickSlicer.blockEntitiesPending) return 1 + Math.min(partialTick, MAX_AHEAD_TICKS_OF_OTHERS);
+        return partialTick + Math.min(aheadTicks, MAX_AHEAD_TICKS_OF_OTHERS);
     }
 
     public static float particle(float partialTick) {
         return TickSlicer.particlesPending ? 1 + partialTick : partialTick + Math.min(aheadTicks, 1);
     }
 
-    /** For what shows the age of a particle together with the place of something else. */
+    /** Whether particles are one tick younger than they should be. Matters for those that follow something else. */
     public static boolean particlesLate() {
         return TickSlicer.particlesPending && !TickSlicer.onTickThread();
     }
 
-    /** The sun and all that depends on it. */
+    /** For the sun and everything that depends on it. */
     public static float sky(float partialTick) {
         return TickSlicer.clockPending && partialTick > 0 && !TickSlicer.onTickThread() ? 1 : partialTick;
     }

@@ -26,11 +26,11 @@ public final class SectionGrid {
     /** Moving all sections at once would take 20 ms at render distance 24. */
     private static final int COLUMNS_RAISED_PER_FRAME = 48;
 
-    /** The sections by z, y and x. An index is what we call a slot. */
+    /** By z, y and then x. An index into this is called a slot. */
     final ChunkRenderer[] sections;
 
     final int sizeX, sizeY, sizeZ;
-    /** By z and x. */
+    /** By z and then x. */
     final MeshColumn[] columns;
 
     /** Columns with a lower index have all of their sections in place. */
@@ -67,7 +67,7 @@ public final class SectionGrid {
         return (SectionRenderer) sections[slot];
     }
 
-    /** One bit for each section of a column. */
+    /** A bit for each section of a column. */
     int allSections() {
         return (1 << sizeY) - 1;
     }
@@ -84,11 +84,7 @@ public final class SectionGrid {
 
     // ---- Following the player.
 
-    /**
-     * BTA has moved some of its sections. This takes over where a column is now.
-     *
-     * @return whether it has moved
-     */
+    /** Updates a column's position after BTA has moved some sections. Returns whether it has changed. */
     boolean followBta(MeshColumn column) {
         var position = view(column.lowestSlot).btaopt$position();
         int x = position.x() >> 4, z = position.z() >> 4;
@@ -98,20 +94,20 @@ public final class SectionGrid {
         return true;
     }
 
-    /** With Vulkan, BTA only moves the lowest section of a column. The others are up to {@link #raise}. */
+    /** With Vulkan, BTA only moves the lowest section of a column. {@link #raise} moves the others later. */
     void leaveBehind(int columnIndex) {
-        // BTA also sorts a new grid, before we know about it. All columns of a new grid count as left behind.
+        // BTA also sorts a new grid before we know about it. All columns of a new grid count as left behind anyway.
         if (columnIndex < columns.length) columns[columnIndex].isLeftBehind = true;
         raised = 0;
     }
 
-    /** Moves the sections of some columns. */
+    /** Call once per frame. */
     void raiseSome() {
-        int left = COLUMNS_RAISED_PER_FRAME;
-        for (; raised < columns.length && left > 0; raised++) if (raise(columns[raised])) left--;
+        int budget = COLUMNS_RAISED_PER_FRAME;
+        for (; raised < columns.length && budget > 0; raised++) if (raise(columns[raised])) budget--;
     }
 
-    /** Moves all sections of a column to where the lowest one is. */
+    /** Moves all sections of a column above the lowest one. Returns whether that was necessary. */
     boolean raise(MeshColumn column) {
         if (!column.isLeftBehind) return false;
         column.isLeftBehind = false;

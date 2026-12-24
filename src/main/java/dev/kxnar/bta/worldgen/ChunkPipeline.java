@@ -37,49 +37,50 @@ import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.save.DimensionData;
 
 /**
- * Prepares complete columns off the game thread.
+ * Prepares complete columns on worker threads.
  *
- * A column goes through the stages listed in {@link Column}. First it gets its terrain, either generated or
- * read from the save. Then BTA's decorator runs. It may write anywhere in the surrounding 3x3, so a worker
- * reserves all nine columns while it does. Once every column in the 3x3 around C has all of its own
- * neighbours decorated, nothing can write near C any more and its light is solved in one pass. Lit columns
- * are handed to the game thread, which only links them into the world.
+ * <p>A column goes through the stages listed in {@link Column}:
  *
- * It follows that a live column is never written by a worker. The remaining exceptions are structures larger
- * than the reserved area. What they place outside travels as {@link DistantWrites}, and the game thread
- * places it if the target is already live.
+ * <ol>
+ *   <li>It gets its terrain, either generated or read from the save.
+ *   <li>BTA's decorator runs. It may write to all eight neighbours, so a worker reserves those too while it does.
+ *   <li>Its light is computed, but only once nobody can write to it or its neighbours any more. That is when all columns up
+ *       to two away are decorated.
+ *   <li>The game thread puts it into the world. It is "live" then, and workers never write to it again.
+ * </ol>
  *
- * Where to find what: {@link ColumnGraph} knows the columns and picks the next job, {@link ColumnWork} does the
- * jobs, and this class has the lock, hands out the jobs and offers the methods for the game thread. A thread
- * holds {@link #lock} only for bookkeeping, never while it generates, lights, reads or writes a column.
+ * <p>Some structures are larger than the reserved 3x3 columns. What they place outside becomes {@link DistantWrites}, and
+ * if the target is already live, the game thread places it.
+ *
+ * <p>{@link ColumnGraph} knows the columns and picks the next job. {@link ColumnWork} does the jobs. This class has the
+ * lock, hands out the jobs and has the methods for the game thread. A thread holds {@link #lock} only for bookkeeping,
+ * never while it generates, lights, reads or writes a column. Methods marked "Lock held" need it.
  */
 public final class ChunkPipeline implements WorkerPool.Source {
-    /** To finish a column, those up to this far from it have to be decorated. */
+    /** Before a column can be lit, all columns up to this far from it have to be decorated. */
     public static final int DECORATE_RING = 2;
-    /** To finish a column, those up to this far from it need terrain. */
+    /** Before a column can be lit, all columns up to this far from it need terrain. */
     public static final int TERRAIN_RING = 3;
-    /** Finished columns stay this much longer, so turning around costs nothing. */
+    /** Columns stay in memory until they are this much too far away, so that turning around costs nothing. */
     private static final int KEEP_DISTANCE = 5;
-    /** How long a frame may wait for the lock. */
-    private static final long LOCK_WAIT_MICROS = 300;
+
+    private static final long LOCK_WAIT_PER_FRAME_MICROS = 300;
 
     private static final long PRUNE_INTERVAL_NANOS = 50_000_000;
-    /** Per frame. */
-    private static final long PRUNE_NANOS = 300_000;
-
-    private static final int PRUNE_MOST = 128;
+    private static final long PRUNING_PER_FRAME_NANOS = 300_000;
+    private static final int MAX_PRUNED_PER_FRAME = 128;
     /** After a jump that adds more columns than this, pruning waits for the next frame. */
     private static final int BIG_JUMP = 256;
 
     final World world;
-    /** Null until the pipeline has started, because the world is still being built before that. */
+    /** Null until the first {@link #follow}, because the constructor of the world is still running before that. */
     CaveCarver caves;
 
     private final ReentrantLock lock = new ReentrantLock();
     /** Signalled when a job has ended while somebody waits for one. */
     private final Condition jobEnded = lock.newCondition();
 
-    // The lock guards the state of these, and everything below that is not final.
+    // Only use these, and everything below that is not final, while holding the lock.
     private final SaveBacklog saves = new SaveBacklog();
     private final ColumnGraph graph = new ColumnGraph(saves);
     private final ColumnRecycler recycler = new ColumnRecycler(saves);
@@ -89,13 +90,13 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     /** The column that the game waits for. Workers look at this without the lock. */
     private volatile Column urgent;
-    /** Workers get no jobs. */
-    private boolean paused, closed;
-    /** Nobody is interested in the result any more. */
-    private boolean abandoned;
+    /** While either is true, workers get no jobs. */
+    private boolean isPaused, isClosed;
+    /** Whoever ends the last job has to clean up. */
+    private boolean isAbandoned;
 
     private int runningJobs;
-    private boolean saving;
+    private boolean isSaving;
     private volatile Throwable failure;
 
     private final LongAdder[] jobNanos = adders(), jobCount = adders();
@@ -120,7 +121,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return adders;
     }
 
-    /** For {@link dev.kxnar.bta.startup.WarmUpWorld}, which hands out the jobs itself. Nothing is saved. */
+    /** For {@link dev.kxnar.bta.startup.WarmUpWorld}, which calls {@link #work} itself. Nothing is saved. */
     public static ChunkPipeline forWarmUp(World world, int radius) {
         var pipeline = new ChunkPipeline(world, new NoStorage(), SharedLightPages.sunlit());
         pipeline.started = true;
@@ -158,7 +159,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return world.getDimensionData();
     }
 
-    // ---- Handing out jobs. Worker threads.
+    // ---- Handing out jobs, for worker threads.
 
     @Override
     public boolean work(Worker worker, int kind) {
@@ -167,10 +168,10 @@ public final class ChunkPipeline implements WorkerPool.Source {
         Chunk toSave;
         lock.lock();
         try {
-            if (paused || closed) return false;
+            if (isPaused || isClosed) return false;
             toSave = pollSave(kind);
             if (toSave != null) {
-                saving = true;
+                isSaving = true;
                 job = ColumnJob.SAVE;
             } else {
                 var pick = pick(kind);
@@ -197,11 +198,12 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return true;
     }
 
-    /** Lock held. A chunk to save if that is what a worker of this kind should do now, or null. */
+    /** Lock held. The next chunk to save, or null if other work is more important. */
     private Chunk pollSave(int kind) {
-        // BTA writes from one thread, and everybody else would only wait for its lock.
-        if (saving) return null;
-        return kind == WorkerPool.IDLE || kind == WorkerPool.NORMAL && saves.tooLong() ? saves.poll() : null;
+        // A second worker would only wait, because BTA has one lock for all writes.
+        if (isSaving) return null;
+        boolean shouldSave = kind == WorkerPool.IDLE || kind == WorkerPool.NORMAL && saves.isTooLong();
+        return shouldSave ? saves.poll() : null;
     }
 
     /** Lock held. */
@@ -212,7 +214,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return target == null ? null : graph.pickFor(target);
     }
 
-    /** Lock held. Keeps other jobs away from what this one needs. {@link ColumnWork} undoes it. */
+    /** Lock held. Keeps other jobs away from the columns that this one uses. {@link ColumnWork} releases them. */
     private static void reserve(Column column, ColumnJob job) {
         if (job == ColumnJob.DECORATE) for (Column neighbour : column.neighbours) neighbour.busy = true;
         else column.busy = true;
@@ -223,13 +225,13 @@ public final class ChunkPipeline implements WorkerPool.Source {
         lock.lock();
         try {
             runningJobs--;
-            if (job == ColumnJob.SAVE) saving = false;
-            if (urgent != null || paused || closed) jobEnded.signalAll();
-            if (abandoned && runningJobs == 0) forget();
+            if (job == ColumnJob.SAVE) isSaving = false;
+            if (urgent != null || isPaused || isClosed) jobEnded.signalAll();
+            if (isAbandoned && runningJobs == 0) forget();
         } finally {
             lock.unlock();
         }
-        // The next step towards an urgent column may just have become possible.
+        // The end of a job can make others possible.
         if (urgent != null) WorkerPool.wakeForUrgentJob();
         else WorkerPool.wake();
     }
@@ -245,14 +247,14 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** The game thread stops as well if a worker has failed. */
+    /** Lets the game crash with the exception of the worker. Otherwise it would wait for columns forever. */
     private void throwIfFailed() {
         if (failure != null) throw new IllegalStateException("Chunk generation failed", failure);
     }
 
-    // ---- For jobs that are running.
+    // ---- For running jobs.
 
-    /** Lock held. Hands the writes to whoever may place them. */
+    /** Lock held. Passes the writes on to whoever may place them. */
     void deliver(DistantWrites writes) {
         Column column = graph.get(writes.x(), writes.z());
         if (column == null) {
@@ -266,7 +268,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Terrain for a private copy. Called on a worker in the middle of a decoration. */
+    /** The terrain of any column, for a decorator that looks further than it should. Only read it. */
     Chunk terrainAt(WorkerWorld workerWorld, int x, int z) {
         lock.lock();
         try {
@@ -282,8 +284,8 @@ public final class ChunkPipeline implements WorkerPool.Source {
     private final Map<Int2IntArrayMap, short[]> oreVariants = new IdentityHashMap<>();
 
     /**
-     * What an ore becomes in each stone, or -1. The map is a list that BTA goes through for every
-     * block of a vein, and that was half of the time for a decoration.
+     * What an ore becomes in each kind of stone, by the id of the stone, or -1. BTA searches the map for every block of a
+     * vein, entry by entry, and half of the time for a decoration went into that.
      */
     short[] oreVariants(Int2IntArrayMap map) {
         synchronized (oreVariants) {
@@ -306,8 +308,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
                 || needsPruning && (moved || System.nanoTime() - lastPrune >= PRUNE_INTERVAL_NANOS);
         if (!moved && !shouldPrune && started) return;
         if (!started) lock.lock();
-        // The next frame tries again.
-        else if (!lockBriefly()) return;
+        else if (!lockBriefly()) return; // The next frame tries again.
         try {
             int before = graph.size();
             if (moved) moveTo(area);
@@ -316,7 +317,6 @@ public final class ChunkPipeline implements WorkerPool.Source {
             lock.unlock();
         }
         if (!started) {
-            // Not from the constructor, because the world is still being built then.
             started = true;
             caves = new CaveCarver(world);
             WorkerPool.join(this);
@@ -337,25 +337,25 @@ public final class ChunkPipeline implements WorkerPool.Source {
     }
 
     /**
-     * Takes the lock unless that takes longer than a frame can spare. A worker holds it for a few
-     * microseconds, but for much longer if its core is taken away from it in the meantime.
+     * Takes the lock, or returns false if a frame cannot wait that long. Workers only hold it for microseconds, unless Linux
+     * takes the processor away from one that has it.
      */
     private boolean lockBriefly() {
         try {
-            return lock.tryLock(LOCK_WAIT_MICROS, TimeUnit.MICROSECONDS);
+            return lock.tryLock(LOCK_WAIT_PER_FRAME_MICROS, TimeUnit.MICROSECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return lock.tryLock();
         }
     }
 
-    /** Lock held. Drops some of the columns that are too far away. */
+    /** Lock held. Drops columns that are too far away, but only as many as a frame has time for. */
     private void prune() {
         if (pruneQueue.isEmpty()) findColumnsToPrune();
         if (pruneQueue.isEmpty()) return;
-        long deadline = System.nanoTime() + PRUNE_NANOS;
+        long deadline = System.nanoTime() + PRUNING_PER_FRAME_NANOS;
         boolean droppedFinished = false;
-        for (int i = 1; i <= PRUNE_MOST && !pruneQueue.isEmpty(); i++) {
+        for (int i = 1; i <= MAX_PRUNED_PER_FRAME && !pruneQueue.isEmpty(); i++) {
             Column column = pruneQueue.remove(pruneQueue.size() - 1);
             if (column.dropped || !tooFar(column)) continue;
             if (column.inUse() || column == urgent) {
@@ -397,7 +397,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         recycler.add(new RetiredColumn(column.x, column.z, chunk, null));
     }
 
-    /** Use this terrain, which somebody already built on, for its column. */
+    /** Uses this terrain for its column, because BTA has already built something on it. */
     public void adopt(Chunk chunk) {
         lock.lock();
         try {
@@ -413,7 +413,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     // ---- Taking finished columns.
 
-    /** The nearest finished column, which belongs to the game thread from now on, or null. */
+    /** The nearest finished column, or null. It belongs to the game thread from now on. */
     public Column takeFinished() {
         throwIfFailed();
         if (graph.noneFinished() || !lockBriefly()) return null;
@@ -447,7 +447,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Nobody waits for what {@link #hurry} asked for any more. */
+    /** Ends the last {@link #hurry}. */
     public void stopHurrying() {
         if (!hurrying || !lockBriefly()) return;
         hurrying = false;
@@ -456,8 +456,8 @@ public final class ChunkPipeline implements WorkerPool.Source {
     }
 
     /**
-     * Return this column once it is finished. Every worker helps. A tick lets
-     * the game draw frames meanwhile, and anybody else waits right here.
+     * Waits until this column is finished and returns it. Every worker helps. If a tick waits, the game goes on drawing
+     * frames.
      */
     public Column waitFor(int x, int z) {
         long start = System.nanoTime();
@@ -466,10 +466,10 @@ public final class ChunkPipeline implements WorkerPool.Source {
             Column column = makeUrgent(x, z);
             while (column.stage < LIT) {
                 throwIfFailed();
-                if (closed) throw new IllegalStateException("Column requested after close");
+                if (isClosed) throw new IllegalStateException("Column requested after close");
                 if (TickSlicer.mayWaitAcrossFrames()) {
                     drawFrame();
-                    // The game thread may have asked for another one, or moved the area.
+                    // The frame may have asked for another column, or moved the area so that this one was dropped.
                     if (urgent != column || column.dropped) column = makeUrgent(x, z);
                 } else awaitJob();
             }
@@ -484,7 +484,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Lock held, and released meanwhile. */
+    /** Lock held, but not while the frame is drawn. */
     private void drawFrame() {
         lock.unlock();
         try {
@@ -494,7 +494,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Lock held, and released meanwhile. */
+    /** Lock held, but not while waiting. */
     private void awaitJob() {
         try {
             jobEnded.await(100, TimeUnit.MILLISECONDS);
@@ -503,18 +503,33 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Whether live neighbours changed after this column's light was solved: a bit for each of the 3x3 around it. */
+    /**
+     * Which live neighbours have changed since the light of this column was computed. Bit i stands for
+     * {@code column.neighbours[i]}. These go row by row from the north-west, so the bits are:
+     *
+     * <pre>
+     *            north
+     *         0    1    2
+     *   west  3  (this) 5  east
+     *         6    7    8
+     *            south
+     * </pre>
+     */
     public int staleSides(Column column) {
         int mask = 0;
         for (int i = 0; i < 9; i++) {
             Column neighbour = column.neighbours[i];
-            if (i == 4 || neighbour == null || neighbour.stage != LIVE || neighbour.chunk == null) continue;
+            boolean isItself = i == 4;
+            if (isItself || neighbour == null || neighbour.stage != LIVE || neighbour.chunk == null) continue;
             if (ChunkHooks.of(neighbour.chunk).btaopt$edits() != column.editCountsWhenLit[i]) mask |= 1 << i;
         }
         return mask;
     }
 
-    /** Hand over ticks from decoration once BTA's own loaded-area test can pass. */
+    /**
+     * Schedules the block ticks that the decorator asked for. BTA only accepts them where all neighbours are loaded, so the
+     * arrival of a column can make this possible for each of its neighbours.
+     */
     public void scheduleTicks(Column arrived) {
         for (Column column : arrived.neighbours) {
             if (column == null || column.scheduledTicks == null || column.stage != LIVE) continue;
@@ -522,10 +537,12 @@ public final class ChunkPipeline implements WorkerPool.Source {
             int[] ticks = column.scheduledTicks.elements();
             int length = column.scheduledTicks.size();
             column.scheduledTicks = null;
+            // Each tick is four numbers: x, y, z, and the block id with the delay above it.
             for (int i = 0; i < length; i += 4) {
                 tickPos.set(ticks[i], ticks[i + 1], ticks[i + 2]);
                 var block = Blocks.blocksList[ticks[i + 3] & BlockCells.ID_MASK];
-                if (block != null) world.scheduleBlockUpdate(tickPos, block, ticks[i + 3] >>> BlockCells.ID_BITS);
+                int delay = ticks[i + 3] >>> BlockCells.ID_BITS;
+                if (block != null) world.scheduleBlockUpdate(tickPos, block, delay);
             }
         }
     }
@@ -535,7 +552,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return true;
     }
 
-    /** Places what structures have left for live columns, until the deadline has passed. */
+    /** Places {@link DistantWrites} in live columns, until the deadline has passed. */
     public void placeDistantWrites(long deadline) {
         while (!writesToLiveColumns.isEmpty()) {
             DistantWrites writes;
@@ -560,15 +577,15 @@ public final class ChunkPipeline implements WorkerPool.Source {
     // ---- Columns that leave the world.
 
     /**
-     * The game thread has unlinked this column. Keep it in memory for a while, but
-     * out of the workers' reach until BTA's own lists have let go of its contents.
+     * To be called when a column has been taken out of the world. It stays in memory for a while in case the player comes
+     * back, but workers do not touch it until {@link #releaseRetired}.
      */
     public void retire(int x, int z) {
         lock.lock();
         try {
             Column column = graph.get(x, z);
             if (column == null || column.stage != LIVE) return;
-            // Queued light updates are dropped with the column. Solve it again if it returns.
+            // It may have left with light updates still to be done, so its light is computed again if it comes back.
             column.lightSources = null;
             if (UnlitLava.of(column.chunk) != null)
                 UnlitLava.find(column.chunk, ColumnLightSolver.findLightSources(column.chunk));
@@ -581,7 +598,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Nothing on the game thread refers to retired columns any more. */
+    /** To be called once the lists of the world have let go of everything in the retired columns. */
     public void releaseRetired() {
         if (retired.isEmpty()) return;
         lock.lock();
@@ -596,7 +613,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     // ---- Saving.
 
-    /** Queue a live or just unloaded column for the save thread without waiting for it. */
+    /** Has a worker save this column at some point. */
     public void saveLater(Chunk chunk) {
         lock.lock();
         try {
@@ -608,26 +625,26 @@ public final class ChunkPipeline implements WorkerPool.Source {
     }
 
     /**
-     * Write every column that only exists here. Used before BTA's own full save,
-     * so a save taken at any time contains whole trees and structures.
+     * Saves every column that BTA does not know about, before it saves all others. So trees and structures at the border
+     * are whole in the save.
      */
     public void flush(ChunkGenerator generator) {
         var pending = new ArrayList<Chunk>();
-        List<DistantWrites> homeless;
+        List<DistantWrites> writesWithoutTerrain;
         lock.lock();
         try {
-            paused = true;
+            isPaused = true;
             awaitRunningJobs();
             saves.drainTo(pending);
             collectModified(pending);
-            homeless = graph.takeWritesWithoutTerrain();
+            writesWithoutTerrain = graph.takeWritesWithoutTerrain();
         } finally {
             lock.unlock();
         }
         try {
-            // Before anything enters BTA's queue. The caller may hold the lock
-            // that the writer needs, and then a queued column cannot be read back.
-            placeInSavedColumns(homeless, pending, generator);
+            // This reads columns from the save, so it has to come before the first save. The caller may hold a lock
+            // that BTA's writer needs, and reading a column that waits for the writer would never end.
+            placeInSavedColumns(writesWithoutTerrain, pending, generator);
             for (Chunk chunk : pending) {
                 chunk.isModified = false;
                 work.save(chunk);
@@ -635,7 +652,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         } finally {
             lock.lock();
             try {
-                paused = false;
+                isPaused = false;
             } finally {
                 lock.unlock();
             }
@@ -643,12 +660,12 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Lock held, and released meanwhile. Only ends if workers get no new jobs. */
+    /** Lock held, but not while waiting. Make sure that workers get no new jobs, or this never ends. */
     private void awaitRunningJobs() {
         while (runningJobs != 0) jobEnded.awaitUninterruptibly();
     }
 
-    /** Lock held. Adds the columns that differ from the save and that the game does not know yet. */
+    /** Lock held. Adds the columns that differ from the save and are not live. */
     private void collectModified(List<Chunk> pending) {
         var unlit = new ArrayList<Column>();
         for (Column column : graph.all()) {
@@ -669,10 +686,10 @@ public final class ChunkPipeline implements WorkerPool.Source {
     }
 
     /** Places the writes in {@code pending}, and adds the columns that are missing there. */
-    private void placeInSavedColumns(List<DistantWrites> homeless, List<Chunk> pending, ChunkGenerator generator) {
+    private void placeInSavedColumns(List<DistantWrites> allWrites, List<Chunk> pending, ChunkGenerator generator) {
         var targets = new HashMap<Long, Chunk>();
         for (Chunk chunk : pending) targets.put(ColumnGraph.key(chunk.pos.x, chunk.pos.z), chunk);
-        for (DistantWrites writes : homeless) {
+        for (DistantWrites writes : allWrites) {
             Chunk target = targets.computeIfAbsent(ColumnGraph.key(writes.x(), writes.z()), unused -> {
                 Chunk chunk = work.load(writes.x(), writes.z());
                 if (chunk == null) chunk = generator.generate(writes.x(), writes.z());
@@ -685,13 +702,13 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     // ---- The end.
 
-    /** Stop taking work and wait for running jobs. Columns stay available for {@link #flush}. */
+    /** Waits for the running jobs and starts no more. {@link #flush} still works after this. */
     public void close() {
         WorkerPool.leave(this);
         lock.lock();
         try {
-            if (closed) return;
-            closed = true;
+            if (isClosed) return;
+            isClosed = true;
             awaitRunningJobs();
         } finally {
             lock.unlock();
@@ -704,19 +721,19 @@ public final class ChunkPipeline implements WorkerPool.Source {
     public void abandon() {
         lock.lock();
         try {
-            closed = abandoned = true;
+            isClosed = isAbandoned = true;
             if (runningJobs == 0) forget();
         } finally {
             lock.unlock();
         }
     }
 
-    /** Drops every column. BTA does this when it leaves a world, before it closes it. */
+    /** Drops every column without saving. BTA does this when it leaves a world, before it closes it. */
     public void forget() {
         lock.lock();
         try {
-            boolean before = paused;
-            paused = true;
+            boolean wasPaused = isPaused;
+            isPaused = true;
             awaitRunningJobs();
             ChunkMemoryPool.retireAll(graph.all());
             if (caves != null) {
@@ -726,13 +743,13 @@ public final class ChunkPipeline implements WorkerPool.Source {
             graph.clear();
             recycler.clear();
             pruneQueue.clear();
-            paused = before;
+            isPaused = wasPaused;
         } finally {
             lock.unlock();
         }
     }
 
-    // ---- For people.
+    // ---- For the debug screen and the log.
 
     /** Why a column is not live yet. */
     public String describe(int x, int z) {
@@ -740,7 +757,6 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return column == null ? "none" : column.toString();
     }
 
-    /** For the debug screen. */
     public String summary() {
         lock.lock();
         try {

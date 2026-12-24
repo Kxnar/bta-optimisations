@@ -58,7 +58,7 @@ abstract class TerrainMixin {
         // With this option, water is drawn into the depth buffer first. Then only the nearest of its faces show, while
         // without it they blend with those behind them.
         boolean depthFirst = GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
-        GammaCurve.apart(depthFirst);
+        GammaCurve.setFacesApart(depthFirst);
         if (depthFirst) {
             GLRenderer.setColorMask(false, false, false, false);
             drawCalls[1] += TerrainRenderer.water(renderPos);
@@ -66,7 +66,7 @@ abstract class TerrainMixin {
         }
         boolean isNothingToDraw = depthFirst && drawCalls[1] == 0;
         if (!isNothingToDraw) drawCalls[1] += TerrainRenderer.water(renderPos);
-        GammaCurve.apart(false);
+        GammaCurve.setFacesApart(false);
         ci.cancel();
     }
 }

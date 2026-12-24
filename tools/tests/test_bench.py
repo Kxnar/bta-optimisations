@@ -2,7 +2,7 @@ from types import SimpleNamespace
 import unittest
 
 from bench import check_log, split_client
-from play import lines
+from play import printed
 
 
 class Benchmark(unittest.TestCase):
@@ -19,8 +19,8 @@ class Benchmark(unittest.TestCase):
 
     def test_script_lines(self):
         log = '[09:00:00] [LogUtils/INFO]: [STDOUT]: PLAY start slot=0\nPLAY end slot=1\nSHOT PLAY x.png\n'
-        self.assertEqual(['start slot=0', 'end slot=1'], lines(log, 'PLAY'))
-        self.assertEqual(['PLAY x.png'], lines(log, 'SHOT'))
+        self.assertEqual(['start slot=0', 'end slot=1'], printed(log, 'PLAY'))
+        self.assertEqual(['PLAY x.png'], printed(log, 'SHOT'))
 
     def test_measurement(self):
         check_log('stock', 'game.log', self.base, 0, self.args)

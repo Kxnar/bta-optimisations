@@ -27,20 +27,20 @@ final class BoundState {
     private long pipeline;
 
     private final long[] vertexBuffers = new long[LOCATIONS], vertexOffsets = new long[LOCATIONS];
-    /** Where this submission has each of {@link OpenGlState#attributeValues}, and what they were. */
-    private final int[] valuesAt = new int[LOCATIONS];
+    /** Offsets in the upload buffer of the last {@link OpenGlState#attributeValues}, or {@link #UNKNOWN}. */
+    private final int[] constantOffsets = new int[LOCATIONS];
 
-    private final float[][] values = new float[LOCATIONS][4];
+    private final float[][] constantValues = new float[LOCATIONS][4];
 
-    private final int[] uniformsAt = new int[1 + BLOCKS], uniformLengths = new int[1 + BLOCKS];
-    private final long[] textureViews = new long[ShaderBindings.MOST_TEXTURES];
-    private final long[] samplers = new long[ShaderBindings.MOST_TEXTURES];
+    private final int[] boundUniformOffsets = new int[1 + BLOCKS], boundUniformLengths = new int[1 + BLOCKS];
+    private final long[] textureViews = new long[ShaderBindings.MAX_TEXTURES];
+    private final long[] samplers = new long[ShaderBindings.MAX_TEXTURES];
     private long vertexStorage, imageBelow;
     private boolean quadIndices;
 
     private final int[] viewport = new int[4];
     private int flippedHeight;
-    private int left, top, width, height;
+    private int scissorX, scissorY, scissorWidth, scissorHeight;
     private float offsetUnits, offsetSlope;
     private int gradeVersion, gammaVersion;
 
@@ -53,13 +53,13 @@ final class BoundState {
         submission = submissions.number();
         pipeline = 0;
         Arrays.fill(vertexBuffers, 0);
-        Arrays.fill(valuesAt, UNKNOWN);
-        Arrays.fill(uniformsAt, UNKNOWN);
+        Arrays.fill(constantOffsets, UNKNOWN);
+        Arrays.fill(boundUniformOffsets, UNKNOWN);
         Arrays.fill(textureViews, 0);
         vertexStorage = imageBelow = 0;
         quadIndices = false;
         flippedHeight = UNKNOWN;
-        width = UNKNOWN;
+        scissorWidth = UNKNOWN;
         offsetUnits = Float.NaN;
         gradeVersion = gammaVersion = UNKNOWN;
     }
@@ -70,14 +70,17 @@ final class BoundState {
         recorder.pipeline(next);
     }
 
-    /** Copies the vertices for this submission, and binds them. */
+    /**
+     * Copies the vertices for this submission, and binds them.
+     * @param locations see {@link VertexArray} for these sets of bits
+     */
     void vertices(VertexArray array, int locations) {
-        int changed = 0;
-        for (int rest = locations; rest != 0; rest &= rest - 1) {
-            int location = Integer.numberOfTrailingZeros(rest);
+        int changedLocations = 0;
+        for (int remaining = locations; remaining != 0; remaining &= remaining - 1) {
+            int location = Integer.numberOfTrailingZeros(remaining);
             var attribute = array.attributes[location];
             long buffer = submissions.uploads().id, offset;
-            if (!attribute.enabled) offset = value(location);
+            if (!attribute.enabled) offset = uploadConstant(location);
             else {
                 offset = OpenGlBuffer.alignedOffset(attribute.offset, attribute.stride, attribute.type);
                 if (attribute.buffer.contents != null) {
@@ -87,31 +90,32 @@ final class BoundState {
             if (vertexBuffers[location] == buffer && vertexOffsets[location] == offset) continue;
             vertexBuffers[location] = buffer;
             vertexOffsets[location] = offset;
-            changed |= 1 << location;
+            changedLocations |= 1 << location;
         }
-        // Neighbours can be bound together.
-        while (changed != 0) {
-            int first = Integer.numberOfTrailingZeros(changed);
-            int end = first + Integer.numberOfTrailingZeros(~(changed >>> first));
+        // One command can bind neighbouring locations, so this takes each run of set bits at once. Shifted down by
+        // first, the run starts at bit 0, and the lowest zero above it is where it ends. 0b0110 gives first 1, end 3.
+        while (changedLocations != 0) {
+            int first = Integer.numberOfTrailingZeros(changedLocations);
+            int end = first + Integer.numberOfTrailingZeros(~(changedLocations >>> first));
             recorder.vertexBuffers(
                     first,
                     Arrays.copyOfRange(vertexBuffers, first, end),
                     Arrays.copyOfRange(vertexOffsets, first, end));
-            changed &= -1 << end;
+            changedLocations &= -1 << end;
         }
     }
 
-    /** Where the value of a disabled attribute is in the upload buffer. */
-    private int value(int location) {
+    /** The value of a disabled attribute, which is the same for all vertices. Returns its offset. */
+    private int uploadConstant(int location) {
         float[] value = attributeValues[location];
-        if (valuesAt[location] == UNKNOWN || !Arrays.equals(values[location], value)) {
-            valuesAt[location] = submissions.reserve(16, 16);
+        if (constantOffsets[location] == UNKNOWN || !Arrays.equals(constantValues[location], value)) {
+            constantOffsets[location] = submissions.reserve(4 * Float.BYTES, 4 * Float.BYTES);
             for (int i = 0; i < 4; i++) {
-                values[location][i] = value[i];
-                submissions.data().putFloat(valuesAt[location] + i * Float.BYTES, value[i]);
+                constantValues[location][i] = value[i];
+                submissions.data().putFloat(constantOffsets[location] + i * Float.BYTES, value[i]);
             }
         }
-        return valuesAt[location];
+        return constantOffsets[location];
     }
 
     /**
@@ -137,17 +141,18 @@ final class BoundState {
         if (!changed.isEmpty()) recorder.bindings(changed);
     }
 
-    private void uniforms(List<Binding> changed, int number, int at, int size) {
-        if (uniformsAt[number] == at && uniformLengths[number] == size) return;
-        uniformsAt[number] = at;
-        uniformLengths[number] = size;
-        changed.add(new BufferBinding(number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, submissions.uploads().id, at, size));
+    private void uniforms(List<Binding> changed, int number, int offset, int size) {
+        if (boundUniformOffsets[number] == offset && boundUniformLengths[number] == size) return;
+        boundUniformOffsets[number] = offset;
+        boundUniformLengths[number] = size;
+        changed.add(
+                new BufferBinding(number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, submissions.uploads().id, offset, size));
     }
 
     private void texture(List<Binding> changed, int number, int unit, RenderTarget target) {
         var texture = textureOfUnit(unit);
-        boolean usable = texture != null && texture.id != 0 && texture != target.color && texture != target.depth;
-        if (!usable) texture = white;
+        boolean isUsable = texture != null && texture.id != 0 && texture != target.color && texture != target.depth;
+        if (!isUsable) texture = white;
         texture.layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         long sampler = texture.sampler();
         if (textureViews[number] == texture.view && samplers[number] == sampler) return;
@@ -179,13 +184,13 @@ final class BoundState {
 
     void scissor(VkRect2D area) {
         int x = area.offset().x(), y = area.offset().y();
-        int w = area.extent().width(), h = area.extent().height();
-        if (width == w && height == h && left == x && top == y) return;
-        left = x;
-        top = y;
-        width = w;
-        height = h;
-        recorder.scissor(x, y, w, h);
+        int width = area.extent().width(), height = area.extent().height();
+        if (scissorWidth == width && scissorHeight == height && scissorX == x && scissorY == y) return;
+        scissorX = x;
+        scissorY = y;
+        scissorWidth = width;
+        scissorHeight = height;
+        recorder.scissor(x, y, width, height);
     }
 
     void polygonOffset(float units, float slope) {

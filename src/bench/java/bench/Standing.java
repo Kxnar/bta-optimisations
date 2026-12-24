@@ -4,9 +4,11 @@ import static bench.Bench.game;
 
 /** The player stands in the air and turns around once. */
 final class Standing extends Step {
+    /** Width and height. Some are odd numbers, where rounding can go wrong. */
     private static final int[][] SIZES = {
         {1280, 720}, {801, 533}, {1600, 900}, {320, 240}, {1024, 1}, {1279, 719}, {640, 900}
     };
+
     private static final int RESIZES_PER_SECOND = 5;
 
     private int resizes;
@@ -22,8 +24,9 @@ final class Standing extends Step {
     }
 
     private void resize() {
-        int i = resizes++;
-        if (i % 12 == 11) game.gameWindow.toggleFullscreen();
-        else game.gameWindow.setWindowSize(SIZES[i % SIZES.length][0], SIZES[i % SIZES.length][1]);
+        int[] size = SIZES[resizes % SIZES.length];
+        resizes++;
+        if (resizes % 12 == 0) game.gameWindow.toggleFullscreen();
+        else game.gameWindow.setWindowSize(size[0], size[1]);
     }
 }

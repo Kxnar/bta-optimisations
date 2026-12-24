@@ -30,19 +30,19 @@ abstract class SavedBiomesMixin {
         if (names == null || names.getClass() != Int2ObjectArrayMap.class) return;
         CompoundTag section = findSection(y);
         if (section == null || section.getClass() != CompoundTag.class) return;
+        // As in BTA, the array is changed in place.
         byte[] map = section.getByteArrayOrDefault("BiomeMap", null);
         if (map == null) return;
-        // As in BTA, the array is changed in place.
-        int previous = -1;
+        int lastSavedId = -1;
         byte id = -1;
         for (int i = 0; i < map.length; i++) {
-            int old = map[i];
-            if (old < 0) continue;
-            if (old != previous) {
-                String name = names.get(old);
+            int savedId = map[i];
+            if (savedId < 0) continue;
+            if (savedId != lastSavedId) {
+                String name = names.get(savedId);
                 var biome = name == null ? null : Registries.BIOMES.getItem(name);
                 id = biome == null ? -1 : (byte) Registries.BIOMES.getNumericIdOfItem(biome);
-                previous = old;
+                lastSavedId = savedId;
             }
             map[i] = id;
         }

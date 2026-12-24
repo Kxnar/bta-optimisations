@@ -46,15 +46,15 @@ record SolidTerrainPass(
         commands.upload();
 
         bind(to, pipelines.withoutHoles);
-        draw(to, commands.solidAt, commands.solid);
+        draw(to, commands.solidStart, commands.solid);
         // By now, much of what is behind them is hidden. Quads with holes cannot be left out as early.
         bind(to, pipelines.withHoles);
-        draw(to, commands.cutoutAt, commands.cutout);
+        draw(to, commands.cutoutStart, commands.cutout);
 
         if (commands.tests.count == 0) return;
         testBoxes(to);
         bind(to, pipelines.withHoles);
-        draw(to, 0, commands.hidden);
+        draw(to, TerrainCommands.HIDDEN_START, commands.hidden);
     }
 
     private static void bind(VkCommandBuffer to, long pipeline) {
@@ -80,7 +80,7 @@ record SolidTerrainPass(
             vkCmdPushDescriptorSetKHR(to, VK_PIPELINE_BIND_POINT_GRAPHICS, VulkanRenderer.pipelines.layout, 0, binding);
             bind(to, pipelines.occlusionTest);
             // The shader finds the boxes by the number of the instance.
-            vkCmdDrawIndexed(to, commands.tests.count * OcclusionTests.INDICES, 1, 0, 0, commands.boxesAt);
+            vkCmdDrawIndexed(to, commands.tests.count * OcclusionTests.INDICES_PER_BOX, 1, 0, 0, commands.boxesStart);
             // Draws cannot wait for something else in the middle of a pass.
             vkCmdEndRendering(to);
             waitForAnswers(to, stack);

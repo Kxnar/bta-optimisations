@@ -37,10 +37,10 @@ abstract class BoxModelMixin implements BoxModel {
     /** Several threads may do this at the same time. They get equal results. */
     @Unique
     private RotatedModels opt$rotated() {
-        var known = opt$rotated;
-        if (known == null || known.version != BlockFacts.modelVersion())
-            opt$rotated = known = new RotatedModels((StaticBlockModelMojang) (Object) this);
-        return known;
+        var models = opt$rotated;
+        if (models == null || models.version != BlockFacts.modelVersion())
+            opt$rotated = models = new RotatedModels((StaticBlockModelMojang) (Object) this);
+        return models;
     }
 
     @WrapMethod(method = "renderAttached")

@@ -14,18 +14,19 @@ final class MeshColumn {
     /** The column of chunks that it shows. */
     int x = Integer.MIN_VALUE, z = Integer.MIN_VALUE;
 
-    // One bit per section.
-    /** Changed since the last job began, so another build is needed. */
+    // These three have one bit per section.
+
+    /** Changed, and not part of a job yet. */
     int dirty;
-    /** What is on screen is out of date. Includes sections that a job is building right now. */
+    /** Out of date on the screen. Includes sections that a job is building right now. */
     int outdated;
-    /** Has been shown at least once. */
+    /** Shown at least once. */
     int shown;
 
-    /** The job that builds sections of this column, if there is one. */
+    /** The job that builds sections of this column, or null. */
     MeshJob job;
 
-    /** Wants a job, but may lack a neighbour. */
+    /** Needs a job, but may lack a neighbour. */
     boolean isWaiting;
     /** Index in the list of waiting columns. */
     int waitingIndex;

@@ -15,7 +15,7 @@ class PipelineHistoryTest {
     void comesBackFromTheDiskAsItWas() {
         var random = new Random(84);
         var all = new ArrayList<PipelineHistory.Recipe>();
-        for (int i = 0; i < PipelineHistory.MOST; i++)
+        for (int i = 0; i < PipelineHistory.MAX_RECIPES; i++)
             all.add(new PipelineHistory.Recipe(
                     random.nextLong(),
                     new PipelineState(
@@ -36,7 +36,7 @@ class PipelineHistoryTest {
                             random.nextInt(),
                             random.nextBoolean())));
         byte[] page = PipelineHistory.write(all);
-        assertEquals(PipelineHistory.MOST * PipelineHistory.BYTES, page.length);
+        assertEquals(PipelineHistory.MAX_RECIPES * PipelineHistory.BYTES_PER_RECIPE, page.length);
         assertEquals(all, PipelineHistory.read(page));
         assertEquals(List.of(), PipelineHistory.read(Arrays.copyOf(page, page.length - 1)), "an incomplete file");
     }

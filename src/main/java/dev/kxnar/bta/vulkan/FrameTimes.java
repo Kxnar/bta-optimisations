@@ -20,9 +20,9 @@ import org.lwjgl.vulkan.VkQueryPoolCreateInfo;
  */
 public final class FrameTimes {
     /** Queries per submission for the start of sections. Those beyond that count towards the one before. */
-    private static final int MOST_SECTIONS = 62;
+    private static final int MAX_SECTIONS = 62;
     /** One more query, for the end of the submission. */
-    private static final int END = MOST_SECTIONS, QUERIES = MOST_SECTIONS + 1;
+    private static final int END_QUERY = MAX_SECTIONS, QUERIES = MAX_SECTIONS + 1;
 
     private static final class Section {
         long cpuNanos, gpuNanos, draws;
@@ -31,7 +31,7 @@ public final class FrameTimes {
     private static final Map<String, Section> sections = new LinkedHashMap<>();
     private static final Section none = new Section();
     private static Section current = none;
-    private static long since, drawsBefore;
+    private static long sectionStart, drawsBefore;
 
     // ---- What the game is doing.
 
@@ -39,9 +39,9 @@ public final class FrameTimes {
     public static void enter(String name) {
         if (!submissions.isOpen()) return;
         long now = System.nanoTime(), drawn = VulkanRenderer.draws.count - drawsBefore;
-        current.cpuNanos += now - since;
+        current.cpuNanos += now - sectionStart;
         current.draws += drawn;
-        since = now;
+        sectionStart = now;
         drawsBefore = VulkanRenderer.draws.count;
         current = sections.computeIfAbsent(name, key -> new Section());
 
@@ -58,7 +58,7 @@ public final class FrameTimes {
     /** VkQueryPool */
     private final long queries;
     /** The sections that have a query. */
-    private final Section[] stamped = new Section[MOST_SECTIONS];
+    private final Section[] stamped = new Section[MAX_SECTIONS];
 
     private int stamps;
 
@@ -78,7 +78,7 @@ public final class FrameTimes {
     }
 
     void end(VkCommandBuffer commands) {
-        vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, END);
+        vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, END_QUERY);
     }
 
     private void stamp(Section section, boolean hasDrawn) {
@@ -87,7 +87,7 @@ public final class FrameTimes {
             stamped[stamps - 1] = section;
             return;
         }
-        if (stamps == MOST_SECTIONS) return;
+        if (stamps == MAX_SECTIONS) return;
         VulkanRenderer.recorder.timestamp(queries, stamps);
         stamped[stamps++] = section;
     }
@@ -98,8 +98,10 @@ public final class FrameTimes {
         try (var stack = MemoryStack.stackPush()) {
             var ticks = stack.mallocLong(stamps + 1);
             read(ticks.slice(0, stamps), 0);
-            read(ticks.slice(stamps, 1), END);
+            read(ticks.slice(stamps, 1), END_QUERY);
             for (int i = 0; i < stamps; i++) {
+                // The clock may have fewer than 64 bits and start again at 0. Cutting the difference to as many bits is
+                // right even then: with 4 bits, from 14 to 3 it is -11, and its lowest 4 bits are 5.
                 long passed = ticks.get(i + 1) - ticks.get(i) & gpu.clockMask;
                 stamped[i].gpuNanos += Math.round((double) gpu.nanosPerTick * passed);
             }

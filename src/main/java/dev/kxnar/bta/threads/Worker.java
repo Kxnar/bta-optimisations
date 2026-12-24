@@ -9,8 +9,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 /**
  * A background thread for world generation, lighting, meshes and saves.
  *
- * It has its own copy of everything that BTA keeps in static fields. So any number of workers can run
- * BTA's block and feature code at the same time, next to the game thread.
+ * <p>BTA keeps scratch values of its block and feature code in static fields. Every worker has its own copies, so many
+ * of them can run that code at the same time. See {@link PerThreadState}.
  */
 public final class Worker extends Thread {
     final int index;
@@ -22,7 +22,6 @@ public final class Worker extends Thread {
     /** The {@link dev.kxnar.bta.mesh.MeshScratch} of this thread, made when it builds its first mesh. */
     public Object meshScratch;
 
-    // Copies of BTA's static fields. See PerThreadState.
     boolean fallInstantly, enableDecay = true;
     long tickCounter;
     int fluidX, fluidZ, fluidMaxCount;

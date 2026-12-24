@@ -23,27 +23,27 @@ import net.minecraft.core.world.pos.TilePosc;
 import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 
 /**
- * What the mesh builder needs to know about one kind of block. All of it stays the same until BTA loads its models
- * again, so it is worked out once for all blocks, and all threads use the same table.
+ * What the mesh builder needs to know about one kind of block. This only changes when BTA reloads its models, so all
+ * threads share one table.
  */
 public final class BlockFacts {
-    // ---- What a block does to the faces and the light next to it. One bit each, because SectionCells keeps them for
-    // every cell.
+    // ---- What a block does to the faces and light next to it. One bit each, so that SectionCells can keep them in a
+    // byte per cell.
 
     /** {@code Block.solid()}: light does not go around this corner. */
     static final int SOLID = 1;
     /** {@code Block.isSolidRender()}: hides the faces that touch it. */
     static final int OPAQUE = 2;
-    /** Takes the brightest light around it for itself, as stairs and slabs do. */
+    /** Is as bright as its brightest neighbour, like stairs and slabs. */
     static final int LIT_BY_NEIGHBOURS = 4;
     /** Makes the corners next to it darker. Leaves do that only a little. */
     static final int DARKENS = 8, DARKENS_LIKE_LEAVES = 16;
-    /** An ordinary block like stone. One cannot see past it. */
+    /** An ordinary block like stone, which blocks the view completely. */
     static final int WALL = 32;
-    /** From another mod, with rules of its own for any of the above. BTA has to draw the blocks next to it. */
+    /** From another mod that overrides any of the above, so BTA has to draw the blocks next to it. */
     static final int UNKNOWN = 64;
 
-    // ---- Kinds of fluid. Blocks with the same number above zero are the same fluid.
+    // ---- Values of "fluid". Positive numbers are the fluids themselves.
 
     /** Neither a fluid nor something that hides the side of one. */
     private static final int OPEN = 0;
@@ -62,7 +62,7 @@ public final class BlockFacts {
     final boolean isBlockEntity;
     /** Code from other mods may rely on running on the game thread. */
     final boolean needsGameThread;
-    /** Whether nothing of it can be seen between six {@link #OPAQUE} blocks. */
+    /** Whether six {@link #OPAQUE} neighbours hide it completely. */
     final boolean canBeBuried;
 
     final byte neighbourBits;
@@ -94,9 +94,9 @@ public final class BlockFacts {
     private static int neighbourBits(Block<?> block) {
         if (block.getClass() != Block.class && !isFromGame(block)) return UNKNOWN;
         var logic = block.getLogic().getClass();
-        // Models only ask these two methods and the fields of the block.
-        var opacity = declarer(logic, "isSolidRender");
-        var shade = declarer(logic, "getAmbientOcclusionStrength", WorldSource.class, TilePosc.class);
+        // Besides the fields of the block, models only ask these two methods.
+        var opacity = implementerOf(logic, "isSolidRender");
+        var shade = implementerOf(logic, "getAmbientOcclusionStrength", WorldSource.class, TilePosc.class);
         if (!isFromGame(opacity)) return UNKNOWN;
 
         int bits = 0;
@@ -140,8 +140,8 @@ public final class BlockFacts {
         return other.fluid == fluid || other.fluid == HIDES_FLUID;
     }
 
-    /** The class with the code of a public method. */
-    private static Class<?> declarer(Class<?> type, String method, Class<?>... parameters) {
+    /** The class whose version of a public method would run. */
+    private static Class<?> implementerOf(Class<?> type, String method, Class<?>... parameters) {
         try {
             return type.getMethod(method, parameters).getDeclaringClass();
         } catch (NoSuchMethodException impossible) {
@@ -180,19 +180,19 @@ public final class BlockFacts {
         var air = new BlockFacts(Blocks.AIR, fluids);
         var facts = new BlockFacts[BlockCells.ID_COUNT];
         for (int id = 0; id < facts.length; id++) {
-            // BTA takes an id without a block for air, too.
+            // Returns air for ids without a block.
             var block = Blocks.getBlock(id);
             facts[id] = block == Blocks.AIR ? air : new BlockFacts(block, fluids);
         }
         return facts;
     }
 
-    /** Different after models or textures have changed. */
+    /** Goes up whenever models or textures change. */
     public static int modelVersion() {
         return modelVersion;
     }
 
-    /** Call this before models or textures change. */
+    /** Must be called before models or textures change. */
     public static void forgetAll() {
         MeshScheduler.stopAll();
         table = null;

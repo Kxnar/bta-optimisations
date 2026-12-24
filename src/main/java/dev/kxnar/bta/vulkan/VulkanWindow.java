@@ -20,8 +20,8 @@ public final class VulkanWindow {
     private static long window;
     /** The window's image for this frame, or null until something is drawn to it, and its depth. */
     private static final RenderTarget target = new RenderTarget();
-    /** {@link #presentEarly} has shown this frame. */
-    private static boolean presented;
+    /** Whether {@link #presentEarly} has shown this frame. */
+    private static boolean wasPresentedEarly;
 
     public static long create(int width, int height, CharSequence title, long monitor) {
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
@@ -40,8 +40,8 @@ public final class VulkanWindow {
     /** Shows what has been drawn since the last call. */
     public static void present() {
         swapchain.collectPresent();
-        if (!presented || target.color != null) show(false);
-        presented = false;
+        if (!wasPresentedEarly || target.color != null) show(false);
+        wasPresentedEarly = false;
         // GLFW has told the game about a new size already. Asking it again would wait for the window system.
         if (Minecraft.getMinecraft().gameWindow instanceof GameWindowGLFW game
                 && game.window == window
@@ -59,16 +59,17 @@ public final class VulkanWindow {
      * {@link #present} still handles the window, and shows whatever a tick has drawn, such as a loading screen.
      */
     public static void presentEarly() {
-        if (vsync || presented || swapchain.isOutdated() || !target.isWindow() || submissions.submitter == null) return;
+        if (vsync || wasPresentedEarly || swapchain.isOutdated() || !target.isWindow() || submissions.submitter == null)
+            return;
         show(true);
-        presented = true;
+        wasPresentedEarly = true;
     }
 
     private static void show(boolean onOtherThread) {
         RenderPasses.end();
         if (!swapchain.present(target.color, onOtherThread)) submissions.finish();
         target.color = null;
-        if (swapchain.presents > 0) FailedStarts.hasShownPicture();
+        if (swapchain.picturesShown > 0) FailedStarts.hasShownPicture();
     }
 
     private static void askForSize() {
@@ -114,6 +115,6 @@ public final class VulkanWindow {
         if (target.color != null && !target.isWindow()) target.color.release();
         target.depth.release();
         VulkanRenderer.close();
-        System.out.println("[BTA Optimisations] Vulkan closed after " + swapchain.presents + " pictures");
+        System.out.println("[BTA Optimisations] Vulkan closed after " + swapchain.picturesShown + " pictures");
     }
 }

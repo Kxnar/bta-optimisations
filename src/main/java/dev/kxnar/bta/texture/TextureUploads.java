@@ -4,10 +4,10 @@ import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import java.nio.ByteBuffer;
 import org.lwjgl.opengl.GL41;
 
-/** Uploads pictures that change all the time, but not if the texture has them already. Game thread only. */
+/** Uploads textures without asking OpenGL more than necessary. Only for the game thread. */
 public final class TextureUploads {
     private static final int UNKNOWN = -1;
-    /** The highest mipmap level of each texture. Asking OpenGL for it can stall the driver. */
+    /** By texture. Asking OpenGL for it can mean waiting for the graphics processor. */
     private static final Int2IntOpenHashMap highestLevels = new Int2IntOpenHashMap();
 
     /** The texture with the lightmap, and what was last uploaded to it. */
@@ -21,14 +21,18 @@ public final class TextureUploads {
 
     private TextureUploads() {}
 
-    /** After any texture has been set up or deleted. */
+    /** To be called after any texture has been set up or deleted. */
     public static void reset() {
         highestLevels.clear();
         lightmap = 0;
         lightmapPixels = null;
     }
 
-    /** The highest mipmap level of the texture that is bound, given its number, or 0 if that is not known. */
+    /**
+     * The highest mipmap level of the texture that is bound.
+     *
+     * @param texture its number, or 0 if the caller does not know it
+     */
     public static int highestLevel(int texture) {
         int level = texture == 0 ? UNKNOWN : highestLevels.get(texture);
         if (level != UNKNOWN) return level;
@@ -42,13 +46,13 @@ public final class TextureUploads {
         GL41.glTexSubImage2D(GL41.GL_TEXTURE_2D, level, x, y, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, rgba);
     }
 
-    /** Uploads the lightmap, which is the same for most frames. */
+    /** Uploads the lightmap, unless it is still the same as in the last frame. That is usually the case. */
     public static void uploadLightmap(int texture, int width, int height, ByteBuffer rgba) {
-        boolean known = texture == lightmap && lightmapPixels != null;
-        if (known && lightmapPixels.mismatch(rgba) < 0) return;
+        boolean isKnown = texture == lightmap && lightmapPixels != null;
+        if (isKnown && lightmapPixels.mismatch(rgba) < 0) return;
         upload(0, 0, 0, width, height, rgba);
         int size = rgba.remaining();
-        if (!known || lightmapPixels.capacity() != size) lightmapPixels = ByteBuffer.allocate(size);
+        if (!isKnown || lightmapPixels.capacity() != size) lightmapPixels = ByteBuffer.allocate(size);
         lightmapPixels.put(0, rgba, rgba.position(), size);
         lightmap = texture;
     }

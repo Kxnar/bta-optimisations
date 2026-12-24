@@ -11,8 +11,8 @@ import org.objectweb.asm.tree.VarInsnNode;
 /**
  * Replaces {@code new byte[convertedBufferSize]} in the OGG decoder with {@link PcmPages#packet}.
  *
- * Mixin can redirect the creation of an object or of an array of objects, but not of a primitive array, so
- * this changes the one instruction directly. If the code is not what we expect, it stays as it is.
+ * <p>Yes, a whole fucking class of bytecode surgery for one instruction. Mixin can redirect {@code new} for objects and for
+ * arrays of objects, but not for an array of bytes. If the code looks different from what this expects, it stays as it is.
  */
 public final class PacketBufferRewriter {
     private PacketBufferRewriter() {}

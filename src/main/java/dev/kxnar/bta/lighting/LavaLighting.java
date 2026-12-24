@@ -6,32 +6,33 @@ import java.util.Arrays;
 import net.minecraft.core.world.chunk.Chunk;
 
 /**
- * Finds out which of the lava around a column stays dark, for {@link ColumnLightSolver}. See {@link UnlitLava} for
- * why there is dark lava at all. A block of it lights up once there is light next to it, and then its whole lake
- * does.
+ * Finds out which of the lava around a column stays dark, for {@link ColumnLightSolver}. {@link UnlitLava} says why there is
+ * dark lava at all. Once light gets next to one block of it, the whole lake lights up.
  *
- * The 3x3 columns are kept as rows of 48 blocks along x, with one bit for each block. So a lake is followed 48 blocks
- * at a time.
+ * <p>The 3 x 3 columns are kept as rows of 48 blocks along x. A row is a long with bit x for the block at x, so one
+ * operation handles 48 blocks: {@code row << 1} are their eastern neighbours and {@code row >>> 1} the western ones.
  */
 final class LavaLighting {
     private static final int SIDE = ColumnLightSolver.SIDE, LAYER = ColumnLightSolver.LAYER;
 
     private final ColumnLightSolver solver;
-    /** Up to which height there is lava that did not light up or that might not have, or -1. */
+    /** The height of the highest dark lava, or -1. */
     int unlitLavaHeight = -1;
-    /** Lava that is dark, and lava that is lit. Row z of height y is at (y + 1) * SIDE + z. */
+    /**
+     * Lava that is dark, and lava that is lit. The row at y and z has the index {@code (y + 1) * SIDE + z}. The first and
+     * last layer always stay empty, so that rows at the bottom and top need no special case.
+     */
     long[] unlitRows, litRows;
-    /** Without the empty rows above. */
+    /** Including the empty layer below, but not the one above. */
     private int rowCount;
 
-    /** Blocks of dark lava that no light gets to. */
+    /** Dark lava that {@link #getsLight} has already looked at. */
     private final IntOpenHashSet tried = new IntOpenHashSet();
 
     LavaLighting(ColumnLightSolver solver) {
         this.solver = solver;
     }
 
-    /** Which lava lights up because of what is next to it. See {@link UnlitLava}. */
     void findUnlitLava(Chunk[] chunks, int[][] lightSources) {
         unlitLavaHeight = -1;
         for (int i = 0; i < 9; i++)
@@ -42,15 +43,14 @@ final class LavaLighting {
             unlitRows = new long[(256 + 2) * SIDE];
             litRows = new long[(256 + 2) * SIDE];
         }
-        // Row y starts at (y+1)*SIDE, so there is an empty one above and below.
         rowCount = (unlitLavaHeight + 2) * SIDE;
         Arrays.fill(unlitRows, 0, rowCount + SIDE, 0);
         Arrays.fill(litRows, 0, rowCount + SIDE, 0);
         int top = -1;
         for (int i = 0; i < 9; i++) {
             byte[] light = UnlitLava.of(chunks[i]);
-            // In a live column light may have come since.
-            boolean live = chunks[i].isLoaded;
+            // Lava in a loaded column may have been lit since.
+            boolean isLive = chunks[i].isLoaded;
             for (int source : lightSources[i]) {
                 int y = source >> 8;
                 if (y > unlitLavaHeight + 1) break;
@@ -58,7 +58,7 @@ final class LavaLighting {
                 if (ids == null || solver.emissionById[ids[source & 0xfff] & BlockCells.ID_MASK] == 0) continue;
                 int row = (y + 1) * SIDE + i / 3 * 16 + (source >> 4 & 15);
                 long bit = 1L << i % 3 * 16 + (source & 15);
-                if (UnlitLava.isUnlit(light, source) && !(live && UnlitLava.storedLight(chunks[i], source) != 0)) {
+                if (UnlitLava.isUnlit(light, source) && !(isLive && UnlitLava.storedLight(chunks[i], source) != 0)) {
                     unlitRows[row] |= bit;
                     top = Math.max(top, y);
                 } else litRows[row] |= bit;
@@ -69,11 +69,15 @@ final class LavaLighting {
         lightUp(top);
     }
 
-    /** From {@link #unlitRows} to {@link #litRows}, up to this height. */
+    /**
+     * Moves all lava that light gets to from {@link #unlitRows} to {@link #litRows}.
+     *
+     * @param top the height of the highest dark lava
+     */
     void lightUp(int top) {
         rowCount = (top + 2) * SIDE;
         spreadWithinLakes();
-        // What is left has no lit lava beside it. Light may still get there through the air.
+        // The rest has no lit lava beside it, but light may still get there through the air.
         for (boolean again = true; again; ) {
             again = false;
             for (int row = SIDE; row < rowCount; row++)
@@ -97,28 +101,30 @@ final class LavaLighting {
     private void spreadWithinLakes() {
         for (boolean again = true; again; ) {
             again = false;
+            // Once from the lowest row to the highest and once back, which gets through most lakes in one go.
             for (int pass = 0; pass < 2; pass++)
                 for (int k = SIDE; k < rowCount; k++) {
-                    int row = pass == 0 ? k : rowCount + SIDE - 1 - k, z = row % SIDE;
-                    long left = unlitRows[row];
-                    if (left == 0) continue;
+                    boolean isUpwards = pass == 0;
+                    int row = isUpwards ? k : rowCount + SIDE - 1 - k, z = row % SIDE;
+                    long dark = unlitRows[row];
+                    if (dark == 0) continue;
                     long lit = litRows[row],
-                            by =
+                            nextToLit =
                                     lit << 1
                                             | lit >>> 1
                                             | litRows[row - SIDE]
                                             | litRows[row + SIDE]
                                             | (z > 0 ? litRows[row - 1] : 0)
                                             | (z < SIDE - 1 ? litRows[row + 1] : 0);
-                    long more = by & left;
+                    long more = nextToLit & dark;
                     if (more == 0) continue;
                     while (true) {
-                        left &= ~more;
+                        dark &= ~more;
                         lit |= more;
-                        more = (lit << 1 | lit >>> 1) & left;
+                        more = (lit << 1 | lit >>> 1) & dark;
                         if (more == 0) break;
                     }
-                    unlitRows[row] = left;
+                    unlitRows[row] = dark;
                     litRows[row] = lit;
                     again = true;
                 }
@@ -132,12 +138,15 @@ final class LavaLighting {
 
     /**
      * Whether any light arrives next to the dark lake that this block belongs to.
-     * Goes from there against the light: {@code level} is what a block has to have
-     * at least, so that some of it is left at the lake.
+     *
+     * <p>This goes backwards, from the lake towards possible sources. It borrows the solver's levels, but here they mean how
+     * bright a block would have to be for a level of 1 to be left at the lake. If a source is that bright, the lake lights
+     * up.
      */
     private boolean getsLight(int start) {
         Arrays.fill(solver.queueSizes, 0);
         int count = 0;
+        // Level 0 has no use for its queue.
         int[] lake = solver.queues[0];
         lake[count++] = start;
         tried.add(start);
@@ -165,12 +174,12 @@ final class LavaLighting {
                     found = true;
                     break search;
                 }
-                int needBefore = needed + solver.lossById[id];
-                if (needBefore > 15) continue;
+                int neededBefore = needed + solver.lossById[id];
+                if (neededBefore > 15) continue;
                 for (int direction = 0; direction < 6; direction++) {
                     int next = ColumnLightSolver.neighbour(cell, direction);
-                    if (next < 0 || solver.level[next] != 0 && solver.level[next] <= needBefore) continue;
-                    solver.push(next, needBefore);
+                    if (next < 0 || solver.level[next] != 0 && solver.level[next] <= neededBefore) continue;
+                    solver.push(next, neededBefore);
                 }
                 list = solver.queues[needed];
             }
@@ -179,7 +188,7 @@ final class LavaLighting {
         return found;
     }
 
-    /** Whether this block, by its index in the solver, is lava that stays dark. */
+    /** @param cell as in {@link ColumnLightSolver} */
     boolean staysDark(int cell) {
         return unlitLavaHeight >= 0 && isSet(unlitRows, cell);
     }

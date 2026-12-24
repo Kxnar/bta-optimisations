@@ -32,7 +32,7 @@ abstract class TerrainBufferMixin implements MeshPacketTarget {
     private final BufferSpaceAllocator opt$space = new BufferSpaceAllocator(opt$VERTEX_BYTES);
 
     @Unique
-    private int opt$count;
+    private int opt$entryCount;
 
     @Shadow
     private int vbo;
@@ -49,24 +49,24 @@ abstract class TerrainBufferMixin implements MeshPacketTarget {
     public VertexBuffer.Entry<?> btaopt$add(MeshPacket packet, boolean visible) {
         var data = packet.data();
         int size = data.remaining();
-        long at = opt$space.take(size);
-        while (at + size >= capacity) expandVBO();
-        opt$count++;
+        long start = opt$space.take(size);
+        while (start + size >= capacity) expandVBO();
+        opt$entryCount++;
         GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, vbo);
-        GL41.glBufferSubData(GL41.GL_ARRAY_BUFFER, at, data);
+        GL41.glBufferSubData(GL41.GL_ARRAY_BUFFER, start, data);
         GL41.glBindBuffer(GL41.GL_ARRAY_BUFFER, 0);
-        return ((VertexBuffer) (Object) this).new Entry<>(opt$config, at, size);
+        return ((VertexBuffer) (Object) this).new Entry<>(opt$config, start, size);
     }
 
     @Inject(method = "removeEntry", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$remove(VertexBuffer.Entry<?> entry, CallbackInfo ci) {
         opt$space.free(entry.position, entry.size);
-        opt$count--;
+        opt$entryCount--;
         ci.cancel();
     }
 
     @Inject(method = "entryCount", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$entries(CallbackInfoReturnable<Integer> cir) {
-        cir.setReturnValue(opt$count);
+        cir.setReturnValue(opt$entryCount);
     }
 }

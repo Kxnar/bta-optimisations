@@ -1,38 +1,72 @@
 #!/usr/bin/env python3
-"""Play with Better With Backpacks in several clients and compare what happens with the first one.
+"""Plays with Better With Backpacks in several clients, and compares what happens with the first one.
 
   play.py stock now.jar:gl now.jar:vk --mod btabackpacks-1.2.0-8.0.jar --mod halplibe-6.2.0+8.0.1.jar
 
-Every client plays the same scripts (../src/bench/java/bench/Play.java) with a scripted keyboard and mouse. The
-clients then open each other's saves. With --server, they also join a server, which gets the same mods.
+Every client plays the same scripts, see src/bench/java/bench/Play.java, with a scripted keyboard and mouse. The clients
+then open each other's saves. With --server, they also join a server, which gets the same mods.
 """
-import argparse, os, re, shutil, subprocess, sys, tempfile, threading, time
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from bench import VULKAN_END, VULKAN_START, run_on_private_desktop, launch, parser, split_client
-from project import ROOT
+from typing import NamedTuple
+from bench import VULKAN_END, VULKAN_START, launch, parser, run_on_private_desktop, split_client
+from project import OUT, ROOT
 
 PORT = 25699
-GIFTS = [('betterwithbackpacks:item/backpack_diamond', 1), ('minecraft:block/stone', 64), ('minecraft:item/food_apple', 1), ('minecraft:item/coal', 33)]
+# What the script on the server waits for: names and amounts.
+GIFTS = [
+    ('betterwithbackpacks:item/backpack_diamond', 1),
+    ('minecraft:block/stone', 64),
+    ('minecraft:item/food_apple', 1),
+    ('minecraft:item/coal', 33)]
+SERVER_PROPERTIES = f"""\
+server-ip=127.0.0.1
+server-port={PORT}
+online-mode=false
+view-distance=4
+level-seed=12345
+spawn-monsters=false
+spawn-animals=false
+level-name=play
+"""
+# Out of 255. Smaller differences of a colour are not visible.
+VISIBLE = 12
 
+
+class Run(NamedTuple):
+    folder: Path
+    steps: list      # what Play.java printed about the player after each step
+    pictures: dict   # name: file
+
+
+# ---- The server.
 
 def serve(folder, command):
-    """In the client's network namespace: a server, then the client."""
+    """Starts a server and then the client, and gives things to the player. Both are in the client's own network."""
     subprocess.run(['ip', 'link', 'set', 'lo', 'up'], check=True)
     log = Path(folder)/'server.log'
     with log.open('w') as out:
-        server = subprocess.Popen(['java', '-Xmx768M', '-Djava.awt.headless=true', '-jar', 'fabric-server-launch.jar', 'nogui'],
-                                  cwd=folder, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, text=True)
+        server = subprocess.Popen(
+            ['java', '-Xmx768M', '-Djava.awt.headless=true', '-jar', 'fabric-server-launch.jar', 'nogui'],
+            cwd=folder, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, text=True)
     try:
         for _ in range(600):
             if 'For help, type' in log.read_text(errors='replace') or server.poll() is not None:
                 break
             time.sleep(.1)
         client = subprocess.Popen(command)
-        given = False
+        has_given = False
         while client.poll() is None:
-            if not given and 'SERVER ready' in Path('game.log').read_text(errors='replace'):
-                given = True
+            if not has_given and 'SERVER ready' in Path('game.log').read_text(errors='replace'):
+                has_given = True
                 for name, amount in GIFTS:
                     server.stdin.write(f'give Bench {name} {amount}\n')
                 server.stdin.flush()
@@ -44,102 +78,126 @@ def serve(folder, command):
 
 
 def server_folder(source, mods):
-    folder = Path(tempfile.mkdtemp(prefix='server-', dir=os.environ['BTA_BUILD_DIR']))
+    folder = Path(tempfile.mkdtemp(prefix='server-', dir=OUT))
     shutil.copytree(source, folder, dirs_exist_ok=True)
     (folder/'mods').mkdir(exist_ok=True)
     for mod in mods:
         shutil.copyfile(mod, folder/'mods'/Path(mod).name)
-    (folder/'server.properties').write_text(f'server-ip=127.0.0.1\nserver-port={PORT}\nonline-mode=false\nview-distance=4\n'
-                                            'level-seed=12345\nspawn-monsters=false\nspawn-animals=false\nlevel-name=play\n')
+    (folder/'server.properties').write_text(SERVER_PROPERTIES)
     return folder
 
 
-def lines(text, kind):
+# ---- One script in one client.
+
+def printed(text, kind):
+    """What follows this word in the lines that begin with it."""
     return re.findall(rf'(?m)^(?:.*STDOUT\]: )?{kind} (.*)$', text)
 
 
-def pictures(first, second):
-    """Name, number of pixels that differ visibly, and where."""
-    from PIL import Image, ImageChops
-    result = []
-    for name in first:
-        if name not in second:
-            continue
-        a, b = (Image.open(p[name]).convert('RGB') for p in (first, second))
-        if a.size != b.size:
-            result.append((name, -1, None))
-            continue
-        r, g, bl = ImageChops.difference(a, b).split()
-        far = ImageChops.lighter(ImageChops.lighter(r, g), bl).point(lambda v: 255 if v > 12 else 0)
-        result.append((name, far.histogram()[255], far.getbbox()))
+def play(args, failed, script, client, save=None):
+    args = argparse.Namespace(**vars(args))
+    args.play, args.open, args.port = script, save, PORT
+    wrap = ()
+    if script == 'server':
+        folder = server_folder(args.server, args.mod)
+        wrap = (sys.executable, str(ROOT/'tools/play.py'), '--serve', str(folder))
+    start = time.time()
+    folder, text, status = launch(client, args, wrap)
+    seconds = time.time()-start
+
+    if status or 'BENCH complete' not in text:
+        failed.append(f'{script} {client}: exit {status}, {folder}/game.log')
+    renderer = split_client(client)[1]
+    wants_vulkan, wants_opengl = renderer == 'vk', renderer == 'gl' or client == 'stock'
+    if wants_vulkan and not re.search(VULKAN_END, text) or wants_opengl and VULKAN_START in text:
+        failed.append(f'{script} {client}: wrong renderer, {folder}/game.log')
+
+    for line in text.splitlines():
+        if '[BTA Optimisations]' in line:
+            print(f'{script} {client}: {line.strip()}', flush=True)
+    result = Run(folder, printed(text, 'PLAY'),
+                 {name: folder/'screenshots'/file for name, file in map(str.split, printed(text, 'SHOT'))})
+    summary = f'{script} {client}: {len(result.steps)} steps in {seconds:.0f} s'
+    if repeated := len(printed(text, 'AGAIN')):
+        summary += f', {repeated} clicks repeated'
+    print(f'{summary}, {folder}', flush=True)
     return result
+
+
+# ---- Comparing them.
+
+def compare_saves(args, failed, pool, clients, runs):
+    """The first client opens the save of every other, and they open its save."""
+    others = range(1, len(clients))
+    pairs = [(0, 0), *((0, other) for other in others), *((other, 0) for other in others)]
+
+    def saved_world(writer):
+        return next((runs['use', writer].folder/'saves').iterdir())
+
+    checks = {(reader, writer): pool.submit(play, args, failed, 'check', clients[reader], saved_world(writer))
+              for reader, writer in pairs}
+    for (reader, writer), check in checks.items():
+        # It prints "checked" with the player, and "checked chest" with the backpack in the chest.
+        player, chest = [step.removeprefix('checked ') for step in check.result().steps][:2]
+        last = next(step for step in runs['use', writer].steps if step.startswith('last '))
+        inventory = re.search(r'inventory=\[.*\]', last)[0].split(' open=')[0]
+        is_same = inventory in player and '*' in chest
+        print(f'{clients[reader]} opens the save of {clients[writer]}: {"same" if is_same else "DIFFERENT"}', flush=True)
+        if not is_same:
+            failed.append(f'{clients[reader]} read {player} and {chest} instead of {inventory}')
+
+
+def compare_steps(failed, name, expected, actual):
+    different = [(a, b) for a, b in zip(expected, actual) if a != b]
+    if len(expected) != len(actual):
+        failed.append(f'{name}: {len(actual)} steps instead of {len(expected)}')
+    for a, b in different[:5]:
+        failed.append(f'{name}:\n  {a}\n  {b}')
+    print(f'{name}: {len(expected)-len(different)} of {len(expected)} steps the same', flush=True)
+
+
+def compare_pictures(expected, actual):
+    """Only prints the difference, as things in the world move a little differently each time."""
+    from PIL import Image, ImageChops
+    for name in expected:
+        if name not in actual:
+            continue
+        a, b = (Image.open(pictures[name]).convert('RGB') for pictures in (expected, actual))
+        if a.size != b.size:
+            print(f'  {name}: {b.size} instead of {a.size}', flush=True)
+            continue
+        red, green, blue = ImageChops.difference(a, b).split()
+        largest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+        visible = largest.point(lambda difference: 255 if difference > VISIBLE else 0)
+        print(f'  {name}: {visible.histogram()[255]} pixels differ {visible.getbbox() or ""}', flush=True)
 
 
 def main():
     p = parser()
     p.add_argument('--scripts', default='use,travel,look')
     p.add_argument('--server', type=Path, help='folder of an unpacked BTA server with Fabric')
-    p.add_argument('--jobs', type=int, default=3)
+    p.add_argument('--jobs', type=int, default=3, help='how many games to run at the same time')
     p.set_defaults(rd=4, size='1280x720', limit=0, heap='1g', shared=True, keep=True,
                    option=['clouds=false', 'sound.music=0.0', 'musicToasts=false', 'viewBobbing=false'])
     args = p.parse_args()
     sys.argv.append('--shared')
     run_on_private_desktop('play.py', args)
-    failed = []
 
-    def run(script, client, save=None):
-        own = argparse.Namespace(**vars(args))
-        own.play, own.open, wrap = script, save, ()
-        own.port = PORT
-        if script == 'server':
-            folder = server_folder(args.server, args.mod)
-            wrap = (sys.executable, str(ROOT/'tools/play.py'), '--serve', str(folder))
-        start = time.time()
-        game, text, status = launch(client, own, wrap)
-        shots = dict(line.split() for line in lines(text, 'SHOT'))
-        renderer = split_client(client)[1]
-        if status or 'BENCH complete' not in text:
-            failed.append(f'{script} {client}: exit {status}, {game}/game.log')
-        if renderer == 'vk' and not re.search(VULKAN_END, text) or (renderer == 'gl' or client == 'stock') and VULKAN_START in text:
-            failed.append(f'{script} {client}: wrong renderer, {game}/game.log')
-        for line in text.splitlines():
-            if '[BTA Optimisations]' in line and 'Verified' not in line:
-                print(f'{script} {client}: {line.strip()}', flush=True)
-        again = len(lines(text, 'AGAIN'))
-        rebuilt = text.count('Section will be built again')  # With btaopt.audit=true: a worker's check raced with an edit.
-        print(f'{script} {client}: {len(lines(text, "PLAY"))} steps in {time.time()-start:.0f} s, '
-              f'{f"{again} clicks repeated, " if again else ""}{f"{rebuilt} sections built again, " if rebuilt else ""}{game}', flush=True)
-        return game, lines(text, 'PLAY'), {k: game/'screenshots'/v for k, v in shots.items()}
-
-    scripts = [s for s in args.scripts.split(',') if s] + (['server'] if args.server else [])
-    clients = args.clients
+    clients, failed = args.clients, []
+    scripts = [script for script in args.scripts.split(',') if script]
+    if args.server:
+        scripts.append('server')
     with ThreadPoolExecutor(args.jobs) as pool:
-        runs = {(s, i): pool.submit(run, s, c) for s in scripts for i, c in enumerate(clients)}
-        runs = {k: f.result() for k, f in runs.items()}
+        runs = {(script, i): pool.submit(play, args, failed, script, client)
+                for script in scripts for i, client in enumerate(clients)}
+        runs = {key: run.result() for key, run in runs.items()}
         if 'use' in scripts and not failed:
-            # The first client opens every other save, and they open its save.
-            pairs = [(0, i) for i in range(len(clients))] + [(i, 0) for i in range(1, len(clients))]
-            checks = {(reader, writer): pool.submit(run, 'check', clients[reader], next((runs['use', writer][0]/'saves').iterdir()))
-                      for reader, writer in pairs}
-            for (reader, writer), f in checks.items():
-                seen = [line.split(' ', 1)[1] if line.startswith('checked ') else line for line in f.result()[1]]
-                wanted = re.search(r'inventory=\[.*\]', next(line for line in runs['use', writer][1] if line.startswith('last ')))[0].split(' open=')[0]
-                ok = wanted in seen[0] and '*' in seen[1]
-                print(f'{clients[reader]} opens the save of {clients[writer]}: {"same" if ok else "DIFFERENT"}', flush=True)
-                if not ok:
-                    failed.append(f'{clients[reader]} read {seen} instead of {wanted}')
+            compare_saves(args, failed, pool, clients, runs)
     for script in scripts:
-        base = runs[script, 0]
+        expected = runs[script, 0]
         for i, client in enumerate(clients[1:], 1):
-            other = runs[script, i]
-            wrong = [(a, b) for a, b in zip(base[1], other[1]) if a != b]
-            if len(base[1]) != len(other[1]):
-                failed.append(f'{script} {client}: {len(other[1])} steps instead of {len(base[1])}')
-            for a, b in wrong[:5]:
-                failed.append(f'{script} {client}:\n  {a}\n  {b}')
-            print(f'{script} {client}: {len(base[1])-len(wrong)} of {len(base[1])} steps the same', flush=True)
-            for name, count, box in pictures(base[2], other[2]):
-                print(f'  {name}: {count} pixels differ {box or ""}', flush=True)
+            compare_steps(failed, f'{script} {client}', expected.steps, runs[script, i].steps)
+            compare_pictures(expected.pictures, runs[script, i].pictures)
     print('\n'.join(['FAILED', *failed]) if failed else 'PASSED')
     raise SystemExit(bool(failed))
 

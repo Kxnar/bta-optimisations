@@ -24,23 +24,23 @@ import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
  */
 final class Swapchain {
     private static final int NONE = -1;
-    private static final long LONGEST_WAIT = 5_000_000_000L;
+    private static final long TIMEOUT_NANOS = 5_000_000_000L;
 
     /** VkSwapchainKHR, or 0. */
     private long handle;
 
     private VulkanTexture[] images;
     /** For each image a semaphore that says when all draws are done, so that it can be shown. */
-    private long[] drawn;
-    /** The image that is being drawn to. */
+    private long[] drawnSemaphores;
+    /** The index of the image that is being drawn to, or {@link #NONE}. */
     private int acquired = NONE;
 
     private int width, height;
     private boolean vsync;
     /** It still works, or did until now, but no longer fits the window. */
     private boolean outdated;
-    /** Pictures shown so far. */
-    long presents;
+
+    long picturesShown;
 
     boolean isOutdated() {
         return handle == 0 || outdated;
@@ -49,10 +49,10 @@ final class Swapchain {
     /** The image for the next frame. The last one is used again if it was not shown. */
     VulkanTexture acquire(int width, int height) {
         collectPresent();
-        boolean suits = fits(width, height);
-        if (suits && acquired != NONE) return images[acquired];
+        boolean hasSuitableImages = fits(width, height);
+        if (hasSuitableImages && acquired != NONE) return images[acquired];
         try (var stack = MemoryStack.stackPush()) {
-            if ((suits || create(stack, width, height)) && acquireNext(stack)) return images[acquired];
+            if ((hasSuitableImages || create(stack, width, height)) && acquireNext(stack)) return images[acquired];
         }
         // The window has another size by now, but the game does not know yet. Nobody will see this frame.
         var substitute = new VulkanTexture();
@@ -65,13 +65,13 @@ final class Swapchain {
                 && this.width == width
                 && this.height == height
                 && vsync == VulkanWindow.vsync
-                && GammaCurve.readable == (GammaCurve.able && GammaCurve.wanted);
+                && GammaCurve.isReadable == (GammaCurve.canBeReadable && GammaCurve.shouldBeReadable);
     }
 
     private boolean acquireNext(MemoryStack stack) {
         var index = stack.ints(0);
-        int result =
-                vkAcquireNextImageKHR(gpu.device, handle, LONGEST_WAIT, submissions.current().imageIsFree, 0, index);
+        int result = vkAcquireNextImageKHR(
+                gpu.device, handle, TIMEOUT_NANOS, submissions.current().imageIsFreeSemaphore, 0, index);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             outdated = true;
             return false;
@@ -103,23 +103,23 @@ final class Swapchain {
         }
         image.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
         int index = acquired;
-        long chain = handle, isDrawn = drawn[index];
+        long chain = handle, drawnSemaphore = drawnSemaphores[index];
         acquired = NONE;
         if (onOtherThread) {
-            submissions.sendOnOtherThread(isDrawn, () -> present(gpu.queue, chain, index, isDrawn));
+            submissions.sendOnOtherThread(drawnSemaphore, () -> present(gpu.queue, chain, index, drawnSemaphore));
         } else {
-            submissions.send(isDrawn);
-            count(present(gpu.queue, chain, index, isDrawn));
+            submissions.send(drawnSemaphore);
+            countPicture(present(gpu.queue, chain, index, drawnSemaphore));
         }
         submissions.beginNext();
         return true;
     }
 
-    private static int present(VkQueue queue, long chain, int image, long isDrawn) {
+    private static int present(VkQueue queue, long chain, int image, long drawnSemaphore) {
         try (var stack = MemoryStack.stackPush()) {
             var info = VkPresentInfoKHR.calloc(stack)
                     .sType$Default()
-                    .pWaitSemaphores(stack.longs(isDrawn))
+                    .pWaitSemaphores(stack.longs(drawnSemaphore))
                     .swapchainCount(1)
                     .pSwapchains(stack.longs(chain))
                     .pImageIndices(stack.ints(image));
@@ -127,15 +127,16 @@ final class Swapchain {
         }
     }
 
-    private void count(int result) {
-        presents++;
+    private void countPicture(int result) {
+        picturesShown++;
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) outdated = true;
         else check(result);
     }
 
     /** Waits until the other thread has shown the last frame. */
     void collectPresent() {
-        if (submissions.submitter != null && submissions.submitter.pending()) count(submissions.submitter.collect());
+        if (submissions.submitter != null && submissions.submitter.pending())
+            countPicture(submissions.submitter.collect());
     }
 
     void close() {
@@ -143,10 +144,10 @@ final class Swapchain {
         if (handle == 0) return;
         check(vkDeviceWaitIdle(gpu.device));
         for (var image : images) vkDestroyImageView(gpu.device, image.target, null);
-        for (long semaphore : drawn) vkDestroySemaphore(gpu.device, semaphore, null);
+        for (long semaphore : drawnSemaphores) vkDestroySemaphore(gpu.device, semaphore, null);
         vkDestroySwapchainKHR(gpu.device, handle, null);
         images = null;
-        drawn = null;
+        drawnSemaphores = null;
         acquired = NONE;
         handle = 0;
     }
@@ -205,12 +206,12 @@ final class Swapchain {
 
     private static boolean allows(VkSurfaceCapabilitiesKHR surface, int width, int height) {
         var size = surface.currentExtent();
-        // On Wayland the images decide how large the window is.
-        boolean anySize = size.width() == -1;
-        if (!anySize) return size.width() == width && size.height() == height;
-        var least = surface.minImageExtent();
-        var most = surface.maxImageExtent();
-        return width >= least.width() && height >= least.height() && width <= most.width() && height <= most.height();
+        // This is how Wayland says that the window becomes as large as the images.
+        boolean canBeAnySize = size.width() == -1;
+        if (!canBeAnySize) return size.width() == width && size.height() == height;
+        var min = surface.minImageExtent();
+        var max = surface.maxImageExtent();
+        return width >= min.width() && height >= min.height() && width <= max.width() && height <= max.height();
     }
 
     private void requireFormat(MemoryStack stack) {
@@ -230,9 +231,9 @@ final class Swapchain {
         int supported = surface.supportedUsageFlags();
         int usage =
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        GammaCurve.able = gpu.canReadTarget && (supported & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
-        GammaCurve.readable = GammaCurve.able && GammaCurve.wanted;
-        if (!GammaCurve.readable) return usage;
+        GammaCurve.canBeReadable = gpu.canReadTarget && (supported & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
+        GammaCurve.isReadable = GammaCurve.canBeReadable && GammaCurve.shouldBeReadable;
+        if (!GammaCurve.isReadable) return usage;
         usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
         // Before GFX10, AMD's hardware compresses a colour buffer in a way that it cannot keep up while the image is
         // read. Going back and forth costs more than the pass that this saves. Images that could be storage images
@@ -270,10 +271,10 @@ final class Swapchain {
         var handles = stack.mallocLong(count.get(0));
         check(vkGetSwapchainImagesKHR(gpu.device, handle, count, handles));
         images = new VulkanTexture[handles.capacity()];
-        drawn = new long[handles.capacity()];
+        drawnSemaphores = new long[handles.capacity()];
         for (int i = 0; i < images.length; i++) {
             images[i] = VulkanTexture.ofWindow(stack, handles.get(i), width, height);
-            drawn[i] = gpu.createSemaphore(stack);
+            drawnSemaphores[i] = gpu.createSemaphore(stack);
         }
     }
 }

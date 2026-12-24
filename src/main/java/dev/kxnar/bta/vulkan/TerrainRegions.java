@@ -7,21 +7,22 @@ import dev.kxnar.bta.mesh.VisibleSections;
  * floats further out would be less exact.
  *
  * <p>A draw has one number for free, which Vulkan calls the first instance. It tells the vertex shader where the mesh is
- * and which region it belongs to: 26 bits of address and 5 bits of region.
+ * and which region it belongs to. Bits 0-25 are the address of the mesh in units of {@link TerrainMemory#UNIT}, and bits
+ * 26-30 the number of the region. The mesh at address 5 in region 2 gives 2 * 2^26 + 5.
+ *
+ * @param lowX,lowZ,width in regions
  */
 record TerrainRegions(int lowX, int lowZ, int width) {
-    /** How many there can be at once. */
-    static final int COUNT = 32;
+    static final int MAX_REGIONS = 32;
 
     private static final int ADDRESS_BITS = 26;
-    private static final int BLOCKS_SHIFT = 9;
-    /** From columns of chunks to regions. */
-    private static final int COLUMNS_SHIFT = BLOCKS_SHIFT - 4;
+    /** A coordinate in blocks or in chunks, shifted down by this, is the region that it lies in. */
+    private static final int BLOCKS_SHIFT = 9, CHUNKS_SHIFT = BLOCKS_SHIFT - 4;
 
     /** Those that the renderer's grid touches. */
     static TerrainRegions of(VisibleSections view) {
-        int lowX = view.firstX() >> COLUMNS_SHIFT, lowZ = view.firstZ() >> COLUMNS_SHIFT;
-        int highX = view.firstX() + view.width() - 1 >> COLUMNS_SHIFT;
+        int lowX = view.firstX() >> CHUNKS_SHIFT, lowZ = view.firstZ() >> CHUNKS_SHIFT;
+        int highX = view.firstX() + view.width() - 1 >> CHUNKS_SHIFT;
         return new TerrainRegions(lowX, lowZ, highX - lowX + 1);
     }
 

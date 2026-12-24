@@ -29,16 +29,16 @@ public final class OpenGlOnVulkan {
 
     // ---- Settings.
 
-    public static void enable(int what) {
-        set(what, true);
+    public static void enable(int capability) {
+        set(capability, true);
     }
 
-    public static void disable(int what) {
-        set(what, false);
+    public static void disable(int capability) {
+        set(capability, false);
     }
 
-    private static void set(int what, boolean on) {
-        switch (what) {
+    private static void set(int capability, boolean on) {
+        switch (capability) {
             case GL_DEPTH_TEST -> depthTest = on;
             case GL_CULL_FACE -> culling = on;
             case GL_BLEND -> blending = on;
@@ -49,8 +49,8 @@ public final class OpenGlOnVulkan {
         }
     }
 
-    public static boolean isEnabled(int what) {
-        return switch (what) {
+    public static boolean isEnabled(int capability) {
+        return switch (capability) {
             case GL_DEPTH_TEST -> depthTest;
             case GL_CULL_FACE -> culling;
             case GL_BLEND -> blending;
@@ -129,33 +129,34 @@ public final class OpenGlOnVulkan {
         clearDepth = (float) depth;
     }
 
-    public static void pixelStorei(int what, int bytes) {
+    public static void pixelStorei(int parameter, int bytes) {
         // Pixels have four bytes, so rows never have gaps between them.
-        boolean isAlignment = what == GL_PACK_ALIGNMENT || what == GL_UNPACK_ALIGNMENT;
-        need(isAlignment && (bytes == 1 || bytes == 4), "glPixelStorei " + what + " " + bytes);
+        boolean isAlignment = parameter == GL_PACK_ALIGNMENT || parameter == GL_UNPACK_ALIGNMENT;
+        need(isAlignment && (bytes == 1 || bytes == 4), "glPixelStorei " + parameter + " " + bytes);
     }
 
     // ---- Questions.
 
+    /** Everything is fine. Everything is always fucking fine. (Vulkan's errors are thrown where they happen.) */
     public static int getError() {
         return GL_NO_ERROR;
     }
 
-    public static String getString(int what) {
-        return switch (what) {
+    public static String getString(int parameter) {
+        return switch (parameter) {
             case GL_VENDOR -> "Vulkan";
             case GL_RENDERER -> gpu.name;
             default -> "Vulkan 1.3";
         };
     }
 
-    public static int getInteger(int what) {
-        return switch (what) {
+    public static int getInteger(int parameter) {
+        return switch (parameter) {
             case GL_MAJOR_VERSION -> 4;
             case GL_MINOR_VERSION -> 1;
-            case GL_MAX_TEXTURE_SIZE -> gpu.largestImage;
+            case GL_MAX_TEXTURE_SIZE -> gpu.maxImageSize;
             case GL_MAX_COLOR_ATTACHMENTS, GL_MAX_DRAW_BUFFERS -> 8;
-            case GL_MAX_VERTEX_ATTRIBS -> VertexArray.MOST_ATTRIBUTES;
+            case GL_MAX_VERTEX_ATTRIBS -> VertexArray.MAX_ATTRIBUTES;
             case GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS -> boundTextures.length;
             case GL_MAX_SAMPLES -> 1;
             case GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT -> gpu.uniformAlignment;
@@ -178,17 +179,17 @@ public final class OpenGlOnVulkan {
         };
     }
 
-    public static void getIntegerv(int what, IntBuffer out) {
-        int[] values = new int[what == GL_VIEWPORT || what == GL_SCISSOR_BOX ? 4 : 1];
-        getIntegerv(what, values);
+    public static void getIntegerv(int parameter, IntBuffer out) {
+        int[] values = new int[parameter == GL_VIEWPORT || parameter == GL_SCISSOR_BOX ? 4 : 1];
+        getIntegerv(parameter, values);
         out.put(out.position(), values);
     }
 
-    public static void getIntegerv(int what, int[] out) {
-        switch (what) {
+    public static void getIntegerv(int parameter, int[] out) {
+        switch (parameter) {
             case GL_VIEWPORT -> System.arraycopy(viewport, 0, out, 0, 4);
             case GL_SCISSOR_BOX -> System.arraycopy(scissor, 0, out, 0, 4);
-            default -> out[0] = getInteger(what);
+            default -> out[0] = getInteger(parameter);
         }
     }
 
@@ -238,31 +239,31 @@ public final class OpenGlOnVulkan {
         boundTextures[textureUnit] = id;
     }
 
-    public static void texParameteri(int kind, int what, int value) {
-        currentTexture().setParameter(what, value);
+    public static void texParameteri(int kind, int parameter, int value) {
+        currentTexture().setParameter(parameter, value);
     }
 
-    public static void texParameterf(int kind, int what, float value) {
-        if (what == GL_TEXTURE_LOD_BIAS) currentTexture().setMipmapBias(value);
-        else texParameteri(kind, what, (int) value);
+    public static void texParameterf(int kind, int parameter, float value) {
+        if (parameter == GL_TEXTURE_LOD_BIAS) currentTexture().setMipmapBias(value);
+        else texParameteri(kind, parameter, (int) value);
     }
 
-    public static void texParameteriv(int kind, int what, int[] values) {
-        texParameteri(kind, what, values[0]);
+    public static void texParameteriv(int kind, int parameter, int[] values) {
+        texParameteri(kind, parameter, values[0]);
     }
 
-    public static void texParameterfv(int kind, int what, float[] values) {
-        texParameterf(kind, what, values[0]);
+    public static void texParameterfv(int kind, int parameter, float[] values) {
+        texParameterf(kind, parameter, values[0]);
     }
 
-    public static int getTexParameteri(int kind, int what) {
-        return currentTexture().getParameter(what);
+    public static int getTexParameteri(int kind, int parameter) {
+        return currentTexture().getParameter(parameter);
     }
 
-    public static int getTexLevelParameteri(int kind, int level, int what) {
+    public static int getTexLevelParameteri(int kind, int level, int parameter) {
         var texture = currentTexture();
         if (level >= texture.levels) return 0;
-        return switch (what) {
+        return switch (parameter) {
             case GL_TEXTURE_WIDTH -> texture.width(level);
             case GL_TEXTURE_HEIGHT -> texture.height(level);
             default -> 0;
@@ -369,8 +370,8 @@ public final class OpenGlOnVulkan {
 
     public static int checkFramebufferStatus(int kind) {
         var framebuffer = boundFramebuffer(kind);
-        boolean usable = framebuffer != null && framebuffer.main() != null;
-        return usable ? GL_FRAMEBUFFER_COMPLETE : GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
+        boolean isComplete = framebuffer != null && framebuffer.main() != null;
+        return isComplete ? GL_FRAMEBUFFER_COMPLETE : GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
     }
 
     public static void framebufferTexture2D(int kind, int attachment, int textureKind, int texture, int level) {
@@ -460,7 +461,7 @@ public final class OpenGlOnVulkan {
         } else {
             texture.read(0, x, y, width, height, out);
         }
-        // The window's image has blue first, all others have red first.
+        // Only the window's image has blue first and red third.
         boolean wantsBlueFirst = pixelFormat == GL_BGRA;
         if (wantsBlueFirst != texture.isOfWindow) {
             for (int i = start; i < start + bytes; i += 4) {
@@ -540,13 +541,13 @@ public final class OpenGlOnVulkan {
             return;
         }
         var buffer = currentBuffer(kind);
-        boolean stays = usage == GL_STATIC_DRAW;
-        boolean fits = buffer.contents != null && buffer.contents.capacity() >= size;
-        if (stays || buffer.awaitsLayout || !fits) {
+        boolean isStatic = usage == GL_STATIC_DRAW;
+        boolean hasRoom = buffer.contents != null && buffer.contents.capacity() >= size;
+        if (isStatic || buffer.awaitsLayout || !hasRoom) {
             buffer.free();
             buffer.usePooledMemory(size);
         }
-        buffer.awaitsLayout = stays;
+        buffer.awaitsLayout = isStatic;
         buffer.contents.put(0, data, data.position(), size);
         buffer.size = size;
         buffer.changed();
@@ -576,7 +577,7 @@ public final class OpenGlOnVulkan {
         if (size <= 0) return;
         var from = currentBuffer(fromKind);
         var to = currentBuffer(toKind);
-        // Vulkan may do copies of one group in any order, and this one can read what another one has written.
+        // Vulkan may do copies of one group in any order, and this one can read parameter another one has written.
         BufferCopies.finish();
         BufferCopies.add(from.storage.id, to.storage.id, fromOffset, toOffset, size);
         BufferCopies.finish();
@@ -600,13 +601,13 @@ public final class OpenGlOnVulkan {
             out.put(out.position(), buffer.contents, (int) offset, size);
             return;
         }
-        var readable = gpu.memory.createMapped(size);
+        var copy = gpu.memory.createMapped(size);
         try {
-            BufferCopies.add(buffer.storage.id, readable.id, offset, 0, size);
+            BufferCopies.add(buffer.storage.id, copy.id, offset, 0, size);
             submissions.finish();
-            out.put(out.position(), readable.mapped, 0, size);
+            out.put(out.position(), copy.mapped, 0, size);
         } finally {
-            readable.free();
+            copy.free();
         }
     }
 
@@ -653,11 +654,11 @@ public final class OpenGlOnVulkan {
         attribute.width = width;
         attribute.type = type;
         attribute.normalized = normalized;
-        attribute.stride = stride != 0 ? stride : width * bytes(type);
+        attribute.stride = stride != 0 ? stride : width * componentBytes(type);
         attribute.offset = Math.toIntExact(offset);
     }
 
-    private static int bytes(int type) {
+    private static int componentBytes(int type) {
         return switch (type) {
             case GL_FLOAT, GL_INT, GL_UNSIGNED_INT -> 4;
             case GL_SHORT, GL_UNSIGNED_SHORT -> 2;
@@ -698,8 +699,8 @@ public final class OpenGlOnVulkan {
         need(shaders.get(shader).source != null, "shader without source");
     }
 
-    public static int getShaderi(int shader, int what) {
-        return what == GL_COMPILE_STATUS && shaders.containsKey(shader) ? GL_TRUE : 0;
+    public static int getShaderi(int shader, int parameter) {
+        return parameter == GL_COMPILE_STATUS && shaders.containsKey(shader) ? GL_TRUE : 0;
     }
 
     public static String getShaderInfoLog(int shader, int length) {
@@ -724,8 +725,8 @@ public final class OpenGlOnVulkan {
         programs.get(program).link();
     }
 
-    public static int getProgrami(int program, int what) {
-        return what == GL_LINK_STATUS && programs.containsKey(program) ? GL_TRUE : 0;
+    public static int getProgrami(int program, int parameter) {
+        return parameter == GL_LINK_STATUS && programs.containsKey(program) ? GL_TRUE : 0;
     }
 
     public static String getProgramInfoLog(int program, int length) {
@@ -818,8 +819,9 @@ public final class OpenGlOnVulkan {
         if (location < 0) return;
         ByteBuffer uniforms = changeUniforms();
         for (int i = 0; i < 16; i++) {
-            int from = transpose ? i % 4 * 4 + i / 4 : i;
-            uniforms.putFloat(location + i * Float.BYTES, matrix.get(matrix.position() + from));
+            int row = i / 4, column = i % 4;
+            int source = transpose ? column * 4 + row : i;
+            uniforms.putFloat(location + i * Float.BYTES, matrix.get(matrix.position() + source));
         }
     }
 

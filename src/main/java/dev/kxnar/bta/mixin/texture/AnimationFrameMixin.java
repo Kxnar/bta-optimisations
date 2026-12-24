@@ -81,18 +81,19 @@ abstract class AnimationFrameMixin implements AnimationScheduler.Trackable {
     }
 
     @Inject(method = "transferBlendedFrame", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$blend(int first, int second, float share, CallbackInfo ci) {
+    private void opt$blend(int first, int second, float secondShare, CallbackInfo ci) {
         opt$dirty = true;
-        if (!(share > 0 && share < 1) || !opt$usable(first) || !opt$usable(second)) return;
+        if (!(secondShare > 0 && secondShare < 1) || !opt$usable(first) || !opt$usable(second)) return;
         ci.cancel();
         var self = (DynamicTextureCustom) (Object) this;
-        float rest = 1 - share;
-        int a = first * opt$frameBytes, b = second * opt$frameBytes;
+        float firstShare = 1 - secondShare;
+        int firstStart = first * opt$frameBytes, secondStart = second * opt$frameBytes;
         for (int layer = 0; layer < frameData.length; layer++) {
             if (opt$empty[layer]) continue;
             byte[] frames = frameData[layer], picture = self.getImageData(layer);
             for (int i = 0; i < opt$frameBytes; i++)
-                picture[i] = (byte) (int) ((frames[a + i] & 0xFF) * rest + (frames[b + i] & 0xFF) * share);
+                picture[i] = (byte) (int)
+                        ((frames[firstStart + i] & 0xFF) * firstShare + (frames[secondStart + i] & 0xFF) * secondShare);
         }
     }
 }

@@ -13,18 +13,23 @@ import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.lighting.LightingEngineLegacy;
 
 /**
- * Updates light in the live world when a block changes. New columns are lit by
- * {@link ColumnLightSolver} before they get here.
+ * Updates the light when a block in the loaded world changes. New columns are lit by {@link ColumnLightSolver} before they
+ * get here.
  *
- * This is BTA's own algorithm with faster access to blocks and light. A change puts a box of blocks
- * on a stack. Taking a box off computes the light of every block in it, and each block whose light
- * changes puts its neighbours on the stack.
+ * <p>This is BTA's algorithm with faster access to blocks and light. A change puts a box of blocks on a stack. Taking a box
+ * off the stack works out the light of each block in it, and a block whose light has changed puts its neighbours on the
+ * stack.
  *
- * Which blocks are looked at, and in which order, can be seen in the result: BTA stops after a while
- * and goes on in the next tick. So all of these must stay as they are in BTA: last in, first out; which
- * recent boxes a new one may be merged with; the limits on recursion; how often the clock is read; the
- * calls that tell listeners about a change; and that a block does not ask its far neighbours again
- * when they are next in the same box.
+ * <p><b>Players can see the order</b>, because BTA stops after a while and continues in the next tick. So these must stay
+ * as they are in BTA:
+ *
+ * <ul>
+ *   <li>last in, first out
+ *   <li>which recent boxes a new one can be merged with
+ *   <li>the limits on recursion, and how often the clock is read
+ *   <li>the calls that tell listeners about a change
+ *   <li>that a block does not queue neighbours which are next in the same box anyway
+ * </ul>
  */
 public final class LiveLightingEngine extends LightingEngineLegacy {
     /** BTA's limits. */
@@ -32,13 +37,13 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
             DEEPEST_RECURSION = 50,
             MERGE_WINDOW = LightUpdateStack.MERGE_WINDOW,
             LARGEST_BOX = 256,
-            MOST_PENDING = 1_000_000;
+            MAX_PENDING = 1_000_000;
 
-    private static final long TIME_PER_CALL_NANOS = 1_500_000;
-    /** The clock is read after this many boxes, or after one with more blocks than that. */
+    private static final long NANOS_PER_CALL = 1_500_000;
+    /** BTA reads the clock after each {@code BOXES_PER_CLOCK_READ} boxes, and after a box with more than {@code LARGE_BOX} blocks. */
     private static final int BOXES_PER_CLOCK_READ = 8, LARGE_BOX = 64;
 
-    /** Only columns of this height have the layout that the direct reads expect. */
+    /** The direct reads only work for columns up to this height. */
     private static final int COLUMN_HEIGHT = 256;
 
     private final LightUpdateStack.Stack pending = new LightUpdateStack.Stack();
@@ -71,22 +76,22 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                 if (update.layer == layer && update.expandToContain(x, y, z, x1, y1, z1)) return;
             }
             pending.push(layer, x, y, z, x1, y1, z1);
-            if (pending.size() > MOST_PENDING) {
+            if (pending.size() > MAX_PENDING) {
                 System.getLogger("BTA Optimisations").log(System.Logger.Level.WARNING, "Lighting queue overflow");
-                pending.subList(0, MOST_PENDING / 2).clear();
+                pending.subList(0, MAX_PENDING / 2).clear();
             }
         } finally {
             scheduling--;
         }
     }
 
-    /** Works for a short while. Returns whether there is more to do. */
+    /** Works for a short while. Returns whether there is anything left to do. */
     @Override
     public boolean updatingLighting() {
         if (processing >= DEEPEST_RECURSION) return false;
         processing++;
-        boolean tellMesher = !TickSlicer.onTickThread() && !MeshScheduler.spreadingLight;
-        if (tellMesher) MeshScheduler.spreadingLight = true;
+        boolean tellMesher = !TickSlicer.onTickThread() && !MeshScheduler.isSpreadingLight;
+        if (tellMesher) MeshScheduler.isSpreadingLight = true;
         try {
             long start = System.nanoTime();
             int done = 0;
@@ -94,12 +99,12 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                 updateNextBox();
                 done++;
                 if ((done % BOXES_PER_CLOCK_READ == 0 || lastVolume > LARGE_BOX)
-                        && System.nanoTime() - start > TIME_PER_CALL_NANOS) return true;
+                        && System.nanoTime() - start > NANOS_PER_CALL) return true;
             }
             return false;
         } finally {
             processing--;
-            if (tellMesher) MeshScheduler.spreadingLight = false;
+            if (tellMesher) MeshScheduler.isSpreadingLight = false;
         }
     }
 
@@ -123,17 +128,18 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
             for (int z = box.minZ; z <= box.maxZ; z++) {
                 Chunk chunk = loadedChunk(x, z);
                 if (chunk == null || chunk.isChunkEmpty()) continue;
-                // Whether all neighbours are in the same column, so that they can be read directly.
-                boolean inside = (x & 15) > 0
+                boolean neighboursAreInside = (x & 15) > 0
                         && (x & 15) < 15
                         && (z & 15) > 0
                         && (z & 15) < 15
                         && chunk.getClass() == Chunk.class
                         && chunk.isAtLocation(x >> 4, z >> 4);
                 for (int y = bottom; y <= top; y++) {
-                    boolean direct = inside && y > 0 && y + 1 < height;
-                    int old = direct ? readLight(chunk, layer, x, y, z) : world.getSavedLightValue(layer, x, y, z);
-                    int level = direct ? levelInside(chunk, layer, x, y, z) : levelAnywhere(layer, x, y, z);
+                    boolean canReadDirectly = neighboursAreInside && y > 0 && y + 1 < height;
+                    int old = canReadDirectly
+                            ? readLight(chunk, layer, x, y, z)
+                            : world.getSavedLightValue(layer, x, y, z);
+                    int level = canReadDirectly ? levelInside(chunk, layer, x, y, z) : levelAnywhere(layer, x, y, z);
                     blocksVisited++;
                     if (level == old) continue;
                     blocksChanged++;
@@ -145,13 +151,13 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                     if (x + 1 >= box.maxX) updateNeighbour(layer, x + 1, y, z, spread);
                     if (y + 1 >= top) updateNeighbour(layer, x, y + 1, z, spread);
                     if (z + 1 >= box.maxZ) updateNeighbour(layer, x, y, z + 1, spread);
-                    // Whoever was told about the change may have loaded another column here.
-                    if (inside && y < top) inside = loadedChunk(x, z) == chunk;
+                    // Listeners hear about the change, and one of them may have replaced the column.
+                    if (neighboursAreInside && y < top) neighboursAreInside = loadedChunk(x, z) == chunk;
                 }
             }
     }
 
-    /** The light a block should have, for one whose neighbours are all in the same column. */
+    /** The light that a block should have. All of its neighbours must be in the same column. */
     private int levelInside(Chunk chunk, LightLayer layer, int x, int y, int z) {
         int id = Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15)).id();
         int opacity = Math.max(1, Blocks.lightBlock[id]);
@@ -170,7 +176,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         return Math.max(source, brightest - opacity);
     }
 
-    /** The same for any block. */
+    /** The light that any block should have. */
     private int levelAnywhere(LightLayer layer, int x, int y, int z) {
         int id = world.getBlockId(x, y, z);
         int opacity = Math.max(1, Blocks.lightBlock[id]);
@@ -185,7 +191,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         return Math.max(source, brightest - opacity);
     }
 
-    /** Puts a block on the stack unless it has the light that spreads to it from its neighbour. */
+    /** Puts a block on the stack if it does not have the light that a neighbour now passes on to it. */
     private void updateNeighbour(LightLayer layer, int x, int y, int z, int expected) {
         boolean sky = layer == LightLayer.Sky;
         if (sky && world.getWorldType().hasCeiling() || y < 0 || y >= world.getHeightBlocks()) return;
@@ -213,13 +219,12 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
     // ---- For columns that a worker has lit.
 
     /**
-     * Two columns that were lit on their own now lie side by side. Light on one side that
-     * the other knows nothing about goes on from there, as it would have if both had been
-     * loaded. That includes lava that is dark until light gets next to it.
+     * Call this when two columns that were lit separately are now side by side. It queues updates along their border where
+     * light from one has to continue into the other.
      *
-     * @param x the lowest corner of the new column
-     * @param dx the direction of the other one
-     * @param top nothing above can differ
+     * @param x,z the lowest corner of the new column
+     * @param dx,dz the direction of the other one
+     * @param top the highest block that has to be checked
      */
     public void joinColumns(int x, int z, int dx, int dz, int top) {
         for (int i = 0; i < 16; i++) {
@@ -238,13 +243,12 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         }
     }
 
-    /** Whether light from a neighbour makes a block brighter than it is. */
-    private static boolean brightens(Chunk chunk, int x, int y, int z, int neighbour, int light) {
+    private static boolean brightens(Chunk chunk, int x, int y, int z, int neighbourLight, int light) {
         int id = Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15)).id();
-        return Math.max(Blocks.lightEmission[id], neighbour - Math.max(1, Blocks.lightBlock[id])) > light;
+        return Math.max(Blocks.lightEmission[id], neighbourLight - Math.max(1, Blocks.lightBlock[id])) > light;
     }
 
-    /** Updates block light that is out of date, but not lava that has been dark all along. */
+    /** Queues updates for all blocks with outdated block light, except for {@link UnlitLava}. */
     public void updateStaleBlockLight(int x, int z, int x1, int z1) {
         for (int bx = x; bx <= x1; bx++)
             for (int bz = z; bz <= z1; bz++) {
@@ -273,21 +277,23 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
     // ---- Reading the world.
 
     private Chunk loadedChunk(int x, int z) {
-        if (world.getChunkProvider() instanceof ChunkStreamer stream
-                && stream.onGameThread()
+        if (world.getChunkProvider() instanceof ChunkStreamer streamer
+                && streamer.onGameThread()
+                // -WORLD_EDGE <= x <= WORLD_EDGE in one comparison: if x is too small, the sum is negative, which is
+                // huge as an unsigned number.
                 && Integer.compareUnsigned(x + WORLD_EDGE, 2 * WORLD_EDGE) <= 0
                 && Integer.compareUnsigned(z + WORLD_EDGE, 2 * WORLD_EDGE) <= 0) {
-            Chunk hit = stream.findOnGameThread(x >> 4, z >> 4);
+            Chunk chunk = streamer.findOnGameThread(x >> 4, z >> 4);
             if (Audit.ON) {
                 var expected = world.isBlockLoaded(x, 0, z) ? world.getChunkFromBlockCoords(x, z) : null;
-                Audit.check("columns for light", hit == expected);
+                Audit.check("columns for light", chunk == expected);
             }
-            return hit;
+            return chunk;
         }
         return world.isBlockLoaded(x, 0, z) ? world.getChunkFromBlockCoords(x, z) : null;
     }
 
-    /** The light of a block in this column, which must be a plain {@link Chunk}. */
+    /** @param chunk the column that the block is in. Must be exactly a {@link Chunk}. */
     private int readLight(Chunk chunk, LightLayer layer, int x, int y, int z) {
         byte[] light = chunk.getSection(y >> 4).lightData;
         byte both = light == null ? 0 : light[BlockCells.index(x, y, z)];

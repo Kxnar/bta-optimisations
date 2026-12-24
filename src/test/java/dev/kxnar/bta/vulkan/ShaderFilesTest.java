@@ -32,7 +32,7 @@ class ShaderFilesTest {
         String source = ShaderFiles.read(name);
         assertEquals("", problems(source, name));
         // With this, passes.glsl reads the picture that is there already.
-        if (source.contains("BTA_READ")) assertEquals("", problems(GammaCurve.reading(source), name));
+        if (source.contains("BTA_READ")) assertEquals("", problems(GammaCurve.withPixelBelow(source), name));
     }
 
     @Test

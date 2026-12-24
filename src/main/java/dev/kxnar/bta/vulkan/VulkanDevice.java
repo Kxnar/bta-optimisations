@@ -54,8 +54,8 @@ final class VulkanDevice {
     VkDevice device;
     /** Everything goes through one queue, for drawing, copying and showing. */
     VkQueue queue;
-    /** The family of the queue, by its index. */
-    int family;
+
+    int queueFamily;
     /** VkSurfaceKHR of the game's window. */
     long surface;
     /** VkPipelineCache */
@@ -76,13 +76,13 @@ final class VulkanDevice {
     /** What the offset of uniforms has to be a multiple of. */
     int uniformAlignment;
     /** Longest side of an image. */
-    int largestImage;
-    /** In bytes, unsigned. */
-    int largestStorageBuffer;
+    int maxImageSize;
+    /** Unsigned. */
+    int maxStorageBufferBytes;
 
-    /** The unit of the GPU's clock, and which bits of it are valid. No bits if it has no clock. */
+    /** The unit of the GPU's clock. */
     float nanosPerTick;
-
+    /** Has as many of the lowest bits set as the GPU's clock has bits. 0 if there is no clock. */
     long clockMask;
 
     // ---- Features that some do not have.
@@ -116,9 +116,9 @@ final class VulkanDevice {
             surface = out.get(0);
             whenClosed(() -> vkDestroySurfaceKHR(instance, surface, null));
 
-            choose(stack);
+            chooseDevice(stack);
             readProperties(stack);
-            create(stack);
+            createDevice(stack);
 
             check(vkCreatePipelineCache(
                     device, VkPipelineCacheCreateInfo.calloc(stack).sType$Default(), null, out));
@@ -130,7 +130,7 @@ final class VulkanDevice {
     }
 
     /** Takes the first device that can draw to the window. */
-    private void choose(MemoryStack stack) {
+    private void chooseDevice(MemoryStack stack) {
         for (var candidate : VulkanSupport.devices()) {
             if (VulkanSupport.problemWith(candidate) != null) continue;
             var count = stack.ints(0);
@@ -143,8 +143,10 @@ final class VulkanDevice {
                 boolean canDraw = (families.get(i).queueFlags() & VK_QUEUE_GRAPHICS_BIT) != 0;
                 if (canShow.get(0) == 0 || !canDraw) continue;
                 physical = candidate;
-                family = i;
+                queueFamily = i;
                 int clockBits = families.get(i).timestampValidBits();
+                // -1 has all 64 bits set. For a clock of 36 bits, shifting in 28 zeros from the left leaves the lowest
+                // 36.
                 clockMask = clockBits == 0 ? 0 : -1L >>> 64 - clockBits;
                 return;
             }
@@ -163,8 +165,8 @@ final class VulkanDevice {
         isRadv = driver.driverID() == VK_DRIVER_ID_MESA_RADV;
         var limits = basic.limits();
         uniformAlignment = Math.max(16, (int) limits.minUniformBufferOffsetAlignment());
-        largestImage = limits.maxImageDimension2D();
-        largestStorageBuffer = limits.maxStorageBufferRange();
+        maxImageSize = limits.maxImageDimension2D();
+        maxStorageBufferBytes = limits.maxStorageBufferRange();
         nanosPerTick = limits.timestampPeriod();
         // The debug screen and crash reports show these.
         OpenGLHelper.vendor = driver.driverNameString();
@@ -172,13 +174,13 @@ final class VulkanDevice {
         OpenGLHelper.version = driver.driverInfoString();
     }
 
-    private void create(MemoryStack stack) {
+    private void createDevice(MemoryStack stack) {
         var available = VkPhysicalDeviceFeatures.calloc(stack);
         vkGetPhysicalDeviceFeatures(physical, available);
         hasDepthBounds = available.depthBounds();
         hasLogicOperations = available.logicOp();
         fragmentsCanStore = available.fragmentStoresAndAtomics();
-        // Only what is of use. Some features cost speed when they are on.
+        // Only what the renderer uses, because some features cost speed when they are on.
         var enabled = VkPhysicalDeviceFeatures.calloc(stack)
                 .geometryShader(true)
                 .multiDrawIndirect(true)
@@ -194,8 +196,8 @@ final class VulkanDevice {
                 .dynamicRendering(true)
                 .pNext(clipControl.address());
 
-        var extensions = stack.mallocPointer(VulkanSupport.NEEDED.size() + 1);
-        for (String extension : VulkanSupport.NEEDED) extensions.put(stack.UTF8(extension));
+        var extensions = stack.mallocPointer(VulkanSupport.DEVICE_EXTENSIONS.size() + 1);
+        for (String extension : VulkanSupport.DEVICE_EXTENSIONS) extensions.put(stack.UTF8(extension));
         long readFeature = findReadFeature(stack);
         canReadTarget = readFeature != 0;
         if (canReadTarget) {
@@ -204,7 +206,7 @@ final class VulkanDevice {
         }
 
         var queues = VkDeviceQueueCreateInfo.calloc(1, stack);
-        queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(stack.floats(1));
+        queues.get(0).sType$Default().queueFamilyIndex(queueFamily).pQueuePriorities(stack.floats(1));
         var info = VkDeviceCreateInfo.calloc(stack)
                 .sType$Default()
                 .pNext(rendering.address())
@@ -215,7 +217,7 @@ final class VulkanDevice {
         check(vkCreateDevice(physical, info, null, out));
         device = new VkDevice(out.get(0), physical, info);
         whenClosed(() -> vkDestroyDevice(device, null));
-        vkGetDeviceQueue(device, family, 0, out);
+        vkGetDeviceQueue(device, queueFamily, 0, out);
         queue = new VkQueue(out.get(0), device);
     }
 

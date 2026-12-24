@@ -148,7 +148,7 @@ abstract class PostProcessingMixin {
             // The larger limit is less than a hundredth of a pixel.
             if (opt$fastColours ? haze >= .01f : haze > 0) return false;
         }
-        return opt$fastColours || ColourGrade.nothing(mc.ppm.lerped, opt$seesRed());
+        return opt$fastColours || ColourGrade.changesNothing(mc.ppm.lerped, opt$seesRed());
     }
 
     /** Neither photo mode, nor scaled to the window, nor a frame that is to be drawn in BTA's way for comparison. */

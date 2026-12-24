@@ -2,7 +2,7 @@ package dev.kxnar.bta.mixin.save;
 
 import com.mojang.nbt.tags.CompoundTag;
 import com.mojang.nbt.tags.ListTag;
-import com.mojang.nbt.tags.Tag;
+import dev.kxnar.bta.save.SavedSections;
 import net.minecraft.core.world.chunk.reader.ChunkReaderVersion2;
 import net.minecraft.core.world.chunk.reader.ChunkReaderVersion3;
 import net.minecraft.core.world.chunk.writer.ChunkWriter;
@@ -22,17 +22,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 final class ChunkSectionIndexMixin {
     private ChunkSectionIndexMixin() {}
 
-    /** The sections by their height. If there are two of the same, the first counts. */
-    static CompoundTag[] byHeight(ListTag sections) {
-        var table = new CompoundTag[16];
-        for (Tag<?> tag : sections)
-            if (tag instanceof CompoundTag section) {
-                int y = section.getInteger("yPos");
-                if (y >= 0 && y < 16 && table[y] == null) table[y] = section;
-            }
-        return table;
-    }
-
     @Mixin(value = ChunkWriter.class, remap = false)
     abstract static class Writer {
         @Shadow
@@ -44,15 +33,7 @@ final class ChunkSectionIndexMixin {
 
         @Inject(method = "<init>", at = @At("RETURN"), allow = 1)
         private void opt$index(CallbackInfo ci) {
-            if (((Object) this).getClass() != ChunkWriter.class) return;
-            CompoundTag[] table = new CompoundTag[16];
-            for (Tag<?> tag : sectionsTag) {
-                if (tag instanceof CompoundTag cTag) {
-                    int y = cTag.getInteger("yPos");
-                    if (y >= 0 && y < 16 && table[y] == null) table[y] = cTag;
-                }
-            }
-            opt$sections = table;
+            if (((Object) this).getClass() == ChunkWriter.class) opt$sections = SavedSections.byHeight(sectionsTag);
         }
 
         @Inject(method = "findSection", at = @At("HEAD"), cancellable = true, allow = 1)
@@ -82,14 +63,7 @@ final class ChunkSectionIndexMixin {
 
         @Inject(method = "<init>", at = @At("RETURN"), allow = 1)
         private void opt$index(CallbackInfo ci) {
-            CompoundTag[] table = new CompoundTag[16];
-            for (Tag<?> tag : sectionsTag) {
-                if (tag instanceof CompoundTag cTag) {
-                    int y = cTag.getInteger("yPos");
-                    if (y >= 0 && y < 16 && table[y] == null) table[y] = cTag;
-                }
-            }
-            opt$sections = table;
+            opt$sections = SavedSections.byHeight(sectionsTag);
         }
 
         @Inject(method = "findSection", at = @At("HEAD"), cancellable = true, allow = 1)

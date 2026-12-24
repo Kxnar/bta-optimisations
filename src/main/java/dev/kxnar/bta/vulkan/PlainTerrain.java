@@ -41,9 +41,9 @@ final class PlainTerrain {
 
     static int draw(DrawList list, TerrainRegions regions, Vector3d camera) {
         int calls = 0;
-        for (int region = 0; region < TerrainRegions.COUNT; region++) {
-            var part = partOf(list, region);
-            if (part.count == 0) continue;
+        for (int region = 0; region < TerrainRegions.MAX_REGIONS; region++) {
+            var drawsInRegion = onlyRegion(list, region);
+            if (drawsInRegion.count == 0) continue;
             GLRenderer.pushFrame();
             GLRenderer.modelM4f().translate((float) (regions.x(region) - camera.x), (float) -camera.y, (float)
                     (regions.z(region) - camera.z));
@@ -51,21 +51,21 @@ final class PlainTerrain {
             var program = OpenGlState.currentProgram();
             need(program != null && program.packetModule != 0, "terrain without its shader");
             long meshes = VulkanRenderer.terrain.buffer();
-            VulkanRenderer.draws.drawQuads(program, meshes, part.words, part.count, 0);
+            VulkanRenderer.draws.drawQuads(program, meshes, drawsInRegion.words, drawsInRegion.count, 0);
             GLRenderer.popFrame();
             calls++;
         }
         return calls;
     }
 
-    private static DrawList partOf(DrawList list, int region) {
-        var part = new DrawList();
-        part.words = new int[list.count * DrawList.WORDS];
+    private static DrawList onlyRegion(DrawList list, int region) {
+        var result = new DrawList();
+        result.words = new int[list.count * DrawList.WORDS];
         for (int draw = 0; draw < list.count; draw++) {
             if (TerrainRegions.regionOf(list.instance(draw)) != region) continue;
             System.arraycopy(
-                    list.words, draw * DrawList.WORDS, part.words, part.count++ * DrawList.WORDS, DrawList.WORDS);
+                    list.words, draw * DrawList.WORDS, result.words, result.count++ * DrawList.WORDS, DrawList.WORDS);
         }
-        return part;
+        return result;
     }
 }

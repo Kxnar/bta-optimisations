@@ -16,9 +16,11 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 /**
- * What BTA's classes use in place of their static fields. Every worker has a copy of its own, and all
- * other threads share the original. {@code StaticFieldRewriter} puts the calls into BTA's classes and
- * lists which method belongs to which field, so nothing in our own code seems to use most of these.
+ * What BTA's classes use in place of their static fields. Every worker has copies of its own, and all other threads share
+ * the original.
+ *
+ * <p>Nothing in our own code calls most of these methods, but do not delete them: {@code StaticFieldRewriter} puts the
+ * calls into BTA's classes, and lists which method belongs to which field.
  */
 public final class PerThreadState {
     private PerThreadState() {}
@@ -54,7 +56,7 @@ public final class PerThreadState {
 
     private static long gameTickCounter;
 
-    /** Numbers scheduled ticks. Only ever compared between those of one world. */
+    /** BTA numbers scheduled ticks with this to keep them in order. Only ticks of the same world are ever compared. */
     public static long tickCounter() {
         Worker worker = Worker.current();
         return worker == null ? gameTickCounter : worker.tickCounter;
@@ -67,7 +69,7 @@ public final class PerThreadState {
     }
 
     private static int gameEntityCounter;
-    /** Far above what the game thread gets to, so that no two entities have the same number. */
+    /** Starts so high that the game thread never gets there, because no two entities may have the same number. */
     private static final AtomicInteger WORKER_ENTITY_COUNTER = new AtomicInteger(1 << 30);
 
     public static int entityCounter() {
@@ -78,7 +80,7 @@ public final class PerThreadState {
         if (Worker.current() == null) gameEntityCounter = value;
     }
 
-    // ---- Flowing water and lava. These are the scratch fields of one flow computation, under BTA's names.
+    // ---- Flowing water and lava, under BTA's names.
 
     private static int gameFluidX, gameFluidZ, gameFluidMaxCount;
 
@@ -132,7 +134,7 @@ public final class PerThreadState {
 
     // ---- Building meshes.
 
-    /** The mesh build in progress on the game thread watches this flag, so workers must not touch it. */
+    /** Does nothing on a worker: the game thread reads this flag while it builds a mesh. */
     public static void chunkIsLit(boolean value) {
         if (Worker.current() == null) Chunk.isLit = value;
     }

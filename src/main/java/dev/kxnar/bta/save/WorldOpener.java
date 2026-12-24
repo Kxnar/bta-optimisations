@@ -15,13 +15,13 @@ import net.minecraft.core.world.save.LevelStorage;
 import net.minecraft.core.world.settings.WorldConfiguration;
 
 /**
- * Reads the files with the level and the dimension at the same time, while the constructor of the world does
- * other things. It then takes the results instead of reading the files itself ({@code WorldOpenMixin}).
+ * Reads the files with the level and the dimension on two other threads, while the constructor of the world does other
+ * things. {@code WorldOpenMixin} makes the constructor take the results from here.
  */
 public final class WorldOpener {
     private static final ThreadPoolExecutor READERS = HelperThread.createPool("BTA world files", 2);
 
-    /** What the world that this thread is constructing may take. */
+    /** For the world that this thread is constructing. */
     private static final ThreadLocal<WorldOpener> OPENING = new ThreadLocal<>();
 
     private final LevelStorage storage;

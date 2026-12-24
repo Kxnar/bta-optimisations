@@ -5,9 +5,8 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * BTA draws the next picture of every animated texture in the tick, on top of
- * everything else that makes this frame the longest. Here each picture is still
- * made once per tick and in the same order, but over the frames until the next one.
+ * Spreads the work for animated textures over all frames of a tick. BTA draws the next picture of all of them in the frame
+ * with the tick, which already takes the longest. Here each picture is still drawn once per tick and in the same order.
  */
 public final class AnimationScheduler<T> {
     public interface Sliced {
@@ -21,9 +20,10 @@ public final class AnimationScheduler<T> {
     }
 
     private List<T> all = List.of();
+    /** How many of them have been drawn in this tick. */
     private int done;
 
-    /** A tick begins. Returns what the last one still owes, and plans this one. */
+    /** To be called when a tick begins. Returns the textures that the last tick has not got to. Draw those now. */
     public List<T> tick(Collection<T> textures) {
         var late = all.subList(done, all.size());
         all = new ArrayList<>(textures);
@@ -31,20 +31,27 @@ public final class AnimationScheduler<T> {
         return late;
     }
 
-    /** Whether any texture is due at this point in the tick. */
-    public boolean hasDue(float part) {
-        return Math.min(all.size(), (int) Math.ceil(all.size() * (part * 1.25 + 0.1))) > done;
+    /**
+     * How many textures should be done when this part of the time until the next tick has passed. It starts with a tenth of
+     * them and is done with all before the time is up, because nobody knows whether there will be another frame.
+     */
+    private int target(float part) {
+        return Math.min(all.size(), (int) Math.ceil(all.size() * (part * 1.25 + 0.1)));
     }
 
-    /** What is due when this much of the tick has passed. Ends a little early, for the frame that is not coming. */
-    public List<T> due(float part) {
-        int to = Math.max(done, Math.min(all.size(), (int) Math.ceil(all.size() * (part * 1.25 + 0.1))));
+    /** Whether {@link #takeDue} would return any. */
+    public boolean hasDue(float part) {
+        return target(part) > done;
+    }
+
+    /** Returns the textures to draw now, when this part of the time until the next tick has passed. */
+    public List<T> takeDue(float part) {
+        int to = Math.max(done, target(part));
         var next = all.subList(done, to);
         done = to;
         return next;
     }
 
-    /** The textures were replaced. */
     public void clear() {
         all = List.of();
         done = 0;

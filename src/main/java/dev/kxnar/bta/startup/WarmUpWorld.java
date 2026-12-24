@@ -31,7 +31,7 @@ public final class WarmUpWorld implements WorkerPool.Source {
     /** Render distance of this world. Less than 2 turns it off. */
     private static final int RADIUS = Integer.getInteger("btaopt.rehearsal", 8);
 
-    private static final int MOST_WORKERS = Math.max(1, WorkerPool.SIZE / 2);
+    private static final int MAX_WORKERS = Math.max(1, WorkerPool.SIZE / 2);
     private static final int SECTIONS = 16;
 
     /** That of this run of the game, or null if there has been none. */
@@ -85,7 +85,7 @@ public final class WarmUpWorld implements WorkerPool.Source {
         if (priority != WorkerPool.IDLE || isOver) return false;
         Chunk[] nextToMesh;
         synchronized (this) {
-            if (workersBusy >= (isOpen ? MOST_WORKERS : 1)) return false;
+            if (workersBusy >= (isOpen ? MAX_WORKERS : 1)) return false;
             workersBusy++;
             nextToMesh = toMesh.poll();
         }

@@ -8,14 +8,13 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.lighting.LightingEngineLegacy;
 
 /**
- * Holds the boxes of blocks whose light has to be updated.
+ * The boxes of blocks whose light has to be updated.
  *
- * There can be hundreds of thousands. BTA only ever changes the newest twelve, by merging new boxes
- * into them. Those stay objects here. All older ones are packed into two numbers each, and become an
- * object again when they get back among the newest.
+ * <p>There can be hundreds of thousands. BTA only ever changes the newest twelve, by merging new boxes into them, so those
+ * stay objects. Older ones are packed into two longs each, and become objects again when their turn comes.
  *
- * The outer class only exists because BTA's {@code LightUpdate} can be seen by subclasses of its
- * lighting engine alone.
+ * <p>The outer class is a fucking disguise. BTA's {@code LightUpdate} is only visible to subclasses of its lighting engine,
+ * so this pretends to be one, and nobody ever makes an instance.
  */
 public abstract class LightUpdateStack extends LightingEngineLegacy {
     /** A new box may be merged with this many of the newest ones. */
@@ -25,11 +24,22 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
         super(world);
     }
 
-    // A position takes 63 bits: x in the lowest 26, z in the next 26, y in the 11 above.
-
+    /**
+     * Puts a position into the lower 63 bits of a long.
+     *
+     * <pre>
+     *   bit 63   62 ... 52   51 ... 26   25 ... 0
+     *   (free)       y           z          x
+     * </pre>
+     *
+     * To unpack one, shift left until its highest bit is the sign bit, and then right to the bottom. {@code >>} copies the
+     * sign, so negative numbers come out negative.
+     */
     public static long pack(int x, int y, int z) {
-        return (x & 0x3ffffffL) | ((z & 0x3ffffffL) << 26) | ((y & 2047L) << 52);
+        return (x & LOWEST_26_BITS) | ((z & LOWEST_26_BITS) << 26) | ((y & LOWEST_11_BITS) << 52);
     }
+
+    private static final long LOWEST_26_BITS = (1L << 26) - 1, LOWEST_11_BITS = (1L << 11) - 1;
 
     public static int x(long packed) {
         return (int) (packed << 38 >> 38);
@@ -44,21 +54,21 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
     }
 
     public static final class Stack extends AbstractList<LightUpdate> {
-        /** The free bit of the first position, which says that the box is for sky light. */
+        /** The free bit of the lower corner. It says that the box is for sky light. */
         private static final long SKY = Long.MIN_VALUE;
 
         private int size, peak;
         /** The box at each index, or null for one that is packed. */
         private LightUpdate[] boxes = new LightUpdate[64];
-        /** Two positions for each packed box: its lowest and highest corner. */
+        /** Two for each packed box: the lowest and the highest corner. */
         private long[] corners = new long[128];
 
-        /** Objects to use again, for each light layer because a box cannot change its own. */
+        /** Objects to use again. There is a list per light layer, because the layer of a box is final. */
         private final LightUpdate[][] free = new LightUpdate[2][256];
 
         private final int[] freeCount = new int[2];
 
-        /** The most boxes there have been at once. */
+        /** The highest size so far. */
         int peak() {
             return peak;
         }
@@ -68,8 +78,8 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
             return size;
         }
 
-        void push(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
-            add(newBox(layer, x, y, z, x1, y1, z1));
+        void push(LightLayer layer, int x, int y, int z, int highX, int highY, int highZ) {
+            add(newBox(layer, x, y, z, highX, highY, highZ));
         }
 
         @Override
@@ -118,7 +128,7 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
             LightUpdate box = boxes[index];
             if (box == null || box.getClass() != LightUpdate.class || box.layer == null) return;
             long low = pack(box.minX, box.minY, box.minZ), high = pack(box.maxX, box.maxY, box.maxZ);
-            // Far outside the world a position does not fit. Such a box stays an object.
+            // Positions far outside the world do not fit into the bits. Such a box stays an object.
             if (x(low) != box.minX
                     || y(low) != box.minY
                     || z(low) != box.minZ
@@ -131,15 +141,16 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
             recycle(box);
         }
 
-        /** Takes back a box that has been removed and that nobody uses any more. */
+        /** Only for a box that nobody uses any more. */
         void recycle(LightUpdate box) {
             if (box.layer == null || box.getClass() != LightUpdate.class) return;
             int layer = box.layer.ordinal();
             if (freeCount[layer] < free[layer].length) free[layer][freeCount[layer]++] = box;
         }
 
-        private LightUpdate newBox(LightLayer layer, int x, int y, int z, int x1, int y1, int z1) {
-            if (layer == null || freeCount[layer.ordinal()] == 0) return new LightUpdate(layer, x, y, z, x1, y1, z1);
+        private LightUpdate newBox(LightLayer layer, int x, int y, int z, int highX, int highY, int highZ) {
+            if (layer == null || freeCount[layer.ordinal()] == 0)
+                return new LightUpdate(layer, x, y, z, highX, highY, highZ);
             LightUpdate[] boxes = free[layer.ordinal()];
             int last = --freeCount[layer.ordinal()];
             LightUpdate box = boxes[last];
@@ -147,9 +158,9 @@ public abstract class LightUpdateStack extends LightingEngineLegacy {
             box.minX = x;
             box.minY = y;
             box.minZ = z;
-            box.maxX = x1;
-            box.maxY = y1;
-            box.maxZ = z1;
+            box.maxX = highX;
+            box.maxY = highY;
+            box.maxZ = highZ;
             return box;
         }
     }

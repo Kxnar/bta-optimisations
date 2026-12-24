@@ -4,7 +4,8 @@ package dev.kxnar.bta.vulkan;
  * Bits of {@link PipelineState#features}. They become specialisation constants of the fragment shader, so the driver
  * compiles a version without the branches that are not needed.
  *
- * <p>Bits 0 and 1 hold a mode of {@link ColourGrade}, bits 2 and 3 one of {@link GammaCurve}, and bits 8 and 9 the fog.
+ * <p>Bits 0-1 are a mode of {@link ColourGrade}, bits 2-3 one of {@link GammaCurve}, bits 4-7 the switches below, and
+ * bits 8-9 the fog. {@code ColourGrade.FULL | gamma(GammaCurve.READ) | NO_HOLES} is 1 | 2 << 2 | 1 << 5 = 41.
  */
 final class ShaderFeatures {
     private ShaderFeatures() {}

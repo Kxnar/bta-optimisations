@@ -44,7 +44,8 @@ public final class SectionMesher {
             var reach =
                     new ChunkCache(world, new TilePos(x - 1, y - 1, z - 1), new TilePos(x + 17, y + 17, z + 17), false);
             cells.load(neighbours, reach, x, y, z);
-            // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks.
+            // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks. & ~511 rounds down
+            // to a multiple of 512, and & 511 is the rest. Both also work for negative numbers.
             int regionX = x & ~511, regionZ = z & ~511;
             vertices.setTranslation(-regionX, 0, -regionZ);
             boxes.start(reach, -regionX, -regionZ);
@@ -80,7 +81,6 @@ public final class SectionMesher {
                     int cell = cells.cell(cells.x + x, cells.y + y, cells.z + z);
                     var block = cells.facts[cells.ids[cell]];
                     if (block.pass != pass) continue;
-                    // Deep inside stone or water there is nothing to see.
                     boolean isHidden = cells.isBuried(cell) || cells.isInsideFluid(cell);
                     if (isHidden && !Audit.ON) continue;
                     int before = vertices.data.vertexCount;
@@ -103,7 +103,7 @@ public final class SectionMesher {
         return new MeshPacket(data, size, size / MeshPacketEncoder.QUAD_BYTES, null, MeshBounds.UNKNOWN, false);
     }
 
-    /** The mesh has to have exactly BTA's quads, each of them once, and in the same order unless it is sorted. */
+    /** Fails unless the mesh has exactly BTA's quads, in the same order unless it is sorted. */
     private static void compare(MeshPacket packet, ByteBuffer vertices) {
         int size = MeshPacketEncoder.QUAD_BYTES, count = vertices.remaining() / size;
         var decoded = MeshPacketEncoder.decode(packet);

@@ -28,17 +28,18 @@ import net.minecraft.core.world.chunk.ChunkLoader;
 import net.minecraft.core.world.chunk.ChunkSection;
 
 /**
- * The jobs of the {@link ChunkPipeline}, see {@link ColumnJob}. Workers run them.
+ * What workers do in each {@link ColumnJob}.
  *
- * Before a job starts the pipeline has reserved what it needs, so the slow part of each runs without
- * the lock. The job takes the lock at its end, to put the result into the graph.
+ * <p>The {@link ChunkPipeline} has reserved the columns before a job starts, so its slow part runs without the lock. Only at
+ * its end does the job take the lock, to release the columns and put the result into the {@link ColumnGraph}.
  */
 final class ColumnWork {
     private static final System.Logger LOG = System.getLogger("BTA Optimisations");
-    /** {@link ColumnLightSolver} leaves out the sky if the world has a ceiling. */
     private static final int SECTIONS = 16;
-
-    private static final int PAGE = 4096;
+    /** Bytes of light in a section. */
+    private static final int PAGE_LENGTH = 4096;
+    /** Columns to give back to the pool with each new one. More while the pool is running low. */
+    private static final int RECYCLED_PER_JOB = 4, RECYCLED_PER_JOB_WHEN_LOW = 12;
 
     private final ChunkPipeline pipeline;
     private final World world;
@@ -79,7 +80,7 @@ final class ColumnWork {
 
     // ---- Reading and writing the save.
 
-    /** Writes the chunk with BTA's own code, in this thread. */
+    /** Saves the chunk with BTA's code on this thread. */
     void save(Chunk chunk) {
         try {
             storage.saveChunk(world, chunk);
@@ -97,7 +98,7 @@ final class ColumnWork {
     /** The column from the save, or null if it has never been saved. */
     Chunk load(int x, int z) {
         try {
-            // An unloaded column may still be on its way to the region file.
+            // It may have been unloaded only just now, and not be in the save yet.
             for (Chunk unsaved; (unsaved = claimUnsaved(x, z)) != null; ) save(unsaved);
             while (SaveThread.hasToWrite(world, x, z)) LockSupport.parkNanos(200_000);
             Chunk chunk = storage.loadChunk(world, x, z);
@@ -110,6 +111,7 @@ final class ColumnWork {
         }
     }
 
+    /** Takes a version of this column that is not saved yet, or returns null. */
     private Chunk claimUnsaved(int x, int z) {
         lock.lock();
         try {
@@ -127,7 +129,7 @@ final class ColumnWork {
         Chunk chunk = load(column.x, column.z);
         if (chunk == null) {
             chunk = workerWorld.generate(column.x, column.z);
-            // Identical terrain can be generated again at any time.
+            // Nobody has to save it, because it can be generated again.
             chunk.isModified = false;
         }
         UnlitLava.find(chunk, ColumnLightSolver.findLightSources(chunk));
@@ -141,9 +143,9 @@ final class ColumnWork {
         }
     }
 
-    /** Gives the memory of columns that have left to the pool, which this job is about to take from. */
+    /** Gives memory of unloaded columns to the pool, because this job is about to take some. */
     private void recycleMemory() {
-        int most = ChunkMemoryPool.runningLow() ? 12 : 4;
+        int most = ChunkMemoryPool.runningLow() ? RECYCLED_PER_JOB_WHEN_LOW : RECYCLED_PER_JOB;
         long oldestActivity = ChunkMemoryPool.oldestActivity();
         ChunkMemoryPool.recycleSome(oldestActivity);
         List<RetiredColumn> unused;
@@ -189,7 +191,7 @@ final class ColumnWork {
         }
     }
 
-    /** Leaves each block update with the column it is in. {@link Column#scheduledTicks} has the format. */
+    /** Gives each tick to the column that it is in. See {@link Column#scheduledTicks} for the format. */
     private void keepScheduledTicks(int[] ticks) {
         for (int i = 0; i < ticks.length; i += 4) {
             Column column = graph.get(ticks[i] >> 4, ticks[i + 2] >> 4);
@@ -199,13 +201,13 @@ final class ColumnWork {
         }
     }
 
-    /** Tells the chunk, its block entities and, once it leaves the workers, its entities which world they are in. */
+    /** Tells the chunk and everything in it which world they are in. */
     static void setOwner(Chunk chunk, World world, boolean loaded) {
         ChunkHooks.of(chunk).btaopt$setWorld(world);
         chunk.isLoaded = loaded;
         if (!chunk.tileEntityMap.isEmpty())
             for (TileEntity blockEntity : chunk.tileEntityMap.values()) blockEntity.worldObj = world;
-        // Features may drop items. Those belong to the world their column ends up in.
+        // Entities must never see the world of a worker. The decorator can leave some, such as dropped items.
         if (world instanceof WorkerWorld) return;
         for (int i = 0; i < SECTIONS; i++) {
             var entities = chunk.getSection(i).entities;
@@ -230,7 +232,6 @@ final class ColumnWork {
         try {
             column.busy = false;
             column.lightSources = null;
-            // A light pass may have finished while the write was pending.
             graph.undoLightAround(column);
         } finally {
             lock.unlock();
@@ -284,7 +285,7 @@ final class ColumnWork {
         return !world.getWorldType().hasCeiling();
     }
 
-    /** Puts the light into the chunk and returns the arrays that were there and that nobody shares. */
+    /** Puts the light into the chunk. Returns the old arrays, with null for those that other chunks also use. */
     private static byte[][] replaceLight(Chunk chunk, byte[][] pages) {
         var oldPages = new byte[SECTIONS][];
         boolean differs = false;
@@ -292,7 +293,7 @@ final class ColumnWork {
             var section = chunk.getSection(i);
             byte[] page = pages[i], old = section.lightData;
             if (!differs) differs = page == null ? old != null && !isAllDark(old) : !Arrays.equals(page, old);
-            if (old != null && old.length == PAGE && !SharedLightPages.isShared(old)) oldPages[i] = old;
+            if (old != null && old.length == PAGE_LENGTH && !SharedLightPages.isShared(old)) oldPages[i] = old;
             section.lightData = page;
         }
         if (differs) chunk.isModified = true;
@@ -305,28 +306,30 @@ final class ColumnWork {
     }
 
     /**
-     * Notes what the game thread would otherwise have to look for block by block: whether any block reacts
-     * when its column loads, and which quarters of each section have blocks with random ticks.
+     * Finds out whether any block reacts when its column loads, and where the blocks with random ticks are. The game thread
+     * would otherwise have to look at every block for that.
      */
     private static void noteBlockTraits(Chunk chunk) {
-        boolean quiet = true;
-        // BTA skips air. If another mod gives it ticks, the shortcut would be wrong.
-        boolean bandsKnown = chunk.getClass() == Chunk.class && !Blocks.shouldTick[0];
+        boolean ignoresLoading = true;
+        // RandomTickBands never looks for air, so it would be wrong if another mod gives random ticks to air.
+        boolean areBandsKnown = chunk.getClass() == Chunk.class && !Blocks.shouldTick[0];
         long bands = 0;
         for (int i = 0; i < SECTIONS; i++) {
             var section = chunk.getSection(i);
-            if (quiet && section.blocks != null) quiet = !BlockTraits.anyReactsToLoading(section.blocks);
+            if (ignoresLoading && section.blocks != null)
+                ignoresLoading = !BlockTraits.anyReactsToLoading(section.blocks);
             if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != chunk)
-                bandsKnown = false;
-            if (bandsKnown) bands |= (long) RandomTickBands.inSection(section.blocks, Blocks.shouldTick) << (i << 2);
+                areBandsKnown = false;
+            // Each section has four of the 64 bits, the lowest section the lowest four.
+            if (areBandsKnown) bands |= (long) RandomTickBands.inSection(section.blocks, Blocks.shouldTick) << (i << 2);
         }
-        ChunkHooks.of(chunk).btaopt$setIgnoresLoading(quiet);
-        if (bandsKnown) ChunkHooks.of(chunk).btaopt$setTickBands(bands);
+        ChunkHooks.of(chunk).btaopt$setIgnoresLoading(ignoresLoading);
+        if (areBandsKnown) ChunkHooks.of(chunk).btaopt$setTickBands(bands);
     }
 
     /**
-     * Light for columns that are saved before their surroundings are finished. This mod solves them again
-     * when they load. Without it BTA uses what is stored. Lock held, and no job is running.
+     * Computes light for columns that have to be saved before their neighbours are finished. We compute it again when they
+     * load, so this is only for somebody who opens the world without the mod. Lock held, and no job may be running.
      */
     void solveTemporaryLight(List<Column> columns) {
         var solvers = ThreadLocal.withInitial(ColumnLightSolver::new);
@@ -335,10 +338,10 @@ final class ColumnWork {
             var lightSources = new int[9][];
             for (int i = 0; i < 9; i++) {
                 Column neighbour = column.neighbours[i];
-                // A column that does not exist yet most likely resembles this one.
+                // In place of a neighbour that is not there, use this column. It probably looks similar.
                 boolean exists = neighbour != null && neighbour.hasTerrain();
                 chunks[i] = exists ? neighbour.chunk : column.chunk;
-                // Its light would wake lava that is dark in the original.
+                // But without its lights, because they would also light up lava that has to stay dark.
                 lightSources[i] = exists ? ColumnLightSolver.findLightSources(chunks[i]) : new int[0];
             }
             byte[][] pages = solvers.get().solve(chunks, lightSources, hasSky(), sunlightPage);

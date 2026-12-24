@@ -25,35 +25,41 @@ abstract class RegionFileCacheMixin {
     private static File opt$world;
 
     @Unique
-    private static int opt$rx, opt$rz;
+    private static int opt$regionX, opt$regionZ;
 
     /** The same reference that BTA's map has, so that the file can still be closed when nobody uses it. */
     @Unique
     private static Reference<RegionFile> opt$last;
 
+    /**
+     * The last region file, if this chunk belongs into it. A region has 32 x 32 chunks: {@code x >> 5} divides by 32 and
+     * says which region it is, and {@code x & 31} is the place in it.
+     */
+    @Unique
+    private static RegionFile opt$lastIfItHas(File world, int x, int z) {
+        if (world != opt$world || opt$regionX != x >> 5 || opt$regionZ != z >> 5 || opt$last == null) return null;
+        return opt$last.get();
+    }
+
     @Inject(method = "chunkExists", at = @At("HEAD"), cancellable = true, allow = 1)
     private static void opt$exists(File world, int x, int z, CallbackInfoReturnable<Boolean> cir) {
-        if (world == opt$world && opt$rx == x >> 5 && opt$rz == z >> 5 && opt$last != null) {
-            RegionFile region = opt$last.get();
-            if (region != null) cir.setReturnValue(region.chunkExists(x & 31, z & 31));
-        }
+        RegionFile region = opt$lastIfItHas(world, x, z);
+        if (region != null) cir.setReturnValue(region.chunkExists(x & 31, z & 31));
     }
 
     @Inject(method = "loadRegionFileFromCoords", at = @At("HEAD"), cancellable = true, allow = 1)
     private static void opt$recent(File world, int x, int z, CallbackInfoReturnable<RegionFile> cir) {
-        if (world == opt$world && opt$rx == x >> 5 && opt$rz == z >> 5 && opt$last != null) {
-            RegionFile loaded = opt$last.get();
-            if (loaded != null) cir.setReturnValue(loaded);
-        }
+        RegionFile region = opt$lastIfItHas(world, x, z);
+        if (region != null) cir.setReturnValue(region);
     }
 
     @Inject(method = "loadRegionFileFromCoords", at = @At("RETURN"), require = 2, allow = 2)
     private static void opt$remember(File world, int x, int z, CallbackInfoReturnable<RegionFile> cir) {
         if (world == null || world.getClass() != File.class) return;
         opt$world = world;
-        opt$rx = x >> 5;
-        opt$rz = z >> 5;
-        opt$last = cache.get(new File(new File(world, "region"), "r." + opt$rx + "." + opt$rz + ".mcr"));
+        opt$regionX = x >> 5;
+        opt$regionZ = z >> 5;
+        opt$last = cache.get(new File(new File(world, "region"), "r." + opt$regionX + "." + opt$regionZ + ".mcr"));
     }
 
     @Inject(method = "flushCache", at = @At("HEAD"), allow = 1)

@@ -86,7 +86,8 @@ abstract class RandomTicksMixin {
         for (LongIterator positions = positionsToUpdate.iterator(); positions.hasNext(); ) {
             long position = positions.nextLong();
             TickSlicer.yieldPoint();
-            Chunk chunk = stream.find((int) position, (int) (position >> 32));
+            int chunkX = (int) position, chunkZ = (int) (position >> 32);
+            Chunk chunk = stream.find(chunkX, chunkZ);
             if (chunk == null) continue;
             int random = opt$draw();
             if (caveSoundCounter == 0) opt$playCaveSound(world, chunk, random);
@@ -100,7 +101,10 @@ abstract class RandomTicksMixin {
         }
     }
 
-    /** BTA's own random numbers for this, which are quicker than Java's. */
+    /**
+     * BTA's own random numbers for this. The callers take a few bits from different places of the number for each
+     * coordinate, where dividing by 256 and by 4,096 leaves out the lowest 8 and 12 bits.
+     */
     @Unique
     private int opt$draw() {
         updateLCG = updateLCG * 3 + 1013904223;
@@ -137,6 +141,8 @@ abstract class RandomTicksMixin {
             for (int i = 0; i < ticksPerSection; i++) {
                 int random = opt$draw();
                 if (nothingReacts && !Audit.ON) continue;
+                // Looks wrong, but has to be the same as in BTA. Java adds before it applies &, so this is not a height
+                // within the section. RandomTickBands.reachableFrom has the heights that it gives.
                 int y = random / 4096 & 15 + section * 16;
                 boolean mayReact = (hooks.btaopt$tickBands() & RandomTickBands.bandOf(y)) != 0;
                 if (!mayReact && !Audit.ON) continue;

@@ -24,10 +24,14 @@ public final class LateBackground {
     /** Covers the screen with one triangle. Null if the GPU cannot test for the depth of the clear. */
     static ShaderProgram program;
 
+    private static final int TRIANGLE_VERTICES = 3;
+
     private static final RenderTarget target = new RenderTarget();
     private static float[] color;
-    /** Whether the background still has to be drawn, and whether draws belong to it at the moment. */
-    private static boolean waiting, aside;
+    /** Whether the background still has to be drawn. */
+    private static boolean isPending;
+    /** Whether the draws of the game belong to it at the moment. */
+    private static boolean isAside;
 
     static void open() {
         if (!gpu.hasDepthBounds) return;
@@ -58,11 +62,11 @@ public final class LateBackground {
         color = RenderPasses.clearColor(current);
         target.color = current.color;
         target.depth = current.depth;
-        waiting = true;
+        isPending = true;
     }
 
     private static boolean isPossible() {
-        if (program == null || waiting || PictureComparison.withoutShortcuts()) return false;
+        if (program == null || isPending || PictureComparison.withoutShortcuts()) return false;
         var current = RenderTargets.current();
         boolean clearsEverything =
                 !scissorTest && depthWrite && clearDepth == 1 && colorMask == PipelineState.ALL_CHANNELS;
@@ -71,23 +75,23 @@ public final class LateBackground {
 
     /** Whether the following draws belong to the background. They keep their order among themselves. */
     public static void setAside(boolean on) {
-        if (!waiting || on == aside) return;
-        aside = on;
+        if (!isPending || on == isAside) return;
+        isAside = on;
         recorder.setAside(on);
         // They are recorded at another time, so neither part may rely on what the other one has bound.
         draws.bound.forget();
     }
 
     static boolean isAside() {
-        return aside;
+        return isAside;
     }
 
     /** Fills in the background wherever nothing has been drawn. Later draws may blend with it. */
     public static void finish() {
-        if (!waiting) return;
+        if (!isPending) return;
         if (PROFILE) FrameTimes.enter("sky");
         setAside(false);
-        waiting = false;
+        isPending = false;
         int width = target.color.width, height = target.color.height;
         try (var stack = MemoryStack.stackPush()) {
             RenderPasses.begin(stack, target);
@@ -96,7 +100,7 @@ public final class LateBackground {
         recorder.viewport(0, 0, width, height, 0);
         recorder.scissor(0, 0, width, height);
         recorder.constants(ShaderBindings.FILL_COLOUR, color);
-        recorder.draw(0, 3, 1);
+        recorder.draw(0, TRIANGLE_VERTICES, 1);
         recorder.addLate();
         draws.bound.forget();
     }

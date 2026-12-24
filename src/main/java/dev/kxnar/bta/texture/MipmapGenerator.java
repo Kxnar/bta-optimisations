@@ -7,9 +7,9 @@ import net.fabricmc.loader.api.FabricLoader;
 import org.lwjgl.opengl.GL41;
 
 /**
- * Smaller versions of a texture for blocks that are far away, each half as wide and high as the one before. Has
- * the same pixels as {@code Texture.generateMipmaps}, but goes through them line by line, and keeps the result
- * for the next session. The atlas has a million pixels.
+ * Makes the smaller versions of a texture (mipmaps) that are used for blocks far away. Each is half as wide and high as the
+ * one before. Gives the same pixels as {@code Texture.generateMipmaps}, but faster, because it goes through them in the
+ * order in which they are in memory. The result is also kept for the next session.
  */
 public final class MipmapGenerator {
     private static final int MAX_LEVELS = 8;
@@ -19,9 +19,9 @@ public final class MipmapGenerator {
     /**
      * Uploads the image and all smaller versions to the texture that is bound.
      *
-     * @param buffer for the upload, with space for the image
-     * @param smooth whether to mix four pixels to one, or just take the first
-     * @return false if nothing was done
+     * @param buffer scratch space, large enough for the image
+     * @param smooth whether to mix four pixels into one. Otherwise the first of them is used
+     * @return false if nothing was done, because BTA has to do it
      */
     public static boolean generate(ByteBuffer buffer, BufferedImage image, int levels, boolean smooth) {
         int width = image.getWidth(), height = image.getHeight();
@@ -37,10 +37,10 @@ public final class MipmapGenerator {
             file.writeAsync(rgba);
         }
 
-        for (int level = 0, at = 0; level <= levels; level++) {
+        for (int level = 0, offset = 0; level <= levels; level++) {
             int levelWidth = width >> level, levelHeight = height >> level, size = levelWidth * levelHeight * 4;
-            buffer.clear().put(rgba, at, size).flip();
-            at += size;
+            buffer.clear().put(rgba, offset, size).flip();
+            offset += size;
             GL41.glTexImage2D(
                     GL41.GL_TEXTURE_2D,
                     level,
@@ -57,7 +57,7 @@ public final class MipmapGenerator {
         return true;
     }
 
-    /** All versions one after the other, with four bytes per pixel as OpenGL wants them. */
+    /** Returns all versions one after the other, in the format of {@link Picture#writeRgba}. */
     static byte[] build(int[] argb, int width, int height, int levels, boolean smooth) {
         int pixels = 0;
         for (int level = 0; level <= levels; level++) pixels += (width >> level) * (height >> level);
@@ -73,8 +73,8 @@ public final class MipmapGenerator {
     }
 
     /**
-     * Transparent pixels have a colour too, and it shows at the edges once they are mixed with others. So in each
-     * square of this size they get the colour of the first pixel that can be seen, going down column by column.
+     * Even a transparent pixel has a colour, often black, and mixing it with its neighbours would give dark edges. So in each
+     * square of this size, transparent pixels get the colour of the first visible one.
      */
     private static void colourTransparentPixels(int[] argb, int width, int height, int size) {
         for (int top = 0; top + size <= height; top += size)
@@ -88,8 +88,9 @@ public final class MipmapGenerator {
             }
     }
 
-    /** 0 if all pixels of the square are transparent. */
+    /** Returns 0 if all pixels of the square are transparent. */
     private static int firstVisible(int[] argb, int width, int left, int top, int size) {
+        // Goes column by column like BTA, although lines would be faster. Another order can find another pixel.
         for (int x = left; x < left + size; x++)
             for (int y = top; y < top + size; y++) {
                 int pixel = argb[y * width + x];
@@ -110,7 +111,10 @@ public final class MipmapGenerator {
         return to;
     }
 
-    /** {@code Texture.blendColor}: the average of two pixels, where a transparent one has little influence. */
+    /**
+     * The same as {@code Texture.blendColor}: the average of two pixels, in which the more transparent one counts less. If
+     * one of them is completely transparent, the colour is that of the other.
+     */
     static int blend(int first, int second) {
         int alpha1 = first >>> 24, alpha2 = second >>> 24;
         int alpha = (alpha1 + alpha2) / 2;

@@ -57,20 +57,22 @@ final class VulkanTexture {
     /** Starts anew with undefined content. */
     void allocate(int width, int height, int format, boolean mipmaps) {
         release();
-        int most = gpu.largestImage;
+        int max = gpu.maxImageSize;
         need(
-                width > 0 && height > 0 && width <= most && height <= most,
+                width > 0 && height > 0 && width <= max && height <= max,
                 "a texture cannot have " + width + "x" + height + " pixels");
         this.width = width;
         this.height = height;
         this.format = format;
         boolean isDepth = format == VK_FORMAT_D32_SFLOAT;
         aspect = isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+        // Each level has half the size, down to 1. That makes as many levels as the size has bits: 9 for 256.
         levels = mipmaps ? 32 - Integer.numberOfLeadingZeros(Math.max(width, height)) : 1;
         layout = VK_IMAGE_LAYOUT_UNDEFINED;
         version++;
         opacity = isDepth ? null : new TextureOpacity(width, height);
-        int drawnTo = isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        int attachmentUsage =
+                isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         try (var stack = MemoryStack.stackPush()) {
             var info = VkImageCreateInfo.calloc(stack)
                     .sType$Default()
@@ -82,14 +84,14 @@ final class VulkanTexture {
                     .usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT
                             | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
                             | VK_IMAGE_USAGE_SAMPLED_BIT
-                            | drawnTo);
+                            | attachmentUsage);
             info.extent().set(width, height, 1);
             var out = stack.mallocLong(1);
             check(vkCreateImage(gpu.device, info, null, out));
             id = out.get(0);
-            var needed = VkMemoryRequirements.malloc(stack);
-            vkGetImageMemoryRequirements(gpu.device, id, needed);
-            memory = gpu.memory.allocateForImage(stack, needed);
+            var requirements = VkMemoryRequirements.malloc(stack);
+            vkGetImageMemoryRequirements(gpu.device, id, requirements);
+            memory = gpu.memory.allocateForImage(stack, requirements);
             check(vkBindImageMemory(gpu.device, id, memory, 0));
             view = createView(stack, levels);
             target = levels == 1 ? view : createView(stack, 1);
@@ -114,12 +116,12 @@ final class VulkanTexture {
         if (id == 0) return;
         RenderPasses.end();
         resetSampler();
-        long image = id, itsMemory = memory, itsView = view, itsTarget = target;
+        long oldImage = id, oldMemory = memory, oldView = view, oldTarget = target;
         submissions.whenDone(() -> {
-            if (itsTarget != itsView) vkDestroyImageView(gpu.device, itsTarget, null);
-            vkDestroyImageView(gpu.device, itsView, null);
-            vkDestroyImage(gpu.device, image, null);
-            vkFreeMemory(gpu.device, itsMemory, null);
+            if (oldTarget != oldView) vkDestroyImageView(gpu.device, oldTarget, null);
+            vkDestroyImageView(gpu.device, oldView, null);
+            vkDestroyImage(gpu.device, oldImage, null);
+            vkFreeMemory(gpu.device, oldMemory, null);
         });
         id = view = target = memory = 0;
     }
@@ -186,11 +188,11 @@ final class VulkanTexture {
 
     /** Whether shaders only get texels of the first level as they are, and never a mix of several. */
     boolean isSampledExactly() {
-        boolean nearest = minFilter == GL_NEAREST
+        boolean isNearest = minFilter == GL_NEAREST
                 || minFilter == GL_NEAREST_MIPMAP_NEAREST
                 || minFilter == GL_NEAREST_MIPMAP_LINEAR;
         boolean onlyFirstLevel = !usesMipmaps() || firstLevel == 0 && lastUsedLevel() == 0;
-        return magFilter == GL_NEAREST && nearest && onlyFirstLevel;
+        return magFilter == GL_NEAREST && isNearest && onlyFirstLevel;
     }
 
     boolean repeats() {
@@ -199,13 +201,13 @@ final class VulkanTexture {
 
     long sampler() {
         if (sampler != 0) return sampler;
-        boolean linear =
+        boolean isLinear =
                 minFilter == GL_LINEAR || minFilter == GL_LINEAR_MIPMAP_NEAREST || minFilter == GL_LINEAR_MIPMAP_LINEAR;
         boolean mixesLevels = minFilter == GL_NEAREST_MIPMAP_LINEAR || minFilter == GL_LINEAR_MIPMAP_LINEAR;
         try (var stack = MemoryStack.stackPush()) {
             var info = VkSamplerCreateInfo.calloc(stack)
                     .sType$Default()
-                    .minFilter(linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
+                    .minFilter(isLinear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
                     .magFilter(magFilter == GL_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST)
                     .mipmapMode(mixesLevels ? VK_SAMPLER_MIPMAP_MODE_LINEAR : VK_SAMPLER_MIPMAP_MODE_NEAREST)
                     .addressModeU(addressMode(wrapX))
@@ -244,7 +246,7 @@ final class VulkanTexture {
 
     private void barrier(int next) {
         Barriers.image(this, next);
-        copies.ordered();
+        copies.afterBarrier();
     }
 
     /** Describes a copy between a buffer and an area of a level. */
@@ -263,16 +265,16 @@ final class VulkanTexture {
                 "the update of a texture does not fit into it");
         version++;
         int bytes = width * height * 4;
-        int at = submissions.reserve(bytes, 16);
-        ByteBuffer to = submissions.data();
+        int offset = submissions.reserve(bytes, 16);
+        ByteBuffer out = submissions.data();
         switch (pixelFormat) {
-            case GL_RGBA -> to.put(at, pixels, pixels.position(), bytes);
+            case GL_RGBA -> out.put(offset, pixels, pixels.position(), bytes);
             case GL_RGB -> {
-                for (int i = 0, j = pixels.position(); i < bytes; i += 4, j += 3) {
-                    to.put(at + i, pixels.get(j));
-                    to.put(at + i + 1, pixels.get(j + 1));
-                    to.put(at + i + 2, pixels.get(j + 2));
-                    to.put(at + i + 3, (byte) 255);
+                for (int rgba = offset, rgb = pixels.position(); rgba < offset + bytes; rgba += 4, rgb += 3) {
+                    out.put(rgba, pixels.get(rgb));
+                    out.put(rgba + 1, pixels.get(rgb + 1));
+                    out.put(rgba + 2, pixels.get(rgb + 2));
+                    out.put(rgba + 3, (byte) 255);
                 }
             }
             default -> throw new IllegalStateException("pixel format " + pixelFormat);
@@ -281,23 +283,23 @@ final class VulkanTexture {
             if (pixelFormat == GL_RGBA) opacity.put(x, y, width, height, pixels);
             else if (!opacity.isSolid) opacity = null;
         }
-        copies.add(at, level, x, y, width, height);
+        copies.add(offset, level, x, y, width, height);
     }
 
     /** Waits for the GPU, and then copies four bytes per pixel to the buffer's position. */
     void read(int level, int x, int y, int width, int height, ByteBuffer out) {
         int bytes = width * height * 4;
         RenderPasses.end();
-        var readable = gpu.memory.createMapped(bytes);
+        var copy = gpu.memory.createMapped(bytes);
         try (var stack = MemoryStack.stackPush()) {
             layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             var area = VkBufferImageCopy.calloc(1, stack);
             describe(area.get(0), 0, level, x, y, width, height);
-            vkCmdCopyImageToBuffer(submissions.commands(), id, layout, readable.id, area);
+            vkCmdCopyImageToBuffer(submissions.commands(), id, layout, copy.id, area);
             submissions.finish();
-            out.put(out.position(), readable.mapped, 0, bytes);
+            out.put(out.position(), copy.mapped, 0, bytes);
         } finally {
-            readable.free();
+            copy.free();
         }
     }
 

@@ -14,7 +14,7 @@ public final class RenderTargets {
     /** BTA's framebuffer for the game, while its last pass is left out, and the one whose depth goes with it. */
     private static int gameFramebuffer = NONE, gameDepth = NONE;
     /** BTA's framebuffer for the world, while the pass over it is left out, and where that would have drawn to. */
-    private static int worldFramebuffer = NONE, worldGoesTo;
+    private static int worldFramebuffer = NONE, worldDestination;
 
     private static final RenderTarget redirectedGame = new RenderTarget(), redirectedWorld = new RenderTarget();
 
@@ -36,7 +36,7 @@ public final class RenderTargets {
     /** Draws to this framebuffer go to the image of the other one, which can itself be redirected. */
     public static void redirectWorld(int framebuffer, int destination) {
         worldFramebuffer = framebuffer;
-        worldGoesTo = destination;
+        worldDestination = destination;
     }
 
     public static void endWorld() {
@@ -55,7 +55,7 @@ public final class RenderTargets {
 
     static RenderTarget of(int framebuffer) {
         if (framebuffer == worldFramebuffer) {
-            redirectedWorld.color = of(worldGoesTo).color;
+            redirectedWorld.color = of(worldDestination).color;
             redirectedWorld.depth = framebuffers.get(framebuffer).depth;
             return redirectedWorld;
         }

@@ -19,19 +19,18 @@ import net.minecraft.client.render.texturepack.TexturePack;
 import net.minecraft.client.render.texturepack.TexturePackDefault;
 
 /**
- * The images of blocks and items, which BTA puts together to an atlas at startup and when the texture pack
- * changes. There are some two thousand, and BTA opens and decodes most of them twice. We do it once, and keep the
- * pixels for the next session.
+ * Keeps the decoded images of blocks and items for the next session. BTA puts them together to an atlas at startup and when
+ * the texture pack changes. There are about two thousand, and BTA opens and decodes most of them twice.
  *
- * <p>They are found by the content of the PNG file. So a changed image is decoded again, wherever it comes from.
+ * <p>An image is found by the content of its PNG file. So if a file changes, it is decoded again.
  */
 public final class AtlasPixelCache {
-    /** Larger ones are decoded each time. There are only a few, and they would fill the file. */
-    private static final int MAX_FILE = 128 << 10, MAX_PIXELS = 256 * 1024;
-    /** For all of them together, which is what {@link CacheFile.Kind#ATLAS} allows. */
-    private static final int MAX_BYTES = 16 << 20;
+    /** Larger images are decoded each time. There are only a few, and they would fill the cache. */
+    private static final int MAX_PNG_BYTES = 128 << 10, MAX_PIXELS = 256 * 1024;
+    /** What {@link CacheFile.Kind#ATLAS} allows for all of them together. */
+    private static final int MAX_CACHE_BYTES = 16 << 20;
 
-    /** The cache for the reload that is going on. */
+    /** Set while this thread reads the images for an atlas. */
     private static final ThreadLocal<AtlasPixelCache> CURRENT = new ThreadLocal<>();
 
     private static CompletableFuture<AtlasPixelCache> preloaded;
@@ -66,11 +65,12 @@ public final class AtlasPixelCache {
     }
 
     private final CacheFile file;
-    /** What the last session left, and what was needed in this reload. */
+    /** What was in the file, and what was needed since {@link #begin}. */
     private final Map<Source, Picture> saved = new HashMap<>(), used = new LinkedHashMap<>();
 
     private final Map<String, Picture> byPath = new HashMap<>();
-    private int usedBytes = 4;
+    /** How large the file with {@link #used} will be. It begins with the number of images, which is an int. */
+    private int usedBytes = Integer.BYTES;
 
     public AtlasPixelCache(Path game) {
         file = new CacheFile(game, CacheFile.Kind.ATLAS, "atlas-2", new byte[0]);
@@ -84,7 +84,7 @@ public final class AtlasPixelCache {
         preloaded = CompletableFuture.supplyAsync(() -> new AtlasPixelCache(game));
     }
 
-    /** The cache for a reload, or null if there can be none. */
+    /** Returns the cache for making an atlas, or null if a mod decodes images in its own way. */
     public static AtlasPixelCache begin() {
         var ready = preloaded;
         preloaded = null;
@@ -94,7 +94,7 @@ public final class AtlasPixelCache {
                 : new AtlasPixelCache(FabricLoader.getInstance().getGameDir());
     }
 
-    /** Uses this cache for all images that this part of the reload reads. */
+    /** Runs something that reads images, and has it use this cache. */
     public void during(Runnable part) {
         CURRENT.set(this);
         try {
@@ -110,16 +110,16 @@ public final class AtlasPixelCache {
     public static InputStream open(TexturePack pack, String path) {
         var cache = CURRENT.get();
         if (cache == null) return pack.getResourceAsStream(path);
-        boolean ours = pack.getClass() == TexturePackDefault.class && path.startsWith("/");
-        if (ours) {
+        boolean isFromDefaultPack = pack.getClass() == TexturePackDefault.class && path.startsWith("/");
+        if (isFromDefaultPack) {
             if (cache.byPath.containsKey(path)) return new ImageStream(InputStream.nullInputStream(), path);
-            // Most blocks have no picture for the other layers of the atlas, and asking is faster than trying.
+            // Most blocks only have a few of the images that BTA looks for, and hasFile is faster than an exception.
             if (!pack.hasFile(path)) return null;
         }
         var stream = pack.getResourceAsStream(path);
-        // The stream of a mod may do more than give us the file.
-        boolean plain = stream != null && stream.getClass().getClassLoader() == null;
-        return plain ? new ImageStream(stream, ours ? path : null) : stream;
+        // Only for streams of Java itself. That of a mod may do more than read a file.
+        boolean isPlain = stream != null && stream.getClass().getClassLoader() == null;
+        return isPlain ? new ImageStream(stream, isFromDefaultPack ? path : null) : stream;
     }
 
     /** For {@code Textures.readImageUnhandled}. */
@@ -149,7 +149,7 @@ public final class AtlasPixelCache {
             if (image == null) return null;
             picture = Picture.copyOf(image);
         }
-        if (png.length <= MAX_FILE && picture.argb().length <= MAX_PIXELS) {
+        if (png.length <= MAX_PNG_BYTES && picture.argb().length <= MAX_PIXELS) {
             if (path != null) byPath.put(path, picture);
             remember(source, picture);
         }
@@ -157,8 +157,9 @@ public final class AtlasPixelCache {
     }
 
     private void remember(Source source, Picture picture) {
-        int bytes = 12 + source.png.length + picture.argb().length * 4;
-        if (usedBytes + bytes > MAX_BYTES) return;
+        int sizes = 3 * Integer.BYTES;
+        int bytes = sizes + source.png.length + picture.argb().length * 4;
+        if (usedBytes + bytes > MAX_CACHE_BYTES) return;
         if (used.putIfAbsent(source, picture) == null) usedBytes += bytes;
     }
 
@@ -168,9 +169,10 @@ public final class AtlasPixelCache {
                 Arrays.equals(picture.argb(), Picture.copyOf(image).argb()));
     }
 
-    // ---- The file: how many there are, then for each the two sizes, the PNG file and the pixels.
+    // ---- The format of the file: the number of images, and for each the length of the PNG file, the width, the
+    // height, the PNG file itself and the pixels.
 
-    /** The reload is done. Keeps what it needed for the next session, unless something went wrong. */
+    /** To be called when the atlas is done. Writes the file, unless something went wrong or nothing is new. */
     public void finish(boolean success) {
         if (!success || used.keySet().equals(saved.keySet())) return;
         var out = ByteBuffer.allocate(usedBytes);

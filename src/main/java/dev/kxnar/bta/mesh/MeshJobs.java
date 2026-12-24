@@ -11,17 +11,17 @@ import java.util.function.ToDoubleFunction;
 import net.minecraft.core.world.World;
 
 /**
- * Jobs from when {@link MeshScheduler} makes them until they are done. Workers take the nearest one. The game thread may
- * also take jobs, while it waits for something that the player has just done.
+ * The jobs that {@link MeshScheduler} has made and that are not shown yet. Workers take the nearest one. The game thread
+ * helps with urgent ones.
  */
 final class MeshJobs implements WorkerPool.Source {
     /** Guards the two queues, {@link #running}, and what {@link MeshJob} says. */
     private final Object lock = new Object();
 
     private final MeshJobQueue waiting = new MeshJobQueue();
-    /** Those that the current frame waits for. */
+    /** Jobs that the current frame waits for. */
     private final ArrayDeque<MeshJob> urgent = new ArrayDeque<>();
-    /** How many jobs threads are busy with. */
+    /** How many jobs are being worked on. */
     private int running;
 
     private final ConcurrentLinkedQueue<MeshJob> finished = new ConcurrentLinkedQueue<>();
@@ -34,7 +34,7 @@ final class MeshJobs implements WorkerPool.Source {
     // For the option trace.
     private long sectionsBuilt, nanosSpent;
 
-    /** There must not be any jobs. */
+    /** Only call this while there are no jobs. */
     void setWorld(World world) {
         this.world = world;
         if (!hasJoined) WorkerPool.joinFirst(this);
@@ -57,7 +57,7 @@ final class MeshJobs implements WorkerPool.Source {
         WorkerPool.wakeForUrgentJob();
     }
 
-    /** Puts a job in front of all others if no thread has begun with it. */
+    /** Moves a job in front of all others, unless a thread has already taken it. */
     void makeUrgent(MeshJob job) {
         boolean wasWaiting;
         synchronized (lock) {
@@ -67,9 +67,9 @@ final class MeshJobs implements WorkerPool.Source {
     }
 
     /**
-     * Has a job build more sections.
+     * Adds sections to a job.
      *
-     * @return false if a thread has begun with it, so that it is too late for that
+     * @return false if a thread has already taken it
      */
     boolean extend(MeshJob job, int sections) {
         synchronized (lock) {
@@ -79,7 +79,6 @@ final class MeshJobs implements WorkerPool.Source {
         }
     }
 
-    /** Sorts them again after the player has moved. */
     void updateDistances(ToDoubleFunction<MeshJob> distance) {
         synchronized (lock) {
             waiting.updateDistances(distance);
@@ -93,7 +92,7 @@ final class MeshJobs implements WorkerPool.Source {
         }
     }
 
-    /** Forgets all jobs, and waits for those that a thread has begun with. */
+    /** Drops all jobs. Returns once no thread is working on one. */
     void cancelAll() {
         boolean isInterrupted = false;
         synchronized (lock) {
@@ -116,12 +115,12 @@ final class MeshJobs implements WorkerPool.Source {
         return !finished.isEmpty();
     }
 
-    /** Returns a job that is done, or null. */
+    /** A job that is done, or null. */
     MeshJob takeFinished() {
         return finished.poll();
     }
 
-    /** Works on an urgent job, or waits for one that another thread works on. Returns after a short time in any case. */
+    /** Runs an urgent job, or else waits briefly for another thread to finish one. */
     void helpWithUrgentJobs() {
         var job = take(WorkerPool.URGENT);
         if (job != null) {
@@ -133,7 +132,7 @@ final class MeshJobs implements WorkerPool.Source {
         waiter = null;
     }
 
-    // ---- Any thread.
+    // ---- For the workers.
 
     @Override
     public boolean work(Worker worker, int kind) {
@@ -185,7 +184,8 @@ final class MeshJobs implements WorkerPool.Source {
         } catch (MeshScratch.NeedsGameThread expected) {
             return SectionMesh.RETRY;
         } catch (RuntimeException | AssertionError failure) {
-            // On a worker the world can change in the middle of a build. On the game thread the failure is real.
+            // On a worker, the game may have changed the world in the middle of the build. The game thread has no such
+            // excuse.
             if (!onWorker) throw failure;
             if (!hasReported || Audit.ON) {
                 hasReported = true;

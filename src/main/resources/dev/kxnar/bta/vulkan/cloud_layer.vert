@@ -8,8 +8,7 @@ layout(location = 1) out vec2 texturePosition;
 layout(location = 2) flat out vec4 colour;
 
 void main() {
-    int corner = gl_VertexIndex & 3;
-    vec2 side = vec2((corner + 1) >> 1 & 1, corner >> 1) * 2.0 - 1.0;
+    vec2 side = squareCorner(gl_VertexIndex & 3) * 2.0 - 1.0;  // -1 or 1
     bool top = gl_InstanceIndex == 1;
     vec2 cell = side * extent;
     // BTA moves the top down by a tiny bit, so that it does not fight with the walls.

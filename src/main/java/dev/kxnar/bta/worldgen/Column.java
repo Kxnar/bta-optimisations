@@ -7,14 +7,13 @@ import java.util.List;
 import net.minecraft.core.world.chunk.Chunk;
 
 /**
- * One column of the world on its way through the {@link ChunkPipeline}, and for as long as it is
- * loaded afterwards. Everything but {@link #x} and {@link #z} is guarded by the lock of the
- * pipeline, except that a job may use the chunks of the columns it has reserved.
+ * One column of the world, from when the {@link ChunkPipeline} begins with it until it is dropped from memory. Hold the
+ * lock of the pipeline to use anything but {@link #x} and {@link #z}. Only a job may use the chunks of the columns that it
+ * has reserved without the lock.
  */
 public final class Column {
     // The stages, in order. Code compares them with < and >=.
 
-    /** Nothing but a place in the graph. */
     static final int EMPTY = 0;
     /** Has terrain, either generated or read from the save. */
     static final int TERRAIN = 1;
@@ -25,9 +24,8 @@ public final class Column {
     /** Part of the world. Belongs to the game thread, and no worker writes to it. */
     static final int LIVE = 4;
 
-    /** {@link #listIndex} of a column in neither list. */
+    // Values of listIndex that are not a position.
     static final int IN_NO_LIST = -1;
-    /** {@link #listIndex} of a column in the list of empty ones, which does not keep positions. */
     static final int IN_EMPTY_LIST = -2;
 
     public final int x, z;
@@ -39,24 +37,27 @@ public final class Column {
 
     /** How many of the nine {@link #neighbours} have terrain, and how many are decorated. */
     int neighboursWithTerrain, neighboursDecorated;
-    /** How many of the nine have only decorated neighbours. Nothing can write to such a column any more. */
+    /**
+     * How many of the nine are final, which means that all of their own neighbours are decorated. Nothing can write to such
+     * a column any more, except {@link DistantWrites}.
+     */
     int neighboursFinal;
 
     /** A job is writing to this column, or the game thread has not let go of it yet. */
     boolean busy;
-    /** Jobs that are reading this column. */
+    /** How many jobs are reading this column. */
     int readers;
-    /** No longer in the graph. */
+    /** No longer in the {@link ColumnGraph}. */
     boolean dropped;
 
-    /** Position in {@link ColumnGraph}'s list of columns in progress, or one of the constants above. */
+    /** The position in the list of columns in progress of the {@link ColumnGraph}, or one of the constants above. */
     int listIndex = IN_NO_LIST;
 
     boolean inFinishedList;
     /** The order in which empty columns get terrain, see {@link LoadArea#score}. Lower comes first. */
     long priority;
 
-    /** Blocks that shine, or null if they have to be looked for again. */
+    /** See {@link dev.kxnar.bta.lighting.ColumnLightSolver#findLightSources}. Null if unknown. */
     int[] lightSources;
     /** {@link ChunkHooks#btaopt$edits} of the chunk when {@link #lightSources} were found. */
     int lightSourcesEditCount;
@@ -67,7 +68,10 @@ public final class Column {
 
     /** Blocks that structures further away have placed here and that are not in the chunk yet, or null. */
     List<DistantWrites> distantWrites;
-    /** Block updates that decoration asked for, four numbers each: x, y, z and delay &lt;&lt; 14 | block id. */
+    /**
+     * The ticks that the decorator scheduled, four numbers for each: x, y, z, and the block id in the lowest
+     * {@link dev.kxnar.bta.world.BlockCells#ID_BITS} bits with the delay above it.
+     */
     IntArrayList scheduledTicks;
 
     Column(int x, int z) {

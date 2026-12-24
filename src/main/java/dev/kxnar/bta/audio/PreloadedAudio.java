@@ -12,22 +12,22 @@ import paulscode.sound.SoundBuffer;
 import paulscode.sound.SoundSystemConfig;
 
 /**
- * A sound that BTA loads completely before it plays it. If decoding takes long, the result is kept for the next
- * session. The decoder still opens the file itself, and we look at its content on the way.
+ * Keeps decoded sounds for the next session if decoding takes long. Only for sounds that BTA decodes completely before it
+ * plays them.
  */
 public final class PreloadedAudio {
-    /** Sizes of a sound file in bytes. Short sounds are decoded fast enough, and long ones are music. */
-    private static final int SMALLEST = 64 << 10, LARGEST = 2 << 20;
-    /** Size of a decoded sound in bytes. */
-    private static final int WORTH_KEEPING = 512 << 10;
+    /** In bytes. Smaller files are decoded fast enough, and larger ones are music. */
+    private static final int MIN_FILE_SIZE = 64 << 10, MAX_FILE_SIZE = 2 << 20;
+    /** In bytes. */
+    private static final int MIN_DECODED_SIZE = 512 << 10;
 
     /** The sound that this thread is about to open. */
     private static final ThreadLocal<PreloadedAudio> OPENING = new ThreadLocal<>();
 
-    /** The content of its file, if it is one that we keep. */
+    /** The content of the file, or null if this sound is not worth keeping. */
     private byte[] source;
 
-    /** Opens a sound file for the decoder. */
+    /** To be called in place of {@code conn.getInputStream()} in the decoder. Reads the file and then rewinds it. */
     public static InputStream open(URLConnection conn) throws IOException {
         InputStream stream = conn.getInputStream();
         var load = OPENING.get();
@@ -36,7 +36,7 @@ public final class PreloadedAudio {
                 || conn.getClass().getClassLoader() != null
                 || !stream.markSupported()) return stream;
         long size = conn.getContentLengthLong();
-        if (size < SMALLEST || size > LARGEST) return stream;
+        if (size < MIN_FILE_SIZE || size > MAX_FILE_SIZE) return stream;
         stream.mark((int) size + 1);
         try {
             byte[] raw = stream.readNBytes((int) size + 1);
@@ -65,7 +65,7 @@ public final class PreloadedAudio {
         byte[] ready = cache.read();
         if (ready == null) {
             var sound = codec.readAll();
-            if (sound != null && sound.audioData != null && sound.audioData.length >= WORTH_KEEPING)
+            if (sound != null && sound.audioData != null && sound.audioData.length >= MIN_DECODED_SIZE)
                 cache.writeAsync(sound.audioData);
             return sound;
         }

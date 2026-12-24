@@ -19,11 +19,12 @@ import net.minecraft.core.world.pos.ChunkPosc;
 import net.minecraft.core.world.pos.ChunkTilePosc;
 
 /**
- * The columns that a {@link WorkerWorld} consists of: the nine that the worker holds, and a private copy of any other that
- * a labyrinth or the like reaches. What was written to the copies is passed on as {@link DistantWrites}.
+ * The columns that a {@link WorkerWorld} consists of. These are the nine that the worker has reserved. A large structure
+ * such as a labyrinth can reach further, and then it gets a copy of the column out there. What it changes in the copy
+ * becomes {@link DistantWrites}.
  */
 final class WorkerChunkProvider implements ChunkProvider {
-    /** Stands for columns that are too far away. Nothing can be written to it, while BTA's empty chunk would remember. */
+    /** A chunk that ignores everything that is written to it. */
     private static final class Nowhere extends Chunk {
         Nowhere(World world) {
             super(world, new ChunkPos(0, 0));
@@ -71,18 +72,17 @@ final class WorkerChunkProvider implements ChunkProvider {
         }
     }
 
-    /** Labyrinths can be this many columns wide. */
-    private static final int FURTHEST_COPY = 12;
+    /** In columns. Enough for the widest labyrinth. */
+    private static final int MAX_COPY_DISTANCE = 12;
 
     private WorkerWorld world;
-    /** What is given out for columns that are too far away. */
+    /** Stands for all columns that are too far away. */
     private Chunk nowhere;
-    /** By z and then x. */
+    /** Row by row, in the order of {@link Column#neighbours}. */
     private final Chunk[] held = new Chunk[9];
 
     private int centreX, centreZ;
     private boolean isDecorating;
-    /** The thread that decorates. */
     private Thread owner;
 
     private final List<CopiedColumn> copies = new ArrayList<>();
@@ -114,7 +114,7 @@ final class WorkerChunkProvider implements ChunkProvider {
         return result;
     }
 
-    /** Whether a block can be written straight into the arrays of this column. */
+    /** Whether the arrays of this chunk belong to the worker. */
     boolean isWritable(Chunk chunk) {
         return chunk != nowhere;
     }
@@ -132,11 +132,11 @@ final class WorkerChunkProvider implements ChunkProvider {
     }
 
     private Chunk copyOutside(int x, int z) {
-        // Something that a feature created may still look here after its column went live.
+        // An entity or block entity that the decorator made may still know this world after its column has gone live.
         if (!isDecorating
                 || TickSlicer.logicalThread() != owner
-                || Math.abs(x - centreX) > FURTHEST_COPY
-                || Math.abs(z - centreZ) > FURTHEST_COPY) return nowhere;
+                || Math.abs(x - centreX) > MAX_COPY_DISTANCE
+                || Math.abs(z - centreZ) > MAX_COPY_DISTANCE) return nowhere;
         for (CopiedColumn copied : copies) if (copied.copy.pos.x == x && copied.copy.pos.z == z) return copied.copy;
         CopiedColumn copied = new CopiedColumn(world, world.pipeline.terrainAt(world, x, z), x, z);
         copies.add(copied);
@@ -202,10 +202,9 @@ final class WorkerChunkProvider implements ChunkProvider {
     @Override
     public void unloadAllChunks() {}
 
-    /** A writable copy of a column that somebody else owns. */
+    /** A copy of a column that somebody else owns, and of how it was at first. */
     private static final class CopiedColumn {
         final Chunk copy;
-        /** By section, as they were at first. Null if there was nothing. */
         private final short[][] originalBlocks = new short[16][];
 
         private final byte[][] originalData = new byte[16][];
@@ -219,7 +218,7 @@ final class WorkerChunkProvider implements ChunkProvider {
             copy.variety = base.variety;
             for (int i = 0; i < 16; i++) {
                 ChunkSection from = base.getSection(i), to = copy.getSection(i);
-                // Read once each, as the owner may exchange them at any time.
+                // Read each field only once, because the owner may put something else there at any time.
                 short[] blocks = from.blocks;
                 var data = from.data;
                 byte[] light = from.lightData;
@@ -235,7 +234,7 @@ final class WorkerChunkProvider implements ChunkProvider {
             }
         }
 
-        /** The cells that are different now, or null if none are. */
+        /** What is different now, or null if nothing is. */
         DistantWrites changes() {
             var cells = new IntArrayList();
             for (int i = 0; i < 16; i++) {
@@ -247,7 +246,7 @@ final class WorkerChunkProvider implements ChunkProvider {
                     int id = BlockCells.id(section.blocks, cell);
                     int data = section.data == null ? 0 : section.data.data[cell] & 255;
                     if (id == oldId && data == oldData) continue;
-                    cells.add(i << 12 | cell);
+                    cells.add(i << 12 | cell); // 4096 = 1 << 12 cells per section
                     cells.add(id << 8 | data);
                 }
             }

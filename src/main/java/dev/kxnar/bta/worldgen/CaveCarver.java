@@ -20,11 +20,11 @@ import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
 /**
  * Carves the same caves as BTA's CavesLargeFeature, but walks along each tunnel only once.
  *
- * A tunnel may reach columns up to 8 away from the one it starts in. So for each column BTA walks along all tunnels
- * that start in the 17x17 columns around it. The way of a tunnel does not depend on the column at hand. Here the
- * tunnels are kept, see {@link CaveTunnel}, and each column only tests their steps and carves.
+ * <p>A tunnel can reach columns up to 8 away from the one it starts in. So BTA walks along all tunnels that start in the
+ * 17x17 columns around each new column, 289 times the same tunnels in the end. Here the steps of each tunnel are kept (see
+ * {@link CaveTunnel}), and a new column only has to carve where they come near it.
  *
- * There is one of these for each world. Workers share it.
+ * <p>There is one of these for each world, which all workers share.
  */
 public final class CaveCarver {
     /** Mixed into CavesLargeFeature. */
@@ -36,30 +36,35 @@ public final class CaveCarver {
 
     /** How many columns away a tunnel can start. */
     static final int RADIUS = 8;
-    /** Side of the table of start columns. More than any view needs, so columns seldom push each other out. */
+    /** A power of two, and wider than most views, so that two columns seldom want the same place. */
     private static final int TABLE_SIDE = 128;
 
+    /** Caves below this height are filled with lava. */
     private static final int LAVA_BELOW = 10;
+
     private static final CaveTunnel[] NONE = new CaveTunnel[0];
 
-    /** From inclusive, to exclusive. */
+    /** @param maxY the first height that is not included */
     private record Heights(int minY, int maxY) {}
 
     /** All tunnels that start in a column. */
-    private record Start(int x, int z, CaveTunnel[] tunnels) {}
+    private record StartColumn(int x, int z, CaveTunnel[] tunnels) {}
 
     private final long seed, seedX, seedZ;
-    /** The ids of the blocks that the ocean is made of, and the same by id. Null if caves need not avoid it. */
+    /** Ids of the blocks that the ocean is made of. */
     private final int[] oceanBlocks;
-
+    /** By block id. Null if caves do not have to avoid the ocean. */
     private final boolean[] isOcean;
-    /** For each range of heights, a table by the lower bits of the column. Whatever is missing there is found again. */
-    private final Map<Heights, AtomicReferenceArray<Start>> starts = new ConcurrentHashMap<>();
+    /** For each range of heights, a table by the lowest bits of the position. If something is missing, it is made again. */
+    private final Map<Heights, AtomicReferenceArray<StartColumn>> starts = new ConcurrentHashMap<>();
 
     private final CaveMemory memory = new CaveMemory();
     /**
-     * Biomes of the first column of the world by height, z and x. BTA asks for the biome with coordinates within the
-     * column at hand, as if that were the first one. That is a mistake, but it decides what covers the caves.
+     * The biomes of column 0, 0 of the world, by height, z and x.
+     *
+     * <p>All caves of the world get their floor from these. BTA looks for the biome at the position within the column
+     * instead of the position in the world, so it always ends up in column 0, 0. It looks like a bug, and fixing it would
+     * change every cave with an open roof, so leave it the hell alone.
      */
     private final Biome[] biomes = new Biome[256 * 256];
 
@@ -76,7 +81,7 @@ public final class CaveCarver {
         }
     }
 
-    /** Gives the memory for the tunnels back. */
+    /** Gives the memory back. No worker may be using this any more. */
     void release() {
         memory.release();
     }
@@ -110,7 +115,7 @@ public final class CaveCarver {
         return copy;
     }
 
-    /** The tunnels that start in a column. Same arithmetic and random numbers as in BTA. */
+    /** The tunnels that start in a column. Every random number has to be drawn exactly as in BTA. */
     private CaveTunnel[] findTunnels(int chunkX, int chunkZ, Heights heights) {
         var random = new SingleThreadRandom((long) chunkX * seedX + (long) chunkZ * seedZ ^ seed);
         int caves = random.nextInt(random.nextInt(random.nextInt(40) + 1) + 1);
@@ -137,19 +142,20 @@ public final class CaveCarver {
         return tunnels.toArray(NONE);
     }
 
-    /** Carves all tunnels that reach one column. */
+    /** The column that is being carved. */
     private final class Column {
+        /** Values of {@link #ocean}. */
         private static final byte UNKNOWN = 0, DRY = 1, HAS_OCEAN = 2;
 
         final WorkerWorld world;
         final int chunkX, chunkZ;
-        /** The blocks of the column by section, and how many in each are not air. */
+        /** See {@link GeneratedBlocks}. */
         final short[][] blocks;
 
         final int[] counts;
         final Heights heights;
         final double centreX, centreZ;
-        /** For each section, one of the constants above. */
+        /** By section. */
         final byte[] ocean = new byte[16];
 
         Column(WorkerWorld world, int chunkX, int chunkZ, GeneratedBlocks target, Heights heights) {
@@ -168,10 +174,10 @@ public final class CaveCarver {
             for (int x = chunkX - RADIUS; x <= chunkX + RADIUS; x++)
                 for (int z = chunkZ - RADIUS; z <= chunkZ + RADIUS; z++) {
                     int slot = (x & TABLE_SIDE - 1) * TABLE_SIDE + (z & TABLE_SIDE - 1);
-                    Start start = table.get(slot);
-                    // Two workers may both find the same tunnels. That does no harm.
+                    StartColumn start = table.get(slot);
+                    // Two workers may both do this for the same column. They get the same result, so that is fine.
                     if (start == null || start.x != x || start.z != z)
-                        table.set(slot, start = new Start(x, z, findTunnels(x, z, heights)));
+                        table.set(slot, start = new StartColumn(x, z, findTunnels(x, z, heights)));
                     for (CaveTunnel tunnel : start.tunnels) follow(tunnel);
                 }
         }
@@ -182,17 +188,17 @@ public final class CaveCarver {
             double maxRadiusSquared = tunnel.maxRadius * tunnel.maxRadius;
             double[] steps = tunnel.steps;
             byte[] stepsLeft = tunnel.stepsLeft;
-            for (int i = 0, at = tunnel.base; i < tunnel.stepCount; i++, at += CaveTunnel.NUMBERS_PER_STEP) {
-                double x = steps[at], z = steps[at + 2], width = steps[at + 3];
+            for (int i = 0, step = tunnel.base; i < tunnel.stepCount; i++, step += CaveTunnel.NUMBERS_PER_STEP) {
+                double x = steps[step], z = steps[step + 2], width = steps[step + 3];
                 double dx = x - centreX, dz = z - centreZ, left = stepsLeft[i] & 255;
-                // Too far away to come back in the steps that are left. The branches go no further either.
+                // Each step is one block long. If this tunnel cannot come back, neither can its branches.
                 if (dx * dx + dz * dz - left * left > maxRadiusSquared) return;
-                // Written as in BTA, because another order of these sums could round to another result.
+                // Do not simplify: these sums have to round exactly as in BTA.
                 if (x < centreX - 16.0 - width * 2.0
                         || z < centreZ - 16.0 - width * 2.0
                         || x > centreX + 16.0 + width * 2.0
                         || z > centreZ + 16.0 + width * 2.0) continue;
-                if (carve(x, steps[at + 1], z, width, width * tunnel.flatten) && tunnel.room) return;
+                if (carve(x, steps[step + 1], z, width, width * tunnel.flatten) && tunnel.isRoom) return;
             }
             if (tunnel.firstBranch != null) {
                 follow(tunnel.firstBranch);
@@ -200,7 +206,7 @@ public final class CaveCarver {
             }
         }
 
-        /** Carves an ellipsoid, unless that would let the ocean in. */
+        /** Carves an ellipsoid. Returns false and does nothing if that would let the ocean in. */
         private boolean carve(double centreX, double centreY, double centreZ, double width, double height) {
             int blockX = chunkX * 16, blockZ = chunkZ * 16;
             int lowX = Math.max(0, MathHelper.floor(centreX - width) - blockX - 1);
@@ -220,7 +226,7 @@ public final class CaveCarver {
                     for (int y = highY - 1; y >= lowY; y--) {
                         double dy = ((double) y + 0.5 - centreY) / height;
                         if (!(dy > -0.7) || !(dx * dx + dy * dy + dz * dz < 1.0)) continue;
-                        // BTA cuts one block above the cell it tests.
+                        // Not a mistake here: BTA tests one block and carves the one above it.
                         int id = block(x, y + 1, z) & BlockCells.ID_MASK;
                         if (BlockTraits.IS_SURFACE[id]) surface = true;
                         if (!BlockTraits.IS_CARVED[id]) continue;
@@ -235,37 +241,36 @@ public final class CaveCarver {
             return true;
         }
 
-        /** Where a cave has cut through the surface, its floor becomes the surface. */
+        /** Where a cave has cut through the grass, puts grass on the floor of the cave. */
         private void coverFloor(int x, int y, int z) {
             Biome biome;
             if (y < 0 || y > 255) biome = world.getBlockBiome(x, y, z);
             else {
-                int at = y << 8 | z << 4 | x;
-                biome = biomes[at];
-                if (biome == null) biomes[at] = biome = world.getBlockBiome(x, y, z);
+                int cell = y << 8 | z << 4 | x;
+                biome = biomes[cell];
+                if (biome == null) biomes[cell] = biome = world.getBlockBiome(x, y, z);
             }
             var surface = biome.getSurfaceProperties();
             if (block(x, y, z) == surface.getFillerBlock().id())
                 set(x, y, z, surface.getTopBlock().id());
         }
 
-        /** Whether there is ocean on the faces of this box. BTA only looks at the faces, and so does this. */
+        /** Whether there is ocean on one of the six faces of this box. BTA does not look inside it. */
         private boolean touchesOcean(int lowX, int highX, int lowY, int highY, int lowZ, int highZ) {
             int lowest = Math.max(lowY - 1, Math.max(heights.minY, 0));
             int highest = Math.min(highY + 1, Math.min(heights.maxY, 256) - 1);
-            // If air counts as ocean, looking for sections with ocean in them does not help.
-            boolean possible = isOcean[0];
-            for (int section = lowest >> 4; !possible && section <= highest >> 4; section++)
-                possible = hasOcean(section);
-            if (!possible) return false;
+            boolean mayTouch = isOcean[0]; // air, which hasOcean cannot find in a section without an array
+            for (int section = lowest >> 4; !mayTouch && section <= highest >> 4; section++)
+                mayTouch = hasOcean(section);
+            if (!mayTouch) return false;
             for (int x = lowX; x < highX; x++)
                 for (int z = lowZ; z < highZ; z++) {
-                    boolean side = x == lowX || x == highX - 1 || z == lowZ || z == highZ - 1;
+                    boolean isOnSideFace = x == lowX || x == highX - 1 || z == lowZ || z == highZ - 1;
                     for (int y = highY + 1; y >= lowY - 1; y--) {
                         if (y >= heights.minY && y < heights.maxY && isOcean[block(x, y, z) & BlockCells.ID_MASK])
                             return true;
-                        // From the top face straight to the bottom one.
-                        if (y != lowY - 1 && !side) y = lowY;
+                        // Skips the inside: from the top face straight to the bottom one.
+                        if (y != lowY - 1 && !isOnSideFace) y = lowY;
                     }
                 }
             return false;
@@ -298,7 +303,7 @@ public final class CaveCarver {
             if (id == 0 && ids[cell] != 0) counts[section]--;
             else if (id != 0 && ids[cell] == 0) counts[section]++;
             ids[cell] = (short) id;
-            // The lava in low caves is the ocean of some world types.
+            // In some world types the ocean is lava, and carving low caves adds more of it.
             if (isOcean != null && isOcean[id & BlockCells.ID_MASK]) ocean[section] = HAS_OCEAN;
         }
     }

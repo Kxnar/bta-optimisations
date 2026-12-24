@@ -12,12 +12,18 @@ public final class BlockCells {
     private BlockCells() {}
 
     public static final int ID_BITS = 14;
-    /** More than any id. Tables by id have this length, so a masked id is always a valid index. */
+    /** More than any id. If a table has this length, {@code cell & ID_MASK} is always a valid index. */
     public static final int ID_COUNT = 1 << ID_BITS;
-    /** What to keep of a cell to get its block id. */
+    /** {@code cell & ID_MASK} is the block id: the lowest 14 bits are 1, and {@code &} keeps only those. */
     public static final int ID_MASK = ID_COUNT - 1;
 
-    /** Where a block is within its section. Coordinates in the world are fine. */
+    /**
+     * Where a block is in the arrays of its section. Takes coordinates in the world as well as in the section.
+     *
+     * <p>A section is 16 blocks wide, and {@code & 15} keeps the lowest four bits of a number, which is where in its section
+     * it is: 35 & 15 = 3, and -1 & 15 = 15. The result is these three numbers of four bits next to each other, yyyyzzzzxxxx.
+     * So adding 1 goes to the next block along x, adding 16 along z, and adding 256 goes up.
+     */
     public static int index(int x, int y, int z) {
         return (y & 15) << 8 | (z & 15) << 4 | x & 15;
     }

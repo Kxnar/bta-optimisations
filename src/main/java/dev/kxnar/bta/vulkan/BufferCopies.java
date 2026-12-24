@@ -11,16 +11,16 @@ import org.lwjgl.vulkan.VkBufferCopy;
  * pair per section of terrain, the GPU would do them one at a time.
  */
 final class BufferCopies {
-    private static final int MOST = 512;
-    private static final VkBufferCopy.Buffer regions = VkBufferCopy.calloc(MOST);
+    private static final int MAX_REGIONS = 512;
+    private static final VkBufferCopy.Buffer regions = VkBufferCopy.calloc(MAX_REGIONS);
     /** All that wait have the same source and destination. */
     private static long source, destination;
 
     private BufferCopies() {}
 
     static void add(long from, long to, long fromOffset, long toOffset, long bytes) {
-        boolean fits = regions.position() < MOST && from == source && to == destination;
-        if (regions.position() > 0 && !fits) finish();
+        boolean canJoin = regions.position() < MAX_REGIONS && from == source && to == destination;
+        if (regions.position() > 0 && !canJoin) finish();
         source = from;
         destination = to;
         regions.get().set(fromOffset, toOffset, bytes);

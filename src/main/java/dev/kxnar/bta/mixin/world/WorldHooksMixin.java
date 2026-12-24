@@ -54,7 +54,7 @@ abstract class WorldHooksMixin implements WorldHooks {
     }
 
     @Override
-    public boolean btaopt$tickingBlockEntities() {
+    public boolean btaopt$isTickingBlockEntities() {
         return updatingTileEntities;
     }
 }

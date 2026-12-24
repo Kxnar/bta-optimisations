@@ -22,15 +22,15 @@ class AnimationSchedulerTest {
                 seen.clear();
                 float part = 0;
                 for (int f = random.nextInt(8); f > 0; f--)
-                    seen.addAll(frames.due(part = Math.min(1, part + random.nextFloat() / 3)));
+                    seen.addAll(frames.takeDue(part = Math.min(1, part + random.nextFloat() / 3)));
                 seen.addAll(frames.tick(textures));
                 assertEquals(textures, seen);
             }
             seen.clear();
-            seen.addAll(frames.due(0.8f));
+            seen.addAll(frames.takeDue(0.8f));
             assertEquals(textures, seen);
             frames.clear();
-            assertTrue(frames.due(1).isEmpty() && frames.tick(textures).isEmpty());
+            assertTrue(frames.takeDue(1).isEmpty() && frames.tick(textures).isEmpty());
         }
     }
 }

@@ -31,6 +31,10 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 /** One section of BTA's grid. Shows the mesh that {@link MeshScheduler} has built for it. */
 @Mixin(value = ChunkRendererMultiDraw.class, remap = false)
 abstract class SectionRendererMixin extends ChunkRenderer implements SectionGrid.SectionRenderer {
+    /** The bits of both passes, solid and translucent. */
+    @Unique
+    private static final int opt$ALL_PASSES = 0b11;
+
     @Shadow
     @Final
     private TerrainRendererMultiDraw terrainRenderer;
@@ -64,6 +68,7 @@ abstract class SectionRendererMixin extends ChunkRenderer implements SectionGrid
     @Unique
     private void opt$draw(int pass, MeshPacket packet) {
         if (packet == null) return;
+        // One bit for each pass, set while the section has nothing to draw in it. This clears the bit of this pass.
         emptyBitSet &= ~(1 << pass);
         // With Vulkan, TerrainRenderer draws it.
         if (RendererChoice.VULKAN) return;
@@ -77,7 +82,7 @@ abstract class SectionRendererMixin extends ChunkRenderer implements SectionGrid
     public void btaopt$show(SectionMesh mesh, ChunkStreamer provider) {
         if (!RendererChoice.VULKAN) terrainRenderer.chunkDeleted((ChunkRendererMultiDraw) (Object) this);
         ++updates;
-        emptyBitSet = 3;
+        emptyBitSet = opt$ALL_PASSES;
         opt$draw(0, mesh.solid);
         opt$draw(1, mesh.translucent);
         if (mesh.tiles != null || !renderableBlockEntities.isEmpty()) opt$showBlockEntities(mesh.tiles, provider);
@@ -94,22 +99,23 @@ abstract class SectionRendererMixin extends ChunkRenderer implements SectionGrid
     /** Block entities that draw themselves, such as chests. The renderer has a list of those of all sections. */
     @Unique
     private void opt$showBlockEntities(short[] cells, ChunkStreamer provider) {
-        var now = new ArrayList<TileEntity>();
+        var found = new ArrayList<TileEntity>();
         if (cells != null) {
             var chunk = provider != null ? provider.peek(pos.x >> 4, pos.z >> 4) : null;
             if (chunk == null) chunk = getWorld().getChunk(new ChunkPos(pos.x >> 4, pos.z >> 4), false);
-            var at = new ChunkTilePos();
+            var position = new ChunkTilePos();
             for (short cell : cells) {
-                at.set(cell & 15, pos.y + (cell >> 8), cell >> 4 & 15);
-                TileEntity tile = chunk.getTileEntity(at);
-                if (tile != null && TileEntityRenderDispatcher.instance.hasRenderer(tile)) now.add(tile);
+                // Takes the numbers apart that BlockCells.index has put together: yyyyzzzzxxxx.
+                position.set(cell & 15, pos.y + (cell >> 8), cell >> 4 & 15);
+                TileEntity tile = chunk.getTileEntity(position);
+                if (tile != null && TileEntityRenderDispatcher.instance.hasRenderer(tile)) found.add(tile);
             }
         }
-        if (now.equals(renderableBlockEntities)) return;
-        var before = new HashSet<>(renderableBlockEntities);
+        if (found.equals(renderableBlockEntities)) return;
+        var gone = new HashSet<>(renderableBlockEntities);
         renderableBlockEntities.clear();
-        renderableBlockEntities.addAll(now);
-        for (TileEntity tile : now) if (!before.remove(tile)) globalRenderableBlockEntities.add(tile);
-        if (!before.isEmpty()) globalRenderableBlockEntities.removeAll(before);
+        renderableBlockEntities.addAll(found);
+        for (TileEntity tile : found) if (!gone.remove(tile)) globalRenderableBlockEntities.add(tile);
+        if (!gone.isEmpty()) globalRenderableBlockEntities.removeAll(gone);
     }
 }

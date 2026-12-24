@@ -18,13 +18,11 @@ import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.pos.TilePosc;
 
 /**
- * Draws models made of boxes, which most blocks have, into the mesh of a section. BTA calls {@code
- * StaticBlockModelMojang.renderAttached} for them, and {@code BoxModelMixin} sends those calls here. The vertices are
- * the same to the last bit, but come out much faster: {@link RotatedModel} has the numbers that never change, and
- * {@link SectionCells} has the blocks around.
+ * Draws block models made of boxes, which most blocks have. {@code BoxModelMixin} sends BTA's calls of
+ * {@code StaticBlockModelMojang.renderAttached} here. The vertices are the same to the last bit. This is faster because
+ * {@link RotatedModel} has everything that never changes, and {@link SectionCells} has the blocks around.
  */
 public final class BoxDrawer {
-    /** What we write for a quad: two triangles, so six vertices. */
     private static final int VERTEX_BYTES = 28, QUAD_VERTICES = 6, QUAD_BYTES = QUAD_VERTICES * VERTEX_BYTES;
 
     private static final int WHITE = 0xffffff;
@@ -33,9 +31,9 @@ public final class BoxDrawer {
     private final TessellatorTerrainImpl out;
     private final QuadLighting lighting;
 
-    /** What BTA's models get as the world while a section is being built. Null at other times. */
+    /** The copy of the world that BTA's models are given. Null while no section is being built. */
     private WorldSource world;
-    /** The translation of the tessellator. */
+    /** The tessellator's translation. */
     private double shiftX, shiftZ;
 
     BoxDrawer(SectionCells cells, TessellatorTerrainImpl out) {
@@ -44,7 +42,7 @@ public final class BoxDrawer {
         lighting = new QuadLighting(cells);
     }
 
-    /** The section is that in the cells. */
+    /** Call this after {@link SectionCells#load}. */
     void start(WorldSource world, double shiftX, double shiftZ) {
         this.world = world;
         this.shiftX = shiftX;
@@ -56,7 +54,7 @@ public final class BoxDrawer {
         world = null;
     }
 
-    /** The one that can draw this block, or null if BTA has to do it. */
+    /** The calling thread's drawer, or null if BTA has to draw this block. */
     public static BoxDrawer forBlock(TessellatorGeneral out, WorldSource world, TilePosc pos) {
         var scratch = MeshScratch.current();
         if (scratch == null) return null;
@@ -65,13 +63,15 @@ public final class BoxDrawer {
     }
 
     private boolean canDraw(TilePosc pos) {
-        return ((pos.x() - cells.x | pos.y() - cells.y | pos.z() - cells.z) & ~15) == 0
-                && cells.hasKnownNeighbours(cells.cell(pos.x(), pos.y(), pos.z()));
+        // A number from 0 to 15 only has bits in the lowest four, and a negative one has all the upper bits. So one
+        // test is enough for all six borders.
+        boolean isInSection = ((pos.x() - cells.x | pos.y() - cells.y | pos.z() - cells.z) & ~15) == 0;
+        return isInSection && cells.hasKnownNeighbours(cells.cell(pos.x(), pos.y(), pos.z()));
     }
 
     /**
-     * @param offsetX,offsetY,offsetZ how far the model is from its place, for plants and the like
-     * @param hidesFaces whether to leave out the faces that are behind other blocks
+     * @param offsetX,offsetY,offsetZ how far the model is moved from its place, as with plants
+     * @param hidesFaces whether to leave out faces that touch opaque blocks
      * @return whether there was anything to draw
      */
     public boolean draw(
@@ -87,7 +87,7 @@ public final class BoxDrawer {
         out.data.resizeIfNeeded(model.quads.length * QUAD_BYTES);
         var buffer = out.data.getBuffer();
         int drawn = 0;
-        // Many quads of a model can be hidden by the same neighbour. One bit for each direction.
+        // Many quads of a model can depend on the same neighbour, so remember the answer. One bit per direction.
         int asked = 0, hidden = 0;
         BlockColor colours = null;
         int tint = -1, tintColour = WHITE;
@@ -116,7 +116,7 @@ public final class BoxDrawer {
 
     // ---- Hidden faces.
 
-    /** Whose {@code cullSide} a class of models has. */
+    /** For each class of models: the class whose {@code cullSide} runs. */
     private static final ClassValue<Class<?>> CULL_SIDE = new ClassValue<>() {
         @Override
         protected Class<?> computeValue(Class<?> model) {
@@ -136,7 +136,7 @@ public final class BoxDrawer {
         if (rule == BlockModelGenericLeaves.class) {
             isBehindItself |= GameSettings.LEAVES_QUALITY.value != LeavesQuality.FANCY;
         } else if (rule == BlockModelGenericCullBounderies.class) {
-            // It has more to say about the floor and the ceiling of the world.
+            // This one has special rules for the floor and ceiling of the world.
             if (direction.offsetY() != 0) return source.cullSide(world, pos, direction);
         } else if (rule != BlockModelGeneric.class) {
             return source.cullSide(world, pos, direction);
@@ -157,15 +157,19 @@ public final class BoxDrawer {
         int start = buffer.position();
         double[] corners = quad.corners;
         for (int corner = 0; corner < 4; corner++) {
-            // The additions are in BTA's order, or some of the results would be different.
+            // Keep the additions in BTA's order. Any other order rounds differently.
             float x = (float) (shiftX + (corners[corner * 3] + pos.x() + offsetX));
             float y = (float) (corners[corner * 3 + 1] + pos.y() + offsetY);
             float z = (float) (shiftZ + (corners[corner * 3 + 2] + pos.z() + offsetZ));
             int u = quad.textureBits[corner * 2], v = quad.textureBits[corner * 2 + 1];
 
-            // TessellatorTerrainImpl.addVertex puts one after the other: x, y and z as floats, red, green, blue and
-            // the normal as bytes, u and v as floats, and shade and light as bytes. Here are the same 28 bytes in
-            // three longs and an int.
+            // The 28 bytes that TessellatorTerrainImpl.addVertex writes in 13 calls, here in three longs and an int. It
+            // is fucking hideous, and it is the innermost loop of the whole mesh builder. The first byte is the lowest:
+            //   first   x x x x   y y y y
+            //   second  z z z z   r g b nx
+            //   third   ny nz u u   u u v v
+            //   last    v v shade light
+            // "& 0xffffffffL" keeps a negative int from filling the upper half with ones when it becomes a long.
             long first = Float.floatToRawIntBits(x) & 0xffffffffL | (long) Float.floatToRawIntBits(y) << 32;
             long second = Float.floatToRawIntBits(z) & 0xffffffffL
                     | (colour >>> 16 & 255L) << 32
@@ -175,7 +179,7 @@ public final class BoxDrawer {
             long third = quad.normalY | quad.normalZ << 8 | (u & 0xffffffffL) << 16 | (long) v << 48;
             int last = v >>> 16 | lighting.shades[corner] << 16 | lighting.lights[corner] << 24;
 
-            // The triangles are 0 1 2 and 0 2 3.
+            // The triangles 0 1 2 and 0 2 3, so corners 0 and 2 are written twice.
             switch (corner) {
                 case 0 -> {
                     putVertex(buffer, start, 0, first, second, third, last);
@@ -201,9 +205,7 @@ public final class BoxDrawer {
         buffer.putInt(at + 24, last);
     }
 
-    // ---- For the option audit.
-
-    /** The same as {@link #draw}, but fails if BTA would have drawn something else. */
+    /** For the audit: the same as {@link #draw}, but fails if BTA would have drawn something else. */
     public boolean drawAndCompare(
             BlockModelGeneric<?> source,
             RotatedModel model,

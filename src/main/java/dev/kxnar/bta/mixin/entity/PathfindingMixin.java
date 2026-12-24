@@ -33,18 +33,18 @@ abstract class PathfindingMixin {
     private int opt$id(WorldSource source, int x, int y, int z) {
         if (source.getClass() != ChunkCache.class || y < 0 || y >= 256 || y >= source.getHeightBlocks())
             return source.getBlockId(x, y, z);
-        int cx = x >> 4, cz = z >> 4;
-        if (opt$last == null || (opt$position.x >> 4) != cx || (opt$position.z >> 4) != cz) {
+        int chunkX = x >> 4, chunkZ = z >> 4;
+        if (opt$last == null || (opt$position.x >> 4) != chunkX || (opt$position.z >> 4) != chunkZ) {
             var cache = (ChunkCache) source;
-            if (!cache.isChunkLoaded(cx, cz)) return source.getBlockId(x, y, z);
+            if (!cache.isChunkLoaded(chunkX, chunkZ)) return source.getBlockId(x, y, z);
             opt$last = cache.getChunk(opt$position.set(x, y, z));
         }
         if (opt$last.getClass() != Chunk.class) return source.getBlockId(x, y, z);
-        ChunkSection part = opt$last.getSection(y >> 4);
-        if (part.getClass() != ChunkSection.class) return source.getBlockId(x, y, z);
-        int value = Blocks.getBlock(BlockCells.id(part.blocks, BlockCells.index(x, y, z)))
+        ChunkSection section = opt$last.getSection(y >> 4);
+        if (section.getClass() != ChunkSection.class) return source.getBlockId(x, y, z);
+        int id = Blocks.getBlock(BlockCells.id(section.blocks, BlockCells.index(x, y, z)))
                 .id();
-        if (Audit.ON) Audit.check("blocks on paths", source.getBlockId(x, y, z) == value);
-        return value;
+        if (Audit.ON) Audit.check("blocks on paths", source.getBlockId(x, y, z) == id);
+        return id;
     }
 }

@@ -13,29 +13,29 @@ import net.minecraft.core.world.type.WorldType;
 import net.minecraft.core.world.type.WorldTypes;
 
 /**
- * The ground before there are caves, soil and ores: stone, the sea and bedrock. Gives the same blocks as BTA's
+ * Makes the ground before there are caves, soil and ores: only stone, the sea and bedrock. Gives the same blocks as BTA's
  * TerrainGeneratorOverworld.
  *
- * <p>Noise says how dense the ground is at the corners of cells of 4x8x4 blocks. In between it is interpolated,
- * and there is stone wherever it is above 0. This is faster than BTA because
+ * <p>The world is divided into cells of 4x8x4 blocks. Noise says how dense the ground is at their corners, and in between
+ * the density is interpolated. There is stone wherever it is above 0. This is faster than BTA because
  *
  * <ul>
- *   <li>most cells are inside the ground or in the air as a whole, and are filled without interpolating,
- *   <li>BTA draws a random number for every block to see whether it is bedrock, although only the lowest five
- *       layers can be. The others only have to be skipped,
+ *   <li>most cells are completely inside the ground or in the air, and need no interpolation,
+ *   <li>BTA draws a random number for every block to see whether it is bedrock. Only the lowest five layers can be, so the
+ *       numbers for all others are skipped (see {@link SingleThreadRandom#skip}),
  *   <li>it writes the arrays of the sections directly.
  * </ul>
  */
 public final class BaseTerrain {
 
     private static final int CELL_HEIGHT = 8, BLOCKS_PER_CELL = 4 * CELL_HEIGHT * 4;
-    /** Interpolating between corners that are at least this far from 0 cannot get to the other side by rounding. */
+    /** If all corners are at least this far above or below 0, no rounding error can make a block between them different. */
     private static final double CLEARLY = 1e-6;
+    /** Larger numbers, and NaN, would make rounding errors that are too large for that. */
+    private static final double TOO_LARGE = 1e6;
 
     /**
-     * What the terrain is made of.
-     *
-     * @param minY the lowest layer, which bedrock starts from
+     * @param minY the lowest layer, where the bedrock is
      * @param height a multiple of 8
      * @param seaLevel the lowest layer that has no water
      */
@@ -60,17 +60,18 @@ public final class BaseTerrain {
         }
     }
 
-    /** The result, as in {@link GeneratedBlocks}. */
+    /** The result. See {@link GeneratedBlocks}. */
     final short[][] blocks = new short[16][];
 
     final int[] counts = new int[16];
 
     private final Layout layout;
-    /** At the corners of the cells: 5 by x, 5 by z, and by height as many as fit. */
+    /** At the corners of the cells, by x, z and height. There are 5 corners along x and z, because there are 4 cells. */
     private final double[] density;
 
+    /** How many there are from the bottom to the top. */
     private final int cellsUp, cornersUp;
-    /** For each block of the lowest cell by height, x and z: the last layer that would still be bedrock there. */
+    /** For each block of the lowest cell by height, x and z: it is bedrock if its layer is not above this. */
     private final int[] bedrockTop = new int[BLOCKS_PER_CELL];
 
     BaseTerrain(Layout layout, double[] density) {
@@ -88,7 +89,7 @@ public final class BaseTerrain {
             }
     }
 
-    /** In place of {@code generator.generateTerrain}. */
+    /** Does the same as {@code generator.generateTerrain}, or calls it if something is unusual. */
     public static ChunkGeneratorResult generate(TerrainGenerator generator, Chunk chunk, double[] density) {
         Layout layout = generator.getClass() == TerrainGeneratorOverworld.class ? Layout.of(chunk.world, chunk) : null;
         if (layout == null) return generator.generateTerrain(chunk, density);
@@ -103,10 +104,11 @@ public final class BaseTerrain {
     }
 
     private void makeCell(int cellX, int cellY, int cellZ) {
-        // The lower corners. Each has the upper one next to it.
+        // Indexes of the four lower corners by x and z. The upper corner is always the next one.
         int c00 = (cellX * 5 + cellZ) * cornersUp + cellY, c01 = c00 + cornersUp;
         int c10 = c00 + 5 * cornersUp, c11 = c10 + cornersUp;
-        if (cellY > 0) {
+        boolean mayHaveBedrock = cellY == 0;
+        if (!mayHaveBedrock) {
             if (isGround(c00) && isGround(c01) && isGround(c10) && isGround(c11)) {
                 fillCell(cellX, cellY, cellZ, layout.stone, CELL_HEIGHT);
                 return;
@@ -121,18 +123,18 @@ public final class BaseTerrain {
     }
 
     private boolean isGround(int corner) {
-        return isBetween(density[corner], CLEARLY, 1e6) && isBetween(density[corner + 1], CLEARLY, 1e6);
+        return isBetween(density[corner], CLEARLY, TOO_LARGE) && isBetween(density[corner + 1], CLEARLY, TOO_LARGE);
     }
 
     private boolean isOpen(int corner) {
-        return isBetween(density[corner], -1e6, -CLEARLY) && isBetween(density[corner + 1], -1e6, -CLEARLY);
+        return isBetween(density[corner], -TOO_LARGE, -CLEARLY) && isBetween(density[corner + 1], -TOO_LARGE, -CLEARLY);
     }
 
     private static boolean isBetween(double value, double least, double most) {
         return value > least && value < most;
     }
 
-    /** One block for the lowest layers of a cell. */
+    /** Fills the lowest layers of a cell. */
     private void fillCell(int cellX, int cellY, int cellZ, int id, int layers) {
         if (layers <= 0) return;
         int bottom = layout.minY + cellY * CELL_HEIGHT;
@@ -145,7 +147,7 @@ public final class BaseTerrain {
         counts[bottom >> 4] += layers * 16;
     }
 
-    /** Rounding matters, so every sum has to be made as in BTA. */
+    /** Do not simplify the arithmetic. It has to round exactly as in BTA. */
     private void interpolateCell(int cellX, int cellY, int cellZ, int c00, int c01, int c10, int c11) {
         // The density on the four vertical edges, at the height of the current layer.
         double edge00 = density[c00], edge01 = density[c01], edge10 = density[c10], edge11 = density[c11];

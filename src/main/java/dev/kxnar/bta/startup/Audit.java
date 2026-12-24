@@ -8,9 +8,10 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
- * The option {@code -Dbtaopt.audit=true}. Wherever we get a result in another way than BTA, the audit gets it in BTA's
- * way as well and compares the two while somebody plays. That is slow, so never measure anything with it. When the
- * game ends, it says how often each result was compared. One that is not in this list was not tested at all.
+ * The option {@code -Dbtaopt.audit=true}. Wherever the mod gets a result in another way than BTA, it also gets it in BTA's
+ * way and compares the two while somebody plays. That is slow, so never measure speed with it.
+ *
+ * <p>When the game ends, it prints how often each result was compared. One that is missing there was not tested at all.
  */
 public final class Audit {
     private Audit() {}

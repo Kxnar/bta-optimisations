@@ -3,11 +3,11 @@ package dev.kxnar.bta.mesh;
 import java.util.Arrays;
 
 /**
- * The different quads of one section, apart from which block they belong to and how they are lit. Most quads repeat one
- * of these: the side of a stone block looks the same everywhere.
+ * The different quads of one section, not counting their position and light. Most quads repeat: the side of a stone block
+ * looks the same everywhere, so it is stored once as a template.
  *
- * <p>This is a hash table, and its hash has to be fast, as every quad of a new mesh looks for itself here. If a template
- * is not found, it is simply there twice.
+ * <p>This is a hash table with open addressing. It gives up after a few tries and then stores a template twice, which only
+ * wastes a little space.
  */
 final class QuadTemplates {
     /** Ints per template, and per corner of it. */
@@ -25,26 +25,31 @@ final class QuadTemplates {
 
     private int[] flags = new int[256];
 
-    /** The number of the template in each slot, which counts if it was put there since the last {@link #clear}. */
-    private final int[] numbers = new int[1 << SLOT_BITS], filledIn = new int[1 << SLOT_BITS];
+    /**
+     * The template in each slot of the hash table, and the round in which it was put there. A slot from an earlier round is
+     * empty. So to clear the table, start a new round instead of writing 2048 zeros.
+     */
+    private final int[] numbers = new int[1 << SLOT_BITS], roundOf = new int[1 << SLOT_BITS];
 
     private int round;
-    /** Where the last {@link #find} would have liked to find it, or -1. */
+    /** Where {@link #add} can put the template that {@link #find} did not find, or -1. */
     private int freeSlot;
 
     void clear() {
         count = 0;
-        if (++round == 0) {
-            Arrays.fill(filledIn, 0);
+        boolean isOverflow = ++round == 0;
+        if (isOverflow) {
+            Arrays.fill(roundOf, 0);
             round = 1;
         }
     }
 
     /** The number of an equal template, or -1. */
     int find(int[] template) {
+        // The upper bits of a product are the best mixed ones.
         int slot = hash(template) >>> Integer.SIZE - SLOT_BITS;
         for (int i = 0; i < TRIES; i++, slot = slot + 1 & numbers.length - 1) {
-            if (filledIn[slot] != round) {
+            if (roundOf[slot] != round) {
                 freeSlot = slot;
                 return -1;
             }
@@ -55,9 +60,13 @@ final class QuadTemplates {
         return -1;
     }
 
+    /**
+     * The usual hash in a loop, {@code hash * 31 + next}, has to wait for each step before the next. A sum of products lets
+     * the processor do them all at once. The numbers are large, odd and from well-known hash functions. There is nothing
+     * else to them. The last int of a corner is always 0 here.
+     */
     private static int hash(int[] template) {
         int hash = 0;
-        // Sums of products, because the processor can work on all of them at once.
         for (int corner = 0; corner < WORDS; corner += CORNER_WORDS) {
             hash = hash * 0x01000193
                     + (template[corner] * 0x9e3779b1
@@ -84,7 +93,7 @@ final class QuadTemplates {
         flags[number] = flag;
         if (freeSlot >= 0) {
             numbers[freeSlot] = number;
-            filledIn[freeSlot] = round;
+            roundOf[freeSlot] = round;
         }
         return number;
     }

@@ -23,7 +23,7 @@ final class ShaderCache {
     /** Has to change with the version of shaderc, and with the options below. */
     private static final String FORMAT = "shaderc-lwjgl-3.3.3-vulkan12-auto-locations-main-v1/";
 
-    private static final int SPIR_V_MAGIC = 0x07230203, LEAST_BYTES = 20;
+    private static final int SPIR_V_MAGIC = 0x07230203, SPIR_V_HEADER_BYTES = 20;
     private static long compiler, options;
 
     static void open() {
@@ -52,7 +52,7 @@ final class ShaderCache {
     }
 
     private static long load(MemoryStack stack, byte[] bytes) {
-        if (bytes == null || bytes.length < LEAST_BYTES || bytes.length % Integer.BYTES != 0) return 0;
+        if (bytes == null || bytes.length < SPIR_V_HEADER_BYTES || bytes.length % Integer.BYTES != 0) return 0;
         ByteBuffer code = MemoryUtil.memAlloc(bytes.length);
         try {
             code.put(bytes).flip();

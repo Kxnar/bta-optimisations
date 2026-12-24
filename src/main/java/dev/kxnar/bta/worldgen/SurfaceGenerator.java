@@ -17,19 +17,22 @@ import net.minecraft.core.world.type.WorldType;
 import net.minecraft.core.world.type.WorldTypes;
 
 /**
- * Covers bare stone with grass, sand, gravel and the like, and puts the other stones into it. Gives the same
- * blocks as BTA's SurfaceGeneratorOverworld.generateSurface.
+ * Covers bare stone with grass, sand and the like, and puts basalt, granite and limestone into it. Gives the same blocks as
+ * BTA's SurfaceGeneratorOverworld.generateSurface.
  *
- * It is faster because it skips sections of air, looks up the biome once for each 8 blocks of height and reads the
- * block arrays directly. BTA draws random numbers for almost every block. All of them have to be drawn here as
- * well, or skipped, because the blocks further down depend on them.
+ * <p>It is faster because it skips sections of air, looks up each biome only once and reads the block arrays directly.
+ *
+ * <p>BTA draws random numbers for almost every block, and each number depends on how many were drawn before it. So this
+ * class has to draw or skip exactly as many, even where they do not matter.
  */
 public final class SurfaceGenerator {
-    /** For noise: one array for each of the six kinds, one entry for each block column. */
+    /** For the six kinds of noise, with a number for each block column. */
     private static final ThreadLocal<double[][]> BUFFERS = ThreadLocal.withInitial(() -> new double[6][256]);
 
-    /** No surface block has been chosen yet. */
+    /** In place of a block id, if none has been chosen yet. */
     private static final int UNKNOWN = -1;
+    /** In place of how much soil is left. */
+    private static final int IN_AIR = -1;
 
     private final World world;
     private final int blockX, blockZ;
@@ -39,8 +42,10 @@ public final class SurfaceGenerator {
     private final SingleThreadRandom random;
 
     private final int minY, maxY, lowestSection, highestSection;
-    /** Height of the sea above {@link #minY}, and the blocks that the sea and the ground are made of. */
-    private final int oceanY, oceanBlock, groundBlock;
+    /** Counted from {@link #minY}. */
+    private final int oceanY;
+
+    private final int oceanBlock, groundBlock;
 
     private final StoneLayers.Ids stones =
             new StoneLayers.Ids(Blocks.BASALT.id(), Blocks.PERMAFROST.id(), Blocks.GRANITE.id(), Blocks.LIMESTONE.id());
@@ -71,7 +76,7 @@ public final class SurfaceGenerator {
         random = new SingleThreadRandom(chunk.pos.x * 341873128712L + chunk.pos.z * 132897987541L);
     }
 
-    /** Returns false, without having changed anything, if BTA has to do it because something is unusual. */
+    /** Returns false and changes nothing if something is unusual. Then BTA has to do it. */
     public static boolean generate(
             World world,
             Noise3D beachNoise,
@@ -92,7 +97,6 @@ public final class SurfaceGenerator {
         var sectionBlocks = new short[16][];
         for (int i = lowest; i <= highest; i++) {
             sectionBlocks[i] = result.getSectionBlocks(i);
-            // BTA asks its provider again for each block with an unknown biome.
             for (byte id : sections[i].biome)
                 if (id < 0 || Registries.BIOMES.getItemByNumericId(id) == null) return false;
         }
@@ -126,6 +130,7 @@ public final class SurfaceGenerator {
     private void run(Noise3D beachNoise, Noise3D soilNoise, Noise3D mainNoise, boolean variants) {
         double[][] buffers = BUFFERS.get();
         double[] sandBeach = noise(beachNoise, buffers[0], 1 / 32.0, 1);
+        // The other way around than all the rest: BTA wants a horizontal slice here, at its own magic height.
         double[] gravelBeach =
                 beachNoise.getRegion(buffers[1], blockX, 109.0134, blockZ, 16, 1, 16, 1 / 32.0, 1, 1 / 32.0);
         double[] soil = noise(soilNoise, buffers[2], 1 / 16.0, 1 / 16.0);
@@ -135,7 +140,7 @@ public final class SurfaceGenerator {
 
         for (int z = 0; z < 16; z++)
             for (int x = 0; x < 16; x++) {
-                // The random numbers are drawn in BTA's order, so the order of these lines matters.
+                // Each nextDouble draws the next random number, so the order of these lines matters.
                 int i = z + x * 16;
                 boolean hasSandBeach = sandBeach[i] + random.nextDouble() * 0.2 > 0;
                 boolean hasGravelBeach = gravelBeach[i] + random.nextDouble() * 0.2 > 3;
@@ -145,7 +150,7 @@ public final class SurfaceGenerator {
                     boolean hasBasalt = basalt[i] + random.nextDouble() * 0.2 > 0;
                     boolean hasGranite = granite[i] + random.nextDouble() * 0.2 > 2;
                     boolean hasLimestone = limestone[i] + random.nextDouble() * 0.2 > 3;
-                    // BTA adds z and x here, too.
+                    // z + x is not a typo for i. BTA really reads the noise of some other block column here.
                     layers = new StoneLayers(
                             stones,
                             minY,
@@ -161,13 +166,12 @@ public final class SurfaceGenerator {
             }
     }
 
-    /** Noise for each block column of the chunk. */
     private double[] noise(Noise3D noise, double[] buffer, double scale, double scaleOfThird) {
         return noise.getRegion(buffer, blockX, blockZ, 0, 16, 16, 1, scale, scale, scaleOfThird);
     }
 
     /**
-     * Goes down one block column.
+     * Goes down one block column, from the sky to the bottom of the world.
      *
      * @param soilDepth how many blocks below the surface are soil
      * @param layers the stones below that, or null to leave the ground as it is
@@ -176,16 +180,15 @@ public final class SurfaceGenerator {
             int x, int z, boolean hasSandBeach, boolean hasGravelBeach, int soilDepth, StoneLayers layers) {
         int column = z << 4 | x;
         int startY = Math.min(maxY, (highestSection << 4) + 15);
-        // How much soil is still to come. -1 in the air, 0 in the stone.
-        int soilLeft = -1;
-        // The blocks on the surface and below it.
+        // How many more blocks of soil to place. 0 in the stone below, or IN_AIR.
+        int soilLeft = IN_AIR;
         int topBlock = UNKNOWN, soilBlock = UNKNOWN;
         Biome lastBiome = null;
-        // Random numbers that BTA has drawn by now, but this has not. Nothing has asked for one since.
+        // How many random numbers BTA has drawn that we have not. We only catch up when we need the next one.
         int undrawn = 0;
 
         if (startY < maxY) {
-            // BTA has already been through the air above.
+            // As if we had gone through the air above, which BTA does.
             lastBiome = biomeAt(x, startY + 1, z);
             topBlock = topBlock(lastBiome);
             soilBlock = soilBlock(lastBiome);
@@ -197,7 +200,8 @@ public final class SurfaceGenerator {
             Biome biome = null;
 
             for (int y = highest; y >= lowest; y--) {
-                if (biome == null || (y & 7) == 7) biome = biomeAt(x, y, z);
+                boolean isTopOfBiomeCell = (y & 7) == 7; // biomes are stored for 8 blocks of height
+                if (biome == null || isTopOfBiomeCell) biome = biomeAt(x, y, z);
                 int cell = (y & 15) << 8 | column;
                 int block = blocks[cell];
                 if (block == 0 && (biome != lastBiome || topBlock == UNKNOWN || soilBlock == UNKNOWN)) {
@@ -206,13 +210,13 @@ public final class SurfaceGenerator {
                 }
                 lastBiome = biome;
                 if (block == 0) {
-                    soilLeft = -1;
+                    soilLeft = IN_AIR;
                     continue;
                 }
                 if (block != groundBlock) continue;
 
-                if (soilLeft == -1) {
-                    // The surface.
+                boolean isSurface = soilLeft == IN_AIR;
+                if (isSurface) {
                     boolean nearSea = y >= minY + oceanY - 4 && y <= minY + oceanY + 1;
                     if (soilDepth <= 0) {
                         topBlock = 0;
@@ -237,21 +241,23 @@ public final class SurfaceGenerator {
                 if (layers != null && soilLeft <= 0) {
                     boolean glacier = biome == Biomes.OVERWORLD_GLACIER, tundra = biome == Biomes.OVERWORLD_TUNDRA;
                     long prediction = layers.predict(glacier, tundra, y);
-                    if (prediction == 0) {
+                    if (prediction == StoneLayers.DEPENDS_ON_RANDOM_NUMBERS) {
                         random.skip(undrawn, 3);
                         undrawn = 0;
                         put(blocks, cell, x, y, z, layers.pick(glacier, tundra, y, random));
                         continue;
                     }
-                    // The same stone for all ground from here to the end of the layer or of the biome.
+                    // The same stone for all ground from here to the end of the layer, the section or the biome.
                     int stone = StoneLayers.stone(prediction), from = y;
-                    int to = Math.max(StoneLayers.lowest(prediction), Math.max(lowest, y & -8));
+                    int endOfBiome = y & -8; // clears the lowest three bits, which rounds down to a multiple of 8
+                    int to = Math.max(StoneLayers.lowest(prediction), Math.max(lowest, endOfBiome));
                     do {
                         if (stone > 0) blocks[cell] = (short) stone;
-                        cell -= 256;
+                        cell -= 256; // one block down
                     } while (--y >= to && blocks[cell] == groundBlock);
                     undrawn += StoneLayers.draws(prediction) * (from - y);
-                    // The loop is about to subtract one as well.
+                    // Yes, we are fucking with the variable of the for loop. We are one block too far down now, and
+                    // the loop is about to go down another one.
                     y++;
                     continue;
                 }
@@ -276,7 +282,6 @@ public final class SurfaceGenerator {
         random.skip(undrawn, 3);
     }
 
-    /** Chunks keep a biome for each 8 blocks of height. */
     private Biome biomeAt(int x, int y, int z) {
         byte id = sections[y >> 4].biome[(y & 8) << 5 | z << 4 | x];
         Biome biome = id >= 0 ? Registries.BIOMES.getItemByNumericId(id) : null;
@@ -291,14 +296,17 @@ public final class SurfaceGenerator {
         return (short) biome.getSurfaceProperties().getFillerBlock().id();
     }
 
-    /** Biomes with mud. Tags are complete before any world opens, and the lookup is slow. */
+    /** Kept because BTA's lookup is slow. The tags of a biome do not change once a world is open. */
     private static final ConcurrentHashMap<Biome, Boolean> HAS_MUD = new ConcurrentHashMap<>();
 
     private static boolean hasMud(Biome biome) {
         return HAS_MUD.computeIfAbsent(biome, unused -> biome.hasTag(BiomeTags.HAS_SURFACE_MUD));
     }
 
-    /** What ChunkGeneratorResult.setBlock does to a block that is not air. Only new air changes its counts. */
+    /**
+     * Does the same as ChunkGeneratorResult.setBlock for a cell that is not air. Such a cell is already counted, so only
+     * air has to go through BTA, which updates the count.
+     */
     private void put(short[] blocks, int cell, int x, int y, int z, int id) {
         if (id > 0) blocks[cell] = (short) id;
         else if (id == 0) result.setBlock(x, y, z, 0);

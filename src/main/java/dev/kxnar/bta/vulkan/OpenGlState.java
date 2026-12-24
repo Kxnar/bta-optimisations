@@ -48,7 +48,7 @@ final class OpenGlState {
     static final int[] uniformOffsets = new int[32], uniformSizes = new int[32];
 
     /** The value of each vertex attribute while it is disabled. */
-    static final float[][] attributeValues = new float[VertexArray.MOST_ATTRIBUTES][];
+    static final float[][] attributeValues = new float[VertexArray.MAX_ATTRIBUTES][];
 
     static {
         for (int i = 0; i < attributeValues.length; i++) attributeValues[i] = new float[] {0, 0, 0, 1};

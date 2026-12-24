@@ -16,15 +16,15 @@ public interface WorldHooks {
     /** Blocks that have already had their tick while {@code scheduledUpdatesAreImmediate}. */
     Set<NextTickListEntry> btaopt$immediatelyUpdated();
 
-    /** The blocks that wait for a tick, by time. */
+    /** Scheduled ticks, sorted by when they are due. */
     TreeSet<NextTickListEntry> btaopt$ticks();
 
-    /** The same blocks, to find out whether one is waiting. */
+    /** The same ticks as in {@link #btaopt$ticks}, which BTA uses to find out whether a block already waits for one. */
     Set<NextTickListEntry> btaopt$tickSet();
 
     /** Entities of unloaded columns. BTA takes them off its list in its next tick. */
     List<Entity> btaopt$unloadedEntities();
 
-    /** Whether BTA is going through its list of block entities, by index. */
-    boolean btaopt$tickingBlockEntities();
+    /** While this is true, BTA is going through its list of block entities by index, so no entry may move. */
+    boolean btaopt$isTickingBlockEntities();
 }

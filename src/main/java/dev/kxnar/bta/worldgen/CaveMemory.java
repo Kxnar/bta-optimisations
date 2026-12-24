@@ -5,11 +5,11 @@ import java.util.ArrayList;
 import java.util.Arrays;
 
 /**
- * Keeps the steps of all tunnels of a world in a few large arrays from the {@link ChunkMemoryPool}. There are
- * thousands of tunnels, and as many small arrays would give Java's garbage collector a lot to copy.
+ * Keeps the steps of all tunnels of a world in a few large arrays from the {@link ChunkMemoryPool}. There are thousands of
+ * tunnels, and an array for each would give the garbage collector a lot to copy.
  */
 final class CaveMemory {
-    /** What a thread is filling at the moment. */
+    /** The array that a thread is filling at the moment. */
     private static final class Filling {
         CaveMemory owner;
         double[] slab;
@@ -18,7 +18,7 @@ final class CaveMemory {
 
     private static final ThreadLocal<Filling> FILLING = ThreadLocal.withInitial(Filling::new);
 
-    // Both are guarded by slabs.
+    // Hold the lock of slabs to use either.
     private final ArrayList<double[]> slabs = new ArrayList<>();
     private final ArrayList<Filling> threads = new ArrayList<>();
 
@@ -29,14 +29,14 @@ final class CaveMemory {
             return;
         }
         var filling = FILLING.get();
-        if (filling.owner != this || filling.used + length > filling.slab.length) begin(filling);
+        if (filling.owner != this || filling.used + length > filling.slab.length) beginSlab(filling);
         System.arraycopy(steps, 0, filling.slab, filling.used, length);
         tunnel.steps = filling.slab;
         tunnel.base = filling.used;
         filling.used += length;
     }
 
-    private void begin(Filling filling) {
+    private void beginSlab(Filling filling) {
         double[] slab = ChunkMemoryPool.takeCaveSlab();
         synchronized (slabs) {
             slabs.add(slab);

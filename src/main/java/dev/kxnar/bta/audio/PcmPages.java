@@ -3,19 +3,17 @@ package dev.kxnar.bta.audio;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/**
- * Collects the packets of a decoded sound and joins them once at the end. In this library, null means that there
- * was no sound at all, which is not the same as a sound without content.
- */
+/** Collects the packets of a decoded sound and joins them once at the end. */
 public final class PcmPages {
+    private static final int MAX_KEPT = 256 << 10;
     private static final ThreadLocal<byte[]> PACKET = new ThreadLocal<>();
 
     /**
-     * An array for the decoder to put a packet into, all zeros. It always copies what it needs out of it, so each
-     * thread can use the same one again. The call to this is added by {@link PacketBufferRewriter}.
+     * An array of zeros for the decoder to put a packet into. The next call on this thread returns the same array, which is
+     * fine because the decoder always copies the packet out of it. {@link PacketBufferRewriter} adds the call.
      */
     public static byte[] packet(int length) {
-        if (length < 0 || length > 256 << 10) return new byte[length];
+        if (length < 0 || length > MAX_KEPT) return new byte[length];
         byte[] bytes = PACKET.get();
         if (bytes == null || bytes.length != length) PACKET.set(bytes = new byte[length]);
         else Arrays.fill(bytes, (byte) 0);
@@ -24,22 +22,25 @@ public final class PcmPages {
 
     private final ArrayList<byte[]> pages = new ArrayList<>();
     private int size;
-    private boolean present;
+    /** The sound library tells an empty sound from no sound at all, which is null. */
+    private boolean hasSound;
 
     public void add(byte[] page) {
         if (page == null) return;
-        present = true;
+        hasSound = true;
         if (page.length == 0) return;
         size = Math.addExact(size, page.length);
         pages.add(page);
     }
 
+    /** -1 if there is no sound. */
     public int length() {
-        return present ? size : -1;
+        return hasSound ? size : -1;
     }
 
+    /** Null if there is no sound. */
     public byte[] join() {
-        if (!present) return null;
+        if (!hasSound) return null;
         if (pages.size() == 1) return pages.get(0);
         byte[] result = new byte[size];
         int offset = 0;

@@ -77,10 +77,10 @@ final class SoundThreadMixin {
                 at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"),
                 allow = 1)
         private void opt$joinCommandThread(long millis) {
-            CommandThread t = this.commandThread;
-            if (t != null) {
+            CommandThread thread = this.commandThread;
+            if (thread != null) {
                 try {
-                    t.join(millis);
+                    thread.join(millis);
                 } catch (InterruptedException ignored) {
                 }
             }
@@ -94,8 +94,8 @@ final class SoundThreadMixin {
 
         @Redirect(method = "cleanup()V", at = @At(value = "INVOKE", target = "Ljava/lang/Thread;sleep(J)V"), allow = 1)
         private void opt$joinStreamThread(long millis) throws InterruptedException {
-            StreamThread t = this.streamThread;
-            if (t != null) t.join(millis);
+            StreamThread thread = this.streamThread;
+            if (thread != null) thread.join(millis);
         }
     }
 
@@ -139,11 +139,11 @@ final class SoundThreadMixin {
                 require = 2,
                 allow = 2)
         private void opt$park(CommandThread thread, long millis) {
-            long left = TimeUnit.MILLISECONDS.toNanos(millis);
-            long deadline = java.lang.System.nanoTime() + left;
-            while (!Thread.interrupted() && left > 0) {
-                LockSupport.parkNanos(thread, left);
-                left = deadline - java.lang.System.nanoTime();
+            long remaining = TimeUnit.MILLISECONDS.toNanos(millis);
+            long deadline = java.lang.System.nanoTime() + remaining;
+            while (!Thread.interrupted() && remaining > 0) {
+                LockSupport.parkNanos(thread, remaining);
+                remaining = deadline - java.lang.System.nanoTime();
             }
         }
     }

@@ -3,99 +3,105 @@ package dev.kxnar.bta.mesh;
 /**
  * Where each section is, and what it takes to draw its solid quads.
  *
- * <p>The renderer reads this for some thousand sections in every frame, on a thread that slept until then. So most of it
- * comes from main memory, and making the list of draws takes as long as fetching this does. That is why everything about
- * a section is packed into 64 bytes next to each other, which is what the processor fetches at once.
+ * <p>This is one int array instead of an array of objects because reading it is the slowest part of making the list of
+ * draws. Memory arrives in lines of 64 bytes, so all facts about a section are packed into exactly one line.
  */
 public final class SectionTable {
-    /** Ints per section. */
-    private static final int ROW = 16;
-    /** An array has a header of 16 bytes. With this many unused ints, the first row begins 64 bytes after its start. */
-    private static final int FIRST = 12;
+    private static final int INTS_PER_SECTION = 16;
+    /**
+     * Unused ints at the start. Java puts a 16 byte header before the first int of an array, which would leave every
+     * section straddling two cache lines. 16 + 12 * 4 = 64, and we are back in line. Yes, this is padding for a header you
+     * cannot even fucking see.
+     */
+    private static final int PADDING = 12;
 
-    // What a row consists of.
+    // The ints of a section.
     private static final int X = 0, Y = 1, Z = 2, ADDRESS = 3;
     private static final int BOUNDS_LOW = 4, BOUNDS_HIGH = 5;
     private static final int QUADS = 6;
-    /** Two starts of runs in each int, 16 bits each. */
+    /** Seven ints with the first quad of two runs each: the even run in the lower 16 bits, the odd one in the upper. */
     private static final int STARTS = 7;
-    /** Which runs are empty, from bit 16 up. The lower half is the end of the last run. */
+    /**
+     * Bits 0 to 15 are the end of the last run. Bits 16 to 29 say which of the 14 runs are empty. Bit 31 is
+     * {@link #SORTED}. It is also the sign bit, so a sorted section has a negative number here.
+     */
     private static final int LAST = 14;
 
     private static final int EMPTY_SHIFT = 16;
     private static final int SORTED = 1 << 31;
-    private static final int MOST_SORTED_QUADS = 0xffff;
+    private static final int MAX_SORTED_QUADS = 0xffff;
 
-    private final int[] cells;
+    private final int[] ints;
 
     SectionTable(int slots) {
-        cells = new int[FIRST + slots * ROW];
+        ints = new int[PADDING + slots * INTS_PER_SECTION];
     }
 
     void setPosition(int slot, int x, int y, int z) {
-        int row = FIRST + slot * ROW;
-        cells[row + X] = x;
-        cells[row + Y] = y;
-        cells[row + Z] = z;
+        int row = PADDING + slot * INTS_PER_SECTION;
+        ints[row + X] = x;
+        ints[row + Y] = y;
+        ints[row + Z] = z;
     }
 
     void setSolid(int slot, int address, MeshPacket packet) {
-        int row = FIRST + slot * ROW;
-        cells[row + ADDRESS] = address;
-        cells[row + BOUNDS_LOW] = (int) packet.bounds;
-        cells[row + BOUNDS_HIGH] = (int) (packet.bounds >>> 32);
-        cells[row + QUADS] = packet.quads;
-        cells[row + LAST] = 0;
+        int row = PADDING + slot * INTS_PER_SECTION;
+        ints[row + ADDRESS] = address;
+        ints[row + BOUNDS_LOW] = (int) packet.bounds;
+        ints[row + BOUNDS_HIGH] = (int) (packet.bounds >>> 32);
+        ints[row + QUADS] = packet.quads;
+        ints[row + LAST] = 0;
         int[] starts = packet.starts;
-        if (starts == null || packet.quads > MOST_SORTED_QUADS) return;
+        if (starts == null || packet.quads > MAX_SORTED_QUADS) return;
         int empty = 0;
         for (int run = 0; run < MeshPacket.RUNS; run++) if (starts[run] == starts[run + 1]) empty |= 1 << run;
         for (int run = 0; run < MeshPacket.RUNS; run += 2) {
-            cells[row + STARTS + run / 2] = starts[run] | starts[run + 1] << 16;
+            ints[row + STARTS + run / 2] = starts[run] | starts[run + 1] << 16;
         }
-        cells[row + LAST] = starts[MeshPacket.RUNS] | empty << EMPTY_SHIFT | SORTED;
+        ints[row + LAST] = starts[MeshPacket.RUNS] | empty << EMPTY_SHIFT | SORTED;
     }
 
     public int x(int slot) {
-        return cells[FIRST + slot * ROW + X];
+        return ints[PADDING + slot * INTS_PER_SECTION + X];
     }
 
     public int y(int slot) {
-        return cells[FIRST + slot * ROW + Y];
+        return ints[PADDING + slot * INTS_PER_SECTION + Y];
     }
 
     public int z(int slot) {
-        return cells[FIRST + slot * ROW + Z];
+        return ints[PADDING + slot * INTS_PER_SECTION + Z];
     }
 
-    /** Where the renderer has put the packet. */
+    /** Where the renderer has put the mesh, in units of 16 bytes. */
     public int address(int slot) {
-        return cells[FIRST + slot * ROW + ADDRESS];
+        return ints[PADDING + slot * INTS_PER_SECTION + ADDRESS];
     }
 
     /** See {@link MeshBounds}. */
     public long bounds(int slot) {
-        int row = FIRST + slot * ROW;
-        return cells[row + BOUNDS_LOW] & 0xffffffffL | (long) cells[row + BOUNDS_HIGH] << 32;
+        int row = PADDING + slot * INTS_PER_SECTION;
+        return ints[row + BOUNDS_LOW] & 0xffffffffL | (long) ints[row + BOUNDS_HIGH] << 32;
     }
 
     public int quads(int slot) {
-        return cells[FIRST + slot * ROW + QUADS];
+        return ints[PADDING + slot * INTS_PER_SECTION + QUADS];
     }
 
-    /** Whether there are runs. Otherwise the quads have to be drawn all at once. */
+    /** If not, there are no runs and the quads have to be drawn all at once. */
     public boolean isSorted(int slot) {
-        return cells[FIRST + slot * ROW + LAST] < 0;
+        return ints[PADDING + slot * INTS_PER_SECTION + LAST] < 0;
     }
 
-    /** One bit for each of the {@link MeshPacket#RUNS} that is empty. */
+    /** Bit i says that run i is empty. */
     public int emptyRuns(int slot) {
-        return cells[FIRST + slot * ROW + LAST] >>> EMPTY_SHIFT & (1 << MeshPacket.RUNS) - 1;
+        return ints[PADDING + slot * INTS_PER_SECTION + LAST] >>> EMPTY_SHIFT & (1 << MeshPacket.RUNS) - 1;
     }
 
-    /** The first quad of a run. The one behind the last run gives its end. */
+    /** The first quad of a run. A run ends where the next one starts, and {@link MeshPacket#RUNS} gives the end of the last. */
     public int start(int slot, int run) {
-        int pair = cells[FIRST + slot * ROW + STARTS + (run >> 1)];
-        return (run & 1) == 0 ? pair & 0xffff : pair >>> 16;
+        int pair = ints[PADDING + slot * INTS_PER_SECTION + STARTS + (run >> 1)];
+        boolean isEven = (run & 1) == 0;
+        return isEven ? pair & 0xffff : pair >>> 16;
     }
 }

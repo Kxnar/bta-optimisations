@@ -11,7 +11,7 @@ import org.joml.Vector4fc;
  */
 final class UniformWriter {
     private final ByteBuffer to;
-    private int at;
+    private int offset;
     private final float[] cells = new float[16];
 
     UniformWriter(ShaderProgram program) {
@@ -20,8 +20,8 @@ final class UniformWriter {
     }
 
     UniformWriter floats(float a, float b) {
-        to.putFloat(at, a).putFloat(at + 4, b);
-        at += 8;
+        to.putFloat(offset, a).putFloat(offset + 4, b);
+        offset += 8;
         return this;
     }
 
@@ -43,14 +43,14 @@ final class UniformWriter {
 
     private UniformWriter cells(float[] values) {
         for (float value : values) {
-            to.putFloat(at, value);
-            at += 4;
+            to.putFloat(offset, value);
+            offset += 4;
         }
         return this;
     }
 
     /** How many bytes have been written. */
     int length() {
-        return at;
+        return offset;
     }
 }

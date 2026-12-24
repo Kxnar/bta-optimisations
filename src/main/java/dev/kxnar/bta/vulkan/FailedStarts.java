@@ -13,7 +13,7 @@ import net.fabricmc.loader.api.FabricLoader;
 final class FailedStarts {
     private FailedStarts() {}
 
-    static final int MOST = 2;
+    static final int MAX_IN_A_ROW = 2;
 
     private static boolean isOver;
 

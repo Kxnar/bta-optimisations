@@ -28,6 +28,7 @@ abstract class RainHeightMixin {
         for (int y = 255; y > 0; y--) {
             short[] blocks = chunk.getSection(y >> 4).blocks;
             if (blocks == null) {
+                // The bottom of this section. The loop continues below it.
                 y &= ~15;
                 continue;
             }
