@@ -100,6 +100,9 @@ public final class TerrainViewTests {
                     assert !seen(new Matrix4f(projection).mul(turn),c.x*16-x,c.y*16-y,c.z*16-z):"left out in view";
                 }
                 view.all=false;
+                int stored=0;
+                for (int at:view.address) if (at>=0) stored++;
+                assert stored==view.stored():stored+" sections, and not "+view.stored();
                 shown+=must.size();
                 extra+=got.size()-must.size();
             }

@@ -8,7 +8,7 @@ r=${XDG_RUNTIME_DIR:?}
     exit 2
 }
 : "${PRISM:?Set PRISM to the read-only launcher source directory}"
-printf '%s\n' 'output * mode 1600x900' 'xwayland force' 'for_window [class=".*"] floating enable, border none' \
+printf '%s\n' "output * mode --custom 1920x1080@${REFRESH:-60}Hz" 'xwayland force' 'for_window [class=".*"] floating enable, border none' \
     "exec env | grep -E '^(DISPLAY|WAYLAND_DISPLAY|SWAYSOCK)=' >$r/nested-env" >"$r/nested.conf"
 unset SWAYSOCK WAYLAND_DISPLAY DISPLAY
 WLR_BACKENDS=headless WLR_RENDERER=gles2 WLR_LIBINPUT_NO_DEVICES=1 sway -c "$r/nested.conf" >"$r/nested.log" 2>&1 &

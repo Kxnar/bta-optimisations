@@ -18,6 +18,7 @@ import net.minecraft.core.player.gamemode.Gamemodes;
  * still   standing at spawn, camera turning once
  * fly     constant speed flight into ungenerated terrain
  * jump    teleport to fresh terrain until every section in range is meshed
+ * glide   the player flies by themselves with the forward key held, see {@link Glide}
  */
 public final class Bench {
     private static final int RD=Integer.getInteger("bench.rd",12);
@@ -25,6 +26,7 @@ public final class Bench {
     private static final long STILL=Long.getLong("bench.still",10)*1_000_000_000L;
     private static final long FLY=Long.getLong("bench.fly",20)*1_000_000_000L;
     private static final long TITLE=Long.getLong("bench.title",3)*1_000_000_000L;
+    private static final long GLIDE=Long.getLong("bench.glide",0)*1_000_000_000L;
     private static final int JUMPS=Integer.getInteger("bench.jumps",2);
     /** Fly back and forth, and check the world's lists against its columns at the end. */
     private static final boolean SWING=Boolean.getBoolean("bench.swing");
@@ -62,7 +64,7 @@ public final class Bench {
     private static double holes; private static int samples;
     private static long sampleAt;
     private static int updates;
-    private static boolean settledDown,moved,filled;
+    private static boolean settledDown,settledDown2,moved,filled;
     private static final long WARM=Long.getLong("bench.warm",0)*1_000_000_000L;
 
     private static Field find(Class<?> c,String name) throws Exception {
@@ -469,13 +471,13 @@ public final class Bench {
             case 1 -> {
                 put(mc,px,py,pz,t*36%360,20);
                 // Java goes on compiling for a while, which whoever loads faster should not pay for.
-                if ((filled || (filled=settled(mc,now,"fill"))) && now-phase>=WARM) { if (KIT) kit(mc); begin(TOUR?7:PAIRS>0?6:2); }
+                if ((filled || (filled=settled(mc,now,"fill"))) && now-phase>=WARM) { if (KIT) kit(mc); begin(TOUR?7:PAIRS>0?6:STILL>0?2:FLY>0?3:GLIDE>0?10:JUMPS>0?4:5); }
             }
             case 2 -> {
                 put(mc,px,py,pz,t*360e9/STILL,20);
                 if (RESIZE && t*5>resized) resize(mc);
                 if (now-phase>=STILL/3 && !settledDown) { settledDown=true; profile(1); }
-                if (now-phase>=STILL) { frames("still",now); shoot(mc); begin(3); }
+                if (now-phase>=STILL) { frames("still",now); shoot(mc); begin(FLY>0?3:GLIDE>0?10:JUMPS>0?4:5); }
             }
             case 3 -> {
                 // Turning around every second unloads and reloads the same columns.
@@ -483,13 +485,30 @@ public final class Bench {
                 put(mc,px+x,py+12,pz,270+20*Math.sin(t),18);
                 int miss=glance(mc);
                 if (miss>=0) { holes+=miss/(double)total(); samples++; }
-                if (now-phase>=FLY) { frames("fly",now); if (!SWING) px+=SPEED*t; begin(JUMPS>0?4:5); jump=0; }
+                if (now-phase>=FLY) { frames("fly",now); if (!SWING) px+=SPEED*t; begin(GLIDE>0?10:JUMPS>0?4:5); jump=0; }
             }
             case 4 -> {
                 if (n==1) { jump++; px+=6000+SHIFT; pz+=4000; }
                 put(mc,px,py+12,pz,t*36%360,20);
                 if (n<8) return;
                 if (settled(mc,now,"jump"+jump)) { if (jump<JUMPS) begin(4); else begin(5); }
+            }
+            case 10 -> {
+                if (n==1 && !settledDown2) put(mc,px,py+12,pz,270,18);
+                // Speeding up is not part of it.
+                if (!settledDown2 && Glide.fly(mc,now-phase)) { settledDown2=true; begin(10); n=0; return; }
+                if (!settledDown2) return;
+                Glide.frame(mc,now,t);
+                int miss=glance(mc);
+                if (miss>=0) { holes+=miss/(double)total(); samples++; }
+                if (now-phase>=GLIDE) {
+                    frames("glide",now);
+                    Glide.report();
+                    Glide.stop(mc);
+                    px=mc.thePlayer.x; py=mc.thePlayer.y-12; pz=mc.thePlayer.z;
+                    begin(JUMPS>0?4:5);
+                    jump=0;
+                }
             }
             case 6 -> {
                 // The view takes a moment to stop bobbing.

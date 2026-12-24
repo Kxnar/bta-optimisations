@@ -35,11 +35,11 @@ These are smaller switches for development. All of them are off by default.
 | Java argument | Effect |
 |---|---|
 | `-Dbtaopt.disable.NAME=true` | Leave out one patch, for example `FontInitMixin`. Patches that need each other go together. |
-| `-Dbtaopt.caves=fast` | Leave out sections behind solid ground before the graphics card tests them. A gap of a single pixel between blocks can then show the sky instead of a cave. |
+| `-Dbtaopt.caves=fast` | Leave out sections behind solid ground before the graphics card tests them. A gap of a single pixel between blocks can then show the sky instead of a cave. In flight at render distance 24, 282 frames per second instead of 248. |
 | `-Dbtaopt.disable.occlusion=true` | With `caves=fast`, draw sections behind walls. |
 | `-Dbtaopt.disable.probes=true` | Do not ask the GPU which sections are hidden. |
 | `-Dbtaopt.disable.ground=true`, `-Dbtaopt.disable.neutralPost=true` | Use BTA's own terrain shader or its general post shaders in Vulkan. |
-| `-Dbtaopt.colours=fast` | Apply colour correction and gamma in fewer passes. Colours can then be off by one or two of 255 steps. |
+| `-Dbtaopt.colours=fast` | Apply colour correction and gamma in fewer passes. Colours can then be off by one or two of 255 steps. In the same flight with the highest gamma, 266 instead of 248. |
 | `-Dbtaopt.disable.curve=true` | With `colours=fast`, apply gamma in BTA's separate pass at the end instead of in every shader. |
 | `-Dbtaopt.greedy=true` | Join neighbouring faces with the same light. Fewer faces, but some pixels at the edges of blocks differ from the original. |
 | `-Dbtaopt.disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. In single player that is so anyway, unless `slices` is disabled. |
@@ -47,6 +47,7 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.slices.done=0.85` | How far into the time of a tick its work should be done. |
 | `-Dbtaopt.disable.recorder=true` | Record all Vulkan commands on the game thread. |
 | `-Dbtaopt.disable.shaderCache=true` | Compile Vulkan shaders at every start. |
+| `-Dbtaopt.disable.recipes=true` | Do not remember which Vulkan pipelines were needed. |
 | `-Dbtaopt.disable.sharedLight=true` | Give every section its own page of light. |
 | `-Dbtaopt.disable.detach=true` | Wait for all chunks to be written when you quit to the title. |
 | `-Dbtaopt.workers=N` | Largest number of worker threads. |

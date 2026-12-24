@@ -258,7 +258,7 @@ public final class Commands {
             if (PROFILE) System.out.println("VULKAN_PROGRAMS "+pipe.categories);
             System.out.println("VULKAN_EXIT presents="+swap.presents+" draws="+draws+" terrain="+terrain+
                     " first="+first+" upload="+gpu.upload+" peak="+gpu.peak+" remaining="+gpu.allocated+
-                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+dev.kxnar.bta.mesh.Meshes.stats()
+                    " waits_ns="+gpu.waitNs+" readbacks="+reads+" pipelines="+pipe.created+" late="+pipe.late+" late_us="+pipe.lateNs/1000+dev.kxnar.bta.mesh.Meshes.stats()
                     +" direct="+swap.direct+" stale="+swap.stale+gpu.stats());
         }
         glfwDestroyWindow(handle);

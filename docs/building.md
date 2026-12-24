@@ -19,7 +19,7 @@ done
 python3 build.py
 ```
 
-`python3 build.py` builds `build/libs/bta-optimisations-0.2.0.jar` and runs the Python and Java tests. Use `python3 build.py mod` to compile only the mod JAR.
+`python3 build.py` builds `build/libs/bta-optimisations-0.2.0.jar` and runs the Python and Java tests. Use `python3 build.py mod` to compile only the mod JAR. `python3 build.py install` builds and tests, and if all is well replaces the mod in every Prism instance that already has it. It keeps the JAR before it as `minecraft/bta-optimisations-previous.jar` and changes nothing else.
 
 Copy `build/libs/bta-optimisations-0.2.0.jar` into an instance's `minecraft/mods/` folder, or run `python3 install.py` to create a separate `BTA-Optimisations` Prism instance.
 

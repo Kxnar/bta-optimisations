@@ -67,6 +67,7 @@ public final class Tests {
         WireTests.run();
         CompatTests.run();
         PaceTests.run();
+        dev.kxnar.bta.vk.RecipesTests.run();
         var ranges=new Random(971);
         for (int i=0;i<300000;i++) {
             double x=ranges.nextInt(64000000)-32000000;
