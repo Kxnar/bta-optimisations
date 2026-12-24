@@ -148,7 +148,7 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 
 ## Measuring
 
-`python3 bench.py stock build/libs/bta-optimisations-0.1.0.jar` measures both versions on an invisible desktop, with new worlds in a temporary directory. It does not touch your instances.
+`python3 bench.py stock build/libs/bta-optimisations-0.2.0.jar` measures both versions on an invisible desktop, with new worlds in a temporary directory. It does not touch your instances.
 
 - Add `:gl` or `:vk` to a jar to choose the renderer.
 - `--rd`, `--size`, `--still`, `--fly`, `--jumps` and `--speed` change the course. `--option name=value` changes a game option, and `--legacy` adds the three mods from above.

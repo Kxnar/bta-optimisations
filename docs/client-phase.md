@@ -173,8 +173,8 @@ The following Bash commands use a frozen copy of the new mod as A to isolate ind
 python3 build.py
 python3 build.py probe
 mkdir -p build/reference-phase
-cp build/libs/bta-optimisations-0.1.0.jar build/reference-phase/
-reference=build/reference-phase/bta-optimisations-0.1.0.jar
+cp build/libs/bta-optimisations-0.2.0.jar build/reference-phase/
+reference=build/reference-phase/bta-optimisations-0.2.0.jar
 client=(taskset -c 0,2,4,6 python3 run.py)
 "${client[@]}" --rd 4 --order BA --angles --packs --adaptive --pace-uploads --visibility --probes >build/visual.log
 python3 report.py --exact build/visual.log
