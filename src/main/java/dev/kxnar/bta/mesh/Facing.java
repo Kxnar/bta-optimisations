@@ -29,6 +29,19 @@ public final class Facing {
         return mask;
     }
 
+    /**
+     * The same without branches, for a section in {@link TerrainView#rows}. The order in which sections
+     * come does not tell what they show, so the processor would guess wrong all the time.
+     */
+    public static int visible(float x,float y,float z,int low,int high) {
+        return 1 | less((byte)(low>>8)-1-y)<<1 | less(x-((byte)(low>>24)+1))<<2 | less(z-((byte)(high>>8)+1))<<3
+                | less((byte)low-1-x)<<4 | less((byte)(low>>16)-1-z)<<5 | less(y-((byte)high+1))<<6;
+    }
+    /** All of them, which is only possible from inside of the box, or right next to it. */
+    public static final int ALL=(1<<COUNT)-1;
+
+    private static int less(float difference) { return Float.floatToRawIntBits(difference)>>>31; }
+
     /** Facing of a triangulated quad from its first three corners and the last. */
     static int of(float[] c) {
         for (int axis=0;axis<3;axis++) {

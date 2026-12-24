@@ -19,11 +19,11 @@ done
 python3 build.py
 ```
 
-`python3 build.py` builds `build/libs/bta-optimisations-0.1.0.jar` and runs the Python and Java tests. Use `python3 build.py mod` to compile only the mod JAR.
+`python3 build.py` builds `build/libs/bta-optimisations-0.2.0.jar` and runs the Python and Java tests. Use `python3 build.py mod` to compile only the mod JAR.
 
-Copy `build/libs/bta-optimisations-0.1.0.jar` into an instance's `minecraft/mods/` folder, or run `python3 install.py` to create a separate `BTA-Optimisations` Prism instance.
+Copy `build/libs/bta-optimisations-0.2.0.jar` into an instance's `minecraft/mods/` folder, or run `python3 install.py` to create a separate `BTA-Optimisations` Prism instance.
 
-To benchmark, run `python3 bench.py stock build/libs/bta-optimisations-0.1.0.jar` (see [Measuring](performance.md#measuring)).
+To benchmark, run `python3 bench.py stock build/libs/bta-optimisations-0.2.0.jar` (see [Measuring](performance.md#measuring)).
 
 ## Windows x64
 
@@ -44,7 +44,7 @@ python build.py mod
 The JAR is in `build/libs`. To benchmark it, run the following command.
 
 ```powershell
-python bench.py stock build/libs/bta-optimisations-0.1.0.jar:vk --rd 12 --size 1920x1080 --still 10 --fly 10 --limit 120
+python bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk --rd 12 --size 1920x1080 --still 10 --fly 10 --limit 120
 ```
 
 The Windows benchmark runner (`winbench.py`) creates a private Win32 desktop and copies `minecraft/resources` into each disposable game directory. It does not disable networking. Check the renderer name for both clients and the Vulkan presentation mode in the log. A hidden desktop can affect driver frame pacing.

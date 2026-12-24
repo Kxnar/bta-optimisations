@@ -2,7 +2,7 @@
 
 Faster chunk loading and an optional Vulkan renderer for Better than Adventure! 8.0.1.
 
-**[Download the mod (.jar)](https://github.com/Kxnar/bta-optimisations/releases/download/v0.1.0/bta-optimisations-0.1.0.jar)**
+**[Download the mod (.jar)](https://github.com/Kxnar/bta-optimisations/releases/download/v0.2.0/bta-optimisations-0.2.0.jar)**
 
 1. In Prism Launcher, right-click **Better than Adventure! 8.0.1** and choose **Edit**.
 2. Open **Mods** and drag the downloaded file into the list. Remove any older copy first.

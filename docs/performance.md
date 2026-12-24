@@ -67,7 +67,27 @@ The next changes, of 23 December 2026, are about the slowest frames. Again the m
 | Time in frames longer than 16.7 ms after a teleport | 2.0 s | 1.4 s |
 | Teleport until every chunk is drawn | 10.6 s | 5.8 s |
 
-The average barely changes, because the graphics processor sets it here. After a teleport the lows are worse although less time goes to long frames: about as many of them, mostly garbage collection and the first few frames, now fall into half the time.
+The average barely changed with these, because the graphics processor mostly sets it here. After a teleport the lows are worse although less time goes to long frames: about as many of them, mostly garbage collection and the first few frames, now fall into half the time.
+
+Then the average again, later on 23 December 2026. Median of three alternating runs each. The first column is the version before these changes, which already has more than the second column above:
+
+| | Before | After |
+|---|---:|---:|
+| Frame rate standing, turning around once | 414 | 546 |
+| Slowest hundredth of those frames | 159 | 268 |
+| Slowest twentieth | 202 | 314 |
+| Frame rate flying at 40 blocks per second into new terrain | 372 | 412 |
+| Slowest hundredth | 135 | 161 |
+| Longest frame in that flight | 15.3 ms | 9.7 ms |
+| Frame rate while the view of a new world fills | 190 | 198 |
+| Slowest hundredth | 72 | 77 |
+| New world until every chunk in view is drawn | 8.4 s | 7.5 s |
+| Frame rate after a teleport while the view fills | 205 | 201 |
+| Slowest hundredth | 58 | 71 |
+| Longest frame after a teleport | 29.8 ms | 18.7 ms |
+| Teleport until every chunk is drawn | 8.4 s | 5.7 s |
+
+While a new world fills there is little difference: one of the three new runs took 8.8 s, had a slowest hundredth of 66, and the longest frame of all six with 26.3 ms.
 
 **Do not set `amd_performance_level=high` on a laptop like this one.** The processor and its graphics share one power budget. With the graphics clock held at its maximum the cores run much slower, and an earlier build of the new version needed 24 s for the same view and drew 206 frames per second while standing.
 
@@ -77,7 +97,7 @@ The average barely changes, because the graphics processor sets it here. After a
 
 At render distance 24 a frame keeps the graphics processor busy for about 2 ms while standing. Solid terrain takes 1.5 ms of that, water 0.2 ms, the sky 0.1 ms and the interface 0.1 ms.
 
-This laptop's processor and graphics share memory that copies 22.5 GB/s in a test on the processor. Twice the frame rate, about 960, would leave some 23 MB per frame for everything. One colour and one depth value per pixel at 1920x1080 are 16.6 MB before compression. A smaller picture does not reach it either: single runs with the profiler on drew 583 frames per second at 960x540 and 785 at 320x180.
+This laptop's processor and graphics share memory that copies 22.5 GB/s in a test on the processor. Twice the 480 frames per second of that time, about 960, would leave some 23 MB per frame for everything. One colour and one depth value per pixel at 1920x1080 are 16.6 MB before compression. A smaller picture does not reach it either: single runs with the profiler on drew 583 frames per second at 960x540 and 785 at 320x180.
 
 Tried and taken out again on 23 December 2026, each compared within one run:
 
@@ -97,13 +117,13 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 
 **Ticks.** The original does a whole tick, 20 times per second, within one frame. In single player only the start of a tick does here, up to where you have moved. The rest is done in pieces between the frames that follow. It is the same code in the same order, one step at a time, and it is always finished before the next tick or a save. After a long frame the original does every tick that it missed in the next one. Here one begins per frame until the world has caught up. If a tick needs a column that is not finished, frames go on while it waits, and what only draws does without. After a teleport none begins before the columns around you are there. Creatures and particles that a tick has not come to yet go on moving as they did in the last one, until it does.
 
-**Garbage collection.** Java copies new objects that are still in use whenever it collects garbage, and the game stands still for that. Nearly all of what it copied were the blocks, light and biomes of new columns. These arrays are now used again once a column has left memory, been saved, and nobody can know it any more. The first ones are made on the title screen, up to 30 % of the heap.
+**Garbage collection.** Java copies new objects that are still in use whenever it collects garbage, and the game stands still for that. Nearly all of what it copied were new columns: their blocks, light and biomes, and the objects around them. All of that is now used again once a column has left memory, been saved, and nobody can know it any more. The first ones are made on the title screen, up to 30 % of the heap.
 
 **The first frames.** Java loads and compiles the code for a frame when it first needs it, so the first frames of a world take many times as long as the others. They are drawn while the loading screen is still up. It goes once no frame has taken longer than 16 ms for a quarter of a second, and after 1.5 s at the latest. The world already runs meanwhile.
 
 **Meshes.** All cores build them from the live world, nearest first. A section goes to the graphics card as 8 or 16 bytes per face instead of 168. Blocks that you place or break near you are still in the next frame. On the title screen the mod builds a few columns in memory, so that Java has compiled this code before you open a world. It also reads the classes that a world uses there, or the first drop of lava or creature of a kind would hold up a tick.
 
-**What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. The graphics card then tests the boxes of those that remain against the finished foreground, hidden ones in groups of up to eight. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
+**What gets drawn.** A search from the camera through open space leaves out sections behind solid ground. It takes a whole column of sections at a time, as one bit each, because a processor that has to guess at every section guesses wrong too often. The graphics card then tests the boxes of those that remain against the finished foreground, hidden ones in groups of up to eight. Water is tested in the same way. Faces that point away from you are skipped by the section. Faces without holes in their picture are drawn first and without testing for holes, so that they cover more of what lies behind.
 
 **Vulkan.** It replaces the game's OpenGL calls underneath its own rendering code, so textures, models, menus and texture packs go the same way as before. A second thread records the commands. Terrain, clouds, colour correction and gamma are drawn with fewer passes and the same result. The sky comes after the terrain that covers it. If frames take less than 3 ms, the game may run up to three frames ahead of the graphics card, so that a tick does not leave it idle. With longer frames, or with vsync, it is one.
 
@@ -119,8 +139,8 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 ## Limits
 
 - The title screen uses half of the workers for several seconds after the start. The longer you stay there, the smoother the first world loads.
-- While a new view fills up, frames are longer. In the last run at render distance 24 the longest took 25 ms in a new world and 45 ms after a teleport. The cause of the latter has been removed since, but not timed again.
-- When Java collects garbage, every 3 to 13 seconds in the measurements, the game stands still for 7 to 17 ms.
+- While a new view fills up, frames are longer. In three runs at render distance 24 the longest took 26 ms in a new world and 19 ms after a teleport.
+- When Java collects garbage, every 2 to 11 seconds in a measured run at render distance 24, the game stands still for 5 to 14 ms.
 - On a server, a tick is still done within one frame.
 - With a gamma other than 100 %, menus, rain, auroras and rainbows need one more pass over the image. That costs a tenth to a fifth of the frame rate.
 - Bloom, FXAA, a render scale other than 100 % and strong heat haze go through the game's own shaders, at their usual cost.
@@ -128,7 +148,7 @@ Tried and taken out again on 23 December 2026, each compared within one run:
 
 ## Measuring
 
-`python3 bench.py stock build/libs/bta-optimisations-0.1.0.jar` measures both versions on an invisible desktop, with new worlds in a temporary directory. It does not touch your instances.
+`python3 bench.py stock build/libs/bta-optimisations-0.2.0.jar` measures both versions on an invisible desktop, with new worlds in a temporary directory. It does not touch your instances.
 
 - Add `:gl` or `:vk` to a jar to choose the renderer.
 - `--rd`, `--size`, `--still`, `--fly`, `--jumps` and `--speed` change the course. `--option name=value` changes a game option, and `--legacy` adds the three mods from above.

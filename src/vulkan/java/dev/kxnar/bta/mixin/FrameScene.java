@@ -137,29 +137,43 @@ abstract class FrameScene implements GameFrame.Hooks {
             totalEntities=actors.size();
             var mesh=GLRenderer.getTessellator();
             var point=eye.getPosition(t);
+            var frustum=eye.getFrustum();
+            var vehicle=mc.thePlayer.vehicle;
+            float distScale=GameSettings.ENTITY_RENDER_DISTANCE.value;
+            int maxY=world.getHeightBlocks()-1;
+            var hiddenCam=mc.activeCamera instanceof EntityCamera c && !c.showPlayer()?c.mob:null;
             for (int i=0;i<world.weatherEffects.size();i++) {
                 var e=world.weatherEffects.get(i);
                 renderedEntities++;
-                if ((e.shouldRender(point,1.0) && eye.getFrustum().isVisible(e.bb,t)) || mc.thePlayer.vehicle==e)
+                if ((e.shouldRender(point,1.0) && frustum.isVisible(e.bb,t)) || vehicle==e)
                     FrameActors.actor(entities,mesh,e,t);
             }
             // Test and emit in place. A renderer is allowed to mutate entities
             // later in this list. The camera's own vehicle always draws.
             for (int i=0;i<actors.size();i++) {
                 var e=actors.get(i);
-                if (mc.activeCamera instanceof EntityCamera c && c.mob==e && !c.showPlayer()) continue;
-                if (mc.thePlayer.vehicle!=e) {
-                    if (!e.shouldRender(point,GameSettings.ENTITY_RENDER_DISTANCE.value)) continue;
-                    if (!e.ignoreFrustumCheck && !eye.getFrustum().isVisible(entities.getRenderer(e).entityViewBox(e),t)) continue;
+                if (e==hiddenCam) continue;
+                net.minecraft.client.render.entity.EntityRenderer model=null;
+                if (vehicle!=e) {
+                    if (!e.shouldRender(point,distScale)) continue;
+                    if (!e.ignoreFrustumCheck) {
+                        model=entities.getRenderer(e);
+                        if (!frustum.isVisible(model.entityViewBox(e),t)) continue;
+                    }
                 }
-                int row=Math.max(0,Math.min(MathHelper.floor(e.y),world.getHeightBlocks()-1));
-                if (!world.isBlockLoaded(MathHelper.floor(e.x),row,MathHelper.floor(e.z)) && mc.thePlayer.vehicle!=e) continue;
+                int row=Math.max(0,Math.min(MathHelper.floor(e.y),maxY));
+                if (vehicle!=e && !world.isBlockLoaded(MathHelper.floor(e.x),row,MathHelper.floor(e.z))) continue;
                 renderedEntities++;
-                FrameActors.actor(entities,mesh,e,t);
+                FrameActors.actor(model!=null?model:entities.getRenderer(e),mesh,e,t);
             }
             FrameStats.mark(FrameStats.TILES);
-            for (int i=0,n=renderableTileEntities.size();i<n;i++)
-                FrameActors.tile(tiles,mesh,eye,world,renderableTileEntities.get(i),t);
+            double vx=tiles.viewLerpPosX,vy=tiles.viewLerpPosY,vz=tiles.viewLerpPosZ;
+            double maxDist=4096.0*distScale;
+            float tileT=Slices.tile(t);
+            for (int i=0,n=renderableTileEntities.size();i<n;i++) {
+                var tile=renderableTileEntities.get(i);
+                if (tile.getDistanceFrom(vx,vy,vz)<=maxDist) FrameActors.tileNear(tiles,mesh,eye,world,tile,tileT);
+            }
         }
     }
 

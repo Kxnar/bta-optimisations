@@ -18,6 +18,20 @@ final class SectionTests {
             assert TickBands.flags(chunk, mask) == bits;
         }
         assert TickBands.flags(null, mask) == 0;
+        for (int s = 0; s < 16; s++) {
+            long reach = TickBands.sectionReach(s);
+            int yMask = 15 + (s << 4);
+            for (int k = 0; k < 20000; k++) {
+                int seed = random.nextInt();
+                int step = seed;
+                for (int r = 0; r < 3; r++) {
+                    step = step * 3 + 1013904223;
+                    int y = (step >> 2) / 4096 & yMask;
+                    if ((reach & 1L << (y >> 2)) == 0L) throw new AssertionError("sectionReach missed y=" + y + " s=" + s);
+                }
+                if (TickBands.skip3(seed) != step) throw new AssertionError("skip3 drift");
+            }
+        }
         var single = new Output();
         var packed = new Packed();
         var direct = ByteBuffer.allocateDirect(2097152);

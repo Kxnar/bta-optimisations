@@ -25,20 +25,6 @@ public final class PerlinFast {
         return a + t * (b - a);
     }
 
-    private static double grad2(int hash, double x, double y) {
-        int h = hash & 15;
-        double u = (double) (1 - ((h & 8) >> 3)) * x;
-        double v = h < 4 ? 0.0 : (h == 12 || h == 14 ? x : y);
-        return ((h & 1) != 0 ? -u : u) + ((h & 2) != 0 ? -v : v);
-    }
-
-    private static double grad(int hash, double x, double y, double z) {
-        int h = hash & 15;
-        double u = h < 8 ? x : y;
-        double v = h < 4 ? y : (h == 12 || h == 14 ? x : z);
-        return ((h & 1) == 0 ? u : -u) + ((h & 2) == 0 ? v : -v);
-    }
-
     public static double[] addRegion(int[] p, double xo, double yo, double zo,
                                      boolean edgeY, boolean edgeZ, boolean farLands,
                                      double[] out, double x, double y, double z,
@@ -48,20 +34,43 @@ public final class PerlinFast {
             out = new double[xSize * ySize * zSize];
         }
         if (ySize == 1 && edgeY) {
-            addY1(p, xo, zo, farLands, out, x, z, xSize, zSize, xScale, zScale, amplitude);
+            flat(p, xo, zo, farLands, out, x, z, xSize, zSize, xScale, zScale, amplitude);
         } else if (zSize == 1 && edgeZ) {
-            addZ1(p, xo, zo, farLands, out, x, y, xSize, ySize, xScale, yScale, amplitude);
+            flat(p, xo, zo, farLands, out, x, y, xSize, ySize, xScale, yScale, amplitude);
         } else {
             add3D(p, xo, yo, zo, farLands, out, x, y, z, xSize, ySize, zSize, xScale, yScale, zScale, amplitude);
         }
         return out;
     }
 
-    private static void addY1(int[] p, double xo, double zo, boolean farLands,
-                              double[] out, double x, double z, int xSize, int zSize,
-                              double xScale, double zScale, double amplitude) {
-        int i = 0;
-        for (int xi = 0; xi < xSize; ++xi) {
+    /** By hash, how a gradient whose y is 0 weighs x and z. Every weight is -1, 0 or 1. */
+    private static final double[] ACROSS = new double[16], ALONG = new double[16];
+    static {
+        for (int h = 0; h < 16; h++) {
+            double u = (h & 1) == 0 ? 1 : -1, v = (h & 2) == 0 ? 1 : -1;
+            boolean x = h == 12 || h == 14;
+            ACROSS[h] = h < 8 ? u : x ? v : 0;
+            ALONG[h] = h < 4 || x ? 0 : v;
+        }
+    }
+
+    /** One layer of samples. BTA has this twice, for a missing y and a missing z, with the same steps in both. */
+    private static void flat(int[] p, double xo, double zo, boolean farLands,
+                             double[] out, double x, double z, int xSize, int zSize,
+                             double xScale, double zScale, double amplitude) {
+        Work work = WORK.get();
+        work.heights(zSize);
+        double[] zs = work.ys, fades = work.fades;
+        int[] cells = work.cells;
+        for (int zi = 0; zi < zSize; ++zi) {
+            double zz = (z + (double) zi) * zScale + zo;
+            double fz = floor(zz, farLands);
+            cells[zi] = (int) fz & 0xFF;
+            zz -= fz;
+            zs[zi] = zz;
+            fades[zi] = fade(zz);
+        }
+        for (int xi = 0, i = 0; xi < xSize; ++xi) {
             double xx = (x + (double) xi) * xScale + xo;
             double fx = floor(xx, farLands);
             int X = (int) fx & 0xFF;
@@ -70,61 +79,25 @@ public final class PerlinFast {
             int pA = p[p[X]];
             int pB = p[p[X + 1]];
             double xx1 = xx - 1.0;
-            for (int zi = 0; zi < zSize; ++zi) {
-                double zz = (z + (double) zi) * zScale + zo;
-                double fz = floor(zz, farLands);
-                int Z = (int) fz & 0xFF;
-                zz -= fz;
-                double w = fade(zz);
-                int AA = pA + Z;
-                int BA = pB + Z;
-                double zz1 = zz - 1.0;
-                double value = lerp(w,
-                        lerp(u, grad2(p[AA], xx, zz), grad(p[BA], xx1, 0.0, zz)),
-                        lerp(u, grad(p[AA + 1], xx, 0.0, zz1), grad(p[BA + 1], xx1, 0.0, zz1)));
-                out[i] = out[i] + value * amplitude;
-                i++;
+            for (int zi = 0; zi < zSize; ) {
+                int Z = cells[zi];
+                int a = p[pA + Z] & 15, b = p[pB + Z] & 15, c = p[pA + Z + 1] & 15, d = p[pB + Z + 1] & 15;
+                double ax = ACROSS[a] * xx, bx = ACROSS[b] * xx1, cx = ACROSS[c] * xx, dx = ACROSS[d] * xx1;
+                double az = ALONG[a], bz = ALONG[b], cz = ALONG[c], dz = ALONG[d];
+                do {
+                    double zz = zs[zi], zz1 = zz - 1.0;
+                    out[i] = out[i] + lerp(fades[zi], lerp(u, ax + az * zz, bx + bz * zz),
+                            lerp(u, cx + cz * zz1, dx + dz * zz1)) * amplitude;
+                    i++;
+                } while (++zi < zSize && cells[zi] == Z);
             }
         }
     }
 
-    private static void addZ1(int[] p, double xo, double zo, boolean farLands,
-                              double[] out, double x, double y, int xSize, int ySize,
-                              double xScale, double yScale, double amplitude) {
-        int i = 0;
-        for (int xi = 0; xi < xSize; ++xi) {
-            double xx = (x + (double) xi) * xScale + xo;
-            double fx = floor(xx, farLands);
-            int X = (int) fx & 0xFF;
-            xx -= fx;
-            double u = fade(xx);
-            int pA = p[p[X]];
-            int pB = p[p[X + 1]];
-            double xx1 = xx - 1.0;
-            for (int yi = 0; yi < ySize; ++yi) {
-                double yy = (y + (double) yi) * yScale + zo;
-                double fy = floor(yy, farLands);
-                int Y = (int) fy & 0xFF;
-                yy -= fy;
-                double v = fade(yy);
-                int AA = pA + Y;
-                int BA = pB + Y;
-                double yy1 = yy - 1.0;
-                double value = lerp(v,
-                        lerp(u, grad2(p[AA], xx, yy), grad(p[BA], xx1, 0.0, yy)),
-                        lerp(u, grad(p[AA + 1], xx, 0.0, yy1), grad(p[BA + 1], xx1, 0.0, yy1)));
-                out[i] = out[i] + value * amplitude;
-                i++;
-            }
-        }
-    }
-
-    // Every corner chooses two signed coordinates. Precompute the selectors
-    // once, keeping the original order of the two operands (including -0).
     // No callbacks inside the sampling loop. Chunk generation and the density
     // worker must not share their scratch coordinates.
     private static final class Work {
-        final double[] values = new double[12];
+        final double[] flat = new double[64];
         // Every column of samples has the same heights.
         double[] ys = new double[33], fades = new double[33];
         int[] cells = new int[33];
@@ -163,29 +136,24 @@ public final class PerlinFast {
 
     public static void all() { WORK.get().wanted = null; }
 
-    private static final byte[] FIRST = new byte[8 * 16], SECOND = new byte[8 * 16];
+    /** By hash, how a gradient weighs x, y and z. One of the three is 0, the others are -1 or 1. */
+    private static final double[] GX = new double[16], GY = new double[16], GZ = new double[16];
     static {
-        for (int corner=0; corner<8; corner++) {
-            int x=(corner&1)*2, y=4+(corner&2), z=8+((corner&4)>>1);
-            for (int h=0; h<16; h++) {
-                int u=h<8 ? x : y;
-                int v=h<4 ? y : (h==12 || h==14 ? x : z);
-                FIRST[corner*16+h]=(byte)(u+(h&1));
-                SECOND[corner*16+h]=(byte)(v+((h>>1)&1));
-            }
+        for (int h = 0; h < 16; h++) {
+            double u = (h & 1) == 0 ? 1 : -1, v = (h & 2) == 0 ? 1 : -1;
+            (h < 8 ? GX : GY)[h] = u;
+            (h < 4 ? GY : h == 12 || h == 14 ? GX : GZ)[h] = v;
         }
     }
 
-    private static void axis(double[] values, int base, double t) {
-        values[base]=t;
-        values[base+1]=-t;
-        values[base+2]=t-1.0;
-        values[base+3]=-(t-1.0);
+    /** The part of all sixteen gradients that does not change with the height. */
+    private static void level(double[] flat, int base, double x, double z) {
+        for (int h = 0; h < 16; h++) flat[base + h] = GX[h] * x + GZ[h] * z;
     }
 
-    private static double corner(double[] values, int corner, int hash) {
-        int k=corner*16+(hash&15);
-        return values[FIRST[k]]+values[SECOND[k]];
+    private static double slope(double[] flat, int base, int hash, double y) {
+        int h = hash & 15;
+        return flat[base + h] + GY[h] * y;
     }
 
     private static void add3D(int[] p, double xo, double yo, double zo, boolean farLands,
@@ -199,7 +167,7 @@ public final class PerlinFast {
         int i = 0;
         Work work = WORK.get();
         work.heights(ySize);
-        double[] values = work.values, ys = work.ys, fades = work.fades;
+        double[] flat = work.flat, ys = work.ys, fades = work.fades;
         int[] cells = work.cells;
         boolean[] wanted = work.wanted;
         if (wanted != null && wanted.length != out.length) wanted = null;
@@ -219,14 +187,16 @@ public final class PerlinFast {
             double u = fade(xx);
             int pX = p[X];
             int pX1 = p[X + 1];
-            axis(values, 0, xx);
             for (int zi = 0; zi < zSize; ++zi) {
                 double zz = (z + (double) zi) * zScale + zo;
                 double fz = floor(zz, farLands);
                 int Z = (int) fz & 0xFF;
                 zz -= fz;
                 double w = fade(zz);
-                axis(values, 8, zz);
+                level(flat, 0, xx, zz);
+                level(flat, 16, xx - 1.0, zz);
+                level(flat, 32, xx, zz - 1.0);
+                level(flat, 48, xx - 1.0, zz - 1.0);
                 // BTA keeps the gradients of the first sample in each cell for the others in it.
                 int first = 0;
                 boolean stale = true;
@@ -245,11 +215,11 @@ public final class PerlinFast {
                         int B = pX1 + Y;
                         int BA = p[B] + Z;
                         int BB = p[B + 1] + Z;
-                        axis(values, 4, ys[first]);
-                        lerpedX = lerp(u, corner(values, 0, p[AA]), corner(values, 1, p[BA]));
-                        lerpedXNegY = lerp(u, corner(values, 2, p[AB]), corner(values, 3, p[BB]));
-                        lerpedXNegZ = lerp(u, corner(values, 4, p[AA + 1]), corner(values, 5, p[BA + 1]));
-                        lerpedXNegYNegZ = lerp(u, corner(values, 6, p[AB + 1]), corner(values, 7, p[BB + 1]));
+                        double yy = ys[first], yy1 = yy - 1.0;
+                        lerpedX = lerp(u, slope(flat, 0, p[AA], yy), slope(flat, 16, p[BA], yy));
+                        lerpedXNegY = lerp(u, slope(flat, 0, p[AB], yy1), slope(flat, 16, p[BB], yy1));
+                        lerpedXNegZ = lerp(u, slope(flat, 32, p[AA + 1], yy), slope(flat, 48, p[BA + 1], yy));
+                        lerpedXNegYNegZ = lerp(u, slope(flat, 32, p[AB + 1], yy1), slope(flat, 48, p[BB + 1], yy1));
                     }
                     double v = fades[yi];
                     double lerpedXY = lerp(v, lerpedX, lerpedXNegY);

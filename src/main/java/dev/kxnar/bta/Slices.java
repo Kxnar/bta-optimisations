@@ -28,9 +28,9 @@ public final class Slices {
     /** Less than this is not worth waking the other thread for. */
     private static final long LEAST=150_000;
     /** Cap per-frame slice budget so heavy ticks spread across frames instead of hitching one frame. */
-    private static final long MAX_SLICE=2_500_000,TAIL_SLICE=4_000_000;
+    private static final long FIRST_SLICE=2_000_000,MAX_SLICE=2_500_000,TAIL_SLICE=3_000_000;
     /** While another tick waits, and for each that does. */
-    private static final long NEXT_SLICE=3_000_000,LATE_SLICE=1_000_000;
+    private static final long NEXT_SLICE=2_500_000,LATE_SLICE=500_000,MOST_SLICE=4_000_000,CATCH_SLICE=6_000_000;
     private static final int GAME=0,TICK=1;
 
     private static Thread game,other;
@@ -82,7 +82,8 @@ public final class Slices {
         entities=tiles=clock=particles=true;
         spent=0;
         fresh=true;
-        lend(budget(0));
+        long firstBudget=budget(0);
+        lend(Veil.down()?firstBudget:Math.min(firstBudget,FIRST_SLICE));
     }
 
     private static long begun;
@@ -148,7 +149,11 @@ public final class Slices {
 
     private static long budget(float done) {
         // The next tick is waiting for this one.
-        if (owed>0) return Veil.down() || System.nanoTime()-since>CATCH_UP?TAIL_SLICE*(1+owed):NEXT_SLICE+LATE_SLICE*owed;
+        if (owed>0) {
+            if (Veil.down()) return TAIL_SLICE*(1+owed);
+            if (System.nanoTime()-since>CATCH_UP) return Math.min(CATCH_SLICE,TAIL_SLICE*(1+owed));
+            return Math.min(MOST_SLICE,NEXT_SLICE+LATE_SLICE*owed);
+        }
         double frames=(DONE-done)*length/Math.max(pace,500_000);
         if (frames<=1) return TAIL_SLICE;
         // More to do than last time: do not leave it all to the end.

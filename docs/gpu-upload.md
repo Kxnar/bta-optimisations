@@ -23,7 +23,7 @@ python3 report.py --exact build/fallback.log
 taskset -c 0,2,4,6 python3 run.py --rd 4 --order B --transfer-trial > build/transfer.log
 python3 report.py --meshes build/transfer.log
 mkdir -p build/reference
-cp build/libs/bta-optimisations-0.1.0.jar build/reference/
-taskset -c 0,2,4,6 python3 run.py --rd 8 --overworld --order ABBAAB --gpu-upload --baseline build/reference/bta-optimisations-0.1.0.jar > build/world-upload.log
+cp build/libs/bta-optimisations-0.2.0.jar build/reference/
+taskset -c 0,2,4,6 python3 run.py --rd 8 --overworld --order ABBAAB --gpu-upload --baseline build/reference/bta-optimisations-0.2.0.jar > build/world-upload.log
 python3 report.py build/world-upload.log
 ```

@@ -47,7 +47,7 @@ abstract class SlotMixin extends ChunkRenderer implements Meshes.Slot {
         emptyBitSet=3;
         opt$draw(0,mesh.solid);
         opt$draw(1,mesh.translucent);
-        if (mesh.tiles!=null || !renderableBlockEntities.isEmpty()) opt$tiles(mesh.tiles);
+        if (mesh.tiles!=null || !renderableBlockEntities.isEmpty()) opt$tiles(mesh.tiles,provider);
         compiled=true;
     }
 
@@ -57,19 +57,53 @@ abstract class SlotMixin extends ChunkRenderer implements Meshes.Slot {
         if (!Backend.DIRECT) terrainRenderer.chunkVisibilityChanged((ChunkRendererMultiDraw)(Object)this);
     }
 
-    @Unique private void opt$tiles(short[] cells) {
-        var before=new HashSet<>(renderableBlockEntities);
-        renderableBlockEntities.clear();
-        if (cells!=null) {
-            var chunk=getWorld().getChunk(new ChunkPos(pos.x>>4,pos.z>>4),false);
-            var at=new ChunkTilePos();
-            for (short cell:cells) {
+    @Unique private static void opt$removeGlobal(List<TileEntity> global,TileEntity target) {
+        int last=global.size()-1;
+        for (int i=last;i>=0;i--) if (global.get(i)==target) {
+            if (i!=last) global.set(i,global.get(last));
+            global.remove(last);
+            return;
+        }
+    }
+
+    @Unique private void opt$tiles(short[] cells,StreamProvider provider) {
+        if (cells==null) {
+            for (int i=0,n=renderableBlockEntities.size();i<n;i++)
+                opt$removeGlobal(globalRenderableBlockEntities,renderableBlockEntities.get(i));
+            renderableBlockEntities.clear();
+            return;
+        }
+        var chunk=provider!=null?provider.resident(pos.x>>4,pos.z>>4):null;
+        if (chunk==null) chunk=getWorld().getChunk(new ChunkPos(pos.x>>4,pos.z>>4),false);
+        var at=new ChunkTilePos();
+        int prevSize=renderableBlockEntities.size();
+        if (prevSize>0 && cells.length==prevSize) {
+            boolean same=true;
+            for (int i=0;i<prevSize;i++) {
+                short cell=cells[i];
                 at.set(cell&15,pos.y+(cell>>8),cell>>4&15);
                 TileEntity tile=chunk.getTileEntity(at);
-                if (tile!=null && TileEntityRenderDispatcher.instance.hasRenderer(tile)) renderableBlockEntities.add(tile);
+                if (tile!=renderableBlockEntities.get(i) || !TileEntityRenderDispatcher.instance.hasRenderer(tile)) {
+                    same=false;
+                    break;
+                }
             }
+            if (same) return;
         }
-        for (TileEntity tile:renderableBlockEntities) if (!before.remove(tile)) globalRenderableBlockEntities.add(tile);
-        if (!before.isEmpty()) globalRenderableBlockEntities.removeAll(before);
+        var before=prevSize==0?null:new HashSet<>(renderableBlockEntities);
+        renderableBlockEntities.clear();
+        for (short cell:cells) {
+            at.set(cell&15,pos.y+(cell>>8),cell>>4&15);
+            TileEntity tile=chunk.getTileEntity(at);
+            if (tile!=null && TileEntityRenderDispatcher.instance.hasRenderer(tile)) renderableBlockEntities.add(tile);
+        }
+        for (int i=0,n=renderableBlockEntities.size();i<n;i++) {
+            TileEntity tile=renderableBlockEntities.get(i);
+            if (before==null || !before.remove(tile)) globalRenderableBlockEntities.add(tile);
+        }
+        if (before!=null && !before.isEmpty()) {
+            if (before.size()<=4) for (TileEntity tile:before) opt$removeGlobal(globalRenderableBlockEntities,tile);
+            else globalRenderableBlockEntities.removeAll(before);
+        }
     }
 }

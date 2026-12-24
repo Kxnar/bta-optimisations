@@ -19,6 +19,12 @@ public final class FrameActors {
     private FrameActors() {}
 
     public static <T extends Entity> void actor(EntityRendererDispatcher dispatch,TessellatorGeneral mesh,T actor,float t) {
+        actor(dispatch.getRenderer(actor),mesh,actor,t);
+    }
+
+    public static <T extends Entity> void actor(net.minecraft.client.render.entity.EntityRenderer<T> model,
+                                                TessellatorGeneral mesh,T actor,float t) {
+        if (model==null) return;
         t=Slices.entity(actor,t);
         double x=actor.xo+(actor.x-actor.xo)*t;
         double y=actor.yo+(actor.y-actor.yo)*t;
@@ -29,8 +35,6 @@ public final class FrameActors {
         x-=EntityRendererDispatcher.renderPosX;
         y-=EntityRendererDispatcher.renderPosY;
         z-=EntityRendererDispatcher.renderPosZ;
-        var model=dispatch.getRenderer(actor);
-        if (model==null) return;
         model.render(mesh,actor,x,y,z,yaw,t);
         model.postRender(mesh,actor,x,y,z,yaw,t);
         models++;
@@ -38,16 +42,21 @@ public final class FrameActors {
 
     public static <T extends TileEntity> void tile(TileEntityRenderDispatcher dispatch,TessellatorGeneral mesh,
                                                   ICamera camera,World world,T tile,float t) {
-        t=Slices.tile(t);
-        var model=TileEntityRenderDispatcher.instance.getRenderer(tile);
-        if (model==null || tile.getDistanceFrom(dispatch.viewLerpPosX,dispatch.viewLerpPosY,dispatch.viewLerpPosZ)
-                >4096.0*GameSettings.ENTITY_RENDER_DISTANCE.value || !model.isVisible(tile,camera,t)) return;
+        double maxDist=4096.0*GameSettings.ENTITY_RENDER_DISTANCE.value;
+        if (tile.getDistanceFrom(dispatch.viewLerpPosX,dispatch.viewLerpPosY,dispatch.viewLerpPosZ)>maxDist) return;
+        tileNear(dispatch,mesh,camera,world,tile,Slices.tile(t));
+    }
+
+    public static <T extends TileEntity> void tileNear(TileEntityRenderDispatcher dispatch,TessellatorGeneral mesh,
+                                                      ICamera camera,World world,T tile,float tileT) {
+        var model=dispatch.getRenderer(tile);
+        if (model==null || !model.isVisible(tile,camera,tileT)) return;
         var p=tile.tilePos;
         GLRenderer.setLightmapCoord1i(world.getLightmapCoord(p.x,p.y,p.z,0));
         GLRenderer.setColor3f(1,1,1);
         p=tile.tilePos;
         model.doRender(mesh,tile,p.x-TileEntityRenderDispatcher.renderPosX,
-                p.y-TileEntityRenderDispatcher.renderPosY,p.z-TileEntityRenderDispatcher.renderPosZ,t);
+                p.y-TileEntityRenderDispatcher.renderPosY,p.z-TileEntityRenderDispatcher.renderPosZ,tileT);
         tiles++;
     }
 }

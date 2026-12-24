@@ -15,6 +15,33 @@ import org.spongepowered.asm.mixin.injection.*;
 @Mixin(value=ChunkGenerator.class, remap=false)
 abstract class ClimateMixin {
     @Shadow @Final protected World world;
+    @Unique private static final ThreadLocal<Chunk> opt$building = new ThreadLocal<>();
+
+    @Redirect(method="generate", at=@At(value="NEW", target="(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"), allow=1)
+    private Chunk opt$chunk(World w, int x, int z) {
+        Chunk c = dev.kxnar.bta.site.Stock.chunk(w, x, z);
+        opt$building.set(c);
+        return c;
+    }
+
+    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getTemperatures([DIIII)[D"), allow=1)
+    private double[] opt$temp(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
+        Chunk c = opt$building.get();
+        return provider.getTemperatures(c != null ? c.temperature : out, x, z, xs, zs);
+    }
+
+    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getHumidities([DIIII)[D"), allow=1)
+    private double[] opt$humid(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
+        Chunk c = opt$building.get();
+        return provider.getHumidities(c != null ? c.humidity : out, x, z, xs, zs);
+    }
+
+    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getVarieties([DIIII)[D"), allow=1)
+    private double[] opt$variety(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
+        Chunk c = opt$building.get();
+        opt$building.set(null);
+        return provider.getVarieties(c != null ? c.variety : out, x, z, xs, zs);
+    }
 
     // A worker lights the finished column in one pass once its neighbours are decorated.
     @Redirect(method="generate",at=@At(value="INVOKE",target=

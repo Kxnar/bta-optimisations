@@ -1,14 +1,17 @@
 package dev.kxnar.bta.site;
 
+import dev.kxnar.bta.TickBands;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.*;
-import net.minecraft.core.NextTickListEntry;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.entity.TileEntity;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.save.DimensionData;
 
 /**
@@ -43,7 +46,8 @@ public final class Pipeline implements Crew.Source {
         int lampEdits;
         final int[] seen=new int[9];
         List<Spill> spills;
-        List<NextTickListEntry> ticks;
+        /** Packed pending ticks from decoration: [x, y, z, delay<<14 | blockId]. */
+        IntArrayList ticks;
 
         Cell(int x,int z) {
             this.x=x;
@@ -51,7 +55,6 @@ public final class Pipeline implements Crew.Source {
             near[4]=this;
         }
         public Chunk chunk() { return chunk; }
-        public List<NextTickListEntry> ticks() { return ticks; }
     }
 
     final World world;
@@ -441,7 +444,6 @@ public final class Pipeline implements Crew.Source {
         Chunk chunk=load(cell.x,cell.z);
         if (chunk==null) {
             chunk=site.generate(cell.x,cell.z);
-            Stock.settle(chunk);
             // Identical terrain can be generated again at any time.
             chunk.isModified=false;
         }
@@ -455,24 +457,38 @@ public final class Pipeline implements Crew.Source {
 
     /** Columns that have left, first the one that did so first. Lock held. */
     private final ArrayDeque<Stock.Left> left=new ArrayDeque<>();
+    /** Columns waiting for their save to finish before arrays can return to {@link Stock}. Lock held. */
+    private final ArrayDeque<Stock.Left> savingLeft=new ArrayDeque<>();
 
-    /** Takes back the arrays of a few columns, as many as this one needs and some more. */
+    /** Takes back the arrays and shells of ripe columns, more aggressively when Stock runs low. */
     private void reuse() {
         Stock.Left[] ripe=null;
+        int want=Stock.low()?12:4;
         long quiet=Stock.quiet();
         Stock.reuse(quiet);
         lock.lock();
         try {
-            for (int i=0,n=0;i<16 && n<4;i++) {
+            int n=0;
+            // Drain columns whose saves have finished first.
+            for (int i=0,lim=Math.min(savingLeft.size(),32);i<lim && n<want;i++) {
+                var first=savingLeft.poll();
+                if (!first.ripe(quiet) || !written(first.x,first.z)) {
+                    savingLeft.add(first);
+                    continue;
+                }
+                if (ripe==null) ripe=new Stock.Left[want];
+                ripe[n++]=first;
+            }
+            for (int i=0;i<32 && n<want;i++) {
                 var first=left.peek();
                 if (first==null || !first.ripe(quiet)) break;
                 left.poll();
                 // The save thread reads the arrays themselves.
                 if (!written(first.x,first.z)) {
-                    left.add(new Stock.Left(first));
+                    savingLeft.add(new Stock.Left(first));
                     continue;
                 }
-                if (ripe==null) ripe=new Stock.Left[4];
+                if (ripe==null) ripe=new Stock.Left[want];
                 ripe[n++]=first;
             }
         } finally { lock.unlock(); }
@@ -498,7 +514,7 @@ public final class Pipeline implements Crew.Source {
             own(held[i],site,true);
         }
         List<Spill> beyond;
-        List<NextTickListEntry> ticks;
+        int[] ticks;
         site.site.enter(cell.x,cell.z,held);
         try { site.decorate(cell.chunk); }
         finally {
@@ -513,11 +529,14 @@ public final class Pipeline implements Crew.Source {
                 n.lamps=null;
             }
             stage(cell,DECORATED);
-            for (NextTickListEntry tick:ticks) {
-                Cell at=cells.get(key(tick.tilePos.x>>4,tick.tilePos.z>>4));
+            if (ticks!=null) for (int i=0;i<ticks.length;i+=4) {
+                Cell at=cells.get(key(ticks[i]>>4,ticks[i+2]>>4));
                 if (at==null) continue;
-                if (at.ticks==null) at.ticks=new ArrayList<>();
-                at.ticks.add(tick);
+                if (at.ticks==null) at.ticks=new IntArrayList(8);
+                at.ticks.add(ticks[i]);
+                at.ticks.add(ticks[i+1]);
+                at.ticks.add(ticks[i+2]);
+                at.ticks.add(ticks[i+3]);
             }
             for (Spill spill:beyond) deliver(spill);
         } finally { lock.unlock(); }
@@ -577,7 +596,8 @@ public final class Pipeline implements Crew.Source {
         }
         byte[][] pages=worker.flood.solve(near,lamps,!world.getWorldType().hasCeiling(),sun);
         Chunk chunk=cell.chunk;
-        boolean quiet=true,differs=false;
+        boolean quiet=true,differs=false,seedBands=chunk.getClass()==Chunk.class && !Blocks.shouldTick[0];
+        long bands=0;
         var old=new byte[16][];
         for (int i=0;i<16;i++) {
             var section=chunk.getSection(i);
@@ -587,10 +607,15 @@ public final class Pipeline implements Crew.Source {
             if (section.lightData!=null && section.lightData.length==4096 && !dev.kxnar.bta.SharedLight.shared(section.lightData)) old[i]=section.lightData;
             section.lightData=page;
             if (quiet && section.blocks!=null) for (short id:section.blocks) if (Traits.REACTS[id&0x3fff]) { quiet=false; break; }
+            if (seedBands) {
+                if (section.getClass()!=ChunkSection.class || section.yPosition!=i || section.chunk!=chunk) seedBands=false;
+                else bands|=(long)TickBands.flags(section.blocks,Blocks.shouldTick)<<(i<<2);
+            }
         }
         if (differs) chunk.isModified=true;
         var state=(SiteChunk)(Object)chunk;
         state.btaopt$quiet(quiet);
+        if (seedBands) ((TickBands)(Object)chunk).btaopt$seed(bands);
         own(chunk,world,false);
         for (TileEntity tile:chunk.tileEntityMap.values()) tile.validate();
         lock.lock();
@@ -622,6 +647,21 @@ public final class Pipeline implements Crew.Source {
         finally { lock.unlock(); }
     }
 
+    private final Map<it.unimi.dsi.fastutil.ints.Int2IntArrayMap,short[]> variants=new IdentityHashMap<>();
+    /**
+     * What an ore becomes in each stone, or -1. The map is a list that BTA goes through for every
+     * block of a vein, and that was half of the time for a decoration.
+     */
+    short[] variants(it.unimi.dsi.fastutil.ints.Int2IntArrayMap map) {
+        synchronized (variants) {
+            return variants.computeIfAbsent(map,m->{
+                var table=new short[0x4000];
+                for (int id=0;id<table.length;id++) table[id]=(short)(m.containsKey(id)?m.get(id):-1);
+                return table;
+            });
+        }
+    }
+
     /** Terrain for a private copy. Called on a worker in the middle of a decoration. */
     Chunk peek(SiteWorld site,int x,int z) {
         lock.lock();
@@ -645,12 +685,13 @@ public final class Pipeline implements Crew.Source {
         // Only the game thread writes these, and it calls this in every frame.
         boolean moved=player!=focused || x!=cx || z!=cz || gx!=this.gx || gz!=this.gz || reach!=this.reach || origin!=this.origin
                 || ox!=this.ox || oz!=this.oz;
-        boolean due=stale && (moved || System.nanoTime()-lastPrune>=50_000_000L);
+        boolean due=!pruneBuf.isEmpty() || stale && (moved || System.nanoTime()-lastPrune>=50_000_000L);
         if (!moved && !due && joined) return;
         if (!joined) lock.lock();
         // The next frame tries again.
         else if (!soon()) return;
         try {
+            int before=cells.size();
             focused=player;
             cx=x;
             cz=z;
@@ -670,7 +711,8 @@ public final class Pipeline implements Crew.Source {
                 stale=true;
                 sorted=none=false;
             }
-            if (moved || due) prune();
+            // After a big jump (many new cells ensured), defer pruning to the next frame so the two do not stack.
+            if (due && (!moved || cells.size()-before<=256)) prune();
         } finally { lock.unlock(); }
         if (!joined) {
             // Not from the constructor, because the world is still being built then.
@@ -700,21 +742,30 @@ public final class Pipeline implements Crew.Source {
     }
 
     private void prune() {
-        lastPrune=System.nanoTime();
-        stale=false;
         int limit=Math.max(reach,2)+RAW_RING+KEEP;
-        pruneBuf.clear();
-        for (Cell cell:cells.values()) {
-            if (distance(cell)<=limit) continue;
+        if (pruneBuf.isEmpty()) {
+            lastPrune=System.nanoTime();
+            stale=false;
+            for (Cell cell:cells.values()) {
+                if (distance(cell)<=limit) continue;
+                if (cell.busy || cell.readers!=0 || cell.stage==LIVE || cell==urgent) {
+                    stale=true;
+                    continue;
+                }
+                pruneBuf.add(cell);
+            }
+            if (pruneBuf.isEmpty()) return;
+        }
+        long deadline=System.nanoTime()+300_000L;
+        boolean unlit=false;
+        for (int done=0;done<128 && !pruneBuf.isEmpty();done++) {
+            Cell cell=pruneBuf.remove(pruneBuf.size()-1);
+            if (cell.dropped || distance(cell)<=limit) continue;
             if (cell.busy || cell.readers!=0 || cell.stage==LIVE || cell==urgent) {
                 stale=true;
                 continue;
             }
-            pruneBuf.add(cell);
-        }
-        if (pruneBuf.isEmpty()) return;
-        for (int i=0,n=pruneBuf.size();i<n;i++) {
-            Cell cell=pruneBuf.get(i);
+            if (cell.listed) unlit=true;
             Chunk chunk=cell.chunk;
             int stage=cell.stage;
             remove(cell);
@@ -723,9 +774,9 @@ public final class Pipeline implements Crew.Source {
                 post(chunk);
             }
             if (stage>=RAW && Stock.on()) left.add(new Stock.Left(cell.x,cell.z,chunk,null));
+            if ((done&15)==15 && System.nanoTime()>=deadline) break;
         }
-        pruneBuf.clear();
-        lit.removeIf(c->{
+        if (unlit) lit.removeIf(c->{
             if (c.stage==LIT) return false;
             c.listed=false;
             return true;
@@ -871,6 +922,8 @@ public final class Pipeline implements Crew.Source {
         }
     }
 
+    private final TilePos tickPos=new TilePos();
+
     /** Hand over ticks from decoration once BTA's own loaded-area test can pass. */
     public void scheduleTicks(Cell arrived) {
         for (Cell cell:arrived.near) {
@@ -880,7 +933,13 @@ public final class Pipeline implements Crew.Source {
             if (!ready) continue;
             var ticks=cell.ticks;
             cell.ticks=null;
-            for (NextTickListEntry tick:ticks) world.scheduleBlockUpdate(tick.tilePos,tick.block,Math.max(0,tick.delay));
+            int[] raw=ticks.elements();
+            for (int i=0,n=ticks.size();i<n;i+=4) {
+                tickPos.set(raw[i],raw[i+1],raw[i+2]);
+                int meta=raw[i+3];
+                var block=Blocks.blocksList[meta&0x3fff];
+                if (block!=null) world.scheduleBlockUpdate(tickPos,block,meta>>>14);
+            }
         }
     }
 
@@ -1077,12 +1136,18 @@ public final class Pipeline implements Crew.Source {
             paused=true;
             while (active!=0) changed.awaitUninterruptibly();
             Stock.leave(cells.values());
+            if (caves!=null) {
+                caves.release();
+                caves=null;
+            }
             cells.clear();
             open.clear();
             bare.clear();
             bared=0;
             lit.clear();
             left.clear();
+            savingLeft.clear();
+            pruneBuf.clear();
             // The next focus starts over.
             reach=-1;
             paused=before;

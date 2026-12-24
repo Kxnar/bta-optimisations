@@ -18,6 +18,7 @@ public final class Tests {
         VulkanAudit.run();
         EngineTests.run();
         VisibilityTests.run();
+        dev.kxnar.bta.mesh.TerrainViewTests.run();
         LifecycleTests.run();
         NeonLifecycleTests.run();
         byte[] scratch=PcmPages.packet(8192);

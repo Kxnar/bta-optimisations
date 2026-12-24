@@ -122,7 +122,7 @@ Checked on Linux with BTA 8.0.1, Fabric Loader 0.18.4-bta.11, HalpLibe 6.2.0+8.0
 `play.py` plays the same script in several clients with a simulated keyboard and mouse. After each step it compares the inventory, the open container and the full item data with the first client. It uses disposable worlds on a hidden desktop. `Backpacks.jar`, `HalpLibe.jar` and `server` below are the downloaded mods and an unpacked BTA Fabric server.
 
 ```sh
-MOD=build/libs/bta-optimisations-0.1.0.jar
+MOD=build/libs/bta-optimisations-0.2.0.jar
 python3 play.py stock $MOD:gl $MOD:vk --mod Backpacks.jar --mod HalpLibe.jar
 python3 play.py stock $MOD:gl $MOD:vk --mod Backpacks.jar --mod HalpLibe.jar --scripts "" --server server
 ```

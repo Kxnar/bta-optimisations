@@ -31,7 +31,7 @@ for option in "$@"; do
 done
 result=$(mktemp -d "$PWD/build/matrix-$mode-$rd-XXXXXXXX")
 echo "$result" >&2
-pin=$(sha256sum "$resident" build/libs/bta-optimisations-0.1.0.jar build/probe.jar)
+pin=$(sha256sum "$resident" build/libs/bta-optimisations-0.2.0.jar build/probe.jar)
 for i in {0..5}; do
     kind=${order:i:1}
     args=(--order A)

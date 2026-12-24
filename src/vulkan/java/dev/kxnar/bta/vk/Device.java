@@ -505,8 +505,40 @@ final class Device {
 
     void copies() {
         if (filling.isEmpty()) return;
+        endPass();
         for (var t:filling) t.fill();
         filling.clear();
+    }
+
+    /** Flush all queued texture copies and transition them to shader-read in one barrier before a pass starts. */
+    void finishUploads() {
+        if (filling.isEmpty()) return;
+        endPass();
+        try (var s=MemoryStack.stackPush()) {
+            int n=filling.size(),count=0;
+            var barriers=VkImageMemoryBarrier.calloc(n,s);
+            for (int i=0;i<n;i++) {
+                var t=filling.get(i);
+                if (!t.fill()) continue;
+                var b=barriers.get(count++).sType$Default().image(t.id)
+                        .oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                        .newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+                        .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                        .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                        .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+                b.subresourceRange().set(t.aspect,0,t.levels,0,1);
+                t.layout=VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                t.loose=false;
+            }
+            filling.clear();
+            if (count>0) {
+                barriers.limit(count);
+                vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                        VK_PIPELINE_STAGE_VERTEX_SHADER_BIT|VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT|VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                        0,null,null,barriers);
+            }
+        }
     }
 
     void barrier(long image,int aspect,int mip,int count,int old,int layout) {

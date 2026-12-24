@@ -22,7 +22,7 @@ public final class Caves {
     public interface Source { int btaopt$minY(); int btaopt$maxY(); }
 
     private static final boolean AUDIT=Boolean.getBoolean("btaopt.audit");
-    private static final int RADIUS=8,SPAN=64;
+    private static final int RADIUS=8,SPAN=128;
     private static final Walk[] NONE=new Walk[0];
     private record Range(int minY,int maxY) {}
     private record System(int x,int z,Walk[] walks) {}
@@ -31,8 +31,48 @@ public final class Caves {
     private final int[] ocean;
     private final boolean[] wet;
     private final Map<Range,AtomicReferenceArray<System>> systems=new ConcurrentHashMap<>();
+    /** Old-gen coordinate slabs owned by this world, returned to {@link Stock} on close. */
+    private final ArrayList<double[]> slabs=new ArrayList<>();
+    private final ArrayList<Cursor> cursors=new ArrayList<>();
     /** BTA asks for the biome at column-local coordinates, so always near the world origin. */
     private final net.minecraft.core.world.biome.Biome[] origin=new net.minecraft.core.world.biome.Biome[256*256];
+
+    private static final class Cursor {
+        Caves owner;
+        double[] slab;
+        int used;
+    }
+    private static final ThreadLocal<Cursor> SLAB_CURSOR=ThreadLocal.withInitial(Cursor::new);
+
+    private double[] slab(int need) {
+        Cursor cur=SLAB_CURSOR.get();
+        if (cur.owner!=this || cur.slab==null || cur.used+need>cur.slab.length) {
+            double[] fresh=Stock.caveSlab();
+            synchronized (slabs) {
+                slabs.add(fresh);
+                if (cur.owner!=this) {
+                    cur.owner=this;
+                    cursors.add(cur);
+                }
+            }
+            cur.slab=fresh;
+            cur.used=0;
+        }
+        return cur.slab;
+    }
+
+    void release() {
+        synchronized (slabs) {
+            for (Cursor cur:cursors) if (cur.owner==this) {
+                cur.owner=null;
+                cur.slab=null;
+                cur.used=0;
+            }
+            cursors.clear();
+            Stock.leaveCaves(slabs);
+            slabs.clear();
+        }
+    }
 
     Caves(World world) {
         seed=world.getRandomSeed();
@@ -48,24 +88,25 @@ public final class Caves {
     }
 
     private static final ThreadLocal<double[]> WALK_SCRATCH=ThreadLocal.withInitial(()->new double[256*4]);
-    private static final ThreadLocal<int[]> LEFT_SCRATCH=ThreadLocal.withInitial(()->new int[256]);
+    private static final ThreadLocal<byte[]> LEFT_SCRATCH=ThreadLocal.withInitial(()->new byte[256]);
     private static final double[] EMPTY_D=new double[0];
-    private static final int[] EMPTY_I=new int[0];
+    private static final byte[] EMPTY_B=new byte[0];
 
     /** One tunnel. Only steps on which BTA could carve are kept. */
     private static final class Walk {
         final double maxRadius;
         final boolean room;
-        /** Interleaved [x, y, z, width] per step, sized exactly to steps. */
+        /** Interleaved [x, y, z, width] per step inside a shared old-gen slab starting at {@link #base}. */
         final double[] coords;
-        final int[] left;
+        final int base;
+        final byte[] left;
         final double flatten;
         final int steps;
         Walk first,second;
         // Column centres that any step of this tunnel or its branches can touch.
         double lowX=1e30,highX=-1e30,lowZ=1e30,highZ=-1e30;
 
-        Walk(long seed,double bx,double by,double bz,float radius,float yaw,float pitch,int at,int end,double flatten) {
+        Walk(Caves caves,long seed,double bx,double by,double bz,float radius,float yaw,float pitch,int at,int end,double flatten) {
             this.flatten=flatten;
             maxRadius=radius+2.0f+16.0f;
             float turn=0,tilt=0;
@@ -83,7 +124,7 @@ public final class Caves {
             int branch=r.nextInt(end/2)+end/4;
             boolean steep=r.nextInt(6)==0;
             double[] tmpD=WALK_SCRATCH.get();
-            int[] tmpL=LEFT_SCRATCH.get();
+            byte[] tmpL=LEFT_SCRATCH.get();
             int n=0;
             Walk f=null,s=null;
             for (;at<end;at++) {
@@ -106,10 +147,27 @@ public final class Caves {
                     long s2=r.nextLong();
                     float r2=r.nextFloat()*0.5f+0.5f;
                     this.steps=n;
-                    this.coords=n==0?EMPTY_D:Arrays.copyOf(tmpD,n*4);
-                    this.left=n==0?EMPTY_I:Arrays.copyOf(tmpL,n);
-                    f=new Walk(s1,bx,by,bz,r1,yaw-1.5707964f,pitch/3.0f,at,end,1.0);
-                    s=new Walk(s2,bx,by,bz,r2,yaw+1.5707964f,pitch/3.0f,at,end,1.0);
+                    if (n==0) {
+                        this.coords=EMPTY_D;
+                        this.base=0;
+                        this.left=EMPTY_B;
+                    } else {
+                        int need=n*4;
+                        if (need<=8192) {
+                            double[] dest=caves.slab(need);
+                            Cursor cur=SLAB_CURSOR.get();
+                            this.coords=dest;
+                            this.base=cur.used;
+                            java.lang.System.arraycopy(tmpD,0,dest,cur.used,need);
+                            cur.used+=need;
+                        } else {
+                            this.coords=Arrays.copyOf(tmpD,need);
+                            this.base=0;
+                        }
+                        this.left=Arrays.copyOf(tmpL,n);
+                    }
+                    f=new Walk(caves,s1,bx,by,bz,r1,yaw-1.5707964f,pitch/3.0f,at,end,1.0);
+                    s=new Walk(caves,s2,bx,by,bz,r2,yaw+1.5707964f,pitch/3.0f,at,end,1.0);
                     this.first=f;
                     this.second=s;
                     include(f);
@@ -129,7 +187,7 @@ public final class Caves {
                 tmpD[base+1]=by;
                 tmpD[base+2]=bz;
                 tmpD[base+3]=w;
-                tmpL[n++]=end-at;
+                tmpL[n++]=(byte)(end-at);
                 double reach=16.0+w*2.0;
                 lowX=Math.min(lowX,bx-reach-1);
                 highX=Math.max(highX,bx+reach+1);
@@ -137,8 +195,25 @@ public final class Caves {
                 highZ=Math.max(highZ,bz+reach+1);
             }
             this.steps=n;
-            this.coords=n==0?EMPTY_D:Arrays.copyOf(tmpD,n*4);
-            this.left=n==0?EMPTY_I:Arrays.copyOf(tmpL,n);
+            if (n==0) {
+                this.coords=EMPTY_D;
+                this.base=0;
+                this.left=EMPTY_B;
+            } else {
+                int need=n*4;
+                if (need<=8192) {
+                    double[] dest=caves.slab(need);
+                    Cursor cur=SLAB_CURSOR.get();
+                    this.coords=dest;
+                    this.base=cur.used;
+                    java.lang.System.arraycopy(tmpD,0,dest,cur.used,need);
+                    cur.used+=need;
+                } else {
+                    this.coords=Arrays.copyOf(tmpD,need);
+                    this.base=0;
+                }
+                this.left=Arrays.copyOf(tmpL,n);
+            }
         }
 
         private void include(Walk w) {
@@ -162,14 +237,14 @@ public final class Caves {
             double z=cz*16+random.nextInt(16);
             int branches=1;
             if (random.nextInt(4)==0) {
-                walks.add(new Walk(random.nextLong(),x,y,z,1.0f+random.nextFloat()*6.0f,0.0f,0.0f,-1,-1,0.5));
+                walks.add(new Walk(this,random.nextLong(),x,y,z,1.0f+random.nextFloat()*6.0f,0.0f,0.0f,-1,-1,0.5));
                 branches+=random.nextInt(4);
             }
             for (int k=0;k<branches;k++) {
                 float yaw=random.nextFloat()*(float)Math.PI*2.0f;
                 float pitch=(random.nextFloat()-0.5f)*2.0f/8.0f;
                 float radius=random.nextFloat()*2.0f+random.nextFloat();
-                walks.add(new Walk(random.nextLong(),x,y,z,radius,yaw,pitch,0,0,1.0));
+                walks.add(new Walk(this,random.nextLong(),x,y,z,radius,yaw,pitch,0,0,1.0));
             }
         }
         return walks.toArray(NONE);
@@ -233,9 +308,9 @@ public final class Caves {
             if (midX<w.lowX || midX>w.highX || midZ<w.lowZ || midZ>w.highZ) return;
             double far=w.maxRadius*w.maxRadius;
             double[] c=w.coords;
-            int[] rem=w.left;
-            for (int i=0,b=0;i<w.steps;i++,b+=4) {
-                double x=c[b],z=c[b+2],dx=x-midX,dz=z-midZ,length=rem[i],width=c[b+3];
+            byte[] rem=w.left;
+            for (int i=0,b=w.base;i<w.steps;i++,b+=4) {
+                double x=c[b],z=c[b+2],dx=x-midX,dz=z-midZ,length=rem[i]&255,width=c[b+3];
                 if (dx*dx+dz*dz-length*length>far) return;
                 if (x<midX-16.0-width*2.0 || z<midZ-16.0-width*2.0 || x>midX+16.0+width*2.0 || z>midZ+16.0+width*2.0)
                     continue;

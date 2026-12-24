@@ -11,4 +11,6 @@ public interface SiteChunk {
     /** No block in this column reacts to being loaded. */
     void btaopt$quiet(boolean value);
     boolean btaopt$quiet();
+    /** Reset per-column mixin state when a pooled Chunk is reused. */
+    void btaopt$reset();
 }

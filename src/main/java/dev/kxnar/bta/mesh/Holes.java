@@ -50,6 +50,9 @@ public final class Holes {
     public boolean at(int x,int y) { return (some[y*w+x>>6]>>>y*w+x&1)!=0; }
     public boolean emissiveAt(int x,int y) { return (emissive[y*w+x>>6]>>>y*w+x&1)!=0; }
     public boolean maskAt(int x,int y) { return (mask[y*w+x>>6]>>>y*w+x&1)!=0; }
+    public boolean anyMissingHole(int word,long bits) { return (bits&~some[word])!=0; }
+    public boolean anyMissingEmissive(int word,long bits) { return (bits&~emissive[word])!=0; }
+    public boolean anyMissingMask(int word,long bits) { return (bits&~mask[word])!=0; }
 
     private boolean any(long[] bits,float u0,float v0,float u1,float v1) {
         if (!(u0>=0 && v0>=0 && u1<=1 && v1<=1)) return true;

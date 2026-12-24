@@ -224,6 +224,7 @@ final class Pipeline {
     void begin(MemoryStack s,Target f,int clear) {
         if (active(f)) return;
         gpu.endPass();
+        gpu.finishUploads();
         gpu.color=f.rgba;gpu.depth=f.z;
         Texture main=f.rgba!=null ? f.rgba : f.z;
         var info=VkRenderingInfo.calloc(s).sType$Default().layerCount(1);

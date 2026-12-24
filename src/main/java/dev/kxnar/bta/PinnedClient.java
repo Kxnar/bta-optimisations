@@ -26,7 +26,7 @@ public final class PinnedClient implements IMixinConfigPlugin {
             "net/minecraft/client/render/terrain/","net/minecraft/core/world/chunk/ChunkCache","net/minecraft/client/render/LightingCache",
             "net/minecraft/client/render/block/model/","org/useless/dragonfly/models/block/");
     private static final Set<String> PIPELINE=Set.of("ProviderMixin","LocalLightMixin","SessionMixin","WorldKeysMixin",
-            "SiteWorldMixin","StaticsMixin$World","SaveAdmissionMixin","CloseMixin","FinalSaveMixin$Client","FinalSaveMixin$Pause","EntryMixin$Session");
+            "SiteWorldMixin","NetherMixin","StaticsMixin$World","SaveAdmissionMixin","CloseMixin","FinalSaveMixin$Client","FinalSaveMixin$Pause","EntryMixin$Session");
     private static final Set<String> BUILDER=Set.of("GridMixin","CullMixin","StaticsMixin$Meshes");
     /** Patches that only work together. */
     private static final List<Set<String>> TOGETHER=List.of(
@@ -38,8 +38,9 @@ public final class PinnedClient implements IMixinConfigPlugin {
             Set.of("BandsMixin","BandWritesMixin"),
             Set.of("AtlasMixin","AtlasBoxMixin","AtlasReloadMixin"),
             Set.of("Lights$Cursor","Lights$Neighbours"),
+            Set.of("CollisionMixin","SweepMixin"),
             Set.of("SlicesMixin","PaceMixin","PausesMixin$Worlds","PausesMixin$Entities","PausesMixin$Actors","PausesMixin$Tiles","PausesMixin$Particles","PausesMixin$Spawns","PausesMixin$Pickups"));
-    private static final List<String> VULKAN=List.of("VulkanClient","GlBridge","FrameComposite","FrameSky","FrameHud","FrameHud$Info",
+    private static final List<String> VULKAN=List.of("VulkanClient","GlBridge","FrameComposite","FrameSky","FrameHud","FrameHud$Info","FrameHud$Toasts",
             "FrameMaterials","FrameScene","FrameScene$Present","FrameScene$Actors","FrameScene$Particles","FrameTerrain");
     private static final List<String> PROFILE=List.of("FrameScene$Update","FrameScene$Input","FrameScene$Marks");
 

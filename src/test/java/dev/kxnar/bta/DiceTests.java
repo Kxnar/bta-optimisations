@@ -38,6 +38,13 @@ final class DiceTests {
             var slow=new BaseTerrain.FloorRandom(seed);
             for (int k=0;k<12;k++) assert dice.reaches(5,6)==(5>=6-stock.nextInt(3));
             assert dice.nextInt()==stock.nextInt();
+            for (int count:new int[]{0,1,4,7,8,16}) {
+                var stepped=new Random(seed);
+                var skipped=new Dice(seed);
+                for (int k=0;k<count;k++) stepped.nextInt(3);
+                skipped.skip(count);
+                assert skipped.nextInt()==stepped.nextInt();
+            }
             floor.skip(16);
             var serial=new Random(seed);
             for (int k=0;k<16;k++) {
@@ -51,9 +58,41 @@ final class DiceTests {
             again++;
         }
         assert again==4*9*50;
+        stones();
         layers();
         noise();
         System.out.println("Unshared random numbers, skipped draws, whole cells and unread noise passed");
+    }
+
+    /** Runs of stone whose variant is certain, against one stone at a time. */
+    private static void stones() {
+        var random=new Random(77);
+        int certain=0,all=0;
+        for (int round=0;round<20000;round++) {
+            boolean glacier=round%5==0,tundra=round%5==1,a=random.nextBoolean(),b=random.nextBoolean(),c=random.nextBoolean();
+            int bottom=random.nextInt(3)*16,top=bottom+(random.nextBoolean()?127:200);
+            int basalt=random.nextInt(25)-12,granite=random.nextInt(25)-12,lime=random.nextInt(25)-12;
+            long seed=random.nextLong();
+            var slow=new Dice(seed);
+            var fast=new Dice(seed);
+            for (int y=top;y>=bottom;) {
+                all++;
+                long sure=SurfaceFast.sure(glacier,tundra,y,bottom,a,b,c,basalt,granite,lime,1,2,3,4);
+                if (sure==0) {
+                    assert SurfaceFast.pickStone(glacier,tundra,y,bottom,top,a,b,c,basalt,granite,lime,1,2,3,4,slow)
+                            ==SurfaceFast.pickStone(glacier,tundra,y,bottom,top,a,b,c,basalt,granite,lime,1,2,3,4,fast);
+                    y--;
+                    continue;
+                }
+                int low=Math.max(bottom,(int)(sure>>32)),stone=(int)sure>>4;
+                assert low<=y;
+                fast.skip(((int)sure&15)*(y-low+1));
+                for (;y>=low;y--,certain++)
+                    assert SurfaceFast.pickStone(glacier,tundra,y,bottom,top,a,b,c,basalt,granite,lime,1,2,3,4,slow)==(stone==0?-1:stone);
+            }
+            assert slow.nextLong()==fast.nextLong();
+        }
+        assert certain>all;
     }
 
     /** The state before this one. */
@@ -101,10 +140,63 @@ final class DiceTests {
         }
     }
 
+    private static double gradient(int hash,double x,double y,double z) {
+        int h=hash&15;
+        double u=h<8?x:y,v=h<4?y:h==12 || h==14?x:z;
+        return ((h&1)==0?u:-u)+((h&2)==0?v:-v);
+    }
+
+    private static double fade(double t) { return t*t*t*(t*(t*6.0-15.0)+10.0); }
+    private static double lerp(double t,double a,double b) { return a+t*(b-a); }
+
+    /** Noise of all three shapes, against BTA's steps written out for each sample. */
+    private static void samples(Random random,int[] p) {
+        for (int round=0;round<900;round++) {
+            int shape=round%3;
+            double xo=random.nextDouble()*256,yo=random.nextDouble()*256,zo=random.nextDouble()*256;
+            double scale=(round%2==0?684.412:1)/(1<<random.nextInt(12)),amplitude=1<<random.nextInt(9);
+            double x=random.nextInt(200000)-100000,y=random.nextInt(20),z=random.nextInt(200000)-100000;
+            int wide=shape==0?5:16,high=shape==0?33:shape==1?1:16,deep=shape==0?5:shape==1?16:1;
+            var made=PerlinFast.addRegion(p,xo,yo,zo,true,true,round%5==0,null,x,y,z,wide,high,deep,scale,scale,scale,amplitude);
+            int i=0;
+            for (int xi=0;xi<wide;xi++) for (int zi=0;zi<(shape==2?high:deep);zi++) {
+                double xx=(x+xi)*scale+xo,zz=((shape==2?y:z)+zi)*scale+zo;
+                int cx=(int)Math.floor(xx)&255,cz=(int)Math.floor(zz)&255;
+                xx-=Math.floor(xx);
+                zz-=Math.floor(zz);
+                double u=fade(xx),w=fade(zz),kept=0;
+                if (shape!=0) {
+                    int a=p[p[cx]]+cz,b=p[p[cx+1]]+cz;
+                    double value=lerp(w,lerp(u,gradient(p[a],xx,0,zz),gradient(p[b],xx-1,0,zz)),
+                            lerp(u,gradient(p[a+1],xx,0,zz-1),gradient(p[b+1],xx-1,0,zz-1)));
+                    assert made[i++]==value*amplitude;
+                    continue;
+                }
+                int last=-1;
+                for (int yi=0;yi<high;yi++,i++) {
+                    double yy=(y+yi)*scale+yo;
+                    int cy=(int)Math.floor(yy)&255;
+                    yy-=Math.floor(yy);
+                    if (cy!=last) kept=yy;
+                    last=cy;
+                    double v=fade(yy);
+                    double[] side=new double[4];
+                    for (int k=0;k<4;k++) {
+                        int a=p[p[cx]+cy+(k&1)]+cz+(k>>1),b=p[p[cx+1]+cy+(k&1)]+cz+(k>>1);
+                        side[k]=lerp(u,gradient(p[a],xx,kept-(k&1),zz-(k>>1)),gradient(p[b],xx-1,kept-(k&1),zz-(k>>1)));
+                    }
+                    double value=lerp(w,lerp(v,side[0],side[1]),lerp(v,side[2],side[3]));
+                    assert made[i]==value*amplitude;
+                }
+            }
+        }
+    }
+
     private static void noise() {
         var random=new Random(9);
         int[] p=new int[512];
         for (int i=0;i<256;i++) p[i]=p[i+256]=random.nextInt(256);
+        samples(random,p);
         for (double scale:new double[]{684.412,20,1.3,0.04}) {
             var main=new double[5*33*5];
             for (int i=0;i<main.length;i++) main[i]=random.nextGaussian()*20;

@@ -8,6 +8,7 @@ import net.minecraft.core.world.*;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
+import org.spongepowered.asm.mixin.injection.*;
 
 /**
  * Eliminate transient TilePos and ChunkTilePos allocations on hot WorldClient queries
@@ -15,8 +16,38 @@ import org.spongepowered.asm.mixin.*;
  */
 @Mixin(value=World.class, remap=false)
 abstract class WorldAccessMixin implements WorldSource {
+    @Shadow @Final private net.minecraft.core.world.chunk.provider.ChunkProvider chunkProvider;
     @Shadow public abstract Chunk getChunkFromChunkCoords(int x, int z);
     @Shadow public abstract Block<?> getBlockType(TilePosc pos);
+
+    @Unique private static final ThreadLocal<TilePos> opt$airPos = ThreadLocal.withInitial(TilePos::new);
+    @Unique private static final ThreadLocal<ChunkTilePos> opt$blockPos = ThreadLocal.withInitial(ChunkTilePos::new);
+
+    @Redirect(method="isAirBlock(III)Z", at=@At(value="NEW", target="(III)Lnet/minecraft/core/world/pos/TilePos;"), allow=1)
+    private TilePos opt$airPos(int x, int y, int z) {
+        // The original reads the position again after it has the column. If that has to be made first,
+        // this thread may ask the same of another world in between.
+        boolean there = ((Object)this).getClass() == WorldClient.class
+                ? chunkProvider instanceof dev.kxnar.bta.StreamProvider stream && stream.loadless(x >> 4, z >> 4) != null
+                : (Object)this instanceof dev.kxnar.bta.site.SiteWorld;
+        return there ? opt$airPos.get().set(x, y, z) : new TilePos(x, y, z);
+    }
+
+    @Redirect(method={"getBlockType(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/block/Block;",
+            "getBlockData(Lnet/minecraft/core/world/pos/TilePosc;)I"},
+            at=@At(value="NEW", target="(Lnet/minecraft/core/world/pos/TilePosc;)Lnet/minecraft/core/world/pos/ChunkTilePos;"),
+            require=2, allow=2)
+    private ChunkTilePos opt$localPos(TilePosc pos) {
+        return ((Object)this).getClass() == WorldClient.class ? opt$blockPos.get().set(pos) : new ChunkTilePos(pos);
+    }
+
+    @Unique private Chunk opt$chunk(int cx, int cz) {
+        if (chunkProvider instanceof dev.kxnar.bta.StreamProvider stream) {
+            Chunk c = stream.loadless(cx, cz);
+            if (c != null) return c;
+        }
+        return getChunkFromChunkCoords(cx, cz);
+    }
 
     // The exact WorldClient uses the pinned World height (256 even on short terrain).
     @Unique private static boolean opt$inBounds(int x, int y, int z) {
@@ -29,7 +60,7 @@ abstract class WorldAccessMixin implements WorldSource {
     public int getBlockId(int x, int y, int z) {
         if (((Object)this).getClass() != WorldClient.class) return opt$slowBlock(x, y, z).id();
         if (!opt$inBounds(x, y, z)) return Blocks.AIR.id();
-        Chunk chunk = getChunkFromChunkCoords(x >> 4, z >> 4);
+        Chunk chunk = opt$chunk(x >> 4, z >> 4);
         if (chunk.getClass() != Chunk.class) return opt$customBlock(chunk, x, y, z).id();
         return Blocks.getBlock(Cells.blockLocal(chunk, x & 15, y, z & 15)).id();
     }
@@ -38,7 +69,7 @@ abstract class WorldAccessMixin implements WorldSource {
     public Block<?> getBlock(int x, int y, int z) {
         if (((Object)this).getClass() != WorldClient.class) return opt$slowBlock(x, y, z);
         if (!opt$inBounds(x, y, z)) return Blocks.AIR;
-        Chunk chunk = getChunkFromChunkCoords(x >> 4, z >> 4);
+        Chunk chunk = opt$chunk(x >> 4, z >> 4);
         if (chunk.getClass() != Chunk.class) return opt$customBlock(chunk, x, y, z);
         return Blocks.getBlock(Cells.blockLocal(chunk, x & 15, y, z & 15));
     }
@@ -53,7 +84,7 @@ abstract class WorldAccessMixin implements WorldSource {
     public int getBlockMetadata(int x, int y, int z) {
         if (((Object)this).getClass() != WorldClient.class) return opt$slowData(x, y, z);
         if (!opt$inBounds(x, y, z)) return 0;
-        Chunk chunk = getChunkFromChunkCoords(x >> 4, z >> 4);
+        Chunk chunk = opt$chunk(x >> 4, z >> 4);
         if (chunk.getClass() != Chunk.class) return opt$customData(chunk, x, y, z);
         return Cells.dataLocal(chunk, x & 15, y, z & 15);
     }

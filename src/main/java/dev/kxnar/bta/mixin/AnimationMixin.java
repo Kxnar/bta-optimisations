@@ -17,8 +17,14 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(value=TextureManager.class, remap=false)
 abstract class AnimationMixin implements Animations.Sliced {
     @Shadow public abstract void updateDynamicTextures(boolean isPaused);
+    @Unique private static final boolean opt$uploadTrial = Boolean.getBoolean("fixture.uploadTrial");
     @Unique private final Animations<DynamicTexture> opt$animations = new Animations<>();
     @Unique private boolean opt$slicing, opt$paused;
+
+    @Inject(method="updateDynamicTextures", at=@At("HEAD"), cancellable=true, allow=1)
+    private void opt$skipEmptySlice(boolean isPaused, CallbackInfo ci) {
+        if (opt$slicing && !opt$animations.hasDue(Minecraft.getMinecraft().timer.partialTicks)) ci.cancel();
+    }
 
     // Its loop, error handling and pause test stay in the game. Only the list is another one.
     @Redirect(method="updateDynamicTextures", at=@At(value="INVOKE",
@@ -35,6 +41,7 @@ abstract class AnimationMixin implements Animations.Sliced {
     }
 
     @Override public void btaopt$slice(float partialTicks) {
+        if (!opt$animations.hasDue(partialTicks)) return;
         opt$slicing = true;
         try { updateDynamicTextures(opt$paused); }
         finally { opt$slicing = false; }
@@ -58,9 +65,15 @@ abstract class AnimationMixin implements Animations.Sliced {
         var icon = dt.targetTexture;
         var atlas = icon.parentAtlas;
         if (atlas.getClass() != AtlasStitcher.class) return;
-        dt.update();
-        int layers = atlas.layerCount;
         byte[][] prev = opt$lastPixels.get(dt);
+        boolean trackable = prev != null && dt instanceof Animations.Trackable;
+        if (trackable) ((Animations.Trackable)dt).btaopt$clearDirty();
+        dt.update();
+        if (trackable && !((Animations.Trackable)dt).btaopt$dirty()) {
+            ci.cancel();
+            return;
+        }
+        int layers = atlas.layerCount;
         if (prev == null || prev.length != layers) {
             prev = new byte[layers][];
             opt$lastPixels.put(dt, prev);
@@ -82,10 +95,11 @@ abstract class AnimationMixin implements Animations.Sliced {
             buf.clear();
             buf.put(src);
             buf.flip();
-            TextureUploads.submit(layerId, false, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
+            if (opt$uploadTrial) TextureUploads.submit(layerId, false, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
+            else TextureUploads.submitDirect(layerId, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
             if (!doMips) continue;
             int maxLevel = TextureUploads.maxLevel(layerId, 3553, 33085);
-            if (!TextureUploads.lastUploaded() && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
+            if (opt$uploadTrial && !TextureUploads.lastUploaded() && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
             for (int level = 1; level <= maxLevel; level++) {
                 int step = 1 << level;
                 int mw = w / step, mh = h / step;
@@ -99,9 +113,10 @@ abstract class AnimationMixin implements Animations.Sliced {
                     }
                 }
                 buf.flip();
-                TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
+                if (opt$uploadTrial) TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
+                else TextureUploads.submitDirect(layerId, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
             }
-            if (maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, w, h, maxLevel);
+            if (opt$uploadTrial && maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, w, h, maxLevel);
         }
         ci.cancel();
     }
