@@ -126,7 +126,7 @@ python3 build.py
 python3 build.py probe
 client() {
     flock /tmp/bta-opt-bench-20261220.lock agent-gui env PRISM="$PRISM" \
-        BTA_SOURCE="${BTA_SOURCE:-BTA-Legacy-Reborn}" BTA_BUILD_DIR="$BTA_BUILD_DIR" \
+        BTA_SOURCE="${BTA_SOURCE:-}" BTA_BUILD_DIR="$BTA_BUILD_DIR" \
         XDG_CACHE_HOME="$BTA_BUILD_DIR/shader-cache" \
         bash tools/isolated-gl.sh env "${diagnostics[@]}" taskset -c 0,2,4,6 python3 run.py --rd 4 "$@"
 }
