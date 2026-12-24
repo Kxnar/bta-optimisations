@@ -1,66 +1,99 @@
 # Settings
 
-The mod works without any settings. It never changes your graphics, distance, tick rate or save options.
+The first launch creates `config/btaoptimisations.properties` in the game directory. Restart the game after editing it. All three settings default to `auto`.
 
-## Settings file
-
-The first start writes `config/btaoptimisations.properties`. Restart the game after a change.
-
-| Setting | Values | Effect |
+| Setting | Values | Behaviour in `auto` |
 |---|---|---|
-| `renderer` | `auto`, `vulkan`, `opengl` | `auto` uses Vulkan if the graphics driver and the other mods allow it, and OpenGL otherwise. |
-| `world` | `auto`, `on`, `off` | Loads, generates, decorates and lights chunks on all cores. `auto` turns it off if another mod changes world generation or chunk storage. |
-| `meshes` | `auto`, `on`, `off` | Builds chunk meshes on all cores. `auto` turns it off if another mod changes terrain rendering. Vulkan needs it. |
+| `renderer` | `auto`, `vulkan`, `opengl` | Uses Vulkan when the driver and installed mods support it. Falls back to OpenGL. |
+| `world` | `auto`, `on`, `off` | Runs chunk loading, generation, decoration and lighting in parallel unless another mod changes world generation or storage. |
+| `meshes` | `auto`, `on`, `off` | Builds chunk meshes in parallel unless another mod changes terrain rendering. Vulkan requires this mesh builder. |
 
-Any line `name=value` in that file does the same as the Java argument `-Dbtaopt.name=value`. The Java argument wins.
+JVM properties override the file. For example, `-Dbtaopt.renderer=opengl` overrides `renderer=auto` for that launch.
 
-## What the log says
+## Troubleshooting
 
-The game log has one line that tells you what is active:
+Search the startup log for `[BTA Optimisations]`. It lists the active renderer and worker settings, along with any [mod conflicts](compatibility.md).
 
-```
+```text
 [BTA Optimisations] Renderer: Vulkan. Chunks on all cores: on. Meshes on all cores: on. Examined 3 other mods
 ```
 
-If something is off, that line or the one before it says why and names the mod responsible.
+To isolate a problem, apply these changes in order and retest after each restart.
 
-If the game dies twice before Vulkan shows a picture, the third start uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to try Vulkan again.
+1. Set `renderer=opengl` to switch off Vulkan.
+2. Set `meshes=off` to use BTA's mesh builder.
+3. Set `world=off` to use BTA's chunk pipeline.
+4. If the issue persists, remove the mod and retest.
 
-## Finding the cause of a problem
+In `auto` mode, after two consecutive crashes before Vulkan presents its first frame, the next launch uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to retry Vulkan.
 
-Turn things off one at a time, in this order: `renderer=opengl`, `meshes=off`, `world=off`. If the problem remains, take the mod out.
+## Developer options
 
-These are smaller switches for development. All of them are off by default.
+Use `-Dbtaopt.<key>=<value>` as a JVM argument or add `<key>=<value>` to the settings file. All times ending in `Micros` are in microseconds.
 
-| Java argument | Effect |
+<details>
+<summary>Worker scheduling and frame budgets</summary>
+
+| Property | Effect |
 |---|---|
-| `-Dbtaopt.disable.NAME=true` | Leave out one patch, for example `FontInitMixin`. Patches that need each other go together. |
-| `-Dbtaopt.caves=fast` | Leave out sections behind solid ground before the graphics card tests them. A gap of a single pixel between blocks can then show the sky instead of a cave. In flight at render distance 24, 282 frames per second instead of 248. |
-| `-Dbtaopt.disable.occlusion=true` | With `caves=fast`, draw sections behind walls. |
-| `-Dbtaopt.disable.probes=true` | Do not ask the GPU which sections are hidden. |
-| `-Dbtaopt.disable.ground=true`, `-Dbtaopt.disable.neutralPost=true` | Use BTA's own terrain shader or its general post shaders in Vulkan. |
-| `-Dbtaopt.colours=fast` | Apply colour correction and gamma in fewer passes. Colours can then be off by one or two of 255 steps. In the same flight with the highest gamma, 266 instead of 248. |
-| `-Dbtaopt.disable.curve=true` | With `colours=fast`, apply gamma in BTA's separate pass at the end instead of in every shader. |
-| `-Dbtaopt.greedy=true` | Join neighbouring faces with the same light. Fewer faces, but some pixels at the edges of blocks differ from the original. |
-| `-Dbtaopt.disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. In single player that is so anyway, unless `slices` is disabled. |
-| `-Dbtaopt.disable.slices=true` | Do each tick within one frame, as the original does. |
-| `-Dbtaopt.slices.done=0.85` | How far into the time of a tick its work should be done. |
-| `-Dbtaopt.disable.recorder=true` | Record all Vulkan commands on the game thread. |
-| `-Dbtaopt.disable.shaderCache=true` | Compile Vulkan shaders at every start. |
-| `-Dbtaopt.disable.recipes=true` | Do not remember which Vulkan pipelines were needed. |
-| `-Dbtaopt.disable.sharedLight=true` | Give every section its own page of light. |
-| `-Dbtaopt.disable.detach=true` | Wait for all chunks to be written when you quit to the title. |
-| `-Dbtaopt.workers=N` | Largest number of worker threads. |
-| `-Dbtaopt.frameMicros=5500` | Time that the game thread works per frame, or waits for integrated graphics, above which fewer workers run. A higher value loads faster and less smoothly. |
-| `-Dbtaopt.leastWorkers=N` | Workers that always run. The default is 1. A higher value loads faster and less smoothly. |
-| `-Dbtaopt.nice=N` | How far the workers stand back behind the game thread on Linux, from 0 to 19. The default is 10. |
-| `-Dbtaopt.rehearsal=0` | Do not warm up on the title screen. |
-| `-Dbtaopt.disable.classes=true` | Do not read the classes that a world uses while the title screen is up. |
-| `-Dbtaopt.disable.stock=true` | Let Java collect the block and light arrays of old columns instead of using them again. |
-| `-Dbtaopt.veilMillis=1500` | Longest time that the loading screen stays up while the first frames of a world are drawn. 0 shows them. |
-| `-Dbtaopt.columnBytes=66000` | Memory for terrain on the graphics card to start with, per column in view. |
-| `-Dbtaopt.disable.apart=true` | On AMD graphics that share the main memory, do not allocate large buffers in a way that keeps them from holding up the driver. |
-| `-Dbtaopt.meshMicros=1500`, `-Dbtaopt.editMicros=4000`, `-Dbtaopt.publishMicros=2000` | Time per frame for showing new meshes, for edits near you, and for adding new columns. |
-| `-Dbtaopt.trace=true` | Print the state of the chunk pipeline every second, and the patches that are not applied. |
-| `-Dbtaopt.audit=true` | Check nearly everything against BTA's own code while playing. Very slow. |
-| `-Dbtaopt.vkProfile=true` | Measure GPU and submission times. |
+| `workers=N` | Cap the worker count. |
+| `leastWorkers=1` | Minimum active workers under load. |
+| `frameMicros=5500` | Reduce active workers above this frame time. Includes GPU waits on integrated graphics. |
+| `nice=10` | Linux worker niceness (0–19). |
+| `meshMicros=1500` | Per-frame budget for new meshes. |
+| `editMicros=4000` | Per-frame budget for nearby block edits. |
+| `publishMicros=2000` | Per-frame budget for adding columns to the world. |
+| `slices.done=0.85` | Target fraction of the tick interval by which tick processing should finish. |
+| `disable.slices=true` | Run each tick in a single frame. |
+
+</details>
+
+<details>
+<summary>Rendering</summary>
+
+| Property | Effect |
+|---|---|
+| `caves=fast` | Skip sections behind solid ground before the GPU tests them. Single-pixel gaps between blocks can show sky instead of a cave. |
+| `colours=fast` | Apply colour correction and gamma in fewer passes. Colour values can differ from BTA by one or two levels out of 255. |
+| `greedy=true` | Merge neighbouring faces with the same light. Some pixels at block edges differ from BTA. |
+| `disable.occlusion=true` | With `caves=fast`, draw sections behind walls. |
+| `disable.probes=true` | Skip GPU visibility tests. |
+| `disable.ground=true` | Use BTA's terrain shader in Vulkan. |
+| `disable.neutralPost=true` | Use BTA's general post-processing shaders in Vulkan. |
+| `disable.curve=true` | With `colours=fast`, apply gamma in a separate pass. |
+| `disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. Already the default in single player with tick slicing. |
+| `disable.recorder=true` | Record Vulkan commands on the game thread. |
+| `disable.shaderCache=true` | Recompile Vulkan shaders at startup. |
+| `disable.recipes=true` | Do not remember Vulkan pipelines between sessions. |
+| `disable.sharedLight=true` | Allocate a separate light page per section. |
+| `columnBytes=66000` | Initial GPU terrain allocation in bytes per visible column. |
+| `disable.apart=true` | Disable the large-buffer allocation workaround for AMD integrated GPUs. |
+
+`caves=fast`, `colours=fast` and `greedy=true` trade exact rendering for speed and are off by default. See the [measured gains](performance.md#24-december-2026).
+
+</details>
+
+<details>
+<summary>Startup, memory and saves</summary>
+
+| Property | Effect |
+|---|---|
+| `rehearsal=0` | Skip title-screen warmup. |
+| `disable.classes=true` | Skip preloading world classes at the title screen. |
+| `veilMillis=1500` | Maximum time to hide initial frames behind the loading screen, in milliseconds. Set to 0 to show them immediately. |
+| `disable.stock=true` | Disable reuse of block and light arrays. |
+| `disable.detach=true` | Finish writing chunks before returning to the title screen. |
+
+</details>
+
+<details>
+<summary>Diagnostics</summary>
+
+| Property | Effect |
+|---|---|
+| `disable.NAME=true` | Disable a patch by name, e.g. `disable.FontInitMixin=true`. Dependent patches are disabled together. |
+| `trace=true` | Log skipped patches at startup and chunk pipeline state once per second. |
+| `audit=true` | Cross-check results against BTA at runtime. Significant overhead. |
+| `vkProfile=true` | Measure GPU and Vulkan submission times. |
+
+</details>

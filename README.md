@@ -10,4 +10,4 @@ Faster chunk loading and an optional Vulkan renderer for Better than Adventure! 
 
 Requires Java 17 or newer and BTA Fabric Loader 0.18.4-bta.11 or newer.
 
-[Settings](docs/options.md) · [Benchmarks](docs/performance.md) · [Mod compatibility](docs/building.md#mod-compatibility) · [Build from source](docs/building.md)
+[Settings](docs/options.md) · [Benchmarks](docs/performance.md) · [Mod compatibility](docs/compatibility.md) · [Build from source](docs/building.md)
