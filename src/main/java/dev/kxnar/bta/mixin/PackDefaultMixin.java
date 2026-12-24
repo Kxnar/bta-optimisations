@@ -9,11 +9,11 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Check classpath resource presence without opening and inflating a ZipInputStream. */
-@Mixin(value=TexturePackDefault.class, remap=false)
+@Mixin(value = TexturePackDefault.class, remap = false)
 abstract class PackDefaultMixin {
-    @Inject(method="hasFile", at=@At("HEAD"), cancellable=true, allow=1)
+    @Inject(method = "hasFile", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$hasFile(String file, CallbackInfoReturnable<Boolean> cir) {
-        if (((Object)this).getClass() != TexturePackDefault.class || file == null) return;
+        if (((Object) this).getClass() != TexturePackDefault.class || file == null) return;
         try {
             if (TexturePackDefault.class.getResource(file) != null) {
                 cir.setReturnValue(true);
@@ -21,8 +21,9 @@ abstract class PackDefaultMixin {
             }
             if (Boolean.TRUE.equals(GameSettings.ENABLE_HOLIDAY_TEXTURES.value)
                     && Holidays.getCurrentThemedHoliday() != null) {
-                String holidayPath = ("/holidays/" + Holidays.getCurrentThemedHoliday().getCustomResourcesSubPath()
-                        + "/" + file).replace("//", "/");
+                String holidayPath = ("/holidays/"
+                                + Holidays.getCurrentThemedHoliday().getCustomResourcesSubPath() + "/" + file)
+                        .replace("//", "/");
                 if (TexturePack.class.getResource(holidayPath) != null) {
                     cir.setReturnValue(true);
                     return;

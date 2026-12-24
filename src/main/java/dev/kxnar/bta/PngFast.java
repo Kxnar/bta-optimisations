@@ -31,36 +31,51 @@ public final class PngFast {
     private PngFast() {}
 
     public static boolean defaultPack() {
-        var mc=net.minecraft.client.Minecraft.getMinecraft();
-        return mc!=null && mc.texturePackList!=null &&
-                mc.texturePackList.getHighestPriorityPack()==mc.texturePackList.getDefaultTexturePack();
+        var mc = net.minecraft.client.Minecraft.getMinecraft();
+        return mc != null
+                && mc.texturePackList != null
+                && mc.texturePackList.getHighestPriorityPack() == mc.texturePackList.getDefaultTexturePack();
     }
 
     /** Restrict the native path to ordinary built-in textures. Preserve ImageIO error
      * handling on damaged input, unknown chunk types, nonstandard metadata or palettes. */
     static boolean supported(byte[] png) {
-        if (png==null || png.length<45 || png.length>MAX_DIRECT
-                || beInt(png,0)!=0x89504e47 || beInt(png,4)!=0x0d0a1a0a
-                || beInt(png,8)!=13 || beInt(png,12)!=0x49484452) return false;
-        int w=beInt(png,16), h=beInt(png,20);
-        if (w<=0 || h<=0 || (long)w*h>MAX_PIXELS || png[24]!=8
-                || (png[25]!=2 && png[25]!=6) || (png[26]|png[27]|png[28])!=0) return false;
-        CRC32 crc=new CRC32();
-        boolean data=false;
-        for (int pos=8;pos+12<=png.length;) {
-            int size=beInt(png,pos);
-            if (size<0 || size>png.length-pos-12) return false;
+        if (png == null
+                || png.length < 45
+                || png.length > MAX_DIRECT
+                || beInt(png, 0) != 0x89504e47
+                || beInt(png, 4) != 0x0d0a1a0a
+                || beInt(png, 8) != 13
+                || beInt(png, 12) != 0x49484452) return false;
+        int w = beInt(png, 16), h = beInt(png, 20);
+        if (w <= 0
+                || h <= 0
+                || (long) w * h > MAX_PIXELS
+                || png[24] != 8
+                || (png[25] != 2 && png[25] != 6)
+                || (png[26] | png[27] | png[28]) != 0) return false;
+        CRC32 crc = new CRC32();
+        boolean data = false;
+        for (int pos = 8; pos + 12 <= png.length; ) {
+            int size = beInt(png, pos);
+            if (size < 0 || size > png.length - pos - 12) return false;
             crc.reset();
-            crc.update(png,pos+4,size+4);
-            if ((int)crc.getValue()!=beInt(png,pos+8+size)) return false;
-            switch (beInt(png,pos+4)) {
-                case 0x49484452 -> { if (pos!=8) return false; } // IHDR
-                case 0x49444154 -> data=true; // IDAT
-                case 0x49454e44 -> { return data && size==0 && pos+12==png.length; } // IEND
-                case 0x74455874,0x6348524d,0x624b4744,0x74494d45,0x70485973,0x73524742,0x67414d41 -> {}
-                default -> { return false; }
+            crc.update(png, pos + 4, size + 4);
+            if ((int) crc.getValue() != beInt(png, pos + 8 + size)) return false;
+            switch (beInt(png, pos + 4)) {
+                case 0x49484452 -> {
+                    if (pos != 8) return false;
+                } // IHDR
+                case 0x49444154 -> data = true; // IDAT
+                case 0x49454e44 -> {
+                    return data && size == 0 && pos + 12 == png.length;
+                } // IEND
+                case 0x74455874, 0x6348524d, 0x624b4744, 0x74494d45, 0x70485973, 0x73524742, 0x67414d41 -> {}
+                default -> {
+                    return false;
+                }
             }
-            pos+=size+12;
+            pos += size + 12;
         }
         return false;
     }
@@ -125,12 +140,15 @@ public final class PngFast {
                 if (w != expectedW || h != expectedH) return null;
                 int count = w * h;
                 int[] argb = new int[count];
-                // STB outputs bytes [R, G, B, A]; reading BIG_ENDIAN int gives 0xRRGGBBAA -> rotateRight(8) = 0xAARRGGBB.
+                // STB outputs bytes [R, G, B, A]; reading BIG_ENDIAN int gives 0xRRGGBBAA -> rotateRight(8) =
+                // 0xAARRGGBB.
                 IntBuffer ints = rgba.order(ByteOrder.BIG_ENDIAN).asIntBuffer();
                 for (int i = 0; i < count; i++) argb[i] = Integer.rotateRight(ints.get(i), 8);
                 if (AUDIT) {
                     var ref = ImageIO.read(new ByteArrayInputStream(png));
-                    if (ref == null || ref.getWidth() != w || ref.getHeight() != h
+                    if (ref == null
+                            || ref.getWidth() != w
+                            || ref.getHeight() != h
                             || !Arrays.equals(argb, ref.getRGB(0, 0, w, h, null, 0, w)))
                         throw new AssertionError("PngFast pixel mismatch " + w + "x" + h);
                 }

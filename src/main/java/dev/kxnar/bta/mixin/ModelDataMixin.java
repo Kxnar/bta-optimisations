@@ -5,21 +5,31 @@ import net.minecraft.core.world.pos.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(value=ChunkCache.class,remap=false)
+@Mixin(value = ChunkCache.class, remap = false)
 abstract class ModelDataMixin {
-    @Unique private static final boolean opt$verifyMetadata=Boolean.getBoolean("btaopt.audit");
-    @Unique private static int opt$metaReads;
+    @Unique
+    private static final boolean opt$verifyMetadata = Boolean.getBoolean("btaopt.audit");
 
-    @Redirect(method="getBlockData",at=@At(value="INVOKE",target=
-        "Lnet/minecraft/core/world/chunk/Chunk;getBlockData(Lnet/minecraft/core/world/pos/ChunkTilePosc;)I"),allow=1)
-    private int opt$metadata(Chunk chunk,ChunkTilePosc pos) {
-        if (chunk.getClass()==Chunk.class && pos.getClass()==ChunkTilePos.class && pos.inBounds()) {
-            ChunkSection part=chunk.getSection(pos.y()>>4);
-            if (part.getClass()==ChunkSection.class) {
-                int result=part.blocks==null || part.data==null ? 0 : part.data.get(pos.x(),pos.y()&15,pos.z());
+    @Unique
+    private static int opt$metaReads;
+
+    @Redirect(
+            method = "getBlockData",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/world/chunk/Chunk;getBlockData(Lnet/minecraft/core/world/pos/ChunkTilePosc;)I"),
+            allow = 1)
+    private int opt$metadata(Chunk chunk, ChunkTilePosc pos) {
+        if (chunk.getClass() == Chunk.class && pos.getClass() == ChunkTilePos.class && pos.inBounds()) {
+            ChunkSection part = chunk.getSection(pos.y() >> 4);
+            if (part.getClass() == ChunkSection.class) {
+                int result =
+                        part.blocks == null || part.data == null ? 0 : part.data.get(pos.x(), pos.y() & 15, pos.z());
                 if (opt$verifyMetadata) {
-                    if (result!=chunk.getBlockData(pos)) throw new AssertionError("model metadata");
-                    if (++opt$metaReads==10000) System.out.println("AUDIT model data=10000");
+                    if (result != chunk.getBlockData(pos)) throw new AssertionError("model metadata");
+                    if (++opt$metaReads == 10000) System.out.println("AUDIT model data=10000");
                 }
                 return result;
             }

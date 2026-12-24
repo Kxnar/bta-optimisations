@@ -10,26 +10,39 @@ import net.fabricmc.loader.api.FabricLoader;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(targets="net.minecraft.client.gui.MainMenuBackground$BackgroundListEntry",remap=false)
+@Mixin(targets = "net.minecraft.client.gui.MainMenuBackground$BackgroundListEntry", remap = false)
 abstract class BackgroundMixin {
-    @Unique private static final Map<PreparedFile.SourceKey, int[]> opt$mem = Collections.synchronizedMap(
-            new LinkedHashMap<>(8, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(Map.Entry<PreparedFile.SourceKey, int[]> e) { return size() > 6; }
+    @Unique
+    private static final Map<PreparedFile.SourceKey, int[]> opt$mem =
+            Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<PreparedFile.SourceKey, int[]> e) {
+                    return size() > 6;
+                }
             });
 
     // RNG, pack selection, texture allocation, GL lifetime and fade timer remain in the menu.
-    @Redirect(method="loadBackgroundImage",at=@At(value="INVOKE",target=
-        "Ljavax/imageio/ImageIO;read(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"),allow=1)
+    @Redirect(
+            method = "loadBackgroundImage",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Ljavax/imageio/ImageIO;read(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"),
+            allow = 1)
     private BufferedImage opt$image(InputStream stream) throws IOException {
-        if (stream==null || stream.getClass().getClassLoader()!=null || !AtlasPixels.supported())
+        if (stream == null || stream.getClass().getClassLoader() != null || !AtlasPixels.supported())
             return ImageIO.read(stream);
-        var in=new BufferedInputStream(stream);
+        var in = new BufferedInputStream(stream);
         in.mark(1048577);
-        byte[] source=in.readNBytes(1048577);
+        byte[] source = in.readNBytes(1048577);
         in.reset();
-        var header=ByteBuffer.wrap(source);
-        if (source.length<24 || source.length>1048576 || header.getLong()!=0x89504e470d0a1a0aL
-                || header.getInt(16)!=1024 || header.getInt(20)!=512) return ImageIO.read(in);
+        var header = ByteBuffer.wrap(source);
+        if (source.length < 24
+                || source.length > 1048576
+                || header.getLong() != 0x89504e470d0a1a0aL
+                || header.getInt(16) != 1024
+                || header.getInt(20) != 512) return ImageIO.read(in);
         var memKey = new PreparedFile.SourceKey(source);
         if (MenuPixels.active()) {
             byte[] cachedRgba = MenuPixels.getMem(memKey);
@@ -68,32 +81,32 @@ abstract class BackgroundMixin {
         }
         boolean audit = Boolean.getBoolean("btaopt.audit");
         int[] cached = opt$mem.get(memKey);
-        var image=new BufferedImage(1024,512,BufferedImage.TYPE_INT_ARGB);
-        int[] argb=((DataBufferInt)image.getRaster().getDataBuffer()).getData();
+        var image = new BufferedImage(1024, 512, BufferedImage.TYPE_INT_ARGB);
+        int[] argb = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
         if (cached != null) {
-            System.arraycopy(cached,0,argb,0,argb.length);
+            System.arraycopy(cached, 0, argb, 0, argb.length);
         } else {
-            var cache=new PreparedFile(FabricLoader.getInstance().getGameDir(),false,"argb1024x512",source);
-            byte[] bytes=cache.read();
-            if (bytes!=null && bytes.length==2097152) {
+            var cache = new PreparedFile(FabricLoader.getInstance().getGameDir(), false, "argb1024x512", source);
+            byte[] bytes = cache.read();
+            if (bytes != null && bytes.length == 2097152) {
                 ByteBuffer.wrap(bytes).asIntBuffer().get(argb);
             } else {
-                PngFast.Image fast=PngFast.defaultPack() ? PngFast.decode(source) : null;
-                if (fast!=null) System.arraycopy(fast.argb(),0,argb,0,argb.length);
+                PngFast.Image fast = PngFast.defaultPack() ? PngFast.decode(source) : null;
+                if (fast != null) System.arraycopy(fast.argb(), 0, argb, 0, argb.length);
                 else {
-                    var decoded=ImageIO.read(in);
-                    if (decoded==null || decoded.getWidth()!=1024 || decoded.getHeight()!=512) return decoded;
-                    decoded.getRGB(0,0,1024,512,argb,0,1024);
+                    var decoded = ImageIO.read(in);
+                    if (decoded == null || decoded.getWidth() != 1024 || decoded.getHeight() != 512) return decoded;
+                    decoded.getRGB(0, 0, 1024, 512, argb, 0, 1024);
                 }
-                var raw=ByteBuffer.allocate(2097152);
+                var raw = ByteBuffer.allocate(2097152);
                 raw.asIntBuffer().put(argb);
                 cache.writeAsync(raw.array());
             }
-            opt$mem.put(memKey,argb.clone());
+            opt$mem.put(memKey, argb.clone());
         }
         if (audit) {
-            var decoded=ImageIO.read(new ByteArrayInputStream(source));
-            if (decoded==null || !Arrays.equals(argb,decoded.getRGB(0,0,1024,512,null,0,1024)))
+            var decoded = ImageIO.read(new ByteArrayInputStream(source));
+            if (decoded == null || !Arrays.equals(argb, decoded.getRGB(0, 0, 1024, 512, null, 0, 1024)))
                 throw new AssertionError("menu pixel mismatch");
             System.out.println("AUDIT prepared background");
         }

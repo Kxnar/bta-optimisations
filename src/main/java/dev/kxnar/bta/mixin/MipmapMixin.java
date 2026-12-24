@@ -14,28 +14,33 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * Replaces column-major boxed mipmap generation with a bit-exact linear generator
  * and content-addressed disk pyramid cache; keeps the fast pixel redirect as fallback.
  */
-@Mixin(value=Texture.class,remap=false)
+@Mixin(value = Texture.class, remap = false)
 abstract class MipmapMixin {
-    @Shadow public abstract int getTextureType();
+    @Shadow
+    public abstract int getTextureType();
 
-    @Inject(method="generateMipmaps", at=@At("HEAD"), cancellable=true, allow=1)
+    @Inject(method = "generateMipmaps", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$generateFast(ByteBuffer buffer, BufferedImage image, int levels, boolean smooth, CallbackInfo ci) {
-        if (((Object)this).getClass() == Texture.class && !Texture.debugMipmap
+        if (((Object) this).getClass() == Texture.class
+                && !Texture.debugMipmap
                 && this.getTextureType() == 3553
                 && MipmapFast.generate(3553, buffer, image, levels, smooth)) {
             ci.cancel();
         }
     }
 
-    @Redirect(method="generateMipmaps",at=@At(value="INVOKE",target=
-            "Ljava/awt/image/BufferedImage;getRGB(II)I"),allow=1)
-    private int opt$pixel(BufferedImage image,int x,int y) {
-        if (image.getClass()==BufferedImage.class && image.getType()==BufferedImage.TYPE_INT_ARGB) {
-            var raster=image.getRaster();
+    @Redirect(
+            method = "generateMipmaps",
+            at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;getRGB(II)I"),
+            allow = 1)
+    private int opt$pixel(BufferedImage image, int x, int y) {
+        if (image.getClass() == BufferedImage.class && image.getType() == BufferedImage.TYPE_INT_ARGB) {
+            var raster = image.getRaster();
             if (raster.getDataBuffer() instanceof DataBufferInt data
                     && raster.getSampleModel() instanceof SinglePixelPackedSampleModel sample)
-                return data.getElem(sample.getOffset(x-raster.getSampleModelTranslateX(),y-raster.getSampleModelTranslateY()));
+                return data.getElem(
+                        sample.getOffset(x - raster.getSampleModelTranslateX(), y - raster.getSampleModelTranslateY()));
         }
-        return image.getRGB(x,y);
+        return image.getRGB(x, y);
     }
 }

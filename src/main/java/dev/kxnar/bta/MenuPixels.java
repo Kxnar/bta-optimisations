@@ -18,9 +18,10 @@ public final class MenuPixels {
     public static final BufferedImage SENTINEL = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_BYTE_BINARY);
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
 
-    private static final Map<PreparedFile.SourceKey, byte[]> MEM = Collections.synchronizedMap(
-            new LinkedHashMap<>(8, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(Map.Entry<PreparedFile.SourceKey, byte[]> e) {
+    private static final Map<PreparedFile.SourceKey, byte[]> MEM =
+            Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<PreparedFile.SourceKey, byte[]> e) {
                     return size() > 8;
                 }
             });
@@ -37,17 +38,28 @@ public final class MenuPixels {
 
     private MenuPixels() {}
 
-    public static void enter() { STATE.set(new State()); }
+    public static void enter() {
+        STATE.set(new State());
+    }
 
-    public static boolean active() { return STATE.get() != null; }
+    public static boolean active() {
+        return STATE.get() != null;
+    }
 
-    public static byte[] getMem(PreparedFile.SourceKey key) { return MEM.get(key); }
+    public static byte[] getMem(PreparedFile.SourceKey key) {
+        return MEM.get(key);
+    }
 
-    public static void putMem(PreparedFile.SourceKey key, byte[] rgba) { MEM.put(key, rgba); }
+    public static void putMem(PreparedFile.SourceKey key, byte[] rgba) {
+        MEM.put(key, rgba);
+    }
 
     public static void setCached(byte[] rgba, byte[] source) {
         State s = STATE.get();
-        if (s != null) { s.rgba = rgba; s.source = source; }
+        if (s != null) {
+            s.rgba = rgba;
+            s.source = source;
+        }
     }
 
     public static void setDirect(ByteBuffer direct, byte[] source, PreparedFile.SourceKey memKey, PreparedFile cache) {
@@ -76,8 +88,16 @@ public final class MenuPixels {
         return false;
     }
 
-    public static void upload(int target, int level, int internalFormat, int width, int height,
-                              int border, int format, int type, ByteBuffer fallbackBuffer) {
+    public static void upload(
+            int target,
+            int level,
+            int internalFormat,
+            int width,
+            int height,
+            int border,
+            int format,
+            int type,
+            ByteBuffer fallbackBuffer) {
         State s = STATE.get();
         if (s != null && s.direct != null) {
             ByteBuffer direct = s.direct;
@@ -136,8 +156,7 @@ public final class MenuPixels {
                 throw new AssertionError("menu image mismatch");
             ByteBuffer expected = ByteBuffer.allocate(BYTES);
             Pixels.write(ref, expected);
-            if (!Arrays.equals(rgba, expected.array()))
-                throw new AssertionError("menu RGBA pixel mismatch");
+            if (!Arrays.equals(rgba, expected.array())) throw new AssertionError("menu RGBA pixel mismatch");
             System.out.println("AUDIT prepared background");
         } catch (IOException e) {
             throw new UncheckedIOException(e);

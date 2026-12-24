@@ -7,16 +7,22 @@ import net.minecraft.core.world.pos.TilePosc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(value=BlockLogicFluid.class,remap=false)
+@Mixin(value = BlockLogicFluid.class, remap = false)
 abstract class FluidBoundsMixin {
-    @Redirect(method="getBoundsFromState",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/core/block/BlockLogicFluid;getFluidHeight(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)F"),
-            require=4,allow=4)
-    private float opt$sample(BlockLogicFluid fluid,WorldSource source,TilePosc pos) {
-        FluidCorners corners=source instanceof FluidCorners.Source cache ? cache.btaopt$corners(false) : null;
-        if (corners!=null && corners.prepared()) return corners.height(fluid,source,pos);
-        float height=fluid.getFluidHeight(source,pos);
-        if (corners!=null) corners.record(fluid,pos,height);
+    @Redirect(
+            method = "getBoundsFromState",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/block/BlockLogicFluid;getFluidHeight(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)F"),
+            require = 4,
+            allow = 4)
+    private float opt$sample(BlockLogicFluid fluid, WorldSource source, TilePosc pos) {
+        FluidCorners corners = source instanceof FluidCorners.Source cache ? cache.btaopt$corners(false) : null;
+        if (corners != null && corners.prepared()) return corners.height(fluid, source, pos);
+        float height = fluid.getFluidHeight(source, pos);
+        if (corners != null) corners.record(fluid, pos, height);
         return height;
     }
 }

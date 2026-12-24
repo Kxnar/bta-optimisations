@@ -33,9 +33,14 @@ public final class StartupParallel {
         Future<AtlasPixels> f = atlasFuture;
         atlasFuture = null;
         if (f == null) return null;
-        try { return f.get(); }
-        catch (InterruptedException ex) { Thread.currentThread().interrupt(); return null; }
-        catch (ExecutionException ignored) { return null; }
+        try {
+            return f.get();
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException ignored) {
+            return null;
+        }
     }
 
     public static void awaitColorBundle() {
@@ -66,7 +71,10 @@ public final class StartupParallel {
     }
 
     public static Path gameDirOrNull() {
-        try { return FabricLoader.getInstance().getGameDir(); }
-        catch (Throwable ignored) { return null; }
+        try {
+            return FabricLoader.getInstance().getGameDir();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }

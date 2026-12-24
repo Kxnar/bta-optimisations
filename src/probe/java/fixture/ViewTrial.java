@@ -13,7 +13,7 @@ final class ViewTrial {
     static void measure(Minecraft mc) throws Exception {
         var renderer = mc.renderGlobal;
         var frustum = mc.activeCamera.getFrustum();
-        var slots = (ChunkRenderer[])Scenario.field(renderer,"chunkRenderers");
+        var slots = (ChunkRenderer[]) Scenario.field(renderer, "chunkRenderers");
         BitSet active = new BitSet(slots.length);
         BitSet expected = new BitSet(slots.length);
         var counter = RenderGlobal.class.getDeclaredField("cullStep");
@@ -23,7 +23,7 @@ final class ViewTrial {
             if (!slots[i].isEmpty()) active.set(i);
             if (slots[i].visible) expected.set(i);
         }
-        if (active.isEmpty() || active.cardinality() > slots.length/2)
+        if (active.isEmpty() || active.cardinality() > slots.length / 2)
             throw new AssertionError("sparse path unavailable");
         for (char mode : UploadTrial.ORDER.toCharArray()) {
             int step = counter.getInt(renderer);
@@ -31,7 +31,7 @@ final class ViewTrial {
             long start = System.nanoTime();
             if (mode == 'A') {
                 for (int frame = 0; frame < ITERATIONS; ++frame) {
-                    for (int i = active.nextSetBit(0); i >= 0; i = active.nextSetBit(i+1)) {
+                    for (int i = active.nextSetBit(0); i >= 0; i = active.nextSetBit(i + 1)) {
                         var r = slots[i];
                         if (!r.visible || ((i + step + frame) & 15) == 0) r.cull(frustum, 1);
                     }
@@ -40,11 +40,12 @@ final class ViewTrial {
                 for (int frame = 0; frame < ITERATIONS; ++frame) renderer.cull(frustum, 1);
             }
             long dt = System.nanoTime() - start;
-            if (mode == 'A') counter.setInt(renderer,step + ITERATIONS);
+            if (mode == 'A') counter.setInt(renderer, step + ITERATIONS);
             if (counter.getInt(renderer) != step + ITERATIONS) throw new AssertionError("rotation count");
             for (int i = 0; i < slots.length; ++i)
                 if (expected.get(i) != slots[i].visible) throw new AssertionError("visibility drift");
-            System.out.println("VIEW-TRIAL " + mode + " " + dt + " " + active.cardinality() + " " + expected.cardinality());
+            System.out.println(
+                    "VIEW-TRIAL " + mode + " " + dt + " " + active.cardinality() + " " + expected.cardinality());
         }
     }
 }

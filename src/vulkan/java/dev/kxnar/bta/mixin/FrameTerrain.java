@@ -12,41 +12,51 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
-@Mixin(value=TerrainRendererMultiDraw.class,remap=false)
+@Mixin(value = TerrainRendererMultiDraw.class, remap = false)
 abstract class FrameTerrain {
-    @Shadow @Final private int[] drawCalls;
-    @Shadow @Final private Vector3d renderPos,prevSort;
-    @Shadow private boolean forceResort;
+    @Shadow
+    @Final
+    private int[] drawCalls;
+
+    @Shadow
+    @Final
+    private Vector3d renderPos, prevSort;
+
+    @Shadow
+    private boolean forceResort;
 
     // BTA's own terrain buffer stays empty.
-    @ModifyConstant(method="<init>",constant=@Constant(longValue=0x8000000L),allow=1)
-    private long opt$small(long size) { return 1<<16; }
+    @ModifyConstant(method = "<init>", constant = @Constant(longValue = 0x8000000L), allow = 1)
+    private long opt$small(long size) {
+        return 1 << 16;
+    }
 
-    @Inject(method="renderSolidTerrain",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$opaque(float t,CallbackInfo ci) {
-        Minecraft mc=Minecraft.getMinecraft();
-        mc.activeCamera.getPosition(t,renderPos);
-        double x=renderPos.x-prevSort.x,y=renderPos.y-prevSort.y,z=renderPos.z-prevSort.z;
-        if (forceResort || org.joml.Math.fma(x,x,org.joml.Math.fma(y,y,z*z))>64.0) {
-            forceResort=false;
+    @Inject(method = "renderSolidTerrain", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$opaque(float t, CallbackInfo ci) {
+        Minecraft mc = Minecraft.getMinecraft();
+        mc.activeCamera.getPosition(t, renderPos);
+        double x = renderPos.x - prevSort.x, y = renderPos.y - prevSort.y, z = renderPos.z - prevSort.z;
+        if (forceResort || org.joml.Math.fma(x, x, org.joml.Math.fma(y, y, z * z)) > 64.0) {
+            forceResort = false;
             prevSort.set(renderPos);
-            mc.renderGlobal.resortChunks(MathHelper.floor(renderPos.x),MathHelper.floor(renderPos.y),MathHelper.floor(renderPos.z));
+            mc.renderGlobal.resortChunks(
+                    MathHelper.floor(renderPos.x), MathHelper.floor(renderPos.y), MathHelper.floor(renderPos.z));
         }
-        drawCalls[1]=0;
-        drawCalls[0]=Terrain.solid(mc.currentWorld,renderPos);
+        drawCalls[1] = 0;
+        drawCalls[0] = Terrain.solid(mc.currentWorld, renderPos);
         ci.cancel();
     }
 
-    @Inject(method="renderTranslucentTerrain",at=@At("HEAD"),cancellable=true,allow=1)
-    private void opt$translucent(float t,CallbackInfo ci) {
-        boolean depth=GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
-        if (depth) GLRenderer.setColorMask(false,false,false,false);
+    @Inject(method = "renderTranslucentTerrain", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$translucent(float t, CallbackInfo ci) {
+        boolean depth = GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
+        if (depth) GLRenderer.setColorMask(false, false, false, false);
         // Without that depth, faces of water blend with those behind them.
         Curve.apart(depth);
-        drawCalls[1]+=Terrain.water(renderPos);
+        drawCalls[1] += Terrain.water(renderPos);
         if (depth) {
-            GLRenderer.setColorMask(true,true,true,true);
-            if (drawCalls[1]>0) drawCalls[1]+=Terrain.water(renderPos);
+            GLRenderer.setColorMask(true, true, true, true);
+            if (drawCalls[1] > 0) drawCalls[1] += Terrain.water(renderPos);
         }
         Curve.apart(false);
         ci.cancel();

@@ -8,8 +8,7 @@ public final class Cells {
     private Cells() {}
 
     public static int block(Chunk chunk, ChunkTilePosc pos) {
-        if (chunk.getClass() != Chunk.class || pos.getClass() != ChunkTilePos.class)
-            return chunk.getBlockId(pos);
+        if (chunk.getClass() != Chunk.class || pos.getClass() != ChunkTilePos.class) return chunk.getBlockId(pos);
         ChunkTilePos p = (ChunkTilePos) pos;
         int x = p.x, y = p.y, z = p.z;
         if (((x | z | (y >>> 4)) & ~15) != 0) return 0;

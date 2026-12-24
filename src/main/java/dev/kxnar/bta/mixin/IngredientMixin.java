@@ -7,16 +7,25 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value=RecipeSymbol.class, remap=false)
+@Mixin(value = RecipeSymbol.class, remap = false)
 abstract class IngredientMixin {
-    @Shadow private List<ItemStack> override;
-    @Shadow private String itemGroup;
-    @Shadow private ItemStack stack;
+    @Shadow
+    private List<ItemStack> override;
 
-    @Inject(method="matches", at=@At("HEAD"), cancellable=true, allow=1)
+    @Shadow
+    private String itemGroup;
+
+    @Shadow
+    private ItemStack stack;
+
+    @Inject(method = "matches", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$reject(ItemStack actual, CallbackInfoReturnable<Boolean> cir) {
-        if (actual != null && ((Object)this).getClass() == RecipeSymbol.class && override == null
-                && itemGroup == null && stack != null && stack.getClass() == ItemStack.class
+        if (actual != null
+                && ((Object) this).getClass() == RecipeSymbol.class
+                && override == null
+                && itemGroup == null
+                && stack != null
+                && stack.getClass() == ItemStack.class
                 && stack.itemID != actual.itemID) cir.setReturnValue(false);
     }
 }

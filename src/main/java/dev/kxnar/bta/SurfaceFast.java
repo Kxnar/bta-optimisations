@@ -1,6 +1,5 @@
 package dev.kxnar.bta;
 
-import java.util.Random;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.data.registry.Registries;
 import net.minecraft.core.world.World;
@@ -20,19 +19,29 @@ public final class SurfaceFast {
 
     private SurfaceFast() {}
 
-    private static final ThreadLocal<double[][]> NOISE = ThreadLocal.withInitial(() -> new double[][]{
-            new double[256], new double[256], new double[256], new double[256], new double[256], new double[256]
+    private static final ThreadLocal<double[][]> NOISE = ThreadLocal.withInitial(() -> new double[][] {
+        new double[256], new double[256], new double[256], new double[256], new double[256], new double[256]
     });
 
-    public static boolean generate(World world, Noise3D beachNoise, Noise3D soilNoise, Noise3D mainNoise,
-                                   boolean generateStoneVariants, Chunk chunk, ChunkGeneratorResult result) {
-        if (chunk.getClass() != Chunk.class || result.getClass() != ChunkGeneratorResult.class
-                || world.getClass()!=net.minecraft.client.world.WorldClient.class && !(world instanceof dev.kxnar.bta.site.SiteWorld) || chunk.world!=world
-                || world.getBiomeProvider().getClass()!=net.minecraft.core.world.biome.provider.BiomeProviderOverworld.class
+    public static boolean generate(
+            World world,
+            Noise3D beachNoise,
+            Noise3D soilNoise,
+            Noise3D mainNoise,
+            boolean generateStoneVariants,
+            Chunk chunk,
+            ChunkGeneratorResult result) {
+        if (chunk.getClass() != Chunk.class
+                || result.getClass() != ChunkGeneratorResult.class
+                || world.getClass() != net.minecraft.client.world.WorldClient.class
+                        && !(world instanceof dev.kxnar.bta.site.SiteWorld)
+                || chunk.world != world
+                || world.getBiomeProvider().getClass()
+                        != net.minecraft.core.world.biome.provider.BiomeProviderOverworld.class
                 || Blocks.AIR.id() != 0) return false;
         WorldType type = world.getWorldType();
-        if (type!=net.minecraft.core.world.type.WorldTypes.OVERWORLD_DEFAULT
-                && type!=net.minecraft.core.world.type.WorldTypes.OVERWORLD_EXTENDED) return false;
+        if (type != net.minecraft.core.world.type.WorldTypes.OVERWORLD_DEFAULT
+                && type != net.minecraft.core.world.type.WorldTypes.OVERWORLD_EXTENDED) return false;
         int oceanY = type.getOceanY();
         int minY = type.getMinY(world);
         int maxY = type.getMaxY(world);
@@ -51,30 +60,63 @@ public final class SurfaceFast {
 
         // Keep writes on the stock accounting path. Never mutate a borrowed base.
         short[][] sectionBlocks = new short[16][];
-        for (int s=minY>>4;s<=maxY>>4;s++) {
-            sectionBlocks[s]=result.getSectionBlocks(s);
+        for (int s = minY >> 4; s <= maxY >> 4; s++) {
+            sectionBlocks[s] = result.getSectionBlocks(s);
             // Unknown biomes require individual live provider callbacks.
-            for (byte id:chunkSections[s].biome)
-                if (id<0 || Registries.BIOMES.getItemByNumericId(id)==null) return false;
+            for (byte id : chunkSections[s].biome)
+                if (id < 0 || Registries.BIOMES.getItemByNumericId(id) == null) return false;
         }
         int minSec = minY >> 4;
         int topSec = maxY >> 4;
         while (topSec >= minSec && sectionBlocks[topSec] == null) topSec--;
 
-        for (int s=minSec;s<=topSec;s++) if (sectionBlocks[s]==null) return false;
+        for (int s = minSec; s <= topSec; s++) if (sectionBlocks[s] == null) return false;
         int chunkX = chunk.pos.x;
         int chunkZ = chunk.pos.z;
         Dice rand = new Dice((long) chunkX * 341873128712L + (long) chunkZ * 132897987541L);
         double beachScale = 0.03125;
         double[][] buf = NOISE.get();
-        double[] sandBeachNoise = beachNoise.getRegion(buf[0], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale, beachScale, 1.0);
-        double[] gravelBeachNoise = beachNoise.getRegion(buf[1], chunkX * 16, 109.0134, chunkZ * 16, 16, 1, 16, beachScale, 1.0, beachScale);
-        double[] soilThicknessNoise = soilNoise.getRegion(buf[2], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 2.0, beachScale * 2.0, beachScale * 2.0);
+        double[] sandBeachNoise =
+                beachNoise.getRegion(buf[0], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale, beachScale, 1.0);
+        double[] gravelBeachNoise = beachNoise.getRegion(
+                buf[1], chunkX * 16, 109.0134, chunkZ * 16, 16, 1, 16, beachScale, 1.0, beachScale);
+        double[] soilThicknessNoise = soilNoise.getRegion(
+                buf[2], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 2.0, beachScale * 2.0, beachScale * 2.0);
         double[] basaltNoise = null, graniteNoise = null, limestoneNoise = null;
         if (generateStoneVariants) {
-            basaltNoise = soilNoise.getRegion(buf[3], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
-            graniteNoise = mainNoise.getRegion(buf[4], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
-            limestoneNoise = beachNoise.getRegion(buf[5], chunkX * 16, chunkZ * 16, 0.0, 16, 16, 1, beachScale * 4.0, beachScale * 4.0, beachScale * 4.0);
+            basaltNoise = soilNoise.getRegion(
+                    buf[3],
+                    chunkX * 16,
+                    chunkZ * 16,
+                    0.0,
+                    16,
+                    16,
+                    1,
+                    beachScale * 4.0,
+                    beachScale * 4.0,
+                    beachScale * 4.0);
+            graniteNoise = mainNoise.getRegion(
+                    buf[4],
+                    chunkX * 16,
+                    chunkZ * 16,
+                    0.0,
+                    16,
+                    16,
+                    1,
+                    beachScale * 4.0,
+                    beachScale * 4.0,
+                    beachScale * 4.0);
+            limestoneNoise = beachNoise.getRegion(
+                    buf[5],
+                    chunkX * 16,
+                    chunkZ * 16,
+                    0.0,
+                    16,
+                    16,
+                    1,
+                    beachScale * 4.0,
+                    beachScale * 4.0,
+                    beachScale * 4.0);
         }
 
         int basaltId = Blocks.BASALT.id();
@@ -105,17 +147,49 @@ public final class SurfaceFast {
                 }
                 if (topSec < minSec) continue;
 
-                column(world, chunkSections, sectionBlocks, result,
-                        chunkX, chunkZ, x, z, minY, maxY, minSec, topSec, oceanY, oceanBlock, worldFillBlock,
-                        generateSandBeach, generateGravelBeach, soilThickness, generateStoneVariants,
-                        genBasalt, genGranite, genLimestone, basaltLvl, graniteLvl, limestoneLvl,
-                        basaltId, permafrostId, graniteId, limestoneId, mudId, gravelId, sandId, sandstoneId, snowId, rand);
+                column(
+                        world,
+                        chunkSections,
+                        sectionBlocks,
+                        result,
+                        chunkX,
+                        chunkZ,
+                        x,
+                        z,
+                        minY,
+                        maxY,
+                        minSec,
+                        topSec,
+                        oceanY,
+                        oceanBlock,
+                        worldFillBlock,
+                        generateSandBeach,
+                        generateGravelBeach,
+                        soilThickness,
+                        generateStoneVariants,
+                        genBasalt,
+                        genGranite,
+                        genLimestone,
+                        basaltLvl,
+                        graniteLvl,
+                        limestoneLvl,
+                        basaltId,
+                        permafrostId,
+                        graniteId,
+                        limestoneId,
+                        mudId,
+                        gravelId,
+                        sandId,
+                        sandstoneId,
+                        snowId,
+                        rand);
             }
         }
         return true;
     }
 
-    private static Biome resolveBiome(World world, ChunkSection[] sections, int chunkX, int chunkZ, int x, int y, int z) {
+    private static Biome resolveBiome(
+            World world, ChunkSection[] sections, int chunkX, int chunkZ, int x, int y, int z) {
         byte id = sections[y >> 4].biome[((y & 8) << 5) | (z << 4) | x];
         if (id >= 0) {
             Biome b = Registries.BIOMES.getItemByNumericId(id);
@@ -126,6 +200,7 @@ public final class SurfaceFast {
 
     /** Which biomes have mud. Tags are complete before any world opens, and the lookup is slow. */
     private record Mud(Biome biome, boolean here) {}
+
     private static final Mud[] MUD = new Mud[256];
 
     private static boolean hasMud(Biome biome, int biomeId) {
@@ -136,14 +211,42 @@ public final class SurfaceFast {
         return known.here;
     }
 
-    private static void column(World world, ChunkSection[] chunkSections, short[][] sectionBlocks, ChunkGeneratorResult result,
-                               int chunkX, int chunkZ, int x, int z,
-                               int minY, int maxY, int minSec, int topSec, int oceanY, int oceanBlock, int worldFillBlock,
-                               boolean generateSandBeach, boolean generateGravelBeach, int soilThickness,
-                               boolean generateStoneVariants, boolean genBasalt, boolean genGranite, boolean genLimestone,
-                               int basaltLvl, int graniteLvl, int limestoneLvl,
-                               int basaltId, int permafrostId, int graniteId, int limestoneId,
-                               int mudId, int gravelId, int sandId, int sandstoneId, int snowId, Dice rand) {
+    private static void column(
+            World world,
+            ChunkSection[] chunkSections,
+            short[][] sectionBlocks,
+            ChunkGeneratorResult result,
+            int chunkX,
+            int chunkZ,
+            int x,
+            int z,
+            int minY,
+            int maxY,
+            int minSec,
+            int topSec,
+            int oceanY,
+            int oceanBlock,
+            int worldFillBlock,
+            boolean generateSandBeach,
+            boolean generateGravelBeach,
+            int soilThickness,
+            boolean generateStoneVariants,
+            boolean genBasalt,
+            boolean genGranite,
+            boolean genLimestone,
+            int basaltLvl,
+            int graniteLvl,
+            int limestoneLvl,
+            int basaltId,
+            int permafrostId,
+            int graniteId,
+            int limestoneId,
+            int mudId,
+            int gravelId,
+            int sandId,
+            int sandstoneId,
+            int snowId,
+            Dice rand) {
         int col = (z << 4) | x;
         int startY = Math.min(maxY, (topSec << 4) + 15);
         int currentLayerDepth = -1;
@@ -156,7 +259,8 @@ public final class SurfaceFast {
         if (startY < maxY) {
             lastBiome = resolveBiome(world, chunkSections, chunkX, chunkZ, x, startY + 1, z);
             topBlock = (short) lastBiome.getSurfaceProperties().getTopBlock().id();
-            fillerBlock = (short) lastBiome.getSurfaceProperties().getFillerBlock().id();
+            fillerBlock =
+                    (short) lastBiome.getSurfaceProperties().getFillerBlock().id();
         }
 
         for (int sec = topSec; sec >= minSec; --sec) {
@@ -183,8 +287,10 @@ public final class SurfaceFast {
                 int cell = ((y & 15) << 8) | col;
                 int block = blocks[cell];
                 if ((biome != lastBiome || topBlock == -1 || fillerBlock == -1) && block == 0) {
-                    topBlock = (short) biome.getSurfaceProperties().getTopBlock().id();
-                    fillerBlock = (short) biome.getSurfaceProperties().getFillerBlock().id();
+                    topBlock =
+                            (short) biome.getSurfaceProperties().getTopBlock().id();
+                    fillerBlock = (short)
+                            biome.getSurfaceProperties().getFillerBlock().id();
                 }
                 lastBiome = biome;
                 if (block == 0) {
@@ -200,8 +306,11 @@ public final class SurfaceFast {
                     } else {
                         boolean mud = hasMud(biome, biomeId);
                         if (y >= minY + oceanY - 4 && y <= minY + oceanY + 1) {
-                            topBlock = (short) biome.getSurfaceProperties().getTopBlock().id();
-                            fillerBlock = (short) biome.getSurfaceProperties().getFillerBlock().id();
+                            topBlock = (short)
+                                    biome.getSurfaceProperties().getTopBlock().id();
+                            fillerBlock = (short) biome.getSurfaceProperties()
+                                    .getFillerBlock()
+                                    .id();
                             if (mud) {
                                 topBlock = (short) mudId;
                                 fillerBlock = (short) mudId;
@@ -222,13 +331,26 @@ public final class SurfaceFast {
                     }
                     currentLayerDepth = soilThickness;
                     int placed = y >= minY + oceanY - 1 ? topBlock : fillerBlock;
-                    put(result,blocks,cell,x,y,z,placed);
+                    put(result, blocks, cell, x, y, z, placed);
                     continue;
                 }
 
                 if (generateStoneVariants && currentLayerDepth <= 0) {
-                    long sure = sure(biome == Biomes.OVERWORLD_GLACIER, biome == Biomes.OVERWORLD_TUNDRA, y, minY, genBasalt, genGranite, genLimestone,
-                            basaltLvl, graniteLvl, limestoneLvl, basaltId, permafrostId, graniteId, limestoneId);
+                    long sure = sure(
+                            biome == Biomes.OVERWORLD_GLACIER,
+                            biome == Biomes.OVERWORLD_TUNDRA,
+                            y,
+                            minY,
+                            genBasalt,
+                            genGranite,
+                            genLimestone,
+                            basaltLvl,
+                            graniteLvl,
+                            limestoneLvl,
+                            basaltId,
+                            permafrostId,
+                            graniteId,
+                            limestoneId);
                     if (sure != 0) {
                         int low = Math.max((int) (sure >> 32), Math.max(secLow, y & -8));
                         int draws = (int) sure & 15, stone = (int) sure >> 4;
@@ -243,15 +365,30 @@ public final class SurfaceFast {
                     }
                     rand.skip(owed);
                     owed = 0;
-                    int stone = pickStone(biome == Biomes.OVERWORLD_GLACIER, biome == Biomes.OVERWORLD_TUNDRA, y, minY, maxY, genBasalt, genGranite, genLimestone,
-                            basaltLvl, graniteLvl, limestoneLvl, basaltId, permafrostId, graniteId, limestoneId, rand);
-                    put(result,blocks,cell,x,y,z,stone);
+                    int stone = pickStone(
+                            biome == Biomes.OVERWORLD_GLACIER,
+                            biome == Biomes.OVERWORLD_TUNDRA,
+                            y,
+                            minY,
+                            maxY,
+                            genBasalt,
+                            genGranite,
+                            genLimestone,
+                            basaltLvl,
+                            graniteLvl,
+                            limestoneLvl,
+                            basaltId,
+                            permafrostId,
+                            graniteId,
+                            limestoneId,
+                            rand);
+                    put(result, blocks, cell, x, y, z, stone);
                     continue;
                 }
 
                 if (currentLayerDepth > 0) {
                     --currentLayerDepth;
-                    put(result,blocks,cell,x,y,z,fillerBlock);
+                    put(result, blocks, cell, x, y, z, fillerBlock);
                 }
                 if (currentLayerDepth == 0) {
                     rand.skip(owed);
@@ -276,27 +413,36 @@ public final class SurfaceFast {
     }
 
     /** Exact short-circuit and RNG draw order matching SurfaceGeneratorOverworld.generateSurface. */
-    static int pickStone(boolean glacier, boolean tundra, int y, int minY, int maxY,
-                                 boolean genBasalt, boolean genGranite, boolean genLimestone,
-                                 int basaltLvl, int graniteLvl, int limestoneLvl,
-                                 int basaltId, int permafrostId, int graniteId, int limestoneId, Dice rand) {
-        if (rand.reaches(y, minY + basaltLvl)
-                && rand.within(y, minY + 30 + basaltLvl) && genBasalt) {
+    static int pickStone(
+            boolean glacier,
+            boolean tundra,
+            int y,
+            int minY,
+            int maxY,
+            boolean genBasalt,
+            boolean genGranite,
+            boolean genLimestone,
+            int basaltLvl,
+            int graniteLvl,
+            int limestoneLvl,
+            int basaltId,
+            int permafrostId,
+            int graniteId,
+            int limestoneId,
+            Dice rand) {
+        if (rand.reaches(y, minY + basaltLvl) && rand.within(y, minY + 30 + basaltLvl) && genBasalt) {
             return basaltId;
         }
         if (glacier && rand.reaches(y, minY + 56 + graniteLvl / 4) && y <= maxY) {
             return permafrostId;
         }
-        if (tundra && rand.reaches(y, minY + 56 + graniteLvl / 4)
-                && rand.within(y, minY + 92 + graniteLvl / 8)) {
+        if (tundra && rand.reaches(y, minY + 56 + graniteLvl / 4) && rand.within(y, minY + 92 + graniteLvl / 8)) {
             return permafrostId;
         }
-        if (rand.reaches(y, minY + 64 + graniteLvl)
-                && rand.within(y, minY + 128 + graniteLvl) && genGranite) {
+        if (rand.reaches(y, minY + 64 + graniteLvl) && rand.within(y, minY + 128 + graniteLvl) && genGranite) {
             return graniteId;
         }
-        if (!rand.reaches(y, minY + 64 + limestoneLvl)
-                || !rand.within(y, minY + 128 + limestoneLvl) || !genLimestone) {
+        if (!rand.reaches(y, minY + 64 + limestoneLvl) || !rand.within(y, minY + 128 + limestoneLvl) || !genLimestone) {
             return -1;
         }
         return limestoneId;
@@ -306,9 +452,21 @@ public final class SurfaceFast {
      * What pickStone returns wherever its random numbers cannot change that, or 0. The lowest y this holds for is
      * in the upper half, then the block, or 0 for none, and the count of numbers drawn in the lowest four bits.
      */
-    static long sure(boolean glacier, boolean tundra, int y, int minY, boolean genBasalt, boolean genGranite, boolean genLimestone,
-                     int basaltLvl, int graniteLvl, int limestoneLvl,
-                     int basaltId, int permafrostId, int graniteId, int limestoneId) {
+    static long sure(
+            boolean glacier,
+            boolean tundra,
+            int y,
+            int minY,
+            boolean genBasalt,
+            boolean genGranite,
+            boolean genLimestone,
+            int basaltLvl,
+            int graniteLvl,
+            int limestoneLvl,
+            int basaltId,
+            int permafrostId,
+            int graniteId,
+            int limestoneId) {
         int low = minY, draws = 1;
         int from = minY + basaltLvl, to = from + 30;
         if (y >= from - 2) {
@@ -346,5 +504,7 @@ public final class SurfaceFast {
         return sure(low, 0, draws);
     }
 
-    private static long sure(int low, int id, int draws) { return (long) low << 32 | id << 4 | draws; }
+    private static long sure(int low, int id, int draws) {
+        return (long) low << 32 | id << 4 | draws;
+    }
 }

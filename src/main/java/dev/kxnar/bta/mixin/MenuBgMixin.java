@@ -16,20 +16,38 @@ abstract class MenuBgMixin {
     @WrapMethod(method = "loadRandomBackground")
     private @Coerce Object opt$wrapLoad(Operation<Object> original) {
         MenuPixels.enter();
-        try { return original.call(); }
-        finally { MenuPixels.exit(); }
+        try {
+            return original.call();
+        } finally {
+            MenuPixels.exit();
+        }
     }
 
-    @Redirect(method = "loadRandomBackground", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/util/helper/Buffer;put(Ljava/awt/image/BufferedImage;)V"), allow = 1)
+    @Redirect(
+            method = "loadRandomBackground",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/client/util/helper/Buffer;put(Ljava/awt/image/BufferedImage;)V"),
+            allow = 1)
     private void opt$stage(BufferedImage image) {
         if (!MenuPixels.stage(image, Buffer.buffer)) Buffer.put(image);
     }
 
-    @Redirect(method = "loadRandomBackground", at = @At(value = "INVOKE",
-            target = "Lorg/lwjgl/opengl/GL41;glTexImage2D(IIIIIIIILjava/nio/ByteBuffer;)V"), allow = 1)
-    private void opt$upload(int target, int level, int internalFormat, int width, int height,
-                            int border, int format, int type, ByteBuffer pixels) {
+    @Redirect(
+            method = "loadRandomBackground",
+            at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL41;glTexImage2D(IIIIIIIILjava/nio/ByteBuffer;)V"),
+            allow = 1)
+    private void opt$upload(
+            int target,
+            int level,
+            int internalFormat,
+            int width,
+            int height,
+            int border,
+            int format,
+            int type,
+            ByteBuffer pixels) {
         MenuPixels.upload(target, level, internalFormat, width, height, border, format, type, pixels);
     }
 }

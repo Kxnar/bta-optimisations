@@ -13,54 +13,75 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class Classes {
     private Classes() {}
 
-    private static final boolean OFF=Boolean.getBoolean("btaopt.disable.classes");
+    private static final boolean OFF = Boolean.getBoolean("btaopt.disable.classes");
     /** Most likely to come up first. Packages with all that is below them. */
-    private static final String[] GAME={"client/render/particle","client/render/entity","client/render/tileentity","client/render",
-            "core/entity","core/block","core/world","core/item","core/enums","core/util","client/sound","client/entity",
-            "client/gui/hud","client/gui/container","client/world"};
+    private static final String[] GAME = {
+        "client/render/particle",
+        "client/render/entity",
+        "client/render/tileentity",
+        "client/render",
+        "core/entity",
+        "core/block",
+        "core/world",
+        "core/item",
+        "core/enums",
+        "core/util",
+        "client/sound",
+        "client/entity",
+        "client/gui/hud",
+        "client/gui/container",
+        "client/world"
+    };
+
     private static volatile boolean over;
-    private static int read,failed;
+    private static int read, failed;
     private static long nanos;
 
     public static void begin() {
         if (OFF || over) return;
-        var thread=new Thread(Classes::run,"BTA classes");
+        var thread = new Thread(Classes::run, "BTA classes");
         thread.setDaemon(true);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
     }
 
     /** A world opens and needs the processor, or the game thread may need the same class. */
-    public static void end() { over=true; }
-
-    private static void run() {
-        long start=System.nanoTime();
-        for (String part:GAME) read("minecraft","net/minecraft/"+part);
-        read("btaoptimisations","dev/kxnar/bta");
-        nanos=System.nanoTime()-start;
+    public static void end() {
+        over = true;
     }
 
-    private static void read(String mod,String folder) {
-        var container=FabricLoader.getInstance().getModContainer(mod);
+    private static void run() {
+        long start = System.nanoTime();
+        for (String part : GAME) read("minecraft", "net/minecraft/" + part);
+        read("btaoptimisations", "dev/kxnar/bta");
+        nanos = System.nanoTime() - start;
+    }
+
+    private static void read(String mod, String folder) {
+        var container = FabricLoader.getInstance().getModContainer(mod);
         if (container.isEmpty()) return;
-        var names=new ArrayList<String>();
-        for (Path root:container.get().getRootPaths()) {
-            Path top=root.resolve(folder);
+        var names = new ArrayList<String>();
+        for (Path root : container.get().getRootPaths()) {
+            Path top = root.resolve(folder);
             if (!Files.isDirectory(top)) continue;
-            try (var files=Files.walk(top)) {
-                files.forEach(file->{
-                    String name=root.relativize(file).toString();
+            try (var files = Files.walk(top)) {
+                files.forEach(file -> {
+                    String name = root.relativize(file).toString();
                     // The code of mixins cannot be loaded as such.
                     if (name.endsWith(".class") && !name.contains("mixin"))
-                        names.add(name.substring(0,name.length()-6).replace('/','.').replace('\\','.'));
+                        names.add(name.substring(0, name.length() - 6)
+                                .replace('/', '.')
+                                .replace('\\', '.'));
                 });
-            } catch (java.io.IOException | java.io.UncheckedIOException ignored) { /* they load when they are needed */ }
+            } catch (java.io.IOException | java.io.UncheckedIOException ignored) {
+                /* they load when they are needed */
+            }
         }
-        for (String name:names) {
+        for (String name : names) {
             if (over) return;
             try {
                 // Java checks a class before it lists what is in it.
-                Class.forName(name,false,Classes.class.getClassLoader()).getDeclaredConstructors();
+                Class.forName(name, false, Classes.class.getClassLoader()).getDeclaredConstructors();
                 read++;
             } catch (Throwable other) {
                 // Something for a mod that is not here. Whoever uses it will see the error.
@@ -69,5 +90,7 @@ public final class Classes {
         }
     }
 
-    public static String stats() { return "CLASSES read="+read+" failed="+failed+" ms="+nanos/1000000; }
+    public static String stats() {
+        return "CLASSES read=" + read + " failed=" + failed + " ms=" + nanos / 1000000;
+    }
 }

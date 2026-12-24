@@ -13,35 +13,37 @@ public final class Worker extends Thread {
     SiteWorld site;
     /** When its current job began, or 0. */
     volatile long since;
-    final Flood flood=new Flood();
+
+    final Flood flood = new Flood();
     /** Scratch owned by the mesher. */
     public Object mesher;
 
     // Replacements for BTA's static decoration state. See Statics.
-    boolean fall,decay=true;
-    int fluidX,fluidZ,fluidCount;
+    boolean fall, decay = true;
+    int fluidX, fluidZ, fluidCount;
     long tick;
-    final int[] fluidMap=new int[256];
-    final IntArrayList holes=new IntArrayList(),walls=new IntArrayList();
-    final Long2IntOpenHashMap vents=new Long2IntOpenHashMap();
+    final int[] fluidMap = new int[256];
+    final IntArrayList holes = new IntArrayList(), walls = new IntArrayList();
+    final Long2IntOpenHashMap vents = new Long2IntOpenHashMap();
 
     Worker(int index) {
-        super(null,null,"BTA worker "+index,0,false);
-        this.index=index;
+        super(null, null, "BTA worker " + index, 0, false);
+        this.index = index;
         setDaemon(true);
-        setPriority(Math.max(MIN_PRIORITY,NORM_PRIORITY-2));
+        setPriority(Math.max(MIN_PRIORITY, NORM_PRIORITY - 2));
     }
 
     public static Worker current() {
-        return Thread.currentThread() instanceof Worker w?w:null;
+        return Thread.currentThread() instanceof Worker w ? w : null;
     }
 
     SiteWorld site(Pipeline owner) {
-        if (site==null || site.pipeline!=owner) site=SiteWorld.open(owner);
+        if (site == null || site.pipeline != owner) site = SiteWorld.open(owner);
         return site;
     }
 
-    @Override public void run() {
+    @Override
+    public void run() {
         Nice.background();
         Crew.work(this);
     }

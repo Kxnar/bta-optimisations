@@ -9,26 +9,34 @@ import net.minecraft.client.render.TextureManager;
 import net.minecraft.client.render.dynamictexture.DynamicTexture;
 import net.minecraft.client.render.texture.Texture;
 import net.minecraft.client.render.texture.stitcher.AtlasStitcher;
-import org.lwjgl.opengl.GL41;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value=TextureManager.class, remap=false)
+@Mixin(value = TextureManager.class, remap = false)
 abstract class AnimationMixin implements Animations.Sliced {
-    @Shadow public abstract void updateDynamicTextures(boolean isPaused);
-    @Unique private static final boolean opt$uploadTrial = Boolean.getBoolean("fixture.uploadTrial");
-    @Unique private final Animations<DynamicTexture> opt$animations = new Animations<>();
-    @Unique private boolean opt$slicing, opt$paused;
+    @Shadow
+    public abstract void updateDynamicTextures(boolean isPaused);
 
-    @Inject(method="updateDynamicTextures", at=@At("HEAD"), cancellable=true, allow=1)
+    @Unique
+    private static final boolean opt$uploadTrial = Boolean.getBoolean("fixture.uploadTrial");
+
+    @Unique
+    private final Animations<DynamicTexture> opt$animations = new Animations<>();
+
+    @Unique
+    private boolean opt$slicing, opt$paused;
+
+    @Inject(method = "updateDynamicTextures", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$skipEmptySlice(boolean isPaused, CallbackInfo ci) {
         if (opt$slicing && !opt$animations.hasDue(Minecraft.getMinecraft().timer.partialTicks)) ci.cancel();
     }
 
     // Its loop, error handling and pause test stay in the game. Only the list is another one.
-    @Redirect(method="updateDynamicTextures", at=@At(value="INVOKE",
-            target="Ljava/util/Map;values()Ljava/util/Collection;"), allow=1)
+    @Redirect(
+            method = "updateDynamicTextures",
+            at = @At(value = "INVOKE", target = "Ljava/util/Map;values()Ljava/util/Collection;"),
+            allow = 1)
     private Collection<DynamicTexture> opt$some(Map<?, DynamicTexture> textures, boolean isPaused) {
         if (opt$slicing) return opt$animations.due(Minecraft.getMinecraft().timer.partialTicks);
         // Without a world there is no frame hook that would do the rest.
@@ -40,19 +48,31 @@ abstract class AnimationMixin implements Animations.Sliced {
         return opt$animations.tick(textures.values());
     }
 
-    @Override public void btaopt$slice(float partialTicks) {
+    @Override
+    public void btaopt$slice(float partialTicks) {
         if (!opt$animations.hasDue(partialTicks)) return;
         opt$slicing = true;
-        try { updateDynamicTextures(opt$paused); }
-        finally { opt$slicing = false; }
+        try {
+            updateDynamicTextures(opt$paused);
+        } finally {
+            opt$slicing = false;
+        }
     }
 
-    @Unique private int opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip;
-    @Unique private boolean opt$baseUnchanged;
-    @Unique private final IdentityHashMap<DynamicTexture, byte[][]> opt$lastPixels = new IdentityHashMap<>();
+    @Unique
+    private int opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip;
 
-    @Inject(method={"refreshTextures", "updateTextureData", "initDynamicTextures"},
-            at=@At("HEAD"), require=3, allow=3)
+    @Unique
+    private boolean opt$baseUnchanged;
+
+    @Unique
+    private final IdentityHashMap<DynamicTexture, byte[][]> opt$lastPixels = new IdentityHashMap<>();
+
+    @Inject(
+            method = {"refreshTextures", "updateTextureData", "initDynamicTextures"},
+            at = @At("HEAD"),
+            require = 3,
+            allow = 3)
     private void opt$reset(CallbackInfo ci) {
         TextureUploads.reset();
         opt$animations.clear();
@@ -60,16 +80,16 @@ abstract class AnimationMixin implements Animations.Sliced {
     }
 
     /** Fast bit-exact dynamic texture upload: skips unchanged layers via Arrays.equals and avoids Math.pow/byte-by-byte mips. */
-    @Inject(method="updateDynamicTexture", at=@At("HEAD"), cancellable=true, allow=1)
+    @Inject(method = "updateDynamicTexture", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$fastDynamic(DynamicTexture dt, CallbackInfo ci) {
         var icon = dt.targetTexture;
         var atlas = icon.parentAtlas;
         if (atlas.getClass() != AtlasStitcher.class) return;
         byte[][] prev = opt$lastPixels.get(dt);
         boolean trackable = prev != null && dt instanceof Animations.Trackable;
-        if (trackable) ((Animations.Trackable)dt).btaopt$clearDirty();
+        if (trackable) ((Animations.Trackable) dt).btaopt$clearDirty();
         dt.update();
-        if (trackable && !((Animations.Trackable)dt).btaopt$dirty()) {
+        if (trackable && !((Animations.Trackable) dt).btaopt$dirty()) {
             ci.cancel();
             return;
         }
@@ -99,7 +119,9 @@ abstract class AnimationMixin implements Animations.Sliced {
             else TextureUploads.submitDirect(layerId, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
             if (!doMips) continue;
             int maxLevel = TextureUploads.maxLevel(layerId, 3553, 33085);
-            if (opt$uploadTrial && !TextureUploads.lastUploaded() && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
+            if (opt$uploadTrial
+                    && !TextureUploads.lastUploaded()
+                    && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
             for (int level = 1; level <= maxLevel; level++) {
                 int step = 1 << level;
                 int mw = w / step, mh = h / step;
@@ -113,7 +135,8 @@ abstract class AnimationMixin implements Animations.Sliced {
                     }
                 }
                 buf.flip();
-                if (opt$uploadTrial) TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
+                if (opt$uploadTrial)
+                    TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
                 else TextureUploads.submitDirect(layerId, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
             }
             if (opt$uploadTrial && maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, w, h, maxLevel);
@@ -121,32 +144,51 @@ abstract class AnimationMixin implements Animations.Sliced {
         ci.cancel();
     }
 
-    @Redirect(method="updateDynamicTexture", at=@At(value="INVOKE",
-            target="Lnet/minecraft/client/render/texture/stitcher/AtlasStitcher;bind(Ljava/lang/String;)V"), allow=1)
+    @Redirect(
+            method = "updateDynamicTexture",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/render/texture/stitcher/AtlasStitcher;bind(Ljava/lang/String;)V"),
+            allow = 1)
     private void opt$bind(AtlasStitcher atlas, String layer) {
         atlas.bind(layer);
         Texture texture = atlas.layerTextureMap.get(layer);
         opt$layer = atlas.getClass() == AtlasStitcher.class && texture != null && texture.getClass() == Texture.class
-                ? texture.id() : 0;
+                ? texture.id()
+                : 0;
         opt$baseUnchanged = false;
         opt$maxMip = 0;
     }
 
     // Leave update(), frame clocks, bindings and all mip generation in the game.
-    @Redirect(method="updateDynamicTexture", at=@At(value="INVOKE",
-            target="Lorg/lwjgl/opengl/GL41;glTexSubImage2D(IIIIIIIILjava/nio/ByteBuffer;)V"), require=2, allow=2)
-    private void opt$upload(int target, int level, int x, int y, int w, int h, int format, int type, ByteBuffer pixels) {
+    @Redirect(
+            method = "updateDynamicTexture",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lorg/lwjgl/opengl/GL41;glTexSubImage2D(IIIIIIIILjava/nio/ByteBuffer;)V"),
+            require = 2,
+            allow = 2)
+    private void opt$upload(
+            int target, int level, int x, int y, int w, int h, int format, int type, ByteBuffer pixels) {
         TextureUploads.submit(opt$layer, false, target, level, x, y, w, h, format, type, pixels);
         if (level == 0) {
-            opt$x = x; opt$y = y; opt$w = w; opt$h = h;
+            opt$x = x;
+            opt$y = y;
+            opt$w = w;
+            opt$h = h;
             opt$baseUnchanged = !TextureUploads.lastUploaded();
         } else if (level == opt$maxMip && opt$maxMip > 0) {
             TextureUploads.markMipsClean(opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip);
         }
     }
 
-    @Redirect(method="updateDynamicTexture", at=@At(value="INVOKE",
-            target="Lorg/lwjgl/opengl/GL41;glGetTexParameteri(II)I"), allow=1)
+    @Redirect(
+            method = "updateDynamicTexture",
+            at = @At(value = "INVOKE", target = "Lorg/lwjgl/opengl/GL41;glGetTexParameteri(II)I"),
+            allow = 1)
     private int opt$maxLevel(int target, int pname) {
         int max = TextureUploads.maxLevel(opt$layer, target, pname);
         opt$maxMip = max;

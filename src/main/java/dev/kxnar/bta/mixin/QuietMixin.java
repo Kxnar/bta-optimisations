@@ -19,79 +19,136 @@ import org.spongepowered.asm.mixin.injection.*;
 final class QuietMixin {
     private QuietMixin() {}
 
-    @Mixin(value=RenderGlobal.class,remap=false)
-    static abstract class Sky {
-        @WrapMethod(method="tick") private void opt$quiet(Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(); } finally { StreamProvider.noDemand=before; }
+    @Mixin(value = RenderGlobal.class, remap = false)
+    abstract static class Sky {
+        @WrapMethod(method = "tick")
+        private void opt$quiet(Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call();
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 
-    @Mixin(value=WorldRenderer.class,remap=false)
-    static abstract class View {
-        @WrapMethod(method="getMouseOver") private void opt$aim(float part,Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(part); } finally { StreamProvider.noDemand=before; }
+    @Mixin(value = WorldRenderer.class, remap = false)
+    abstract static class View {
+        @WrapMethod(method = "getMouseOver")
+        private void opt$aim(float part, Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call(part);
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
-        @WrapMethod(method="updateRenderer") private void opt$rain(Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(); } finally { StreamProvider.noDemand=before; }
+
+        @WrapMethod(method = "updateRenderer")
+        private void opt$rain(Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call();
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
-        @WrapMethod(method="updateCameraAndRender") private void opt$draw(float part,Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(part); } finally { StreamProvider.noDemand=before; }
+
+        @WrapMethod(method = "updateCameraAndRender")
+        private void opt$draw(float part, Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call(part);
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 
     // Both may stop for a frame, and Slices keeps the setting of a tick apart from that of the game thread.
-    @Mixin(value=World.class,remap=false)
-    static abstract class Glints {
-        @WrapMethod(method="randomDisplayUpdates(III)V") private void opt$quiet(int x,int y,int z,Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(x,y,z); } finally { StreamProvider.noDemand=before; }
+    @Mixin(value = World.class, remap = false)
+    abstract static class Glints {
+        @WrapMethod(method = "randomDisplayUpdates(III)V")
+        private void opt$quiet(int x, int y, int z, Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call(x, y, z);
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 
-    @Mixin(value=ParticleEngine.class,remap=false)
-    static abstract class Particles {
-        @WrapMethod(method="tick") private void opt$quiet(Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(); } finally { StreamProvider.noDemand=before; }
+    @Mixin(value = ParticleEngine.class, remap = false)
+    abstract static class Particles {
+        @WrapMethod(method = "tick")
+        private void opt$quiet(Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call();
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 
     // Asks whether the player is in a cave.
-    @Mixin(value=net.minecraft.client.sound.SoundEngine.class,remap=false)
-    static abstract class Ears {
-        @WrapMethod(method="tick") private void opt$quiet(Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(); } finally { StreamProvider.noDemand=before; }
+    @Mixin(value = net.minecraft.client.sound.SoundEngine.class, remap = false)
+    abstract static class Ears {
+        @WrapMethod(method = "tick")
+        private void opt$quiet(Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call();
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 
-    @Mixin(value=Minecraft.class,remap=false)
-    static abstract class Head {
+    @Mixin(value = Minecraft.class, remap = false)
+    abstract static class Head {
         // Has the columns around the player loaded every 30 ticks. They always are, or on their way.
-        @WrapOperation(method="runTick",at=@At(value="INVOKE",target=
-                "Lnet/minecraft/client/world/WorldClient;joinEntityInSurroundings(Lnet/minecraft/core/entity/Entity;)V"),allow=1)
-        private void opt$join(net.minecraft.client.world.WorldClient world,net.minecraft.core.entity.Entity player,Operation<Void> run) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { run.call(world,player); } finally { StreamProvider.noDemand=before; }
+        @WrapOperation(
+                method = "runTick",
+                at =
+                        @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/client/world/WorldClient;joinEntityInSurroundings(Lnet/minecraft/core/entity/Entity;)V"),
+                allow = 1)
+        private void opt$join(
+                net.minecraft.client.world.WorldClient world,
+                net.minecraft.core.entity.Entity player,
+                Operation<Void> run) {
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                run.call(world, player);
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
 
-        @Redirect(method="run",at=@At(value="INVOKE",target="Lnet/minecraft/client/entity/player/PlayerLocal;isInWall()Z"),allow=1)
+        @Redirect(
+                method = "run",
+                at = @At(value = "INVOKE", target = "Lnet/minecraft/client/entity/player/PlayerLocal;isInWall()Z"),
+                allow = 1)
         private boolean opt$inside(PlayerLocal player) {
-            boolean before=StreamProvider.noDemand;
-            StreamProvider.noDemand=true;
-            try { return player.isInWall(); } finally { StreamProvider.noDemand=before; }
+            boolean before = StreamProvider.noDemand;
+            StreamProvider.noDemand = true;
+            try {
+                return player.isInWall();
+            } finally {
+                StreamProvider.noDemand = before;
+            }
         }
     }
 }

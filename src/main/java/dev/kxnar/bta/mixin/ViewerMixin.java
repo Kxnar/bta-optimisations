@@ -18,13 +18,17 @@ import org.spongepowered.asm.mixin.Mixin;
  * chunks using a local Random. When DisplayChunk has no preview block, every cell is
  * AIR so the loop always exhausts all 10,000 attempts and sets (0, height(0,0)-1, 0).
  */
-@Mixin(value=WorldEmpty.class,remap=false)
+@Mixin(value = WorldEmpty.class, remap = false)
 abstract class ViewerMixin extends WorldClient {
-    private ViewerMixin(WorldClient parent, Dimension dimension) { super(parent,dimension); }
+    private ViewerMixin(WorldClient parent, Dimension dimension) {
+        super(parent, dimension);
+    }
 
-    @Override protected void getInitialSpawnLocation(Biome startingBiome) {
+    @Override
+    protected void getInitialSpawnLocation(Biome startingBiome) {
         var type = getWorldType();
-        if (startingBiome == null && DisplayChunk.displayBlockId == 0
+        if (startingBiome == null
+                && DisplayChunk.displayBlockId == 0
                 && getChunkProvider() instanceof ChunkProviderViewer viewer
                 && viewer.displayChunk.getClass() == DisplayChunk.class
                 && viewer.blankChunk.getClass() == EmptyChunk.class
@@ -35,15 +39,18 @@ abstract class ViewerMixin extends WorldClient {
         super.getInitialSpawnLocation(startingBiome);
     }
 
-    @Override public Block<?> getBlockType(TilePosc pos) {
-        if (!findingSpawnPoint || pos.getClass()!=TilePos.class
+    @Override
+    public Block<?> getBlockType(TilePosc pos) {
+        if (!findingSpawnPoint
+                || pos.getClass() != TilePos.class
                 || !(getChunkProvider() instanceof ChunkProviderViewer viewer)) return super.getBlockType(pos);
         if (!pos.inBounds(this)) return Blocks.AIR;
         // The display chunk may contain a live preview block at the origin.
-        return viewer.provideChunk(new ChunkPos(pos),true).getBlock(new ChunkTilePos(pos));
+        return viewer.provideChunk(new ChunkPos(pos), true).getBlock(new ChunkTilePos(pos));
     }
 
-    @Override public int getBlockId(int x,int y,int z) {
-        return getBlockType(new TilePos(x,y,z)).id();
+    @Override
+    public int getBlockId(int x, int y, int z) {
+        return getBlockType(new TilePos(x, y, z)).id();
     }
 }

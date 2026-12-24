@@ -10,29 +10,39 @@ final class SaveProgress implements ProgressListener {
     private String stage;
     private boolean shown;
 
-    SaveProgress(ProgressListener screen,long start) {
-        this.screen=screen;
-        this.start=start;
+    SaveProgress(ProgressListener screen, long start) {
+        this.screen = screen;
+        this.start = start;
     }
-    public void progressStart(String title) { screen.progressStart(title); }
-    public void progressStop() { screen.progressStop(); }
+
+    public void progressStart(String title) {
+        screen.progressStart(title);
+    }
+
+    public void progressStop() {
+        screen.progressStop();
+    }
+
     public void progressStage(String text) {
         if (shown) screen.progressStage(text);
         else {
-            stage=text;
+            stage = text;
             refresh(System.nanoTime());
         }
     }
+
     public void progressStagePercentage(int percentage) {
         if (!shown) refresh(System.nanoTime());
         if (shown) screen.progressStagePercentage(percentage);
     }
+
     void refresh(long now) {
-        if (now-start>=20_000_000L) show();
+        if (now - start >= 20_000_000L) show();
     }
+
     void show() {
-        if (!shown && stage!=null) {
-            shown=true;
+        if (!shown && stage != null) {
+            shown = true;
             screen.progressStage(stage);
         }
     }

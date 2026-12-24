@@ -13,11 +13,13 @@ public final class Pixels {
         var raster = image.getRaster();
         if (image.getType() == BufferedImage.TYPE_INT_ARGB
                 && raster.getDataBuffer() instanceof DataBufferInt db
-                && db.getNumBanks() == 1 && db.getOffset() == 0
+                && db.getNumBanks() == 1
+                && db.getOffset() == 0
                 && db.getData().length >= count
                 && raster.getSampleModel() instanceof SinglePixelPackedSampleModel sp
                 && sp.getScanlineStride() == width
-                && raster.getSampleModelTranslateX() == 0 && raster.getSampleModelTranslateY() == 0) {
+                && raster.getSampleModelTranslateX() == 0
+                && raster.getSampleModelTranslateY() == 0) {
             int[] src = db.getData();
             ByteOrder saved = out.order();
             IntBuffer dst = out.order(ByteOrder.BIG_ENDIAN).asIntBuffer();

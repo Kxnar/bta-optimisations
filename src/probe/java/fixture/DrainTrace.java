@@ -21,7 +21,7 @@ public final class DrainTrace {
         for (var frame : new Throwable().getStackTrace()) {
             String name = frame.getClassName();
             if (!name.startsWith("net.minecraft.") || name.endsWith(".RenderGlobal")) continue;
-            sources.add(name.substring(name.lastIndexOf('.')+1) + "." + frame.getMethodName());
+            sources.add(name.substring(name.lastIndexOf('.') + 1) + "." + frame.getMethodName());
             if (++count == 9) break;
         }
         reason = sources.toString();
@@ -32,8 +32,8 @@ public final class DrainTrace {
         if (stable == 0 && quiet == 180) stable = frame;
         if (first == 0) return false;
         if (previousClear && quiet == 0)
-            rows.add(frame + "," + tick + "," + dirty + "," + light + "," + requests + "," +
-                    (reason == null ? "other" : reason));
+            rows.add(frame + "," + tick + "," + dirty + "," + light + "," + requests + ","
+                    + (reason == null ? "other" : reason));
         reason = null;
         previousClear = quiet != 0;
         return frame - first < 4096;

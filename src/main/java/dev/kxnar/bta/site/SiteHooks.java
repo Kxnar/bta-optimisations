@@ -9,7 +9,9 @@ import net.minecraft.core.entity.Entity;
 /** Mixed into World. */
 public interface SiteHooks {
     Set<NextTickListEntry> btaopt$immediate();
+
     TreeSet<NextTickListEntry> btaopt$ticks();
+
     Set<NextTickListEntry> btaopt$tickSet();
     /** Entities of unloaded columns. BTA takes them off its list in its next tick. */
     List<Entity> btaopt$departing();

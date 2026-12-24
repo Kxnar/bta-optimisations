@@ -10,16 +10,21 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
-@Mixin(value=World.class, remap=false)
+@Mixin(value = World.class, remap = false)
 abstract class WeatherMixin {
     // Capture after the original provider call, before the local x/z masks. Rain and snowfall
     // query 441 columns a frame. Empty storage can skip an entire 16-cell descent.
-    @Inject(method="findTopSolidBlock", at=@At(value="INVOKE",
-        target="Lnet/minecraft/core/world/World;getHeightBlocks()I"),
-        locals=LocalCapture.CAPTURE_FAILHARD, cancellable=true, allow=1)
+    @Inject(
+            method = "findTopSolidBlock",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/World;getHeightBlocks()I"),
+            locals = LocalCapture.CAPTURE_FAILHARD,
+            cancellable = true,
+            allow = 1)
     private void opt$surface(int x, int z, CallbackInfoReturnable<Integer> cir, Chunk chunk) {
-        if (((Object)this).getClass() != WorldClient.class || chunk.getClass() != Chunk.class
-                || Materials.AIR.blocksMotion() || Materials.AIR.isLiquid()) return;
+        if (((Object) this).getClass() != WorldClient.class
+                || chunk.getClass() != Chunk.class
+                || Materials.AIR.blocksMotion()
+                || Materials.AIR.isLiquid()) return;
         int column = (z & 15) << 4 | (x & 15);
         for (int level = 15; level >= 0; level--) {
             ChunkSection section = chunk.getSection(level);

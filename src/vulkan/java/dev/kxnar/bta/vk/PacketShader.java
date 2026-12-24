@@ -6,19 +6,21 @@ final class PacketShader {
 
     /** @param src the shader after its inputs were replaced by one word attribute */
     static String from(String src) {
-        src=src.replace("layout (location = 0) in vec3 aPos;","").replace("layout(location=1) in uvec4 attributes;","");
-        String main="void main() {";
-        int start=src.indexOf(main);
-        String code=src.substring(start+main.length());
-        for (String name:new String[]{"Pos","Normal","Color","LightShade","UV"}) code=code.replace("a"+name,"q"+name);
-        String result=src.substring(0,start)+READ+code;
+        src = src.replace("layout (location = 0) in vec3 aPos;", "")
+                .replace("layout(location=1) in uvec4 attributes;", "");
+        String main = "void main() {";
+        int start = src.indexOf(main);
+        String code = src.substring(start + main.length());
+        for (String name : new String[] {"Pos", "Normal", "Color", "LightShade", "UV"})
+            code = code.replace("a" + name, "q" + name);
+        String result = src.substring(0, start) + READ + code;
         if (Program.INPUT.matcher(result).find()) throw new IllegalStateException("terrain shader has other inputs");
         return result;
     }
 
     // Vertex fetch turns bytes into the nearest float of v/255 and v/127. One
     // division rounds differently on some of them, two exact products do not.
-    private static final String READ="""
+    private static final String READ = """
         layout(std430,binding=12) readonly buffer TerrainPackets { uvec4 words[]; };
         const uint FACES=0x4000000u;
         vec3 normU8(uint v) {

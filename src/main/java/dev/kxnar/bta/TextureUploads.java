@@ -16,31 +16,61 @@ public final class TextureUploads {
     private static ByteBuffer light;
     private static int lightId, bytes;
     private static long avoided;
-    private static long atlasVersion,lightVersion;
-    public static long atlasVersion() { return atlasVersion; }
-    public static long lightVersion() { return lightVersion; }
+    private static long atlasVersion, lightVersion;
+
+    public static long atlasVersion() {
+        return atlasVersion;
+    }
+
+    public static long lightVersion() {
+        return lightVersion;
+    }
+
     private static boolean lastUploaded;
 
-    static { maxLevels.defaultReturnValue(-1); }
+    static {
+        maxLevels.defaultReturnValue(-1);
+    }
 
     private static final class Key {
         int id, level, x, y, width, height;
+
         Key() {}
+
         Key(int id, int level, int x, int y, int width, int height) {
-            this.id = id; this.level = level; this.x = x; this.y = y; this.width = width; this.height = height;
+            this.id = id;
+            this.level = level;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
         }
+
         Key set(int id, int level, int x, int y, int width, int height) {
-            this.id = id; this.level = level; this.x = x; this.y = y; this.width = width; this.height = height;
+            this.id = id;
+            this.level = level;
+            this.x = x;
+            this.y = y;
+            this.width = width;
+            this.height = height;
             return this;
         }
+
         boolean overlaps(Key other) {
-            return id == other.id && level == other.level && x < other.x + other.width
-                    && other.x < x + width && y < other.y + other.height && other.y < y + height;
+            return id == other.id
+                    && level == other.level
+                    && x < other.x + other.width
+                    && other.x < x + width
+                    && y < other.y + other.height
+                    && other.y < y + height;
         }
+
         boolean overlapsBase(int oid, int ox, int oy, int ow, int oh) {
             return id == oid && level == 0 && x < ox + ow && ox < x + width && y < oy + oh && oy < y + height;
         }
-        @Override public int hashCode() {
+
+        @Override
+        public int hashCode() {
             int h = id;
             h = 31 * h + level;
             h = 31 * h + x;
@@ -48,7 +78,9 @@ public final class TextureUploads {
             h = 31 * h + width;
             return 31 * h + height;
         }
-        @Override public boolean equals(Object o) {
+
+        @Override
+        public boolean equals(Object o) {
             if (this == o) return true;
             if (!(o instanceof Key k)) return false;
             return id == k.id && level == k.level && x == k.x && y == k.y && width == k.width && height == k.height;
@@ -58,13 +90,17 @@ public final class TextureUploads {
     private static final class Entry {
         ByteBuffer data;
         int cleanMipLevel;
-        Entry(ByteBuffer data) { this.data = data; }
+
+        Entry(ByteBuffer data) {
+            this.data = data;
+        }
     }
 
     private TextureUploads() {}
 
     public static void reset() {
-        atlasVersion++; lightVersion++;
+        atlasVersion++;
+        lightVersion++;
         atlas.clear();
         maxLevels.clear();
         bytes = lightId = 0;
@@ -76,8 +112,7 @@ public final class TextureUploads {
             return GL41.glGetTexParameteri(target, pname);
         int cached = maxLevels.get(id);
         if (cached >= 0) {
-            if (AUDIT && cached != GL41.glGetTexParameteri(target, pname))
-                throw new AssertionError("cached maxLevel");
+            if (AUDIT && cached != GL41.glGetTexParameteri(target, pname)) throw new AssertionError("cached maxLevel");
             return cached;
         }
         int val = GL41.glGetTexParameteri(target, pname);
@@ -85,11 +120,22 @@ public final class TextureUploads {
         return val;
     }
 
-    public static boolean lastUploaded() { return lastUploaded; }
+    public static boolean lastUploaded() {
+        return lastUploaded;
+    }
 
     /** Upload pixels the caller already verified changed, avoiding duplicate CPU copies and mismatch scans. */
-    public static void submitDirect(int id, int target, int level, int x, int y,
-                                    int width, int height, int format, int type, ByteBuffer pixels) {
+    public static void submitDirect(
+            int id,
+            int target,
+            int level,
+            int x,
+            int y,
+            int width,
+            int height,
+            int format,
+            int type,
+            ByteBuffer pixels) {
         if (id <= 0 || target != GL41.GL_TEXTURE_2D) {
             reset();
             GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
@@ -112,11 +158,25 @@ public final class TextureUploads {
         lastUploaded = true;
     }
 
-    public static void submit(int id, boolean lightmap, int target, int level, int x, int y,
-                              int width, int height, int format, int type, ByteBuffer pixels) {
+    public static void submit(
+            int id,
+            boolean lightmap,
+            int target,
+            int level,
+            int x,
+            int y,
+            int width,
+            int height,
+            int format,
+            int type,
+            ByteBuffer pixels) {
         int length = pixels.remaining();
-        if (id <= 0 || target != GL41.GL_TEXTURE_2D || type != GL41.GL_UNSIGNED_BYTE
-                || format != GL41.GL_RGBA || length == 0 || length != (long)width * height * 4
+        if (id <= 0
+                || target != GL41.GL_TEXTURE_2D
+                || type != GL41.GL_UNSIGNED_BYTE
+                || format != GL41.GL_RGBA
+                || length == 0
+                || length != (long) width * height * 4
                 || length > MAX_BYTES) {
             reset();
             GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);

@@ -1,7 +1,8 @@
 package dev.kxnar.bta.vk;
 
-import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.util.shaderc.Shaderc.*;
+
+import org.lwjgl.system.MemoryStack;
 
 /**
  * Draws the outer box of a section without a trace in the image. A box with a
@@ -10,25 +11,26 @@ import static org.lwjgl.util.shaderc.Shaderc.*;
 final class Probe {
     private Probe() {}
     /** Words per box: corner, size and sides, first command, number of commands, bit or -1, another command or 0. */
-    static final int WORDS=8;
+    static final int WORDS = 8;
 
     static Program link(MemoryStack s) {
-        var p=new Program();
-        p.name="probe";
-        p.modules[0]=ShaderCache.module(s,"#version 450\n"+Ground.BLOCK+VERTEX,shaderc_vertex_shader,"probe");
-        String fragHead="#version 450\n";
-        String fragBody=PIXEL;
+        var p = new Program();
+        p.name = "probe";
+        p.modules[0] = ShaderCache.module(s, "#version 450\n" + Ground.BLOCK + VERTEX, shaderc_vertex_shader, "probe");
+        String fragHead = "#version 450\n";
+        String fragBody = PIXEL;
         if (Device.gpu.subgroupVote) {
-            fragHead+="#extension GL_KHR_shader_subgroup_basic : enable\n"
-                    +"#extension GL_KHR_shader_subgroup_vote : enable\n";
-            fragBody=fragBody.replace("void main() {\n",
+            fragHead += "#extension GL_KHR_shader_subgroup_basic : enable\n"
+                    + "#extension GL_KHR_shader_subgroup_vote : enable\n";
+            fragBody = fragBody.replace(
+                    "void main() {\n",
                     "void main() {\n            if (subgroupAllEqual(what.z) && !subgroupElect()) return;\n");
         }
-        p.modules[1]=ShaderCache.module(s,fragHead+Ground.BLOCK+fragBody,shaderc_fragment_shader,"probe");
+        p.modules[1] = ShaderCache.module(s, fragHead + Ground.BLOCK + fragBody, shaderc_fragment_shader, "probe");
         return p;
     }
 
-    private static final String VERTEX="""
+    private static final String VERTEX = """
         layout(std430,binding=13) readonly buffer Lists { uint words[]; };
         layout(location=0) flat out uvec4 what;
         void main() {
@@ -46,7 +48,7 @@ final class Probe {
             gl_Position=face==0u?vec4(2.0,2.0,0.0,1.0):matrix*vec4(pos,1.0);
         }
         """;
-    private static final String PIXEL="""
+    private static final String PIXEL = """
         layout(early_fragment_tests) in;
         layout(std430,binding=13) buffer Lists { uint words[]; };
         layout(location=0) flat in uvec4 what;

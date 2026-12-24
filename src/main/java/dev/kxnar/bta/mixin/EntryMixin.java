@@ -11,24 +11,30 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 abstract class EntryMixin {
-    @Mixin(value=Minecraft.class,remap=false)
-    static abstract class Session {
-        @Redirect(method="startWorld",at=@At(value="NEW",target="net/minecraft/client/world/WorldClient"),allow=1)
-        private WorldClient opt$entry(Minecraft client,LevelStorage store,WorldConfiguration config,Dimension dimension) {
-            return WorldEntry.open(client,store,config,dimension);
+    @Mixin(value = Minecraft.class, remap = false)
+    abstract static class Session {
+        @Redirect(
+                method = "startWorld",
+                at = @At(value = "NEW", target = "net/minecraft/client/world/WorldClient"),
+                allow = 1)
+        private WorldClient opt$entry(
+                Minecraft client, LevelStorage store, WorldConfiguration config, Dimension dimension) {
+            return WorldEntry.open(client, store, config, dimension);
         }
     }
-    @Mixin(value=LevelStorageBase.class,remap=false)
-    static abstract class Metadata {
-        @Inject(method="getLevelData",at=@At("HEAD"),cancellable=true,allow=1)
+
+    @Mixin(value = LevelStorageBase.class, remap = false)
+    abstract static class Metadata {
+        @Inject(method = "getLevelData", at = @At("HEAD"), cancellable = true, allow = 1)
         private void opt$level(CallbackInfoReturnable<LevelData> cir) {
-            var scope=WorldEntry.current(this);
-            if (scope!=null && scope.needsLevel()) cir.setReturnValue(scope.level());
+            var scope = WorldEntry.current(this);
+            if (scope != null && scope.needsLevel()) cir.setReturnValue(scope.level());
         }
-        @Inject(method="getDimensionData",at=@At("HEAD"),cancellable=true,allow=1)
-        private void opt$dimension(Dimension key,CallbackInfoReturnable<DimensionData> cir) {
-            var scope=WorldEntry.current(this);
-            if (scope!=null && scope.needsDimension(key)) cir.setReturnValue(scope.dimension());
+
+        @Inject(method = "getDimensionData", at = @At("HEAD"), cancellable = true, allow = 1)
+        private void opt$dimension(Dimension key, CallbackInfoReturnable<DimensionData> cir) {
+            var scope = WorldEntry.current(this);
+            if (scope != null && scope.needsDimension(key)) cir.setReturnValue(scope.dimension());
         }
     }
 }

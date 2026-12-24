@@ -7,8 +7,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 
 /** The random numbers of one decoration never leave its thread. */
-@Mixin(value=ChunkDecoratorOverworld.class,remap=false)
+@Mixin(value = ChunkDecoratorOverworld.class, remap = false)
 abstract class DiceMixin {
-    @Redirect(method="decorate",at=@At(value="NEW",target="(J)Ljava/util/Random;"),require=2,allow=2)
-    private Random opt$dice(long seed) { return new Dice(seed); }
+    @Redirect(method = "decorate", at = @At(value = "NEW", target = "(J)Ljava/util/Random;"), require = 2, allow = 2)
+    private Random opt$dice(long seed) {
+        return new Dice(seed);
+    }
 }

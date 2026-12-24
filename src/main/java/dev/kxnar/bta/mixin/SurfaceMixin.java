@@ -12,26 +12,48 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value=SurfaceGeneratorOverworld.class, remap=false)
+@Mixin(value = SurfaceGeneratorOverworld.class, remap = false)
 abstract class SurfaceMixin {
-    @Unique private static final boolean opt$fastSurface =
+    @Unique
+    private static final boolean opt$fastSurface =
             !net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("halplibe")
-            && !Boolean.getBoolean("btaopt.disable.fastSurface");
-    @Shadow @Final private World world;
-    @Shadow @Final private Noise3D beachNoise;
-    @Shadow @Final private Noise3D soilNoise;
-    @Shadow @Final private Noise3D mainNoise;
-    @Shadow @Final private boolean generateStoneVariants;
+                    && !Boolean.getBoolean("btaopt.disable.fastSurface");
 
-    @Inject(method="generateSurface", at=@At("HEAD"), cancellable=true, allow=1)
+    @Shadow
+    @Final
+    private World world;
+
+    @Shadow
+    @Final
+    private Noise3D beachNoise;
+
+    @Shadow
+    @Final
+    private Noise3D soilNoise;
+
+    @Shadow
+    @Final
+    private Noise3D mainNoise;
+
+    @Shadow
+    @Final
+    private boolean generateStoneVariants;
+
+    @Inject(method = "generateSurface", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$surface(Chunk chunk, ChunkGeneratorResult result, CallbackInfo ci) {
-        if (((Object)this).getClass() != SurfaceGeneratorOverworld.class || !opt$fastSurface) return;
+        if (((Object) this).getClass() != SurfaceGeneratorOverworld.class || !opt$fastSurface) return;
         if (SurfaceFast.generate(world, beachNoise, soilNoise, mainNoise, generateStoneVariants, chunk, result))
             ci.cancel();
     }
 
-    @Redirect(method="generateSurface", at=@At(value="INVOKE", target=
-        "Lnet/minecraft/core/world/chunk/Chunk;getBlockBiome(III)Lnet/minecraft/core/world/biome/Biome;"), allow=1)
+    @Redirect(
+            method = "generateSurface",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/world/chunk/Chunk;getBlockBiome(III)Lnet/minecraft/core/world/biome/Biome;"),
+            allow = 1)
     private Biome opt$biome(Chunk chunk, int x, int y, int z) {
         if (chunk.getClass() != Chunk.class || (y & ~255) != 0 || ((x | z) & ~15) != 0)
             return chunk.getBlockBiome(x, y, z);

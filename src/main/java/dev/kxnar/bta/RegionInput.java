@@ -11,19 +11,26 @@ public final class RegionInput extends InflaterInputStream {
     private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     private static final AtomicBoolean REPORTED = new AtomicBoolean();
     private static final ThreadLocal<Scratch> SPARE = new ThreadLocal<>();
+
     private static final class Scratch {
         final byte[] page = new byte[8192], plain = new byte[256 * 1024];
         final ByteBuffer directIn = ByteBuffer.allocateDirect(8192);
         final ByteBuffer directOut = ByteBuffer.allocateDirect(256 * 1024);
     }
+
     private Scratch lease;
 
-    public RegionInput(InputStream in) { super(in); }
+    public RegionInput(InputStream in) {
+        super(in);
+    }
 
     // The caller owns this stream from construction through the end of NbtIo.read.
     // Unrelated RegionFile consumers retain the exact InflaterInputStream API.
     public static final class Source extends DataInputStream {
-        public Source(InputStream in) { super(in); }
+        public Source(InputStream in) {
+            super(in);
+        }
+
         public com.mojang.nbt.tags.CompoundTag readTag() throws IOException {
             return NbtScratch.read(chunk());
         }
@@ -38,8 +45,7 @@ public final class RegionInput extends InflaterInputStream {
     }
 
     private DataInputStream unpack() throws IOException {
-        if (in.getClass() != ByteArrayInputStream.class || inf.getBytesRead() != 0 || lease != null)
-            return null;
+        if (in.getClass() != ByteArrayInputStream.class || inf.getBytesRead() != 0 || lease != null) return null;
         Scratch scratch = SPARE.get();
         if (scratch == null) scratch = new Scratch();
         else SPARE.remove();
@@ -65,8 +71,7 @@ public final class RegionInput extends InflaterInputStream {
             int size = dOut.position();
             dOut.flip();
             dOut.get(scratch.plain, 0, size);
-            if (AUDIT && REPORTED.compareAndSet(false, true))
-                System.out.println("AUDIT bulk region decode verified");
+            if (AUDIT && REPORTED.compareAndSet(false, true)) System.out.println("AUDIT bulk region decode verified");
             lease = scratch;
             return new DataInputStream(new ByteArrayInputStream(scratch.plain, 0, size));
         } catch (DataFormatException corrupt) {
@@ -80,7 +85,8 @@ public final class RegionInput extends InflaterInputStream {
         }
     }
 
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         super.close();
         if (lease != null && SPARE.get() == null) SPARE.set(lease);
         lease = null;

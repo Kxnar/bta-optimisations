@@ -7,28 +7,45 @@ import net.minecraft.core.player.inventory.container.ContainerCrafting;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(value=RecipeRegistry.class, remap=false)
+@Mixin(value = RecipeRegistry.class, remap = false)
 abstract class RecipeMixin {
-    @Shadow private ArrayList<RecipeEntryCrafting<?,?>> recipeCache;
+    @Shadow
+    private ArrayList<RecipeEntryCrafting<?, ?>> recipeCache;
 
     // BTA requests a fresh unmodifiable view twice per candidate. Nothing escapes
     // findMatchingCraftingRecipe, and a callback can still invalidate the live cache.
-    @Redirect(method="findMatchingCraftingRecipe", at=@At(value="INVOKE", target=
-            "Lnet/minecraft/core/data/registry/recipe/RecipeRegistry;getAllCraftingRecipes()Ljava/util/List;"), require=2, allow=2)
-    private List<RecipeEntryCrafting<?,?>> opt$recipes(RecipeRegistry registry) {
+    @Redirect(
+            method = "findMatchingCraftingRecipe",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/data/registry/recipe/RecipeRegistry;getAllCraftingRecipes()Ljava/util/List;"),
+            require = 2,
+            allow = 2)
+    private List<RecipeEntryCrafting<?, ?>> opt$recipes(RecipeRegistry registry) {
         if (registry.getClass() == RecipeRegistry.class && recipeCache != null) return recipeCache;
         return registry.getAllCraftingRecipes();
     }
 
-    @Redirect(method="findMatchingCraftingRecipe", at=@At(value="INVOKE", target=
-            "Lnet/minecraft/core/data/registry/recipe/entry/RecipeEntryCrafting;matches(Lnet/minecraft/core/player/inventory/container/ContainerCrafting;)Z"), allow=1)
-    private boolean opt$possible(RecipeEntryCrafting<?,?> recipe, ContainerCrafting grid) {
+    @Redirect(
+            method = "findMatchingCraftingRecipe",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/data/registry/recipe/entry/RecipeEntryCrafting;matches(Lnet/minecraft/core/player/inventory/container/ContainerCrafting;)Z"),
+            allow = 1)
+    private boolean opt$possible(RecipeEntryCrafting<?, ?> recipe, ContainerCrafting grid) {
         if (grid.getClass() == ContainerCrafting.class) {
             if (recipe.getClass() == RecipeEntryCraftingShaped.class) {
-                var shaped = (RecipeEntryCraftingShaped)recipe;
+                var shaped = (RecipeEntryCraftingShaped) recipe;
                 RecipeSymbol[] ingredients = shaped.getInput();
-                if (ingredients != null && shaped.recipeWidth > 0 && shaped.recipeHeight > 0
-                        && shaped.recipeWidth <= 3 && shaped.recipeHeight <= 3
+                if (ingredients != null
+                        && shaped.recipeWidth > 0
+                        && shaped.recipeHeight > 0
+                        && shaped.recipeWidth <= 3
+                        && shaped.recipeHeight <= 3
                         && ingredients.length == shaped.recipeWidth * shaped.recipeHeight) {
                     int needed = 0;
                     for (var symbol : ingredients) {
@@ -39,7 +56,7 @@ abstract class RecipeMixin {
                     if (needed != opt$occupied(grid)) return false;
                 }
             } else if (recipe.getClass() == RecipeEntryCraftingShapeless.class) {
-                var symbols = ((RecipeEntryCraftingShapeless)recipe).getInput();
+                var symbols = ((RecipeEntryCraftingShapeless) recipe).getInput();
                 if (symbols != null && symbols.getClass() == ArrayList.class) {
                     for (int i = 0; i < symbols.size(); i++) {
                         var symbol = symbols.get(i);
@@ -52,10 +69,10 @@ abstract class RecipeMixin {
         return recipe.matches(grid);
     }
 
-    @Unique private static int opt$occupied(ContainerCrafting grid) {
+    @Unique
+    private static int opt$occupied(ContainerCrafting grid) {
         int count = 0;
-        for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++)
-            if (grid.getItemStackAt(x, y) != null) count++;
+        for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) if (grid.getItemStackAt(x, y) != null) count++;
         return count;
     }
 }

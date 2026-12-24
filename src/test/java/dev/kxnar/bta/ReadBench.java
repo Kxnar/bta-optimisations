@@ -30,10 +30,13 @@ public final class ReadBench {
     public static void main(String[] args) throws Exception {
         var chunks = new ArrayList<byte[]>();
         var incoming = new DataInputStream(new BufferedInputStream(System.in));
-        for (;;) {
+        for (; ; ) {
             int length;
-            try { length = incoming.readInt(); }
-            catch (EOFException done) { break; }
+            try {
+                length = incoming.readInt();
+            } catch (EOFException done) {
+                break;
+            }
             if (length <= 0 || length > 1048576) throw new IOException("Invalid length");
             byte[] bytes = new byte[length];
             incoming.readFully(bytes);

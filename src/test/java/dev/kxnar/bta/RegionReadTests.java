@@ -7,7 +7,9 @@ import java.util.zip.*;
 final class RegionReadTests {
     private static byte[] compress(byte[] input) throws IOException {
         var bytes = new ByteArrayOutputStream();
-        try (var stream = new DeflaterOutputStream(bytes)) { stream.write(input); }
+        try (var stream = new DeflaterOutputStream(bytes)) {
+            stream.write(input);
+        }
         return bytes.toByteArray();
     }
 
@@ -19,7 +21,7 @@ final class RegionReadTests {
     private static String trace(DataInputStream source) {
         int count = 0, hash = 1;
         try {
-            for (int value; (value = source.read()) >= 0;) {
+            for (int value; (value = source.read()) >= 0; ) {
                 hash = hash * 31 + value;
                 count++;
             }
@@ -31,7 +33,7 @@ final class RegionReadTests {
 
     static void run() throws IOException {
         Random rng = new Random(7113);
-        for (int n : new int[]{0, 1, 511, 512, 8191, 8192, 163001, 262143, 262144, 262145, 1000000}) {
+        for (int n : new int[] {0, 1, 511, 512, 8191, 8192, 163001, 262143, 262144, 262145, 1000000}) {
             byte[] input = new byte[n];
             rng.nextBytes(input);
             byte[] bytes = compress(input);
@@ -51,12 +53,12 @@ final class RegionReadTests {
         byte[] input = new byte[17001];
         rng.nextBytes(input);
         byte[] bytes = compress(input);
-        for (int p : new int[]{0, 1, 512, 8192, bytes.length-4, bytes.length-1}) {
+        for (int p : new int[] {0, 1, 512, 8192, bytes.length - 4, bytes.length - 1}) {
             var broken = bytes.clone();
-            broken[p] ^= (byte)0x81;
+            broken[p] ^= (byte) 0x81;
             for (byte[] corrupt : List.of(broken, Arrays.copyOf(bytes, p))) {
                 try (var candidate = open(corrupt);
-                     var ref = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(corrupt)))) {
+                        var ref = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(corrupt)))) {
                     var view = candidate.chunk();
                     assert view == candidate;
                     assert trace(ref).equals(trace(view));

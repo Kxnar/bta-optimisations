@@ -15,23 +15,42 @@ import net.minecraft.client.util.helper.Textures;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(value=AtlasStitcher.class, remap=false)
+@Mixin(value = AtlasStitcher.class, remap = false)
 abstract class AtlasMixin {
-    @Shadow public Object2IntMap<String> layerDefaultColorMap;
-    @Unique private static final InputStream OPT_SESSION_HIT = InputStream.nullInputStream();
-    @Unique private String opt$defaultPath;
-    @Unique private int[] opt$atlasPixels;
-    @Unique private int opt$atlasWidth, opt$atlasHeight;
-    @Unique private int[] opt$fastRgb;
-    @Unique private int opt$fastW, opt$fastH;
+    @Shadow
+    public Object2IntMap<String> layerDefaultColorMap;
+
+    @Unique
+    private static final InputStream OPT_SESSION_HIT = InputStream.nullInputStream();
+
+    @Unique
+    private String opt$defaultPath;
+
+    @Unique
+    private int[] opt$atlasPixels;
+
+    @Unique
+    private int opt$atlasWidth, opt$atlasHeight;
+
+    @Unique
+    private int[] opt$fastRgb;
+
+    @Unique
+    private int opt$fastW, opt$fastH;
 
     // Preserve the original pack and override lookups, including all three retries.
     // For a stock archive, a missing entry does not need a new ZipInputStream, and
     // icons already decoded in preinit() reuse the same session pixels without re-inflating.
-    @Redirect(method="getImage", at=@At(value="INVOKE",target=
-        "Lnet/minecraft/client/render/texturepack/TexturePack;getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"),allow=1)
-    private InputStream opt$layer(TexturePack pack,String path) {
-        if (pack.getClass()==TexturePackDefault.class && path!=null && path.startsWith("/")) {
+    @Redirect(
+            method = "getImage",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/render/texturepack/TexturePack;getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"),
+            allow = 1)
+    private InputStream opt$layer(TexturePack pack, String path) {
+        if (pack.getClass() == TexturePackDefault.class && path != null && path.startsWith("/")) {
             if (AtlasPixels.hasSessionImage(path)) {
                 opt$defaultPath = path;
                 return OPT_SESSION_HIT;
@@ -47,8 +66,14 @@ abstract class AtlasMixin {
         return pack.getResourceAsStream(path);
     }
 
-    @Redirect(method="getImage", at=@At(value="INVOKE", target=
-            "Lnet/minecraft/client/util/helper/Textures;readImageUnhandled(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"), allow=1)
+    @Redirect(
+            method = "getImage",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/util/helper/Textures;readImageUnhandled(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"),
+            allow = 1)
     private BufferedImage opt$pixels(InputStream stream) throws IOException {
         String path = opt$defaultPath;
         opt$defaultPath = null;
@@ -60,10 +85,13 @@ abstract class AtlasMixin {
     }
 
     // Fill fallback solid layer images via Arrays.fill instead of nested x/y setRGB loops.
-    @Redirect(method="getImage", at=@At(value="INVOKE", target=
-            "Ljava/awt/image/BufferedImage;getWidth()I"), allow=1)
+    @Redirect(
+            method = "getImage",
+            at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;getWidth()I"),
+            allow = 1)
     private int opt$fillDefaultLayer(BufferedImage image, String layer, IconCoordinate coordinate) {
-        if (image.getClass() == BufferedImage.class && image.getType() == BufferedImage.TYPE_INT_ARGB
+        if (image.getClass() == BufferedImage.class
+                && image.getType() == BufferedImage.TYPE_INT_ARGB
                 && image.getRaster().getDataBuffer() instanceof DataBufferInt db) {
             int defaultColor = this.layerDefaultColorMap.getOrDefault((Object) layer, -65281);
             Arrays.fill(db.getData(), defaultColor);
@@ -72,10 +100,13 @@ abstract class AtlasMixin {
         return image.getWidth();
     }
 
-    @Redirect(method="init", at=@At(value="INVOKE", target=
-            "Ljava/awt/image/BufferedImage;createGraphics()Ljava/awt/Graphics2D;"), allow=1)
+    @Redirect(
+            method = "init",
+            at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;createGraphics()Ljava/awt/Graphics2D;"),
+            allow = 1)
     private Graphics2D opt$beginLayer(BufferedImage atlas) {
-        if (atlas.getClass() == BufferedImage.class && atlas.getType() == BufferedImage.TYPE_INT_ARGB
+        if (atlas.getClass() == BufferedImage.class
+                && atlas.getType() == BufferedImage.TYPE_INT_ARGB
                 && atlas.getRaster().getDataBuffer() instanceof DataBufferInt db) {
             opt$atlasPixels = db.getData();
             opt$atlasWidth = atlas.getWidth();
@@ -87,24 +118,31 @@ abstract class AtlasMixin {
         return atlas.createGraphics();
     }
 
-    @Redirect(method="init", at=@At(value="INVOKE", target=
-            "Ljava/awt/Graphics2D;dispose()V"), allow=1)
+    @Redirect(method = "init", at = @At(value = "INVOKE", target = "Ljava/awt/Graphics2D;dispose()V"), allow = 1)
     private void opt$endLayer(Graphics2D g) {
         opt$atlasPixels = null;
         opt$fastRgb = null;
         g.dispose();
     }
 
-    @Redirect(method="init", at=@At(value="INVOKE", target=
-            "Ljava/awt/image/BufferedImage;getRGB(IIII[III)[I"), allow=1)
+    @Redirect(
+            method = "init",
+            at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;getRGB(IIII[III)[I"),
+            allow = 1)
     private int[] opt$readSub(BufferedImage image, int sx, int sy, int w, int h, int[] dst, int off, int scansize) {
-        if (sx == 0 && sy == 0 && off == 0 && scansize == w
-                && image.getClass() == BufferedImage.class && image.getType() == BufferedImage.TYPE_INT_ARGB) {
+        if (sx == 0
+                && sy == 0
+                && off == 0
+                && scansize == w
+                && image.getClass() == BufferedImage.class
+                && image.getType() == BufferedImage.TYPE_INT_ARGB) {
             var raster = image.getRaster();
             if (raster.getDataBuffer() instanceof DataBufferInt db
-                    && db.getNumBanks() == 1 && db.getOffset() == 0
+                    && db.getNumBanks() == 1
+                    && db.getOffset() == 0
                     && raster.getSampleModel() instanceof SinglePixelPackedSampleModel sp
-                    && raster.getSampleModelTranslateX() == 0 && raster.getSampleModelTranslateY() == 0) {
+                    && raster.getSampleModelTranslateX() == 0
+                    && raster.getSampleModelTranslateY() == 0) {
                 int stride = sp.getScanlineStride();
                 int[] src = db.getData();
                 if (stride == w && src.length >= w * h) {
@@ -123,15 +161,20 @@ abstract class AtlasMixin {
     // For opaque/cutout icons (all alpha 0 or 255), SRC_OVER onto blank TYPE_INT_ARGB is
     // bit-identical to writing (px & 0xFF000000) == 0 ? 0 : px directly. Translucent icons
     // (0 < alpha < 255) fall back to Java2D drawImage to match premultiplied rounding exactly.
-    @Redirect(method="init", at=@At(value="INVOKE", target=
-            "Ljava/awt/image/BufferedImage;setRGB(IIII[III)V"), allow=1)
+    @Redirect(
+            method = "init",
+            at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;setRGB(IIII[III)V"),
+            allow = 1)
     private void opt$stageSub(BufferedImage sub, int sx, int sy, int w, int h, int[] rgb, int off, int scansize) {
         if (opt$atlasPixels != null && sx == 0 && sy == 0 && off == 0 && scansize == w) {
             int n = w * h;
             boolean exactDirect = true;
             for (int i = 0; i < n; i++) {
                 int a = rgb[i] & 0xFF000000;
-                if (a != 0 && a != 0xFF000000) { exactDirect = false; break; }
+                if (a != 0 && a != 0xFF000000) {
+                    exactDirect = false;
+                    break;
+                }
             }
             if (exactDirect) {
                 opt$fastRgb = rgb;
@@ -144,13 +187,23 @@ abstract class AtlasMixin {
         sub.setRGB(sx, sy, w, h, rgb, off, scansize);
     }
 
-    @Redirect(method="init", at=@At(value="INVOKE", target=
-            "Ljava/awt/Graphics2D;drawImage(Ljava/awt/Image;IILjava/awt/image/ImageObserver;)Z"), allow=1)
+    @Redirect(
+            method = "init",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Ljava/awt/Graphics2D;drawImage(Ljava/awt/Image;IILjava/awt/image/ImageObserver;)Z"),
+            allow = 1)
     private boolean opt$blitSub(Graphics2D g, Image img, int x, int y, ImageObserver obs) {
         int[] src = opt$fastRgb;
         int[] dst = opt$atlasPixels;
-        if (src != null && dst != null && x >= 0 && y >= 0
-                && x + opt$fastW <= opt$atlasWidth && y + opt$fastH <= opt$atlasHeight) {
+        if (src != null
+                && dst != null
+                && x >= 0
+                && y >= 0
+                && x + opt$fastW <= opt$atlasWidth
+                && y + opt$fastH <= opt$atlasHeight) {
             opt$fastRgb = null;
             int w = opt$fastW, h = opt$fastH, aw = opt$atlasWidth;
             for (int row = 0; row < h; row++) {
@@ -163,14 +216,19 @@ abstract class AtlasMixin {
             }
             return true;
         }
-        if (src != null && img instanceof BufferedImage sub)
-            sub.setRGB(0, 0, opt$fastW, opt$fastH, src, 0, opt$fastW);
+        if (src != null && img instanceof BufferedImage sub) sub.setRGB(0, 0, opt$fastW, opt$fastH, src, 0, opt$fastW);
         opt$fastRgb = null;
         return g.drawImage(img, x, y, obs);
     }
 
-    @Redirect(method="initializeAll", at=@At(value="INVOKE", target=
-        "Lnet/minecraft/client/render/texture/stitcher/TextureRegistry;getFilesAndSubFiles(Ljava/lang/String;Z)[Ljava/lang/String;"), allow=1)
+    @Redirect(
+            method = "initializeAll",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/render/texture/stitcher/TextureRegistry;getFilesAndSubFiles(Ljava/lang/String;Z)[Ljava/lang/String;"),
+            allow = 1)
     private String[] opt$walk(String folder, boolean recurse) throws IOException, URISyntaxException {
         try (AutoCloseable ignored = ArchiveWalk.join()) {
             return TextureRegistry.getFilesAndSubFiles(folder, recurse);

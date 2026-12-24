@@ -19,18 +19,32 @@ import org.spongepowered.asm.mixin.injection.*;
 abstract class TextureFileMixin {
     private static final int MAX_PNG = 1 << 20;
 
-    @Redirect(method = "initFileTex", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/render/texturepack/TexturePack;getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"),
-            require = 3, allow = 3)
+    @Redirect(
+            method = "initFileTex",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/render/texturepack/TexturePack;getResourceAsStream(Ljava/lang/String;)Ljava/io/InputStream;"),
+            require = 3,
+            allow = 3)
     private InputStream opt$stream(TexturePack pack, String path) {
-        if (pack.getClass() == TexturePackDefault.class && path != null && path.startsWith("/") && !pack.hasFile(path)) {
+        if (pack.getClass() == TexturePackDefault.class
+                && path != null
+                && path.startsWith("/")
+                && !pack.hasFile(path)) {
             return null;
         }
         return pack.getResourceAsStream(path);
     }
 
-    @Redirect(method = "initFileTex", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/util/helper/Textures;readImage(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"),
+    @Redirect(
+            method = "initFileTex",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/client/util/helper/Textures;readImage(Ljava/io/InputStream;)Ljava/awt/image/BufferedImage;"),
             allow = 1)
     private BufferedImage opt$decode(InputStream stream) {
         if (stream == null || !PngFast.defaultPack() || stream.getClass().getClassLoader() != null) {
@@ -41,15 +55,24 @@ abstract class TextureFileMixin {
             if (raw.length <= MAX_PNG) {
                 PngFast.Image fast = PngFast.decode(raw);
                 if (fast != null) {
-                    try { stream.close(); } catch (Exception ignored) {}
+                    try {
+                        stream.close();
+                    } catch (Exception ignored) {
+                    }
                     return fast.toBufferedImage();
                 }
-                try { stream.close(); } catch (Exception ignored) {}
+                try {
+                    stream.close();
+                } catch (Exception ignored) {
+                }
                 return Textures.readImage(new ByteArrayInputStream(raw));
             }
             return Textures.readImage(new SequenceInputStream(new ByteArrayInputStream(raw), stream));
         } catch (Exception fallback) {
-            try { stream.close(); } catch (Exception ignored) {}
+            try {
+                stream.close();
+            } catch (Exception ignored) {
+            }
             return null;
         }
     }

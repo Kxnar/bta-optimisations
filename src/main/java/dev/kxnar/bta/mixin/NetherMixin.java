@@ -11,14 +11,19 @@ import org.spongepowered.asm.mixin.*;
  * BTA keeps what fluid the ocean of a column has until it is given another chunk. One from the
  * {@link dev.kxnar.bta.site.Stock} can be the same object as last time, but somewhere else.
  */
-@Mixin(value=TerrainGeneratorNether.class,remap=false)
+@Mixin(value = TerrainGeneratorNether.class, remap = false)
 abstract class NetherMixin extends TerrainGeneratorLerp {
-    @Shadow @Final private ThreadLocal<Chunk> lastChunk;
+    @Shadow
+    @Final
+    private ThreadLocal<Chunk> lastChunk;
 
-    private NetherMixin(World world) { super(world); }
+    private NetherMixin(World world) {
+        super(world);
+    }
 
-    @Override public ChunkGeneratorResult generateTerrain(Chunk chunk,double[] density) {
+    @Override
+    public ChunkGeneratorResult generateTerrain(Chunk chunk, double[] density) {
         lastChunk.set(null);
-        return super.generateTerrain(chunk,density);
+        return super.generateTerrain(chunk, density);
     }
 }

@@ -10,25 +10,29 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value=World.class, remap=false)
+@Mixin(value = World.class, remap = false)
 abstract class RadiusMixin {
-    @Shadow @Final private List<Entity> entityBuffer;
+    @Shadow
+    @Final
+    private List<Entity> entityBuffer;
 
     // The game's population limit test uses block-space bounds as chunk keys.
     // Intersect those same bounds with resident keys, in Java's x-then-z order.
-    @Inject(method="getEntitiesWithinRadius", at=@At("HEAD"), cancellable=true, allow=1)
+    @Inject(method = "getEntitiesWithinRadius", at = @At("HEAD"), cancellable = true, allow = 1)
     @SuppressWarnings("unchecked")
-    private <T extends Entity> void opt$radius(Class<T> type, double x, double y, double z, double radius,
-                                              CallbackInfoReturnable<List<T>> cir) {
-        World world = (World)(Object)this;
-        if (world.getClass() != WorldClient.class || !(world.getChunkProvider() instanceof Neighbourhood index)
-                || !(radius >= 16 && radius <= 4096) || Math.abs(x) > 32000000 || Math.abs(z) > 32000000)
-            return;
-        int x0 = MathHelper.floor(x-radius), z0 = MathHelper.floor(z-radius);
-        int x1 = MathHelper.ceil(x+radius), z1 = MathHelper.ceil(z+radius);
-        var positions = index.btaopt$positions((long)(x1-x0+1)*(z1-z0+1));
+    private <T extends Entity> void opt$radius(
+            Class<T> type, double x, double y, double z, double radius, CallbackInfoReturnable<List<T>> cir) {
+        World world = (World) (Object) this;
+        if (world.getClass() != WorldClient.class
+                || !(world.getChunkProvider() instanceof Neighbourhood index)
+                || !(radius >= 16 && radius <= 4096)
+                || Math.abs(x) > 32000000
+                || Math.abs(z) > 32000000) return;
+        int x0 = MathHelper.floor(x - radius), z0 = MathHelper.floor(z - radius);
+        int x1 = MathHelper.ceil(x + radius), z1 = MathHelper.ceil(z + radius);
+        var positions = index.btaopt$positions((long) (x1 - x0 + 1) * (z1 - z0 + 1));
         if (positions == null) return;
-        List<T> result = (List<T>)(List<?>)entityBuffer;
+        List<T> result = (List<T>) (List<?>) entityBuffer;
         result.clear();
         for (var p : positions) {
             if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1 || !world.isChunkLoaded(p.x, p.z)) continue;
