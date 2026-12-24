@@ -19,6 +19,9 @@ MODES = {
 VULKAN_START = 'Vulkan renderer on '
 VULKAN_WINDOW = 'Vulkan window '
 VULKAN_END = r'Vulkan closed after [1-9]\d* pictures'
+# What it prints with -Dbtaopt.audit=true.
+TERRAIN_MISSING = 'Terrain is missing at pixel'
+WORTH_SHOWING = [VULKAN_START, VULKAN_WINDOW, TERRAIN_MISSING, 'Compared with BTA', 'Section will be built again']
 
 
 def split_client(client):
@@ -209,7 +212,7 @@ def main():
         for line in text.splitlines():
             if 'BENCH' in line and 'progress' not in line:
                 print(line[line.index('BENCH'):], flush=True)
-            elif VULKAN_START in line or VULKAN_WINDOW in line:
+            elif any(message in line for message in WORTH_SHOWING):
                 print(line, flush=True)
         validate(client, game, text, status, args)
 
@@ -217,6 +220,8 @@ def main():
 def validate(client, game, text, status, args):
     if status or 'BENCH complete' not in text or 'BENCH fill TIMEOUT' in text:
         raise SystemExit(f'INCOMPLETE (exit {status}) {game}/game.log')
+    if TERRAIN_MISSING in text:
+        raise SystemExit(f'The terrain has holes: {game}/game.log')
     mode = split_client(client)[1]
     if mode == 'vk' and (VULKAN_START not in text or VULKAN_WINDOW not in text or not re.search(VULKAN_END, text)):
         raise SystemExit(f'Vulkan unavailable: {game}/game.log')

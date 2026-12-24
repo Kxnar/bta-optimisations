@@ -1,5 +1,6 @@
 package dev.kxnar.bta.startup;
 
+import dev.kxnar.bta.threads.HelperThread;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -42,8 +43,7 @@ public final class ClassPreloader {
 
     public static void begin() {
         if (OFF || over) return;
-        var thread = new Thread(ClassPreloader::run, "BTA classes");
-        thread.setDaemon(true);
+        var thread = HelperThread.factory("BTA class loading").newThread(ClassPreloader::run);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
     }

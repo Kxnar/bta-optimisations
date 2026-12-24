@@ -2,6 +2,7 @@ package dev.kxnar.bta.lighting;
 
 import dev.kxnar.bta.mesh.MeshScheduler;
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import net.minecraft.core.block.Blocks;
@@ -39,9 +40,6 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
 
     /** Only columns of this height have the layout that the direct reads expect. */
     private static final int COLUMN_HEIGHT = 256;
-
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
-    private static int auditedReads, auditedInside, auditedNeighbours;
 
     private final LightUpdateStack.Stack pending = new LightUpdateStack.Stack();
     /** How deep calls of {@link #scheduleLightingUpdate} and {@link #updatingLighting} are nested. */
@@ -159,14 +157,16 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         int opacity = Math.max(1, Blocks.lightBlock[id]);
         boolean sky = layer == LightLayer.Sky;
         int source = !sky ? Blocks.lightEmission[id] : y >= chunk.heightMap[(z & 15) << 4 | x & 15] ? 15 : 0;
-        if (AUDIT) auditSource(chunk, id, sky, x, y, z, source);
+        if (Audit.ON) {
+            Audit.check("blocks to light", id == world.getBlockId(x, y, z));
+            if (sky) Audit.check("view of the sky", (source == 15) == world.canExistingBlockSeeTheSky(x, y, z));
+        }
         if (opacity >= 15 || source == 15) return source;
         int brightest = Math.max(readLight(chunk, layer, x - 1, y, z), readLight(chunk, layer, x + 1, y, z));
         brightest = Math.max(brightest, readLight(chunk, layer, x, y - 1, z));
         brightest = Math.max(brightest, readLight(chunk, layer, x, y + 1, z));
         brightest = Math.max(brightest, readLight(chunk, layer, x, y, z - 1));
         brightest = Math.max(brightest, readLight(chunk, layer, x, y, z + 1));
-        if (AUDIT && ++auditedInside == 10000) System.out.println("AUDIT interior lighting=10000");
         return Math.max(source, brightest - opacity);
     }
 
@@ -201,7 +201,6 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                 expected = Math.max(expected, Blocks.lightEmission[id]);
             }
             level = readLight(chunk, layer, x, y, z);
-            if (AUDIT && ++auditedNeighbours == 1000) System.out.println("AUDIT exact neighbour requests=1000");
         } else {
             if (sky) {
                 if (world.canExistingBlockSeeTheSky(x, y, z)) expected = 15;
@@ -279,10 +278,10 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                 && Integer.compareUnsigned(x + WORLD_EDGE, 2 * WORLD_EDGE) <= 0
                 && Integer.compareUnsigned(z + WORLD_EDGE, 2 * WORLD_EDGE) <= 0) {
             Chunk hit = stream.findOnGameThread(x >> 4, z >> 4);
-            if (AUDIT
-                    && ((hit != null) != world.isBlockLoaded(x, 0, z)
-                            || hit != null && world.getChunkFromBlockCoords(x, z) != hit))
-                throw new AssertionError("light column identity");
+            if (Audit.ON) {
+                var expected = world.isBlockLoaded(x, 0, z) ? world.getChunkFromBlockCoords(x, z) : null;
+                Audit.check("columns for light", hit == expected);
+            }
             return hit;
         }
         return world.isBlockLoaded(x, 0, z) ? world.getChunkFromBlockCoords(x, z) : null;
@@ -295,11 +294,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         int level = layer == LightLayer.Sky
                 ? LightIndexHelper.skyLightFromIndex(both)
                 : LightIndexHelper.blockLightFromIndex(both);
-        if (AUDIT) {
-            if (world.getSavedLightValue(layer, x, y, z) != level)
-                throw new AssertionError("packed light mismatch at " + x + "," + y + "," + z + " for " + chunk.pos);
-            if (++auditedReads == 10000) System.out.println("AUDIT exact light reads=10000");
-        }
+        if (Audit.ON) Audit.check("light of blocks", world.getSavedLightValue(layer, x, y, z) == level);
         return level;
     }
 
@@ -315,14 +310,6 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
         return chunk.getClass() == Chunk.class && y < COLUMN_HEIGHT
                 ? readLight(chunk, layer, x, y, z)
                 : world.getSavedLightValue(layer, x, y, z);
-    }
-
-    private void auditSource(Chunk chunk, int id, boolean sky, int x, int y, int z, int source) {
-        if (id == world.getBlockId(x, y, z) && (!sky || (source == 15) == world.canExistingBlockSeeTheSky(x, y, z)))
-            return;
-        throw new AssertionError("light source mismatch " + x + "," + y + "," + z + " from " + chunk.pos + " block="
-                + id + " live=" + world.getBlockId(x, y, z) + " sky=" + sky + " source=" + source + " visible="
-                + world.canExistingBlockSeeTheSky(x, y, z) + " current=" + world.getChunkFromBlockCoords(x, z).pos);
     }
 
     public String stats() {

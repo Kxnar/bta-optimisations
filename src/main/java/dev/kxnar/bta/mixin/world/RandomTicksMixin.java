@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.ChunkHooks;
 import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.RandomTickBands;
@@ -55,9 +56,6 @@ abstract class RandomTicksMixin {
 
     @Shadow
     public Random rand;
-
-    @Unique
-    private static final boolean opt$AUDIT = Boolean.getBoolean("btaopt.audit");
 
     /** {@link RandomTickBands#reachableFrom} each section. */
     @Unique
@@ -138,10 +136,10 @@ abstract class RandomTicksMixin {
             boolean nothingReacts = (hooks.btaopt$tickBands() & opt$REACHABLE[section]) == 0;
             for (int i = 0; i < ticksPerSection; i++) {
                 int random = opt$draw();
-                if (nothingReacts && !opt$AUDIT) continue;
+                if (nothingReacts && !Audit.ON) continue;
                 int y = random / 4096 & 15 + section * 16;
                 boolean mayReact = (hooks.btaopt$tickBands() & RandomTickBands.bandOf(y)) != 0;
-                if (!mayReact && !opt$AUDIT) continue;
+                if (!mayReact && !Audit.ON) continue;
                 int x = random & 15, z = random / 256 & 15;
                 int id = chunk.getBlockID(x, y, z);
                 if (!Blocks.shouldTick[id]) continue;

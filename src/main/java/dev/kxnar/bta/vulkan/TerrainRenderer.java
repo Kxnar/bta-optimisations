@@ -12,8 +12,8 @@ import static org.lwjgl.vulkan.VK10.vkCmdDrawIndexedIndirect;
 
 import dev.kxnar.bta.mesh.AtlasTransparency;
 import dev.kxnar.bta.mesh.MeshPacket;
-import dev.kxnar.bta.mesh.RendererChoice;
 import dev.kxnar.bta.mesh.VisibleSections;
+import dev.kxnar.bta.startup.Audit;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.Shaders;
@@ -137,7 +137,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
             view.update(shown.projection(), shown.view(), shown.x(), shown.y(), shown.z(), shown.isBuried());
             calls = PlainTerrain.drawSolid(view, regions, camera);
         }
-        if (RendererChoice.AUDIT && frames++ % FRAMES_BETWEEN_AUDITS == 0) TerrainAudit.check(view, regions, camera);
+        if (Audit.ON && frames++ % FRAMES_BETWEEN_AUDITS == 0) TerrainAudit.check(view, regions, camera);
         return calls;
     }
 

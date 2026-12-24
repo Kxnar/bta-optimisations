@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.sugar.Local;
 import dev.kxnar.bta.mesh.MeshScheduler;
 import dev.kxnar.bta.mesh.PendingSections;
 import dev.kxnar.bta.mesh.RendererChoice;
+import dev.kxnar.bta.mesh.SectionGrid;
 import java.util.List;
 import net.minecraft.client.render.RenderGlobal;
 import net.minecraft.client.render.camera.ICamera;
@@ -70,23 +71,22 @@ abstract class SectionGridMixin {
             @Local(index = 12) int y) {
         if (y != 0) {
             // With Vulkan only the lowest section moves now. The others follow when they have something to show.
-            if (!RendererChoice.DIRECT) return height;
-            opt$meshes.lag(z * xChunks + x);
+            if (!RendererChoice.VULKAN) return height;
+            opt$meshes.leaveBehind(z * xChunks + x);
             return 0;
         }
-        var pos = ((MeshScheduler.SectionRenderer) chunkRenderers[z * height * xChunks + x]).btaopt$position();
+        var pos = ((SectionGrid.SectionRenderer) chunkRenderers[z * height * xChunks + x]).btaopt$position();
         return pos.x() == xx && pos.z() == zz ? 0 : height;
     }
 
     @Inject(method = "resortChunks", at = @At("HEAD"), allow = 1)
     private void opt$resorting(int x, int y, int z, CallbackInfo ci) {
-        opt$meshes.resorting(true);
+        opt$meshes.setResorting(true);
     }
 
     @Inject(method = "resortChunks", at = @At("RETURN"), allow = 1)
     private void opt$moved(int x, int y, int z, CallbackInfo ci) {
-        opt$meshes.resorting(false);
-        opt$meshes.gridMoved();
+        opt$meshes.setResorting(false);
     }
 
     @Inject(method = "allChanged", at = @At("RETURN"), allow = 2)

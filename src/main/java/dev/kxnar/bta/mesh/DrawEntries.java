@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.startup.Audit;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -9,8 +10,7 @@ import java.util.ArrayList;
 public final class DrawEntries<E> extends AbstractList<E> {
     private ObjectLinkedOpenHashSet<E> entries = new ObjectLinkedOpenHashSet<>();
     private ArrayList<E> ordinary;
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
-    private final ArrayList<E> expected = AUDIT ? new ArrayList<>() : null;
+    private final ArrayList<E> expected = Audit.ON ? new ArrayList<>() : null;
     private int removals;
 
     private ArrayList<E> list() {
@@ -47,19 +47,19 @@ public final class DrawEntries<E> extends AbstractList<E> {
 
     public boolean add(E value) {
         if (ordinary != null || !entries.add(value)) list().add(value);
-        if (AUDIT && ordinary == null) expected.add(value);
+        if (Audit.ON && ordinary == null) expected.add(value);
         modCount++;
         return true;
     }
 
     public boolean remove(Object value) {
         boolean removed = ordinary == null ? entries.remove(value) : ordinary.remove(value);
-        if (AUDIT && ordinary == null) {
+        if (Audit.ON && ordinary == null) {
             if (removed != expected.remove(value) || entries.size() != expected.size())
                 throw new AssertionError("draw list membership");
             int i = 0;
             for (E entry : entries) if (entry != expected.get(i++)) throw new AssertionError("draw list order");
-            if (++removals == 8) System.out.println("AUDIT indexed draw removals=8");
+            if (++removals == 8) System.out.println("Audit.ON indexed draw removals=8");
         }
         if (removed) modCount++;
         return removed;

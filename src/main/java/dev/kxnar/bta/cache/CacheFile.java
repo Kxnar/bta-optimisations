@@ -1,5 +1,6 @@
 package dev.kxnar.bta.cache;
 
+import dev.kxnar.bta.threads.HelperThread;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
@@ -59,12 +60,7 @@ public final class CacheFile {
             3,
             TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(32),
-            task -> {
-                var thread = new Thread(null, task, "BTA prepared cache", 0L, false);
-                thread.setDaemon(true);
-                thread.setPriority(Thread.MIN_PRIORITY);
-                return thread;
-            },
+            HelperThread.factory("BTA cache files"),
             new ThreadPoolExecutor.DiscardPolicy());
 
     private final Path file;

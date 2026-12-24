@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mesh;
 
-import static dev.kxnar.bta.mesh.SectionQuadBuilder.Y;
-import static dev.kxnar.bta.mesh.SectionQuadBuilder.Z;
+import static dev.kxnar.bta.mesh.SectionCells.Y;
+import static dev.kxnar.bta.mesh.SectionCells.Z;
 
 import java.util.ArrayList;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
@@ -9,180 +9,216 @@ import net.minecraft.core.util.helper.Direction;
 import net.minecraft.core.util.helper.MathHelper;
 import org.joml.Vector2f;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.joml.Vector3f;
 import org.joml.Vector3fc;
-import org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData;
+import org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData.C_Element;
 import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 
 /**
- * A StaticBlockModelMojang in one rotation, with every step of BTA's
- * renderAttached done that does not depend on the world around the block.
+ * A block model made of boxes, turned in one of the ways that BTA turns it. This is the part of {@code
+ * StaticBlockModelMojang.renderAttached} that does not depend on the blocks around it, so it is done only once.
  */
-final class RotatedModel {
-    /** Neighbours of a face in the padded section, in the order BTA names them. */
-    static final int CENTRE = 0,
-            TOP = 1,
-            BOTTOM = 2,
-            LEFT = 3,
-            RIGHT = 4,
-            TOP_LEFT = 5,
-            TOP_RIGHT = 6,
-            BOTTOM_LEFT = 7,
-            BOTTOM_RIGHT = 8;
+public final class RotatedModel {
+    /** Whether the model wants smooth lighting. */
+    final boolean isSmooth;
 
-    static final class Quad {
-        /** Direction to test for culling, or null, and its step in the padded section. */
-        Direction cull;
-
-        int cullStep, tint;
-        /** Lit from the cells in front of the face instead of from the block's own cell. */
-        boolean full, shaded;
-        /** Light level and brightness that the element gives off by itself. */
-        int glow;
-
-        float least;
-        /** Cells in front of the face, and cells level with the block. */
-        final int[] front = new int[9], level = new int[9];
-        /** Where the corners lie within the face, which decides how shade is mixed. */
-        float depth, top, bottom, left, right;
-
-        final double[] at = new double[12];
-        final int[] uv = new int[8];
-        int normalX, normalYZ;
-    }
-
-    final boolean ambient, tinted;
     final Quad[] quads;
 
-    private RotatedModel(boolean ambient, boolean tinted, Quad[] quads) {
-        this.ambient = ambient;
-        this.tinted = tinted;
+    private RotatedModel(boolean isSmooth, Quad[] quads) {
+        this.isSmooth = isSmooth;
         this.quads = quads;
     }
 
-    static RotatedModel none() {
-        return new RotatedModel(false, false, new Quad[0]);
-    }
-
-    private static int step(int x, int y, int z) {
-        return MathHelper.clamp(x, -1, 1) + MathHelper.clamp(y, -1, 1) * Y + MathHelper.clamp(z, -1, 1) * Z;
-    }
-
-    private static void ring(int[] out, int dx, int dy, int dz, int[] up, int[] left) {
-        for (int i = 0; i < 9; i++) {
-            int u = i == TOP || i == TOP_LEFT || i == TOP_RIGHT
-                    ? 1
-                    : i == BOTTOM || i == BOTTOM_LEFT || i == BOTTOM_RIGHT ? -1 : 0;
-            int l = i == LEFT || i == TOP_LEFT || i == BOTTOM_LEFT
-                    ? 1
-                    : i == RIGHT || i == TOP_RIGHT || i == BOTTOM_RIGHT ? -1 : 0;
-            out[i] = step(dx + u * up[0] + l * left[0], dy + u * up[1] + l * left[1], dz + u * up[2] + l * left[2]);
-        }
-    }
-
-    private static Vector3f turn(Vector3fc from, int rx, int ry, int rz) {
-        var v = new Vector3f(from);
-        if (rx != 0) v.rotateX((float) rx * 1.5707964f);
-        if (ry != 0) v.rotateY((float) ry * 1.5707964f);
-        if (rz != 0) v.rotateZ((float) rz * 1.5707964f);
-        return v;
-    }
-
-    private static int[] round(Vector3f v) {
-        return new int[] {Math.round(v.x()), Math.round(v.y()), Math.round(v.z())};
-    }
-
-    /** Null if the model has parts that BTA's own code has to draw. */
-    static RotatedModel of(
-            StaticBlockModelMojang owner, CompiledBlockModelMojangData data, int rx, int ry, int rz, boolean lock) {
+    /** Null if there is something in it that only BTA's own code can draw. */
+    static RotatedModel of(StaticBlockModelMojang model, Turn turn) {
+        var data = ((BoxModel) model).btaopt$data();
         var quads = new ArrayList<Quad>();
-        boolean tinted = false;
-        for (var e : data.elements) {
-            var turned = e.sourceElement.rotation;
-            for (int f = 0; f < e.faces; f++) {
-                var quad = new Quad();
-                var icon = e.textures[f];
-                if (icon == null || icon.getClass() != IconCoordinate.class) return null;
-                if (e.cullfaces[f] != null) {
-                    quad.cull = e.cullfaces[f].rotateX(rx).rotateY(ry).rotateZ(rz);
-                    quad.cullStep = step(quad.cull.offsetX(), quad.cull.offsetY(), quad.cull.offsetZ());
-                }
-                var direction = e.directions[f].rotateX(rx).rotateY(ry).rotateZ(rz);
-                int[] up = round(turn(e.faceUps[f], rx, ry, rz)), left = round(turn(e.faceLefts[f], rx, ry, rz));
-                corners(quad, e, e.directions[f]);
-                quad.glow = e.lightEmission;
-                quad.least = (float) e.lightEmission / 15.0f;
-                quad.shaded = e.shade;
-                quad.full = quad.depth <= 0.0625f && (turned == null || turned.angle % 90.0f == 0.0f);
-                quad.tint = e.tintIndices[f];
-                tinted |= quad.tint >= 0;
-                int s = e.flip ? -1 : 1;
-                ring(quad.front, s * direction.offsetX(), s * direction.offsetY(), s * direction.offsetZ(), up, left);
-                ring(quad.level, 0, 0, 0, up, left);
-                var n = e.shade ? turn(e.faceNormals[f], rx, ry, rz) : new Vector3f(0, 1, 0);
-                quad.normalX = (byte) (n.x() * 127.0f) & 255;
-                quad.normalYZ = (byte) (n.y() * 127.0f) & 255 | ((byte) (n.z() * 127.0f) & 255) << 8;
-                for (int c = 0; c < 4; c++) {
-                    var p = new Vector3d(e.vertexPoses[f * 4 + c]);
-                    if ((rx | ry | rz) != 0)
-                        p.sub(0.5, 0.5, 0.5)
-                                .rotateX((double) rx * 1.5707963267948966)
-                                .rotateY((double) ry * 1.5707963267948966)
-                                .rotateZ((double) rz * 1.5707963267948966)
-                                .add(0.5, 0.5, 0.5);
-                    quad.at[c * 3] = p.x();
-                    quad.at[c * 3 + 1] = p.y();
-                    quad.at[c * 3 + 2] = p.z();
-                    var t = e.vertexUvs[f * 4 + c];
-                    if (lock) t = owner.rotateUV(t, rx, ry, rz, e.directions[f], new Vector2f());
-                    quad.uv[c * 2] = Float.floatToRawIntBits((float) icon.getSubIconU(t.x()));
-                    quad.uv[c * 2 + 1] = Float.floatToRawIntBits((float) icon.getSubIconV(t.y()));
-                }
-                quads.add(quad);
+        for (var box : data.elements) {
+            for (int face = 0; face < box.faces; face++) {
+                var texture = box.textures[face];
+                // Another class can have other coordinates each time.
+                if (texture == null || texture.getClass() != IconCoordinate.class) return null;
+                quads.add(new Quad(model, box, face, turn));
             }
         }
-        return new RotatedModel(data.data.ambientOcclusion, tinted, quads.toArray(new Quad[0]));
+        return new RotatedModel(data.data.ambientOcclusion, quads.toArray(new Quad[0]));
     }
 
-    /** The table in renderAttached. A flipped element is inside out, which only moves its depth. */
-    private static void corners(Quad quad, CompiledBlockModelMojangData.C_Element e, Direction d) {
-        quad.top = e.maxZ;
-        quad.bottom = e.minZ;
-        switch (d) {
-            case DOWN -> {
-                quad.depth = e.flip ? 1.0f - e.minY : 0.0f + e.minY;
-                quad.left = 1.0f - e.minX;
-                quad.right = 1.0f - e.maxX;
+    /**
+     * How a model is turned.
+     *
+     * @param x,y,z quarter turns around these axes, each from 0 to 3
+     * @param keepsTexture whether the textures stay the way they are ("uvlock")
+     */
+    record Turn(int x, int y, int z, boolean keepsTexture) {
+        // The constants are BTA's, to get exactly its numbers.
+
+        Direction apply(Direction direction) {
+            return direction.rotateX(x).rotateY(y).rotateZ(z);
+        }
+
+        Vector3f apply(Vector3fc vector) {
+            var turned = new Vector3f(vector);
+            if (x != 0) turned.rotateX((float) x * 1.5707964f);
+            if (y != 0) turned.rotateY((float) y * 1.5707964f);
+            if (z != 0) turned.rotateZ((float) z * 1.5707964f);
+            return turned;
+        }
+
+        /** Around the middle of the block. */
+        Vector3d applyToCorner(Vector3dc corner) {
+            var turned = new Vector3d(corner);
+            if (x == 0 && y == 0 && z == 0) return turned;
+            return turned.sub(0.5, 0.5, 0.5)
+                    .rotateX((double) x * 1.5707963267948966)
+                    .rotateY((double) y * 1.5707963267948966)
+                    .rotateZ((double) z * 1.5707963267948966)
+                    .add(0.5, 0.5, 0.5);
+        }
+    }
+
+    // ---- The cells around a face, as indices into Quad.inFront and Quad.level. The names are BTA's.
+
+    static final int CENTRE = 0, TOP = 1, BOTTOM = 2, LEFT = 3, RIGHT = 4;
+    static final int TOP_LEFT = 5, TOP_RIGHT = 6, BOTTOM_LEFT = 7, BOTTOM_RIGHT = 8;
+
+    /** One side of a box. */
+    static final class Quad {
+        /** An opaque block in this direction hides it. Null if nothing does. */
+        final Direction hiddenFrom;
+        /** The step to that block in {@link SectionCells}. */
+        final int hiddenStep;
+        /** What to ask the {@code BlockColor} of the block for, or a negative number to leave out the colour. */
+        final int tint;
+
+        // ---- For QuadLighting.
+
+        final boolean isShaded;
+        /** It then gets its light from the cells in front of the block, and otherwise from inside the block. */
+        final boolean isOnSurface;
+        /** Glowing parts have at least this light from torches, and this brightness, whatever is around them. */
+        final int leastLight;
+
+        final float leastBrightness;
+        /** Steps to the cells around the face, once in front of the block and once level with it. */
+        final int[] inFront, level;
+        /** How far the face is inside the block, and where its edges are between those of the block. */
+        final float depth, top, bottom, left, right;
+
+        // ---- For the vertices.
+
+        /** x, y and z of the four corners within the block. */
+        final double[] corners = new double[12];
+        /** u and v of the four corners as the bits of floats. */
+        final int[] textureBits = new int[8];
+        /** One byte each. */
+        final int normalX, normalY, normalZ;
+
+        private Quad(StaticBlockModelMojang model, C_Element box, int face, Turn turn) {
+            var side = box.directions[face];
+            var edge = box.cullfaces[face];
+            hiddenFrom = edge == null ? null : turn.apply(edge);
+            hiddenStep = edge == null ? 0 : step(hiddenFrom, 1);
+            tint = box.tintIndices[face];
+
+            // A flipped box is inside out: its faces look inwards.
+            boolean isFlipped = box.flip;
+            switch (side) {
+                case DOWN -> {
+                    depth = isFlipped ? 1.0f - box.minY : box.minY;
+                    top = box.maxZ;
+                    bottom = box.minZ;
+                    left = 1.0f - box.minX;
+                    right = 1.0f - box.maxX;
+                }
+                case UP -> {
+                    depth = isFlipped ? box.maxY : 1.0f - box.maxY;
+                    top = box.maxZ;
+                    bottom = box.minZ;
+                    left = box.maxX;
+                    right = box.minX;
+                }
+                case NORTH -> {
+                    depth = isFlipped ? 1.0f - box.minZ : box.minZ;
+                    top = 1.0f - box.minX;
+                    bottom = 1.0f - box.maxX;
+                    left = box.maxY;
+                    right = box.minY;
+                }
+                case SOUTH -> {
+                    depth = isFlipped ? box.maxZ : 1.0f - box.maxZ;
+                    top = box.maxY;
+                    bottom = box.minY;
+                    left = 1.0f - box.minX;
+                    right = 1.0f - box.maxX;
+                }
+                case WEST -> {
+                    depth = isFlipped ? 1.0f - box.maxX : box.minX;
+                    top = box.maxZ;
+                    bottom = box.minZ;
+                    left = box.maxY;
+                    right = box.minY;
+                }
+                default -> {
+                    depth = isFlipped ? box.minX : 1.0f - box.maxX;
+                    top = box.maxZ;
+                    bottom = box.minZ;
+                    left = 1.0f - box.minY;
+                    right = 1.0f - box.maxY;
+                }
             }
-            case UP -> {
-                quad.depth = e.flip ? 0.0f + e.maxY : 1.0f - e.maxY;
-                quad.left = e.maxX;
-                quad.right = e.minX;
+            var boxTurn = box.sourceElement.rotation;
+            boolean isUpright = boxTurn == null || boxTurn.angle % 90.0f == 0.0f;
+            isOnSurface = depth <= 0.0625f && isUpright;
+            isShaded = box.shade;
+            leastLight = box.lightEmission;
+            leastBrightness = (float) box.lightEmission / 15.0f;
+
+            var up = turn.apply(box.faceUps[face]);
+            var towardsLeft = turn.apply(box.faceLefts[face]);
+            var direction = turn.apply(side);
+            inFront = cellsAround(direction, isFlipped ? -1 : 1, up, towardsLeft);
+            level = cellsAround(direction, 0, up, towardsLeft);
+
+            var normal = isShaded ? turn.apply(box.faceNormals[face]) : new Vector3f(0, 1, 0);
+            normalX = (byte) (normal.x() * 127.0f) & 255;
+            normalY = (byte) (normal.y() * 127.0f) & 255;
+            normalZ = (byte) (normal.z() * 127.0f) & 255;
+
+            var texture = box.textures[face];
+            for (int corner = 0; corner < 4; corner++) {
+                var position = turn.applyToCorner(box.vertexPoses[face * 4 + corner]);
+                corners[corner * 3] = position.x();
+                corners[corner * 3 + 1] = position.y();
+                corners[corner * 3 + 2] = position.z();
+                var uv = box.vertexUvs[face * 4 + corner];
+                if (turn.keepsTexture) uv = model.rotateUV(uv, turn.x, turn.y, turn.z, side, new Vector2f());
+                textureBits[corner * 2] = Float.floatToRawIntBits((float) texture.getSubIconU(uv.x()));
+                textureBits[corner * 2 + 1] = Float.floatToRawIntBits((float) texture.getSubIconV(uv.y()));
             }
-            case NORTH -> {
-                quad.depth = e.flip ? 1.0f - e.minZ : 0.0f + e.minZ;
-                quad.top = 1.0f - e.minX;
-                quad.bottom = 1.0f - e.maxX;
-                quad.left = e.maxY;
-                quad.right = e.minY;
+        }
+
+        private static int step(Direction direction, int distance) {
+            return step(distance * direction.offsetX(), distance * direction.offsetY(), distance * direction.offsetZ());
+        }
+
+        /** BTA never looks further than one cell. */
+        private static int step(int x, int y, int z) {
+            return MathHelper.clamp(x, -1, 1) + MathHelper.clamp(y, -1, 1) * Y + MathHelper.clamp(z, -1, 1) * Z;
+        }
+
+        private static int[] cellsAround(Direction direction, int distance, Vector3f up, Vector3f left) {
+            // How far each cell is up and to the left, in the order of the constants above.
+            int[] ups = {0, 1, -1, 0, 0, 1, 1, -1, -1}, lefts = {0, 0, 0, 1, -1, 1, -1, 1, -1};
+            int[] cells = new int[9];
+            for (int i = 0; i < cells.length; i++) {
+                cells[i] = step(
+                        distance * direction.offsetX() + ups[i] * Math.round(up.x()) + lefts[i] * Math.round(left.x()),
+                        distance * direction.offsetY() + ups[i] * Math.round(up.y()) + lefts[i] * Math.round(left.y()),
+                        distance * direction.offsetZ() + ups[i] * Math.round(up.z()) + lefts[i] * Math.round(left.z()));
             }
-            case SOUTH -> {
-                quad.depth = e.flip ? 0.0f + e.maxZ : 1.0f - e.maxZ;
-                quad.top = e.maxY;
-                quad.bottom = e.minY;
-                quad.left = 1.0f - e.minX;
-                quad.right = 1.0f - e.maxX;
-            }
-            case WEST -> {
-                quad.depth = e.flip ? 1.0f - e.maxX : 0.0f + e.minX;
-                quad.left = e.maxY;
-                quad.right = e.minY;
-            }
-            default -> {
-                quad.depth = e.flip ? 0.0f + e.minX : 1.0f - e.maxX;
-                quad.left = 1.0f - e.minY;
-                quad.right = 1.0f - e.maxY;
-            }
+            return cells;
         }
     }
 }

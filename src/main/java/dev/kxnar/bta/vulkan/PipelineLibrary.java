@@ -7,7 +7,7 @@ import static dev.kxnar.bta.vulkan.VulkanRenderer.terrain;
 import static org.lwjgl.vulkan.KHRPushDescriptor.VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR;
 import static org.lwjgl.vulkan.VK13.*;
 
-import dev.kxnar.bta.mesh.RendererChoice;
+import dev.kxnar.bta.startup.Audit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -99,7 +99,7 @@ final class PipelineLibrary {
             nanosLate += System.nanoTime() - start;
             madeLate++;
             PipelineHistory.add(key);
-            if (PROFILE || RendererChoice.AUDIT) System.out.println("New pipeline: " + program.name + " " + state);
+            if (PROFILE || Audit.ON) System.out.println("New pipeline: " + program.name + " " + state);
         }
         program.lastState = state;
         return program.lastPipeline = pipeline;

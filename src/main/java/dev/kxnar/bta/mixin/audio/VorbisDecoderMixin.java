@@ -11,7 +11,6 @@ import java.net.URLConnection;
 import javax.sound.sampled.AudioFormat;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -48,9 +47,6 @@ abstract class VorbisDecoderMixin {
         throw new AssertionError();
     }
 
-    @Unique
-    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
-
     /** In place of appending. The method only looks at the result when it returns it, see below. */
     @Redirect(
             method = "readBytes",
@@ -77,7 +73,6 @@ abstract class VorbisDecoderMixin {
             // The library checks this after each packet, also an empty one.
             if (pages.length() >= 0 && pages.length() >= SoundSystemConfig.getMaxFileSize()) break;
         }
-        if (opt$audit && pages.length() >= 524288) System.out.println("AUDIT PCM bytes=" + pages.length());
         cir.setReturnValue(new SoundBuffer(pages.join(), audioFormat));
     }
 }

@@ -23,7 +23,7 @@ abstract class EntityGridMemberMixin implements MovingEntityGrid.Member {
         opt$grid = grid;
         opt$index = index;
         if (opt$depth != 0) grid.moving(index);
-        else grid.locate(index, ((Entity) (Object) this).bb);
+        else grid.moved(index, ((Entity) (Object) this).bb);
         return true;
     }
 
@@ -36,6 +36,6 @@ abstract class EntityGridMemberMixin implements MovingEntityGrid.Member {
     }
 
     public void btaopt$moved() {
-        if (--opt$depth == 0 && opt$grid != null) opt$grid.locate(opt$index, ((Entity) (Object) this).bb);
+        if (--opt$depth == 0 && opt$grid != null) opt$grid.moved(opt$index, ((Entity) (Object) this).bb);
     }
 }

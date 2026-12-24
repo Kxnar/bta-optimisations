@@ -4,6 +4,7 @@ import dev.kxnar.bta.lighting.LiveLightingEngine;
 import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.mesh.MeshScheduler;
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.startup.ClassPreloader;
 import dev.kxnar.bta.startup.WarmUpWorld;
 import dev.kxnar.bta.threads.WorkerLimit;
@@ -38,7 +39,7 @@ import net.minecraft.core.world.pos.ChunkPosc;
  * {@link TickSlicer}. Other threads can only look for columns, through the methods that BTA has for that.
  */
 public final class ChunkStreamer extends ChunkProviderThreadedClient {
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit"), TRACE = Boolean.getBoolean("btaopt.trace");
+    private static final boolean TRACE = Boolean.getBoolean("btaopt.trace");
     private static final long WORK_PER_FRAME_NANOS = Long.getLong("btaopt.publishMicros", 2000) * 1000;
 
     /**
@@ -129,7 +130,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         Chunk chunk = nearby[slot(x, z)];
         if (chunk == null || chunk.pos.x != x || chunk.pos.z != z) {
             if (nearbyCount == loadedCount) {
-                if (AUDIT && loadedChunks.get(scratchPos.set(x, z)) != null)
+                if (Audit.ON && loadedChunks.get(scratchPos.set(x, z)) != null)
                     throw new AssertionError("missing nearby chunk");
                 return null;
             }
@@ -137,7 +138,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
                 chunk = loadedChunks.get(scratchPos.set(x, z));
             }
             if (chunk == null) return null;
-        } else if (AUDIT && loadedChunks.get(chunk.pos) != chunk) throw new AssertionError("stale chunk slot");
+        } else if (Audit.ON && loadedChunks.get(chunk.pos) != chunk) throw new AssertionError("stale chunk slot");
         lastQueriedChunkPos = chunk.pos;
         lastQueriedChunk = chunk;
         return chunk;
