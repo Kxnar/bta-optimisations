@@ -192,6 +192,7 @@ final class DrawCalls {
             PipelineState state,
             long storage) {
         long pipeline = pipelines.get(program, state);
+        RenderPasses.leaveFor(target);
         // Textures may have to change their layout, which cannot happen during a pass.
         bound.bindings(program, target, storage);
         RenderPasses.begin(stack, target);

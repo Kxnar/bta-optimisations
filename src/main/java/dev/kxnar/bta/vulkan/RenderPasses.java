@@ -2,6 +2,7 @@ package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.recorder;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
@@ -42,6 +43,24 @@ final class RenderPasses {
         isOpen = false;
     }
 
+    /**
+     * Ends the current pass unless it draws to this target. If the {@link SceneRecorder} is still busy with it, nobody waits
+     * for that, and what follows goes into the second command buffer of the submission. Nothing is bound there, so this has
+     * to come before anything is bound for the next draw.
+     */
+    static void leaveFor(RenderTarget next) {
+        if (isOpen && !isActive(next)) leave();
+    }
+
+    private static void leave() {
+        var submission = submissions.current();
+        if (isOpen && !submission.hasSecondPart() && recorder.endPassLater()) {
+            isOpen = false;
+            submission.beginSecondPart();
+            draws.bound.forget();
+        } else end();
+    }
+
     private static boolean isActive(RenderTarget target) {
         return isOpen && target.color == color && target.depth == depth;
     }
@@ -53,7 +72,7 @@ final class RenderPasses {
 
     /** @param clear bits of glClear and {@link #DISCARD_COLOR} */
     static void begin(MemoryStack stack, RenderTarget target, int clear) {
-        end();
+        leave();
         TextureCopies.finishAll();
         color = target.color;
         depth = target.depth;
