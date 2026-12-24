@@ -9,6 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+/** Most ingredients ask for one item. If it is another, there is no need to compare the rest. */
 @Mixin(value = RecipeSymbol.class, remap = false)
 abstract class IngredientMixin {
     @Shadow

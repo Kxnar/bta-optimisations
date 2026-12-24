@@ -28,7 +28,7 @@ public final class LateTickView {
 
     private static final RefreshBeat REFRESH_BEAT = new RefreshBeat();
 
-    /** When the game last read the clock that gives it the partial tick, or 0 if ClockMixin is off. */
+    /** When the game last read the clock that gives it the partial tick, or 0 if FrameClockMixin is off. */
     private static long clockReadAt;
 
     /** Where the player was before the tick that has begun, and how far the one before had moved them. */

@@ -260,7 +260,7 @@ public final class ChunkMemoryPool {
             section.lightData = null;
             if (!section.entities.isEmpty()) section.entities.clear();
             if (!section.collidableEntities.isEmpty()) section.collidableEntities.clear();
-            // Triggers ItemGridMixin's @Inject(method="removeEntity") to release any spatial grid.
+            // Triggers EntityGridMixin's @Inject(method="removeEntity") to release any spatial grid.
             section.removeEntity(null);
             if (blocks != null && blocks.length == SECTION_CELLS) put(BLOCKS, blocks);
             if (data != null

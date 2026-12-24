@@ -12,68 +12,69 @@ final class PatchGroups {
      * {@link #isWorldCode} apply either.
      */
     static final Set<String> WORLD = Set.of(
-            "ProviderMixin",
-            "LocalLightMixin",
-            "SessionMixin",
-            "WorldKeysMixin",
-            "SiteWorldMixin",
-            "NetherMixin",
-            "StaticsMixin$World",
-            "SaveAdmissionMixin",
-            "CloseMixin",
-            "FinalSaveMixin$Client",
-            "FinalSaveMixin$Pause",
-            "EntryMixin$Session");
+            "ChunkProviderMixin",
+            "LightingEngineMixin",
+            "WorldChangeMixin",
+            "ChunkAccessMixin",
+            "WorkerWorldMixin",
+            "NetherOceanMixin",
+            "StaticFieldsMixin$World",
+            "SaveChunksMixin",
+            "WorldCloseMixin",
+            "BackgroundSaveMixin$OpenWorld",
+            "BackgroundSaveMixin$LeaveButton",
+            "WorldOpenMixin$Session");
 
     /** The mesh builder (setting "meshes"), in the same way. */
-    static final Set<String> MESHES = Set.of("GridMixin", "CullMixin", "StaticsMixin$Meshes");
+    static final Set<String> MESHES = Set.of("SectionGridMixin", "VisibleSectionsMixin", "StaticFieldsMixin$Meshes");
 
     /** Smaller groups. If one of these cannot apply, the others in its group are left out as well. */
     static final List<Set<String>> TOGETHER = List.of(
-            Set.of("EntryMixin$Session", "EntryMixin$Metadata"),
-            Set.of("ItemMoveMixin", "ItemCellMixin", "ItemGridMixin"),
-            Set.of("TextWidthsMixin", "FontInitMixin"),
-            Set.of("FluidModelMixin", "FluidBoundsMixin", "FluidCacheMixin"),
-            Set.of("CompiledMixin", "UvMixin"),
-            Set.of("BandsMixin", "BandWritesMixin"),
-            Set.of("AtlasMixin", "AtlasBoxMixin", "AtlasReloadMixin"),
-            Set.of("CollisionMixin", "SweepMixin"),
+            Set.of("WorldOpenMixin$Session", "WorldOpenMixin$Metadata"),
+            Set.of("EntityGridMoveMixin", "EntityGridMemberMixin", "EntityGridMixin"),
+            Set.of("TextWidthMixin", "FontInitMixin"),
+            Set.of("FluidModelMixin", "FluidBoundsMixin", "FluidCornerCacheMixin"),
+            Set.of("CompiledModelMixin", "AtlasCoordinatesMixin"),
+            Set.of("TickBandsMixin", "TickBandWritesMixin"),
+            Set.of("AtlasStitchMixin", "AtlasIconSizeMixin", "AtlasReloadMixin"),
+            Set.of("PlainCollisionShapeMixin", "MovementSweepMixin"),
             Set.of(
-                    "SlicesMixin",
-                    "PaceMixin",
-                    "PausesMixin$Ticks",
-                    "PausesMixin$LastTick",
-                    "PausesMixin$Spawning",
-                    "PausesMixin$Particles",
-                    "LateTickMixin$Sky",
-                    "LateTickMixin$Entities",
-                    "LateTickMixin$Camera",
-                    "LateTickMixin$ViewBobbing",
-                    "LateTickMixin$BlockEntities",
-                    "LateTickMixin$Particles",
-                    "LateTickMixin$Pickups"));
+                    "SlicedTickMixin",
+                    "FrameStartMixin",
+                    "TickPausesMixin$Ticks",
+                    "TickPausesMixin$LastTick",
+                    "TickPausesMixin$Spawning",
+                    "TickPausesMixin$Particles",
+                    "LateTickViewMixin$Sky",
+                    "LateTickViewMixin$Entities",
+                    "LateTickViewMixin$Camera",
+                    "LateTickViewMixin$ViewBobbing",
+                    "LateTickViewMixin$BlockEntities",
+                    "LateTickViewMixin$Particles",
+                    "LateTickViewMixin$Pickups"));
 
     /** Where the patches for Vulkan are, below the mixin package. */
     static final String VULKAN_PACKAGE = "vulkan.";
 
     static final List<String> VULKAN = List.of(
-            "VulkanClient",
-            "GlBridge",
-            "FrameComposite",
-            "FrameSky",
-            "FrameHud",
-            "FrameHud$Info",
-            "FrameHud$Toasts",
-            "FrameMaterials",
-            "FrameScene",
-            "FrameScene$Present",
-            "FrameScene$Actors",
-            "FrameScene$Particles",
-            "FrameTerrain");
+            "ClientOpenGlMixin",
+            "OtherModsOpenGlMixin",
+            "PostProcessingMixin",
+            "SkyMixin",
+            "DebugHudMixin",
+            "DebugHudMixin$Info",
+            "DebugHudMixin$Toasts",
+            "MaterialUniformsMixin",
+            "SceneMixin",
+            "SceneMixin$Present",
+            "SceneMixin$Actors",
+            "SceneMixin$Particles",
+            "TerrainMixin");
     /** Without one of these there can be no picture. */
-    static final List<String> VULKAN_ESSENTIAL = List.of("VulkanClient", "GlBridge", "FrameComposite", "FrameTerrain");
+    static final List<String> VULKAN_ESSENTIAL =
+            List.of("ClientOpenGlMixin", "OtherModsOpenGlMixin", "PostProcessingMixin", "TerrainMixin");
     /** Measures parts of a frame, for btaopt.vkProfile. */
-    static final List<String> VULKAN_PROFILE = List.of("FrameScene$Update", "FrameScene$Input", "FrameScene$Marks");
+    static final List<String> VULKAN_PROFILE = List.of("SceneMixin$Update", "SceneMixin$Input", "SceneMixin$Marks");
 
     /** Looks like part of a world, but belongs to building meshes. */
     private static final String CHUNK_CACHE = "net/minecraft/core/world/chunk/ChunkCache";

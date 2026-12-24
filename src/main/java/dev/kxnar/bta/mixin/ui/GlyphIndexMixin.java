@@ -8,14 +8,17 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
+/**
+ * Where each character is in the picture of the font. BTA searches a long text for each of 65,536 characters. We
+ * go through the text once.
+ */
 @Mixin(value = FontFile.class, remap = false)
 abstract class GlyphIndexMixin {
     @Shadow
     @Final
     public static int[] CHARACTER_INDICES;
 
-    // Fill in reverse to retain String.indexOf's first occurrence. The remaining
-    // Java loop still applies the original blacklist to the same array.
+    /** Fills the whole table for the first character. Backwards, because the first place of a character counts. */
     @Redirect(method = "<clinit>", at = @At(value = "INVOKE", target = "Ljava/lang/String;indexOf(I)I"), allow = 1)
     private static int opt$first(String chars, int code) {
         if (code == 0) {

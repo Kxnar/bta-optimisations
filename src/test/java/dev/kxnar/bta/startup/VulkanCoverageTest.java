@@ -56,7 +56,7 @@ class VulkanCoverageTest {
         if (implementation == null) fail("The mod jar has no " + DEVICE);
         Set<String> signatures = new HashSet<>(), targets = new HashSet<>();
         for (var m : read(implementation).methods) signatures.add(m.name + m.desc);
-        var mixin = read(loader.getResourceAsStream("dev/kxnar/bta/mixin/vulkan/VulkanClient.class"));
+        var mixin = read(loader.getResourceAsStream("dev/kxnar/bta/mixin/vulkan/ClientOpenGlMixin.class"));
         for (var annotation : mixin.invisibleAnnotations) {
             if (!annotation.desc.equals("Lorg/spongepowered/asm/mixin/Mixin;")) continue;
             for (int i = 0; i < annotation.values.size(); i += 2)

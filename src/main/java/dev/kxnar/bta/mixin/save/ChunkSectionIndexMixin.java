@@ -15,8 +15,24 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** O(1) section tag lookup instead of 80 linear scans over ListTag per chunk read/write. */
-abstract class ChunkSectionIndexMixin {
+/**
+ * BTA goes through the list of sections each time it needs one, about 80 times for a chunk. We put them in an
+ * array first.
+ */
+final class ChunkSectionIndexMixin {
+    private ChunkSectionIndexMixin() {}
+
+    /** The sections by their height. If there are two of the same, the first counts. */
+    static CompoundTag[] byHeight(ListTag sections) {
+        var table = new CompoundTag[16];
+        for (Tag<?> tag : sections)
+            if (tag instanceof CompoundTag section) {
+                int y = section.getInteger("yPos");
+                if (y >= 0 && y < 16 && table[y] == null) table[y] = section;
+            }
+        return table;
+    }
+
     @Mixin(value = ChunkWriter.class, remap = false)
     abstract static class Writer {
         @Shadow
