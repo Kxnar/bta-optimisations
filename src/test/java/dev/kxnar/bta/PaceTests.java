@@ -46,5 +46,41 @@ final class PaceTests {
         Slices.due(4,true,true);
         if (Slices.due(1,false,true)!=4 || Slices.due(0,true,true)!=0) throw new AssertionError("owed ticks were lost");
         System.out.println("Pacing of ticks after long frames passed");
+        beat();
+    }
+
+    /** Frames that begin unevenly still show even steps with vsync, and nothing else is touched. */
+    private static void beat() {
+        var random=new Random(3);
+        for (double hz:new double[]{48,60,120,165}) {
+            var beat=new Beat();
+            double period=1e9/hz;
+            long last=0;
+            double worst=0,rough=0;
+            long before=0;
+            for (int i=1;i<4000;i++) {
+                // A refresh is missed now and then, and two frames in a row start late and early.
+                if (i%700==0) last+=(long)period;
+                long now=1_000_000_000L+last+(long)(i*period+random.nextGaussian()*period*.06);
+                long shown=beat.time(now);
+                if (Math.abs(shown-now)>period || shown<before) throw new AssertionError(hz+" Hz: "+(shown-now)+" ns off");
+                if (i>200 && i%700>40) worst=Math.max(worst,Math.abs(shown-before-period)/period);
+                if (i>200 && i%700>40) rough+=Math.abs(shown-before-period)/period;
+                before=shown;
+            }
+            if (worst>.06 || rough/3400>.02) throw new AssertionError(hz+" Hz: steps are "+worst+" and "+rough/3400+" uneven");
+        }
+        // Without a rhythm the clock is right.
+        var beat=new Beat();
+        long now=0,before=0;
+        for (int i=0;i<2000;i++) {
+            now+=1_000_000+random.nextInt(20_000_000);
+            long shown=beat.time(now);
+            if (i>100 && shown!=now || shown<before) throw new AssertionError("a beat where there is none: "+(shown-now));
+            before=shown;
+        }
+        // A pause does not leave it behind.
+        if (beat.time(now+=5_000_000_000L)!=now) throw new AssertionError("late after a pause");
+        System.out.println("Even steps with vsync passed");
     }
 }

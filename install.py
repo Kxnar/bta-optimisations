@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
-"""Create one independent Prism instance without importing accounts, settings or worlds."""
+"""Create one independent Prism instance without importing accounts, settings or worlds.
+
+  install.py update   put the build into every instance that already has the mod
+"""
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 from build import PRISM, INSTANCE, DEPS, MOD, LOADER, verify
@@ -41,5 +45,35 @@ def create(destination):
     print('Created', destination)
 
 
+def update(instances):
+    """Replace the mod, and nothing else, wherever it is in use. The jar before it is kept beside the mods folder."""
+    done = []
+    for folder in sorted(instances.glob('*/minecraft/mods')):
+        old = sorted(p for p in folder.glob('bta-optimisations-*.jar') if p.is_file() and not p.is_symlink())
+        if not old:
+            continue
+        target = folder / MOD.name
+        if old != [target] or target.read_bytes() != MOD.read_bytes():
+            shutil.copyfile(old[-1], folder.parent/'bta-optimisations-previous.jar')
+            # A game that is running keeps the file that it has open.
+            fresh = folder / '.bta-optimisations.new'
+            shutil.copyfile(MOD, fresh)
+            os.replace(fresh, target)
+            for path in old:
+                if path != target:
+                    path.unlink()
+        done.append(folder.parent.parent)
+        print('Updated', folder.parent.parent)
+    if not done:
+        print('No instance has the mod')
+    return done
+
+
 if __name__ == '__main__':
-    create(PRISM/'instances/BTA-Optimisations')
+    if sys.argv[1:] == ['update']:
+        verify([MOD])
+        update(PRISM/'instances')
+    elif sys.argv[1:]:
+        raise SystemExit(__doc__)
+    else:
+        create(PRISM/'instances/BTA-Optimisations')

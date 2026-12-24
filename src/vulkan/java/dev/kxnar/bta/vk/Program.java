@@ -70,6 +70,8 @@ final class Program {
     int parameterOffset;
     boolean terrain,vertexIdentity;
     String name="";
+    /** From all of the source, or 0. See {@link Recipes}. */
+    long identity;
 
     Program() { this(new int[8]); }
     Program(int[] units) { this.units=units; }
@@ -155,6 +157,7 @@ final class Program {
                 if (packets!=null) packets=link(packets,fields,varying,slot);
             }
             try (var s=MemoryStack.stackPush()) {
+                identity=identity*0x100000001b3L+hash(header+src);
                 modules[slot]=ShaderCache.module(s,header+src,slot==0?shaderc_vertex_shader:
                         slot==1?shaderc_fragment_shader:shaderc_geometry_shader,"bta");
                 if (slot==1) {
@@ -166,6 +169,12 @@ final class Program {
             }
         }
         if (pulled!=0) try (var s=MemoryStack.stackPush()) { ground=Ground.link(s,this); }
+    }
+
+    static long hash(String text) {
+        long h=0xcbf29ce484222325L;
+        for (int i=0;i<text.length();i++) h=(h^text.charAt(i))*0x100000001b3L;
+        return h;
     }
 
     private static final String RAW="""

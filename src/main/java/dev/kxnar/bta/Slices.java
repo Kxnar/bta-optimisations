@@ -1,6 +1,7 @@
 package dev.kxnar.bta;
 
 import java.util.concurrent.locks.LockSupport;
+import net.minecraft.core.entity.Entity;
 import net.minecraft.core.util.debug.Debug;
 
 /**
@@ -27,7 +28,10 @@ public final class Slices {
     private static final double DONE=Double.parseDouble(System.getProperty("btaopt.slices.done","0.85"));
     /** Less than this is not worth waking the other thread for. */
     private static final long LEAST=150_000;
-    /** Cap per-frame slice budget so heavy ticks spread across frames instead of hitching one frame. */
+    /**
+     * A slice takes no longer than this, or than half of a frame if frames are long. With a fixed limit a
+     * long tick would not end before the next one is due when there are few frames.
+     */
     private static final long FIRST_SLICE=2_000_000,MAX_SLICE=2_500_000,TAIL_SLICE=3_000_000;
     /** While another tick waits, and for each that does. */
     private static final long NEXT_SLICE=2_500_000,LATE_SLICE=500_000,MOST_SLICE=4_000_000,CATCH_SLICE=6_000_000;
@@ -72,6 +76,10 @@ public final class Slices {
             other.setDaemon(true);
             other.start();
         }
+        if (first instanceof Entity e) {
+            baseX=e.x; baseY=e.y; baseZ=e.z;
+            strideX=e.x-e.xo; strideY=e.y-e.yo; strideZ=e.z-e.zo;
+        }
         tick++;
         ticks++;
         begun=System.nanoTime();
@@ -83,7 +91,7 @@ public final class Slices {
         spent=0;
         fresh=true;
         long firstBudget=budget(0);
-        lend(Veil.down()?firstBudget:Math.min(firstBudget,FIRST_SLICE));
+        lend(Veil.down()?firstBudget:Math.min(firstBudget,Math.max(FIRST_SLICE,pace/2)));
     }
 
     private static long begun;
@@ -147,18 +155,73 @@ public final class Slices {
     /** Whether the world is behind the clock. Nothing moves on until it has caught up. */
     public static boolean behind() { return owed>0 || rest!=null && !free; }
 
+    // ---- Where the player is while the world is behind the clock. A tick that comes late moves the
+    // player to where the clock says they are, so until then the camera goes on as in the last one.
+    // Standing still and then leaping there is what looks like a stutter, however short the frames are.
+
+    /** Where the player was before the tick that has begun, and how far the one before had moved them. */
+    private static double baseX,baseY,baseZ,strideX,strideY,strideZ;
+    private static double aheadX,aheadY,aheadZ;
+    private static float over;
+    /** Ticks to go on for at most. With collisions, blocks as well, or the camera could look into a wall. */
+    private static final double FLYING=3,WALKING=0.22;
+
+    /** When the game last read the clock that {@code part} is from, which was before the ticks of this frame. */
+    public static long read;
+    private static final Beat BEAT=new Beat();
+
+    /**
+     * After the ticks of a frame, right before it is drawn. {@code part} is how far the clock was into
+     * a tick when the frame began. Ticks take a different time in every frame, so this counts it in.
+     * With {@code vsync} it is the time of the refresh that will show this frame.
+     * Returns how far to show the world between two ticks, at most 1.
+     */
+    public static float settle(Entity self,float part,boolean vsync) {
+        over=0;
+        aheadX=aheadY=aheadZ=0;
+        if (OFF || self==null) return part;
+        boolean moving=rest!=null && !free;
+        long now=System.nanoTime();
+        if (vsync) now=BEAT.time(now);
+        // Without the patch of the clock nobody knows when it was read.
+        double passed=read==0?0:Math.max(-1,Math.min(1,(now-read)/(double)length));
+        double at=Math.max(0,(moving?owed+1:owed)+part+passed);
+        if (at<=1) return (float)at;
+        if (!moving) {
+            baseX=self.x; baseY=self.y; baseZ=self.z;
+            strideX=self.x-self.xo; strideY=self.y-self.yo; strideZ=self.z-self.zo;
+        }
+        double way=Math.max(Math.abs(strideX),Math.max(Math.abs(strideY),Math.abs(strideZ)));
+        double far=Math.min(FLYING,at-1);
+        // Somebody who goes this far in a tick has been put there.
+        if (way>30) far=0;
+        else if (!self.hasNoPhysics() && way*far>WALKING) far=WALKING/way;
+        over=(float)far;
+        aheadX=baseX+strideX*far-self.x;
+        aheadY=baseY+strideY*far-self.y;
+        aheadZ=baseZ+strideZ*far-self.z;
+        return 1;
+    }
+
+    /** What to add to the place of the player and of a camera on them. */
+    public static double aheadX() { return aheadX; }
+    public static double aheadY() { return aheadY; }
+    public static double aheadZ() { return aheadZ; }
+    /** For how a walking player's head and hand move. */
+    public static float sway(float part) { return part+Math.min(over,0.5f); }
+
     private static long budget(float done) {
         // The next tick is waiting for this one.
         if (owed>0) {
             if (Veil.down()) return TAIL_SLICE*(1+owed);
             if (System.nanoTime()-since>CATCH_UP) return Math.min(CATCH_SLICE,TAIL_SLICE*(1+owed));
-            return Math.min(MOST_SLICE,NEXT_SLICE+LATE_SLICE*owed);
+            return Math.max(Math.min(MOST_SLICE,NEXT_SLICE+LATE_SLICE*owed),Math.min(CATCH_SLICE,pace/2));
         }
         double frames=(DONE-done)*length/Math.max(pace,500_000);
         if (frames<=1) return TAIL_SLICE;
         // More to do than last time: do not leave it all to the end.
         long left=Math.max(expected-spent,expected/4);
-        return Math.min(MAX_SLICE,Math.max(LEAST,(long)(left/frames)));
+        return Math.min(Math.max(MAX_SLICE,pace/2),Math.max(LEAST,(long)(left/frames)));
     }
 
     /** Whatever the last tick still owes. */
@@ -303,10 +366,12 @@ public final class Slices {
     // then jump. That is seldom far off, and this tick begins where that one ended.
 
     public static float entity(Object entity,float part) {
-        return entities && ((Moved)entity).btaopt$moved()!=tick?1+Math.min(part,0.3f):part;
+        // Beyond the last tick, part is 1. The player has to stay in front of the camera.
+        if (entities && ((Moved)entity).btaopt$moved()!=tick) return 1+Math.min(part,0.3f);
+        return over==0?part:1+(entity instanceof net.minecraft.client.entity.player.PlayerLocal?over:Math.min(over,0.3f));
     }
-    public static float tile(float part) { return tiles?1+Math.min(part,0.3f):part; }
-    public static float particle(float part) { return particles?1+part:part; }
+    public static float tile(float part) { return tiles?1+Math.min(part,0.3f):part+Math.min(over,0.3f); }
+    public static float particle(float part) { return particles?1+part:part+Math.min(over,1); }
     /** For what shows the age of a particle together with the place of something else. */
     public static boolean late() { return particles && !away(); }
     /** The sun and all that depends on it. */

@@ -137,6 +137,27 @@ final class Pipeline {
         if (!pipelines.containsKey(key)) build(s,key,key.shader());
     }
 
+    /** What earlier sessions needed. The driver has most of it on disk. */
+    private void remembered(MemoryStack s) {
+        for (var p:List.copyOf(programs.values())) for (var q=p;q!=null;q=q.ground) if (q.modules[1]!=0)
+            for (var recipe:Recipes.of(q.identity)) {
+                s.push();
+                try { warm(s,recipe.with(q)); } finally { s.pop(); }
+            }
+    }
+
+    /** Pipelines that were made in the middle of a frame, and how long that took. */
+    long late,lateNs;
+    private long build(MemoryStack s,Key key) {
+        long from=System.nanoTime(),handle=build(s,key,key.shader());
+        late++;
+        lateNs+=System.nanoTime()-from;
+        Recipes.add(key);
+        if (Device.PROFILE || dev.kxnar.bta.mesh.Backend.AUDIT)
+            System.out.println("VULKAN_LATE frame="+swap.presents+" us="+(System.nanoTime()-from)/1000+" "+Recipes.Recipe.of(key));
+        return handle;
+    }
+
     private Program shader(net.minecraft.client.render.shader.Shader shader,int attr) {
         if (shader==null) return null;
         Program p=programs.get(shader.id());
@@ -153,6 +174,7 @@ final class Pipeline {
         int baseGrade=Grade.FULL|plainCurve;
         int blendGrade=Grade.FULL|readCurve;
         try (var s=MemoryStack.stackPush()) {
+            remembered(s);
             if (fill!=null) warm(s,new Key(fill,colorFmt,depthFmt,3,0,0,-1,false,15,-1,-1,false,0,0,false,false,0,0,true));
             if (probe!=null) warm(s,new Key(probe,colorFmt,depthFmt,3,0,0,3,false,0,-1,-1,false,0,0,false,false,0,0,false));
             Program g=null;
@@ -665,7 +687,7 @@ final class Pipeline {
             var key=new Key(p,color,depthFormat,topology,culling,winding,depthTest,writeZ,mask,from,to,offset,
                     formats,strides,pulled,neutral,fields,grade,aside);
             Long existing=pipelines.get(key);
-            p.variants=hit=new Variant(key,existing!=null?existing:build(s,key,p),p.variants);
+            p.variants=hit=new Variant(key,existing!=null?existing:build(s,key),p.variants);
         } else if (prior!=null) {
             variantHits++;
             prior.next=hit.next;

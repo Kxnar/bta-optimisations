@@ -44,6 +44,7 @@ These are smaller switches for development. All of them are off by default.
 | `-Dbtaopt.slices.done=0.85` | How far into the time of a tick its work should be done. |
 | `-Dbtaopt.disable.recorder=true` | Record all Vulkan commands on the game thread. |
 | `-Dbtaopt.disable.shaderCache=true` | Compile Vulkan shaders at every start. |
+| `-Dbtaopt.disable.recipes=true` | Do not remember which Vulkan pipelines were needed. |
 | `-Dbtaopt.disable.sharedLight=true` | Give every section its own page of light. |
 | `-Dbtaopt.disable.detach=true` | Wait for all chunks to be written when you quit to the title. |
 | `-Dbtaopt.workers=N` | Largest number of worker threads. |
