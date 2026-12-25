@@ -62,6 +62,7 @@ final class StaticFieldRewriter {
         VALUES.put(BLOCK + "BlockLogicLeavesBase.enableDecay", "enableDecay");
         VALUES.put("net/minecraft/core/NextTickListEntry.counter", "tickCounter");
         VALUES.put("net/minecraft/core/entity/Entity.entityCounter", "entityCounter");
+        // Only written to in the classes that this is for.
         VALUES.put("net/minecraft/core/world/chunk/Chunk.isLit", "chunkIsLit");
     }
 

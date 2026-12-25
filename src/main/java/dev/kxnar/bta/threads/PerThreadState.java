@@ -132,10 +132,6 @@ public final class PerThreadState {
 
     // ---- Building meshes.
 
-    public static boolean chunkIsLit() {
-        return Chunk.isLit;
-    }
-
     /** The mesh build in progress on the game thread watches this flag, so workers must not touch it. */
     public static void chunkIsLit(boolean value) {
         if (Worker.current() == null) Chunk.isLit = value;
