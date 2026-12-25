@@ -10,21 +10,21 @@ import java.util.zip.*;
 /** Only a successfully finished stream may return its compressor to the pool.
  * Uses direct ByteBuffers with Deflater to avoid JNI GetPrimitiveArrayCritical (GCLocker). */
 public final class RegionOutput extends DeflaterOutputStream {
-    private static final int STAGE=8192,OUT=8192,MAX_POOL=16;
-    private static final ByteBuffer EMPTY=ByteBuffer.allocateDirect(0);
-    private static final ConcurrentLinkedQueue<Scratch> POOL=new ConcurrentLinkedQueue<>();
-    private static final AtomicInteger POOLED=new AtomicInteger();
-    private static final ThreadLocal<Deflater> SPARE=new ThreadLocal<>();
+    private static final int STAGE = 8192, OUT = 8192, MAX_POOL = 16;
+    private static final ByteBuffer EMPTY = ByteBuffer.allocateDirect(0);
+    private static final ConcurrentLinkedQueue<Scratch> POOL = new ConcurrentLinkedQueue<>();
+    private static final AtomicInteger POOLED = new AtomicInteger();
+    private static final ThreadLocal<Deflater> SPARE = new ThreadLocal<>();
 
     private static final class Scratch {
-        final ByteBuffer in=ByteBuffer.allocateDirect(STAGE);
-        final ByteBuffer out=ByteBuffer.allocateDirect(OUT);
-        final byte[] copy=new byte[OUT];
+        final ByteBuffer in = ByteBuffer.allocateDirect(STAGE);
+        final ByteBuffer out = ByteBuffer.allocateDirect(OUT);
+        final byte[] copy = new byte[OUT];
     }
 
     private static Scratch borrow() {
-        Scratch s=POOL.poll();
-        if (s!=null) {
+        Scratch s = POOL.poll();
+        if (s != null) {
             POOLED.decrementAndGet();
             s.in.clear();
             s.out.clear();
@@ -34,36 +34,36 @@ public final class RegionOutput extends DeflaterOutputStream {
     }
 
     private static void giveBack(Scratch s) {
-        if (s==null) return;
-        if (POOLED.get()<MAX_POOL) {
+        if (s == null) return;
+        if (POOLED.get() < MAX_POOL) {
             POOLED.incrementAndGet();
             POOL.offer(s);
         }
     }
 
     private static Deflater acquire() {
-        Deflater compressor=SPARE.get();
-        if (compressor==null) return new Deflater();
+        Deflater compressor = SPARE.get();
+        if (compressor == null) return new Deflater();
         SPARE.remove();
         compressor.reset();
         return compressor;
     }
 
     private Scratch scratch;
-    private boolean finished,released;
+    private boolean finished, released;
 
     public RegionOutput(OutputStream output) {
-        super(output,acquire(),1);
-        this.scratch=borrow();
+        super(output, acquire(), 1);
+        this.scratch = borrow();
     }
 
     private void ensureOpen() throws IOException {
-        if (released || def==null) throw new IOException("Stream closed");
+        if (released || def == null) throw new IOException("Stream closed");
     }
 
     private void flushIn() throws IOException {
-        ByteBuffer in=scratch.in;
-        if (in.position()==0) return;
+        ByteBuffer in = scratch.in;
+        if (in.position() == 0) return;
         in.flip();
         def.setInput(in);
         drain();
@@ -72,64 +72,68 @@ public final class RegionOutput extends DeflaterOutputStream {
     }
 
     private void drain() throws IOException {
-        ByteBuffer outBuf=scratch.out;
-        byte[] copy=scratch.copy;
+        ByteBuffer outBuf = scratch.out;
+        byte[] copy = scratch.copy;
         while (!def.needsInput()) {
             outBuf.clear();
-            int n=def.deflate(outBuf);
-            if (n>0) {
+            int n = def.deflate(outBuf);
+            if (n > 0) {
                 outBuf.flip();
-                outBuf.get(copy,0,n);
-                out.write(copy,0,n);
+                outBuf.get(copy, 0, n);
+                out.write(copy, 0, n);
             } else break;
         }
     }
 
-    @Override public void write(int b) throws IOException {
+    @Override
+    public void write(int b) throws IOException {
         ensureOpen();
         if (def.finished()) throw new IOException("write beyond end of stream");
         if (!scratch.in.hasRemaining()) flushIn();
-        scratch.in.put((byte)b);
+        scratch.in.put((byte) b);
     }
 
-    @Override public void write(byte[] b,int off,int len) throws IOException {
+    @Override
+    public void write(byte[] b, int off, int len) throws IOException {
         ensureOpen();
         if (def.finished()) throw new IOException("write beyond end of stream");
-        Objects.checkFromIndexSize(off,len,b.length);
-        if (len==0) return;
-        ByteBuffer in=scratch.in;
-        int pos=off,rem=len;
-        while (rem>0) {
-            int take=Math.min(rem,in.remaining());
-            in.put(b,pos,take);
-            pos+=take;
-            rem-=take;
+        Objects.checkFromIndexSize(off, len, b.length);
+        if (len == 0) return;
+        ByteBuffer in = scratch.in;
+        int pos = off, rem = len;
+        while (rem > 0) {
+            int take = Math.min(rem, in.remaining());
+            in.put(b, pos, take);
+            pos += take;
+            rem -= take;
             if (!in.hasRemaining()) flushIn();
         }
     }
 
-    @Override public void finish() throws IOException {
+    @Override
+    public void finish() throws IOException {
         ensureOpen();
         if (finished) return;
         flushIn();
         if (!def.finished()) {
             def.finish();
-            ByteBuffer outBuf=scratch.out;
-            byte[] copy=scratch.copy;
+            ByteBuffer outBuf = scratch.out;
+            byte[] copy = scratch.copy;
             while (!def.finished()) {
                 outBuf.clear();
-                int n=def.deflate(outBuf);
-                if (n>0) {
+                int n = def.deflate(outBuf);
+                if (n > 0) {
                     outBuf.flip();
-                    outBuf.get(copy,0,n);
-                    out.write(copy,0,n);
+                    outBuf.get(copy, 0, n);
+                    out.write(copy, 0, n);
                 }
             }
         }
-        finished=true;
+        finished = true;
     }
 
-    @Override public void flush() throws IOException {
+    @Override
+    public void flush() throws IOException {
         ensureOpen();
         flushIn();
         out.flush();
@@ -138,45 +142,46 @@ public final class RegionOutput extends DeflaterOutputStream {
     /** Never close the backing region buffer after a failed page. Its close publishes. */
     void abort() {
         if (released) return;
-        released=true;
+        released = true;
         giveBack(scratch);
-        scratch=null;
+        scratch = null;
         def.end();
-        def=null;
+        def = null;
     }
 
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         if (released) return;
-        released=true;
-        boolean ok=false;
+        released = true;
+        boolean ok = false;
         try {
             if (!finished) {
                 flushIn();
                 if (!def.finished()) {
                     def.finish();
-                    ByteBuffer outBuf=scratch.out;
-                    byte[] copy=scratch.copy;
+                    ByteBuffer outBuf = scratch.out;
+                    byte[] copy = scratch.copy;
                     while (!def.finished()) {
                         outBuf.clear();
-                        int n=def.deflate(outBuf);
-                        if (n>0) {
+                        int n = def.deflate(outBuf);
+                        if (n > 0) {
                             outBuf.flip();
-                            outBuf.get(copy,0,n);
-                            out.write(copy,0,n);
+                            outBuf.get(copy, 0, n);
+                            out.write(copy, 0, n);
                         }
                     }
                 }
-                finished=true;
+                finished = true;
             }
             out.close();
-            ok=true;
+            ok = true;
         } finally {
             giveBack(scratch);
-            scratch=null;
-            if (ok && SPARE.get()==null) SPARE.set(def);
+            scratch = null;
+            if (ok && SPARE.get() == null) SPARE.set(def);
             else def.end();
             // A caller retaining an already-closed stream must never reach a new lease.
-            def=null;
+            def = null;
         }
     }
 }

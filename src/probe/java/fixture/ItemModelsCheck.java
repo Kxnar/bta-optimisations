@@ -9,16 +9,16 @@ final class ItemModelsCheck {
     static void verify() throws Exception {
         Checks trace = new Checks();
         var dispatcher = ItemModelDispatcher.getInstance();
-        var map = (Map<Item, ItemModel>)Scenario.field(dispatcher, "dispatches");
+        var map = (Map<Item, ItemModel>) Scenario.field(dispatcher, "dispatches");
         int count = 0;
         for (int pass = 0; pass < 2; pass++) {
-            if (dispatcher.getDispatch((ItemStack)null) != ItemModelDispatcher.emptyModel)
+            if (dispatcher.getDispatch((ItemStack) null) != ItemModelDispatcher.emptyModel)
                 throw new AssertionError("empty model");
             for (Item item : Item.itemsList) {
                 if (item == null) continue;
                 ItemModel model = map.containsKey(item) ? map.get(item) : dispatcher.getDefault();
                 if (dispatcher.getDispatch(item) != model) throw new AssertionError("model " + item.id);
-                for (int meta : new int[]{0, 1, 15, 65535}) {
+                for (int meta : new int[] {0, 1, 15, 65535}) {
                     ItemStack stack = new ItemStack(item, 1, meta, null);
                     if (dispatcher.getDispatch(stack) != model) throw new AssertionError("stack " + item.id);
                 }
@@ -46,7 +46,9 @@ final class ItemModelsCheck {
                 entry.setValue(dispatcher.getDefault());
                 if (dispatcher.getDispatch(entry.getKey()) != dispatcher.getDefault())
                     throw new AssertionError("escaped item view");
-            } finally { entry.setValue(before); }
+            } finally {
+                entry.setValue(before);
+            }
             trace.report("items-" + count);
             return;
         }

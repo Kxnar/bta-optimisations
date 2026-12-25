@@ -8,8 +8,13 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /** With OpenGL, a frame that is not swapped is not shown. Vulkan has its own way. */
-@Mixin(value=GameWindowGLFW.class,remap=false)
+@Mixin(value = GameWindowGLFW.class, remap = false)
 abstract class VeilMixin {
-    @WrapWithCondition(method="update",at=@At(value="INVOKE",target="Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"),allow=1)
-    private boolean opt$show(long window) { return Backend.DIRECT || !Veil.down(); }
+    @WrapWithCondition(
+            method = "update",
+            at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"),
+            allow = 1)
+    private boolean opt$show(long window) {
+        return Backend.DIRECT || !Veil.down();
+    }
 }

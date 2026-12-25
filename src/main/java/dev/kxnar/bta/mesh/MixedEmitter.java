@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mesh;
 
+import static dev.kxnar.bta.mesh.Section.*;
+
 import java.nio.*;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.option.enums.LeavesQuality;
@@ -18,9 +20,6 @@ import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.chunk.*;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
-import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
-
-import static dev.kxnar.bta.mesh.Section.*;
 
 /**
  * The padded 18x18x18 copy of one section and the fast paths over it: buried
@@ -38,6 +37,7 @@ public final class MixedEmitter {
     private final short[] rawIds = new short[SIZE];
     /** 256 plus the result of interior(), or 0 while nobody has asked. */
     private final short[] interiors = new short[SIZE];
+
     private boolean lit;
     private final short[] tiles = new short[4096];
     private final TilePos cursor = new TilePos();
@@ -50,6 +50,7 @@ public final class MixedEmitter {
     int tileCount;
     /** Bit 0 and 1: BTA's render passes that have something to draw. */
     int passes;
+
     boolean cubes, foreign;
     private boolean blank;
     private final Openings.Search search = new Openings.Search();
@@ -57,6 +58,7 @@ public final class MixedEmitter {
     private boolean unknown;
     /** Some block here is not covered by Cubes.Cache.traits. */
     private boolean mysteries;
+
     private float leafShade;
     private double shiftX, shiftZ;
 
@@ -78,7 +80,9 @@ public final class MixedEmitter {
         active = world != null && !unknown;
     }
 
-    short[] tiles() { return tileCount == 0 ? null : java.util.Arrays.copyOf(tiles, tileCount); }
+    short[] tiles() {
+        return tileCount == 0 ? null : java.util.Arrays.copyOf(tiles, tileCount);
+    }
 
     /** Copy the section and its border. False if there is nothing to draw. */
     boolean load(Chunk[] near, int x, int y, int z) {
@@ -93,7 +97,7 @@ public final class MixedEmitter {
         // Unusual air or stone models would break every shortcut below.
         foreign = unknown = !c.ready(Cubes.epoch());
         cache = c;
-        if (lit) java.util.Arrays.fill(interiors, (short)0);
+        if (lit) java.util.Arrays.fill(interiors, (short) 0);
         lit = false;
         baseX = x;
         baseY = y;
@@ -110,78 +114,81 @@ public final class MixedEmitter {
         // Most blocks repeat the one before, which has nothing new to say.
         int last = 0;
         byte lastKind = 0;
-        for (int ly = 0; ly < 16; ly++) for (int lz = 0; lz < 16; lz++) {
-            int src = ly << 8 | lz << 4, dest = (ly + 1) * Y + (lz + 1) * Z + 1;
-            for (int k = 0; k < 16; k++) {
-                int id = source[src + k] & 0x3fff;
-                rawIds[dest + k] = (short)id;
-                if (id == last) {
-                    kind[dest + k] = lastKind;
-                    continue;
-                }
-                if (id == 0) {
-                    kind[dest + k] = 0;
-                    last = lastKind = 0;
-                    continue;
-                }
-                byte ck = kt[id];
-                if (ck == 0) ck = c.classify(id);
-                kind[dest + k] = kindOf(ck);
-                // Every tile has to be listed.
-                if ((ft[id] & Cubes.Cache.TILE) == 0) {
-                    last = id;
-                    lastKind = kind[dest + k];
-                }
-                if (ck != Cubes.Cache.CUBE) cubesOnly = false;
-                int f = ft[id];
-                if (f != 0) {
-                    if ((f & Cubes.Cache.TILE) != 0) {
-                        if (id != 0) tiles[tileCount++] = (short)(src + k);
-                        cubesOnly = false;
+        for (int ly = 0; ly < 16; ly++)
+            for (int lz = 0; lz < 16; lz++) {
+                int src = ly << 8 | lz << 4, dest = (ly + 1) * Y + (lz + 1) * Z + 1;
+                for (int k = 0; k < 16; k++) {
+                    int id = source[src + k] & 0x3fff;
+                    rawIds[dest + k] = (short) id;
+                    if (id == last) {
+                        kind[dest + k] = lastKind;
+                        continue;
                     }
-                    if ((f & Cubes.Cache.FOREIGN) != 0) foreign = true;
-                    if ((f & Cubes.Cache.HOLLOW) != 0) continue;
+                    if (id == 0) {
+                        kind[dest + k] = 0;
+                        last = lastKind = 0;
+                        continue;
+                    }
+                    byte ck = kt[id];
+                    if (ck == 0) ck = c.classify(id);
+                    kind[dest + k] = kindOf(ck);
+                    // Every tile has to be listed.
+                    if ((ft[id] & Cubes.Cache.TILE) == 0) {
+                        last = id;
+                        lastKind = kind[dest + k];
+                    }
+                    if (ck != Cubes.Cache.CUBE) cubesOnly = false;
+                    int f = ft[id];
+                    if (f != 0) {
+                        if ((f & Cubes.Cache.TILE) != 0) {
+                            if (id != 0) tiles[tileCount++] = (short) (src + k);
+                            cubesOnly = false;
+                        }
+                        if ((f & Cubes.Cache.FOREIGN) != 0) foreign = true;
+                        if ((f & Cubes.Cache.HOLLOW) != 0) continue;
+                    }
+                    any = true;
+                    if (lt[id] <= 2) passes |= lt[id];
                 }
-                any = true;
-                if (lt[id] <= 2) passes |= lt[id];
             }
-        }
         cubes = cubesOnly;
         mysteries = c.mysteries;
         if (!any || passes == 0) return false;
         int cy = y >> 4, i = 0;
-        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-            Chunk chunk = near[i++];
-            for (int dy = -1; dy <= 1; dy++) {
-                if (((cy + dy) & ~15) != 0) continue;
-                ChunkSection part = chunk.getSection(cy + dy);
-                short[] blocks = part.blocks == null ? EMPTY : part.blocks;
-                byte[] light = part.lightData == null ? DARK : part.lightData;
-                if ((dx | dy | dz) == 0) {
-                    for (int ly = 0; ly < 16; ly++) for (int lz = 0; lz < 16; lz++)
-                        System.arraycopy(light, ly << 8 | lz << 4, lights, (ly + 1) * Y + (lz + 1) * Z + 1, 16);
-                    continue;
-                }
-                int length = dx == 0 ? 16 : 1, u = dx < 0 ? 0 : dx == 0 ? 1 : 17;
-                for (int v = dy < 0 ? 0 : dy == 0 ? 1 : 17, ny = dy == 0 ? 17 : v + 1; v < ny; v++) {
-                    for (int w = dz < 0 ? 0 : dz == 0 ? 1 : 17, nz = dz == 0 ? 17 : w + 1; w < nz; w++) {
-                        int src = (v - 1 & 15) << 8 | (w - 1 & 15) << 4 | (u - 1 & 15);
-                        int dest = v * Y + w * Z + u;
-                        for (int k = 0; k < length; k++) {
-                            lights[dest + k] = light[src + k];
-                            int id = blocks[src + k] & 0x3fff;
-                            rawIds[dest + k] = (short)id;
-                            if (id == 0) kind[dest + k] = 0;
-                            else {
-                                byte ck = kt[id];
-                                if (ck == 0) ck = c.classify(id);
-                                kind[dest + k] = kindOf(ck);
+        for (int dz = -1; dz <= 1; dz++)
+            for (int dx = -1; dx <= 1; dx++) {
+                Chunk chunk = near[i++];
+                for (int dy = -1; dy <= 1; dy++) {
+                    if (((cy + dy) & ~15) != 0) continue;
+                    ChunkSection part = chunk.getSection(cy + dy);
+                    short[] blocks = part.blocks == null ? EMPTY : part.blocks;
+                    byte[] light = part.lightData == null ? DARK : part.lightData;
+                    if ((dx | dy | dz) == 0) {
+                        for (int ly = 0; ly < 16; ly++)
+                            for (int lz = 0; lz < 16; lz++)
+                                System.arraycopy(light, ly << 8 | lz << 4, lights, (ly + 1) * Y + (lz + 1) * Z + 1, 16);
+                        continue;
+                    }
+                    int length = dx == 0 ? 16 : 1, u = dx < 0 ? 0 : dx == 0 ? 1 : 17;
+                    for (int v = dy < 0 ? 0 : dy == 0 ? 1 : 17, ny = dy == 0 ? 17 : v + 1; v < ny; v++) {
+                        for (int w = dz < 0 ? 0 : dz == 0 ? 1 : 17, nz = dz == 0 ? 17 : w + 1; w < nz; w++) {
+                            int src = (v - 1 & 15) << 8 | (w - 1 & 15) << 4 | (u - 1 & 15);
+                            int dest = v * Y + w * Z + u;
+                            for (int k = 0; k < length; k++) {
+                                lights[dest + k] = light[src + k];
+                                int id = blocks[src + k] & 0x3fff;
+                                rawIds[dest + k] = (short) id;
+                                if (id == 0) kind[dest + k] = 0;
+                                else {
+                                    byte ck = kt[id];
+                                    if (ck == 0) ck = c.classify(id);
+                                    kind[dest + k] = kindOf(ck);
+                                }
                             }
                         }
                     }
                 }
             }
-        }
         if (cy == 0) outside(0, Y);
         if (cy == 15) outside(17 * Y, 16 * Y);
         return true;
@@ -201,7 +208,7 @@ public final class MixedEmitter {
     }
 
     private static byte kindOf(byte cached) {
-        return cached <= Cubes.Cache.OPAQUE_BASE ? 1 : cached == Cubes.Cache.AIR_LIKE ? (byte)0 : (byte)2;
+        return cached <= Cubes.Cache.OPAQUE_BASE ? 1 : cached == Cubes.Cache.AIR_LIKE ? (byte) 0 : (byte) 2;
     }
 
     // Above and below the world BTA reads air, and takes the brightest of the
@@ -210,7 +217,8 @@ public final class MixedEmitter {
         for (int i = 0; i < Y; i++) {
             kind[layer + i] = 0;
             rawIds[layer + i] = 0;
-            lights[layer + i] = LightIndexHelper.max(net.minecraft.core.enums.LightLayer.DEFAULT_LIGHT_INDEX, lights[inside + i]);
+            lights[layer + i] =
+                    LightIndexHelper.max(net.minecraft.core.enums.LightLayer.DEFAULT_LIGHT_INDEX, lights[inside + i]);
         }
     }
 
@@ -221,7 +229,10 @@ public final class MixedEmitter {
         shapeCount = 0;
         for (int p = 0; p < SIZE; p++) {
             int id = rawIds[p];
-            if (id == 0) { cells[p] = 0; continue; }
+            if (id == 0) {
+                cells[p] = 0;
+                continue;
+            }
             byte slot = palette[id];
             if (slot == 0) {
                 byte k = cache.kind[id];
@@ -234,13 +245,23 @@ public final class MixedEmitter {
                 if (shapeCount == 255) return null;
                 ids[++shapeCount] = id;
                 shapes[shapeCount] = cache.shapes[id];
-                palette[id] = slot = (byte)shapeCount;
+                palette[id] = slot = (byte) shapeCount;
             }
             cells[p] = slot;
         }
         if (shapeCount == 0) return null;
-        return new Section(baseX, baseY, baseZ, ao, cells, lights, null, null, null,
-                java.util.Arrays.copyOf(shapes, shapeCount + 1), filled);
+        return new Section(
+                baseX,
+                baseY,
+                baseZ,
+                ao,
+                cells,
+                lights,
+                null,
+                null,
+                null,
+                java.util.Arrays.copyOf(shapes, shapeCount + 1),
+                filled);
     }
 
     /** Fast padded-section lookup for BlockModelGeneric.cullSide (-1 = fallback, 0 = false, 1 = true). */
@@ -260,13 +281,21 @@ public final class MixedEmitter {
 
     /** What cullSide in this class depends on. */
     private static final byte ASK = 0, PLAIN = 1, BOUNDED = 2, LEAVES = 3;
+
     private static final ClassValue<Byte> CULLING = new ClassValue<>() {
-        @Override protected Byte computeValue(Class<?> type) {
+        @Override
+        protected Byte computeValue(Class<?> type) {
             try {
-                Class<?> owner = type.getMethod("cullSide", WorldSource.class, TilePosc.class, Direction.class).getDeclaringClass();
-                return owner == BlockModelGeneric.class ? PLAIN : owner == BlockModelGenericCullBounderies.class ? BOUNDED
-                        : owner == BlockModelGenericLeaves.class ? LEAVES : ASK;
-            } catch (ReflectiveOperationException unsupported) { return ASK; }
+                Class<?> owner = type.getMethod("cullSide", WorldSource.class, TilePosc.class, Direction.class)
+                        .getDeclaringClass();
+                return owner == BlockModelGeneric.class
+                        ? PLAIN
+                        : owner == BlockModelGenericCullBounderies.class
+                                ? BOUNDED
+                                : owner == BlockModelGenericLeaves.class ? LEAVES : ASK;
+            } catch (ReflectiveOperationException unsupported) {
+                return ASK;
+            }
         }
     };
 
@@ -281,13 +310,23 @@ public final class MixedEmitter {
 
     /** Whether the renderer can use {@link #model}. */
     public boolean draws(WorldSource world, TilePosc pos) {
-        return active && !checking && world == activeWorld
+        return active
+                && !checking
+                && world == activeWorld
                 && ((pos.x() - baseX | pos.y() - baseY | pos.z() - baseZ) & ~15) == 0;
     }
 
     /** 0 = nothing visible, 1 = drawn, -1 = BTA has to draw this one. */
-    int model(BlockModelGeneric<?> source, Model model, WorldSource world, TilePosc pos,
-              double x, double y, double z, boolean cull, TessellatorTerrainImpl out) {
+    int model(
+            BlockModelGeneric<?> source,
+            Model model,
+            WorldSource world,
+            TilePosc pos,
+            double x,
+            double y,
+            double z,
+            boolean cull,
+            TessellatorTerrainImpl out) {
         int p = (pos.y() - baseY + 1) * Y + (pos.z() - baseZ + 1) * Z + pos.x() - baseX + 1;
         Block<?> block = source.block;
         if (mysteries && strange(p)) return -1;
@@ -317,7 +356,8 @@ public final class MixedEmitter {
             long tint = 0xffffff;
             if (q.tint >= 0) {
                 if (q.tint != lastTint) {
-                    if (colours == null) colours = BlockColorDispatcher.getInstance().getDispatch(block);
+                    if (colours == null)
+                        colours = BlockColorDispatcher.getInstance().getDispatch(block);
                     int c = colours.getWorldColor(world, pos, q.tint);
                     rgb = c >>> 16 & 255 | c & 0xff00 | (c & 255) << 16;
                     lastTint = q.tint;
@@ -335,16 +375,19 @@ public final class MixedEmitter {
 
     /** BlockModelGeneric.cullSide and the two subclasses that only add to it. */
     private boolean covered(BlockModelGeneric<?> source, WorldSource world, TilePosc pos, int q, Direction dir) {
-        if (rule == ASK || rule == BOUNDED && (dir == Direction.UP || dir == Direction.DOWN)) return source.cullSide(world, pos, dir);
+        if (rule == ASK || rule == BOUNDED && (dir == Direction.UP || dir == Direction.DOWN))
+            return source.cullSide(world, pos, dir);
         return self && rawIds[q] == selfId || opaque(q);
     }
 
     /** One of the cells this block looks at is a block whose light nobody has classified. */
     private boolean strange(int p) {
-        for (int dy = -Y; dy <= Y; dy += Y) for (int dz = -Z; dz <= Z; dz += Z) for (int dx = -1; dx <= 1; dx++) {
-            int q = p + dy + dz + dx;
-            if (kind[q] == 2 && (cache.traits[rawIds[q]] & Cubes.Cache.MYSTERY) != 0) return true;
-        }
+        for (int dy = -Y; dy <= Y; dy += Y)
+            for (int dz = -Z; dz <= Z; dz += Z)
+                for (int dx = -1; dx <= 1; dx++) {
+                    int q = p + dy + dz + dx;
+                    if (kind[q] == 2 && (cache.traits[rawIds[q]] & Cubes.Cache.MYSTERY) != 0) return true;
+                }
         return false;
     }
 
@@ -375,12 +418,12 @@ public final class MixedEmitter {
             // Up to eight quads around it ask for each of their corners.
             int known = interiors[q];
             if (known == 0) {
-                interiors[q] = (short)(known = 256 | interior(q) & 255);
+                interiors[q] = (short) (known = 256 | interior(q) & 255);
                 lit = true;
             }
-            l = LightIndexHelper.max(l, (byte)known);
+            l = LightIndexHelper.max(l, (byte) known);
         }
-        return (l & 15) < glow ? (byte)(l & 0xf0 | glow & 15) : l;
+        return (l & 15) < glow ? (byte) (l & 0xf0 | glow & 15) : l;
     }
 
     /** Slabs and stairs show the brightest light around them. */
@@ -389,14 +432,16 @@ public final class MixedEmitter {
         if (x == 0 || x == 17 || y == 0 || y == 17 || z == 0 || z == 17 || height == 0 || height == 255)
             return activeWorld.getLightIndex(inside.set(baseX + x - 1, height, baseZ + z - 1), 0);
         byte[] l = lights;
-        return LightIndexHelper.max(LightIndexHelper.max(l[q], LightIndexHelper.max(l[q + 1], l[q - 1])),
-                LightIndexHelper.max(LightIndexHelper.max(l[q + Y], l[q - Y]), LightIndexHelper.max(l[q + Z], l[q - Z])));
+        return LightIndexHelper.max(
+                LightIndexHelper.max(l[q], LightIndexHelper.max(l[q + 1], l[q - 1])),
+                LightIndexHelper.max(
+                        LightIndexHelper.max(l[q + Y], l[q - Y]), LightIndexHelper.max(l[q + Z], l[q - Z])));
     }
 
     /** Fills shades and glows for the corners in vertex order. */
     private void light(Model.Quad q, int p, int emission, boolean ambient) {
         int[] cells = q.full ? q.front : q.level;
-        byte emitted = (byte)emission;
+        byte emitted = (byte) emission;
         boolean flat = emission >= 15 || !ao;
         float tl, tr, bl, br;
         if (!ambient) {
@@ -422,10 +467,10 @@ public final class MixedEmitter {
         }
         float a = q.top * tl + (1.0f - q.top) * bl, b = q.top * tr + (1.0f - q.top) * br;
         float c = q.bottom * tl + (1.0f - q.bottom) * bl, d = q.bottom * tr + (1.0f - q.bottom) * br;
-        shades[0] = (int)((q.left * a + (1.0f - q.left) * b) * 255.0f) & 255;
-        shades[1] = (int)((q.left * c + (1.0f - q.left) * d) * 255.0f) & 255;
-        shades[2] = (int)((q.right * c + (1.0f - q.right) * d) * 255.0f) & 255;
-        shades[3] = (int)((q.right * a + (1.0f - q.right) * b) * 255.0f) & 255;
+        shades[0] = (int) ((q.left * a + (1.0f - q.left) * b) * 255.0f) & 255;
+        shades[1] = (int) ((q.left * c + (1.0f - q.left) * d) * 255.0f) & 255;
+        shades[2] = (int) ((q.right * c + (1.0f - q.right) * d) * 255.0f) & 255;
+        shades[3] = (int) ((q.right * a + (1.0f - q.right) * b) * 255.0f) & 255;
     }
 
     private void smooth(int[] cells, int p, byte emission, int glow) {
@@ -436,10 +481,14 @@ public final class MixedEmitter {
         byte b = bottom ? centre : light(p + cells[Model.BOTTOM], emission, glow);
         byte l = left ? centre : light(p + cells[Model.LEFT], emission, glow);
         byte r = right ? centre : light(p + cells[Model.RIGHT], emission, glow);
-        glows[0] = LightIndexHelper.avg(centre, l, t, corner(top && left, l, centre, p + cells[Model.TOP_LEFT], emission, glow));
-        glows[1] = LightIndexHelper.avg(centre, l, b, corner(bottom && left, l, centre, p + cells[Model.BOTTOM_LEFT], emission, glow));
-        glows[2] = LightIndexHelper.avg(centre, r, b, corner(bottom && right, r, centre, p + cells[Model.BOTTOM_RIGHT], emission, glow));
-        glows[3] = LightIndexHelper.avg(centre, r, t, corner(top && right, r, centre, p + cells[Model.TOP_RIGHT], emission, glow));
+        glows[0] = LightIndexHelper.avg(
+                centre, l, t, corner(top && left, l, centre, p + cells[Model.TOP_LEFT], emission, glow));
+        glows[1] = LightIndexHelper.avg(
+                centre, l, b, corner(bottom && left, l, centre, p + cells[Model.BOTTOM_LEFT], emission, glow));
+        glows[2] = LightIndexHelper.avg(
+                centre, r, b, corner(bottom && right, r, centre, p + cells[Model.BOTTOM_RIGHT], emission, glow));
+        glows[3] = LightIndexHelper.avg(
+                centre, r, t, corner(top && right, r, centre, p + cells[Model.TOP_RIGHT], emission, glow));
     }
 
     private byte corner(boolean closed, byte side, byte centre, int q, byte emission, int glow) {
@@ -471,15 +520,15 @@ public final class MixedEmitter {
     private void write(ByteBuffer dst, Model.Quad q, TilePosc pos, double x, double y, double z, long rgb) {
         int base = dst.position(), bx = pos.x(), by = pos.y(), bz = pos.z();
         double[] at = q.at;
-        long tint = rgb << 32 | (long)q.normalX << 56;
+        long tint = rgb << 32 | (long) q.normalX << 56;
         for (int c = 0; c < 4; c++) {
             // The section's own origin goes on last, as the tessellator would.
-            float vx = (float)(shiftX + (at[c * 3] + bx + x)), vy = (float)(at[c * 3 + 1] + by + y);
-            float vz = (float)(shiftZ + (at[c * 3 + 2] + bz + z));
+            float vx = (float) (shiftX + (at[c * 3] + bx + x)), vy = (float) (at[c * 3 + 1] + by + y);
+            float vz = (float) (shiftZ + (at[c * 3 + 2] + bz + z));
             int u = q.uv[c * 2], v = q.uv[c * 2 + 1];
-            long xy = Float.floatToRawIntBits(vx) & 0xffffffffL | (long)Float.floatToRawIntBits(vy) << 32;
+            long xy = Float.floatToRawIntBits(vx) & 0xffffffffL | (long) Float.floatToRawIntBits(vy) << 32;
             long zn = Float.floatToRawIntBits(vz) & 0xffffffffL | tint;
-            long uv = q.normalYZ | (u & 0xffffffffL) << 16 | (long)v << 48;
+            long uv = q.normalYZ | (u & 0xffffffffL) << 16 | (long) v << 48;
             int tail = v >>> 16 | shades[c] << 16 | (glows[c] & 255) << 24;
             putVertex(dst, base + (c == 3 ? 140 : c * 28), xy, zn, uv, tail);
             if (c == 0) putVertex(dst, base + 84, xy, zn, uv, tail);
@@ -497,7 +546,7 @@ public final class MixedEmitter {
         if (rx < 0 || rx >= 18 || ry < 0 || ry >= 18 || rz < 0 || rz >= 18) return Integer.MIN_VALUE;
         int idx = ry * Y + rz * Z + rx;
         if (kind[idx] == 2) return Integer.MIN_VALUE;
-        return LightIndexHelper.max(lights[idx], (byte)emission);
+        return LightIndexHelper.max(lights[idx], (byte) emission);
     }
 
     /** Fast padded-section lookup for LightingCache.getOpacity (-1 = fallback, 0 = false, 1 = true). */
@@ -517,36 +566,48 @@ public final class MixedEmitter {
         Cubes.Cache c = cache;
         byte[] kt = c.kind, ct = c.cullable, lt = c.layer, ft = c.flags;
         TilePos pos = cursor;
-        for (int ly = 0; ly < 16; ly++) for (int lz = 0; lz < 16; lz++) {
-            int row = (ly + 1) * Y + (lz + 1) * Z + 1;
-            for (int lx = 0; lx < 16; lx++) {
-                int p = row + lx, id = rawIds[p];
-                if (id == 0 || lt[id] != pass + 1 || (ft[id] & Cubes.Cache.HOLLOW) != 0) continue;
-                if (!unknown && (k[p - 1] & k[p + 1] & k[p - Z] & k[p + Z] & k[p - Y] & k[p + Y]) == 1 && ct[id] == 1
-                        && !(Backend.AUDIT && lx > 0 && lx < 15 && ly > 0 && ly < 15 && lz > 0 && lz < 15)) continue;
-                boolean sunk = !unknown && c.fluid[id] > 0 && sunk(c.fluid, p, id);
-                if (sunk && !Backend.AUDIT) continue;
-                int before = out.data.vertexCount;
-                if (!unknown && kt[id] == Cubes.Cache.CUBE && tryEmitCube(c.shapes[id], p, lx, ly, lz, out) >= 0) continue;
-                // ChunkRendererMultiDraw.renderBlock
-                out.setLightmapCoord2i(15, 15);
-                out.setColor4i(255, 255, 255, 255);
-                out.setTextureUV(0.0, 0.0);
-                out.setShade1i(255);
-                c.models[id].render(out, activeWorld, pos.set(baseX + lx, baseY + ly, baseZ + lz));
-                if (sunk && out.data.vertexCount != before) throw new AssertionError("a fluid block with no open side was drawn");
+        for (int ly = 0; ly < 16; ly++)
+            for (int lz = 0; lz < 16; lz++) {
+                int row = (ly + 1) * Y + (lz + 1) * Z + 1;
+                for (int lx = 0; lx < 16; lx++) {
+                    int p = row + lx, id = rawIds[p];
+                    if (id == 0 || lt[id] != pass + 1 || (ft[id] & Cubes.Cache.HOLLOW) != 0) continue;
+                    if (!unknown
+                            && (k[p - 1] & k[p + 1] & k[p - Z] & k[p + Z] & k[p - Y] & k[p + Y]) == 1
+                            && ct[id] == 1
+                            && !(Backend.AUDIT && lx > 0 && lx < 15 && ly > 0 && ly < 15 && lz > 0 && lz < 15))
+                        continue;
+                    boolean sunk = !unknown && c.fluid[id] > 0 && sunk(c.fluid, p, id);
+                    if (sunk && !Backend.AUDIT) continue;
+                    int before = out.data.vertexCount;
+                    if (!unknown && kt[id] == Cubes.Cache.CUBE && tryEmitCube(c.shapes[id], p, lx, ly, lz, out) >= 0)
+                        continue;
+                    // ChunkRendererMultiDraw.renderBlock
+                    out.setLightmapCoord2i(15, 15);
+                    out.setColor4i(255, 255, 255, 255);
+                    out.setTextureUV(0.0, 0.0);
+                    out.setShade1i(255);
+                    c.models[id].render(out, activeWorld, pos.set(baseX + lx, baseY + ly, baseZ + lz));
+                    if (sunk && out.data.vertexCount != before)
+                        throw new AssertionError("a fluid block with no open side was drawn");
+                }
             }
-        }
     }
 
     /** Whether a fluid has more of itself above, and that or a full block on every other side. */
     private boolean sunk(byte[] fluid, int p, int id) {
         byte own = fluid[id];
-        return fluid[rawIds[p + Y]] == own && closed(own, fluid[rawIds[p - Y]]) && closed(own, fluid[rawIds[p - 1]])
-                && closed(own, fluid[rawIds[p + 1]]) && closed(own, fluid[rawIds[p - Z]]) && closed(own, fluid[rawIds[p + Z]]);
+        return fluid[rawIds[p + Y]] == own
+                && closed(own, fluid[rawIds[p - Y]])
+                && closed(own, fluid[rawIds[p - 1]])
+                && closed(own, fluid[rawIds[p + 1]])
+                && closed(own, fluid[rawIds[p - Z]])
+                && closed(own, fluid[rawIds[p + Z]]);
     }
 
-    private static boolean closed(byte own, byte other) { return other == own || other == Cubes.Cache.WALL; }
+    private static boolean closed(byte own, byte other) {
+        return other == own || other == Cubes.Cache.WALL;
+    }
 
     private int tryEmitCube(Shape shape, int p, int lx, int ly, int lz, TessellatorTerrainImpl out) {
         byte[] k = kind;
@@ -561,9 +622,16 @@ public final class MixedEmitter {
             if (nk != 0) return -1;
             if (useAo) {
                 int up = f.up(), left = f.left();
-                if (((k[q + up] | k[q - up] | k[q + left] | k[q - left]
-                        | k[q + up + left] | k[q + up - left] | k[q - up + left] | k[q - up - left]) & 2) != 0)
-                    return -1;
+                if (((k[q + up]
+                                        | k[q - up]
+                                        | k[q + left]
+                                        | k[q - left]
+                                        | k[q + up + left]
+                                        | k[q + up - left]
+                                        | k[q - up + left]
+                                        | k[q - up - left])
+                                & 2)
+                        != 0) return -1;
             }
             mask |= 1 << fi;
         }
@@ -586,7 +654,7 @@ public final class MixedEmitter {
         byte[] lv = lights;
         byte centerLight = lv[q];
         int base = dst.position();
-        long tint = rgb << 32 | (long)f.nx() << 56;
+        long tint = rgb << 32 | (long) f.nx() << 56;
         int normals = (f.ny() & 255) | (f.nz() & 255) << 8;
         var corners = f.corners();
         for (int c = 0; c < 4; c++) {
@@ -598,14 +666,18 @@ public final class MixedEmitter {
                 boolean a = k[q + side] != 0, b = k[q + vertical] != 0;
                 boolean diagonal = (a && b) || k[q + side + vertical] != 0;
                 shade = (4 - (a ? 1 : 0) - (b ? 1 : 0) - (diagonal ? 1 : 0)) * 255 / 4;
-                light = LightIndexHelper.avg(light, a ? light : lv[q + side],
-                        b ? light : lv[q + vertical], diagonal ? light : lv[q + side + vertical]);
+                light = LightIndexHelper.avg(
+                        light,
+                        a ? light : lv[q + side],
+                        b ? light : lv[q + vertical],
+                        diagonal ? light : lv[q + side + vertical]);
             }
             Vertex v = corners.get(c);
-            long xy = (Float.floatToRawIntBits(rx + v.x()) & 0xffffffffL) | (long)Float.floatToRawIntBits(ry + v.y()) << 32;
+            long xy = (Float.floatToRawIntBits(rx + v.x()) & 0xffffffffL)
+                    | (long) Float.floatToRawIntBits(ry + v.y()) << 32;
             long zn = (Float.floatToRawIntBits(rz + v.z()) & 0xffffffffL) | tint;
             int rawV = Float.floatToRawIntBits(v.v());
-            long uv = normals | (Float.floatToRawIntBits(v.u()) & 0xffffffffL) << 16 | (long)rawV << 48;
+            long uv = normals | (Float.floatToRawIntBits(v.u()) & 0xffffffffL) << 16 | (long) rawV << 48;
             int tail = (rawV >>> 16) | shade << 16 | (light & 255) << 24;
             int off = base + (c == 3 ? 140 : c * 28);
             putVertex(dst, off, xy, zn, uv, tail);

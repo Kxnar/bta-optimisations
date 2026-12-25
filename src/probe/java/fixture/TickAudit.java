@@ -1,10 +1,10 @@
 package fixture;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.io.*;
 import java.lang.reflect.*;
 import java.security.*;
 import java.util.HexFormat;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePosc;
@@ -23,7 +23,9 @@ public final class TickAudit {
             out.writeInt(pos.z());
             out.writeBoolean(random);
             callbacks++;
-        } catch (IOException e) { throw new UncheckedIOException(e); }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     static void verify(Minecraft mc) throws Exception {
@@ -40,7 +42,7 @@ public final class TickAudit {
         world.rand.setSeed(0xc0ffee);
         Method tick = World.class.getDeclaredMethod("updateBlocksAndPlayCaveSounds");
         tick.setAccessible(true);
-        var positions = (LongOpenHashSet)Scenario.field(world, "positionsToUpdate");
+        var positions = (LongOpenHashSet) Scenario.field(world, "positionsToUpdate");
         callbacks = 0;
         out = new DataOutputStream(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
         try {
@@ -48,7 +50,7 @@ public final class TickAudit {
                 player.x = iteration >= 8 && iteration < 20 ? -0.25 : x;
                 tick.invoke(world);
                 if (positions.size() != 361) throw new AssertionError("tick footprint");
-                for (var it = positions.iterator(); it.hasNext();) out.writeLong(it.nextLong());
+                for (var it = positions.iterator(); it.hasNext(); ) out.writeLong(it.nextLong());
                 out.writeInt(seed.getInt(world));
                 out.writeInt(cave.getInt(world));
                 out.writeLong(world.rand.nextLong());

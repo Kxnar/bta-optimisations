@@ -6,9 +6,9 @@ import java.util.concurrent.*;
 
 /** One immutable serialized chunk at a time. Only the caller can publish a region buffer. */
 final class CompressionPage extends OutputStream {
-    private static final ThreadPoolExecutor WORKERS = new ThreadPoolExecutor(0, 2, 5, TimeUnit.SECONDS,
-            new SynchronousQueue<>(), job -> {
-                Thread worker = new Thread(null,job,"BTA close compression",0L,false);
+    private static final ThreadPoolExecutor WORKERS =
+            new ThreadPoolExecutor(0, 2, 5, TimeUnit.SECONDS, new SynchronousQueue<>(), job -> {
+                Thread worker = new Thread(null, job, "BTA close compression", 0L, false);
                 worker.setDaemon(true);
                 return worker;
             });
@@ -25,38 +25,41 @@ final class CompressionPage extends OutputStream {
 
     private void reserve(int size) throws IOException {
         if (closed || released) throw new IOException("Closed region page");
-        if (!streaming && size > data.length-n) {
-            output.write(data,0,n);
+        if (!streaming && size > data.length - n) {
+            output.write(data, 0, n);
             streaming = true;
         }
     }
 
-    @Override public void write(int b) throws IOException {
+    @Override
+    public void write(int b) throws IOException {
         reserve(1);
         if (streaming) output.write(b);
-        else data[n++] = (byte)b;
+        else data[n++] = (byte) b;
     }
 
-    @Override public void write(byte[] source, int start, int count) throws IOException {
-        Objects.checkFromIndexSize(start,count,source.length);
+    @Override
+    public void write(byte[] source, int start, int count) throws IOException {
+        Objects.checkFromIndexSize(start, count, source.length);
         reserve(count);
-        if (streaming) output.write(source,start,count);
+        if (streaming) output.write(source, start, count);
         else {
-            System.arraycopy(source,start,data,n,count);
+            System.arraycopy(source, start, data, n, count);
             n += count;
         }
     }
 
     // The data stream is private to saveChunk and is never externally flushed.
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         if (closed || released) return;
         closed = true;
         if (!streaming) {
             try {
-                job = CompletableFuture.runAsync(this::compress,WORKERS);
+                job = CompletableFuture.runAsync(this::compress, WORKERS);
                 return;
             } catch (RejectedExecutionException busy) {
-                output.write(data,0,n);
+                output.write(data, 0, n);
             }
         }
         output.finish();
@@ -64,9 +67,11 @@ final class CompressionPage extends OutputStream {
 
     private void compress() {
         try {
-            output.write(data,0,n);
+            output.write(data, 0, n);
             output.finish();
-        } catch (IOException e) { throw new CompletionException(e); }
+        } catch (IOException e) {
+            throw new CompletionException(e);
+        }
     }
 
     void complete(boolean publish) throws IOException {
@@ -82,7 +87,9 @@ final class CompressionPage extends OutputStream {
             Throwable cause = failure.getCause();
             if (cause instanceof Error error) throw error;
             if (cause instanceof IOException io) throw io;
-            throw new IOException("Chunk compression failed",cause);
-        } finally { output.abort(); }
+            throw new IOException("Chunk compression failed", cause);
+        } finally {
+            output.abort();
+        }
     }
 }

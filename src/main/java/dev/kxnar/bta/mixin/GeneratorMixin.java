@@ -7,11 +7,13 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** BTA starts this thread in the superclass constructor. The pipeline has its own workers. */
-@Mixin(value=ChunkProviderThreaded.ChunkGenThread.class,remap=false)
+@Mixin(value = ChunkProviderThreaded.ChunkGenThread.class, remap = false)
 abstract class GeneratorMixin {
-    @Shadow @Final private ChunkProviderThreaded chunkProvider;
+    @Shadow
+    @Final
+    private ChunkProviderThreaded chunkProvider;
 
-    @Inject(method="run",at=@At("HEAD"),cancellable=true,allow=1)
+    @Inject(method = "run", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$retire(CallbackInfo ci) {
         if (chunkProvider instanceof StreamProvider) ci.cancel();
     }

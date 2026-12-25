@@ -1,17 +1,15 @@
 package dev.kxnar.bta;
 
-import java.util.*;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.awt.image.BufferedImage;
 import java.nio.*;
-import net.minecraft.core.world.pos.ChunkPos;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.*;
 
 public final class Tests {
     static void fill(LongOpenHashSet set, int x, int z) {
         set.clear();
         for (int dx = -9; dx <= 9; dx++)
-            for (int dz = -9; dz <= 9; dz++)
-                set.add(((long)(x+dx) & 0xffffffffL) | ((long)(z+dz) << 32));
+            for (int dz = -9; dz <= 9; dz++) set.add(((long) (x + dx) & 0xffffffffL) | ((long) (z + dz) << 32));
     }
 
     public static void main(String[] args) throws Exception {
@@ -21,34 +19,36 @@ public final class Tests {
         dev.kxnar.bta.mesh.TerrainViewTests.run();
         LifecycleTests.run();
         NeonLifecycleTests.run();
-        byte[] scratch=PcmPages.packet(8192);
-        Arrays.fill(scratch,(byte)41);
-        assert PcmPages.packet(8192)==scratch && Arrays.equals(scratch,new byte[8192]);
-        assert PcmPages.packet(8193)!=scratch;
-        assert PcmPages.packet(262145)!=PcmPages.packet(262145);
-        var pages=new PcmPages();
+        byte[] scratch = PcmPages.packet(8192);
+        Arrays.fill(scratch, (byte) 41);
+        assert PcmPages.packet(8192) == scratch && Arrays.equals(scratch, new byte[8192]);
+        assert PcmPages.packet(8193) != scratch;
+        assert PcmPages.packet(262145) != PcmPages.packet(262145);
+        var pages = new PcmPages();
         pages.add(null);
-        assert pages.length()==-1 && pages.join()==null;
+        assert pages.length() == -1 && pages.join() == null;
         pages.add(new byte[0]);
-        assert pages.length()==0 && pages.join().length==0;
-        pages.add(new byte[]{1,2});
+        assert pages.length() == 0 && pages.join().length == 0;
+        pages.add(new byte[] {1, 2});
         pages.add(null);
-        pages.add(new byte[]{3});
-        assert Arrays.equals(pages.join(),new byte[]{1,2,3});
-        assert !PortalRange.outside(-1,0,0.5,0.5,-1);
-        assert !PortalRange.outside(1,0,Double.NaN,0.5,1);
-        assert PortalRange.outside(1,0,0.5,0.5,256);
-        assert !PortalRange.outside(1,0,0.5,0.5,Math.nextUp(256.0));
-        var portalRandom=new Random(222);
-        for (int i=0;i<12000;i++) {
-            int cx=portalRandom.nextInt(4000000)-2000000,cz=portalRandom.nextInt(4000000)-2000000;
-            double x=cx*16+portalRandom.nextDouble()*272-128, z=cz*16+portalRandom.nextDouble()*272-128;
-            double nearest=Double.POSITIVE_INFINITY;
-            for (int tx=0;tx<16;tx++) for (int tz=0;tz<16;tz++) {
-                double dx=cx*16+tx+0.5-x,dz=cz*16+tz+0.5-z;
-                nearest=Math.min(nearest,dx*dx+dz*dz);
-            }
-            assert !PortalRange.outside(cx,cz,x,z,Math.nextUp(nearest));
+        pages.add(new byte[] {3});
+        assert Arrays.equals(pages.join(), new byte[] {1, 2, 3});
+        assert !PortalRange.outside(-1, 0, 0.5, 0.5, -1);
+        assert !PortalRange.outside(1, 0, Double.NaN, 0.5, 1);
+        assert PortalRange.outside(1, 0, 0.5, 0.5, 256);
+        assert !PortalRange.outside(1, 0, 0.5, 0.5, Math.nextUp(256.0));
+        var portalRandom = new Random(222);
+        for (int i = 0; i < 12000; i++) {
+            int cx = portalRandom.nextInt(4000000) - 2000000, cz = portalRandom.nextInt(4000000) - 2000000;
+            double x = cx * 16 + portalRandom.nextDouble() * 272 - 128,
+                    z = cz * 16 + portalRandom.nextDouble() * 272 - 128;
+            double nearest = Double.POSITIVE_INFINITY;
+            for (int tx = 0; tx < 16; tx++)
+                for (int tz = 0; tz < 16; tz++) {
+                    double dx = cx * 16 + tx + 0.5 - x, dz = cz * 16 + tz + 0.5 - z;
+                    nearest = Math.min(nearest, dx * dx + dz * dz);
+                }
+            assert !PortalRange.outside(cx, cz, x, z, Math.nextUp(nearest));
         }
         ArchiveTest.run();
         AtlasTests.run();
@@ -68,33 +68,34 @@ public final class Tests {
         CompatTests.run();
         PaceTests.run();
         dev.kxnar.bta.vk.RecipesTests.run();
-        var ranges=new Random(971);
-        for (int i=0;i<300000;i++) {
-            double x=ranges.nextInt(64000000)-32000000;
-            double a=x-(i%5==0 ? 0 : ranges.nextDouble()*20);
-            double b=x+(i%3==0 ? 0 : ranges.nextDouble()*20);
-            int mask=ItemGrid.coverage(a,b);
-            assert (mask & ItemGrid.coverage(a,a))!=0;
-            assert (mask & ItemGrid.coverage(b,b))!=0;
-            assert (mask & ItemGrid.coverage(x,x))!=0;
-            assert (ItemGrid.coverage(a,x)&ItemGrid.coverage(x,b))!=0;
+        var ranges = new Random(971);
+        for (int i = 0; i < 300000; i++) {
+            double x = ranges.nextInt(64000000) - 32000000;
+            double a = x - (i % 5 == 0 ? 0 : ranges.nextDouble() * 20);
+            double b = x + (i % 3 == 0 ? 0 : ranges.nextDouble() * 20);
+            int mask = ItemGrid.coverage(a, b);
+            assert (mask & ItemGrid.coverage(a, a)) != 0;
+            assert (mask & ItemGrid.coverage(b, b)) != 0;
+            assert (mask & ItemGrid.coverage(x, x)) != 0;
+            assert (ItemGrid.coverage(a, x) & ItemGrid.coverage(x, b)) != 0;
         }
-        assert ItemGrid.coverage(-.001,0)==32769;
-        assert ItemGrid.coverage(15.25,17)==32771;
-        assert ItemGrid.coverage(-16,-2)==32767;
-        assert ItemGrid.coverage(0,1)==3;
-        assert ItemGrid.coverage(0.5,0.5)==1;
-        assert ItemGrid.coverage(0,16)==65535;
-        assert ItemGrid.coverage(0,Double.NaN)==65535;
-        assert ItemGrid.coverage(1,-1)==65535;
-        assert ItemGrid.coverage(-Double.MAX_VALUE,Double.MAX_VALUE)==65535;
+        assert ItemGrid.coverage(-.001, 0) == 32769;
+        assert ItemGrid.coverage(15.25, 17) == 32771;
+        assert ItemGrid.coverage(-16, -2) == 32767;
+        assert ItemGrid.coverage(0, 1) == 3;
+        assert ItemGrid.coverage(0.5, 0.5) == 1;
+        assert ItemGrid.coverage(0, 16) == 65535;
+        assert ItemGrid.coverage(0, Double.NaN) == 65535;
+        assert ItemGrid.coverage(1, -1) == 65535;
+        assert ItemGrid.coverage(-Double.MAX_VALUE, Double.MAX_VALUE) == 65535;
         System.out.println("Conservative moving-item cells and 300,000 signed intervals passed");
         Random r = new Random(12345);
         Sectors sectors = new Sectors(32);
         ArrayList<Boolean> regular = new ArrayList<>();
         for (int i = 0; i < 50000; i++) {
             if (i % 19 == 0) {
-                sectors.add(false); regular.add(false);
+                sectors.add(false);
+                regular.add(false);
             } else {
                 int k = r.nextInt(regular.size());
                 boolean free = r.nextInt(20) == 0;
@@ -106,7 +107,10 @@ public final class Tests {
         ParticleList<Integer> layer = new ParticleList<>();
         ArrayList<Integer> expected = new ArrayList<>();
         for (int pass = 0; pass < 500; pass++) {
-            for (int j = 0; j < 400; j++) { layer.add(j); expected.add(j); }
+            for (int j = 0; j < 400; j++) {
+                layer.add(j);
+                expected.add(j);
+            }
             for (int i = 0; i < expected.size(); i++) {
                 assert expected.get(i).equals(layer.get(i));
                 if (r.nextBoolean()) {
@@ -116,11 +120,15 @@ public final class Tests {
                 if (r.nextInt(47) == 0 && !expected.isEmpty()) {
                     int k = r.nextInt(expected.size());
                     assert expected.remove(k).equals(layer.remove(k));
-                    layer.add(-1); expected.add(-1);
+                    layer.add(-1);
+                    expected.add(-1);
                 }
                 assert layer.size() == expected.size();
             }
-            if (pass % 13 == 0) { layer.clear(); expected.clear(); }
+            if (pass % 13 == 0) {
+                layer.clear();
+                expected.clear();
+            }
             layer.compact();
             assert expected.equals(layer);
         }
@@ -129,19 +137,26 @@ public final class Tests {
             BufferedImage image = new BufferedImage(157, 109, BufferedImage.TYPE_INT_ARGB);
             for (int i = 0; i < 157; i++) for (int j = 0; j < 109; j++) image.setRGB(i, j, r.nextInt());
             var crop = image.getSubimage(7, 4, 113, 82);
-            ByteBuffer output = ByteBuffer.allocateDirect(4*157*109).order(order);
+            ByteBuffer output = ByteBuffer.allocateDirect(4 * 157 * 109).order(order);
             Pixels.write(crop, output);
             output.order(ByteOrder.BIG_ENDIAN);
-            for (int j = 0; j < 82; j++) for (int i = 0; i < 113; i++)
-                assert output.getInt() == Integer.rotateLeft(crop.getRGB(i, j), 8);
+            for (int j = 0; j < 82; j++)
+                for (int i = 0; i < 113; i++) assert output.getInt() == Integer.rotateLeft(crop.getRGB(i, j), 8);
             assert !output.hasRemaining();
         }
         StableCentre centre = new StableCentre();
         LongOpenHashSet stock = new LongOpenHashSet(), cached = new LongOpenHashSet();
         int x = 0, z = 0, hits = 0;
         for (int i = 0; i < 5000; i++) {
-            if (i % 13 == 0) { x = r.nextInt(); z = r.nextInt(); }
-            if (i % 103 == 0) { centre.invalidate(); stock.clear(); cached.clear(); }
+            if (i % 13 == 0) {
+                x = r.nextInt();
+                z = r.nextInt();
+            }
+            if (i % 103 == 0) {
+                centre.invalidate();
+                stock.clear();
+                cached.clear();
+            }
             fill(stock, x, z);
             if (!centre.reuse(x, z, cached.size())) fill(cached, x, z);
             else hits++;
@@ -165,11 +180,16 @@ public final class Tests {
         for (int i = 0; i < 50000; i++) {
             var entry = pool[r.nextInt(pool.length)];
             if (ordered.contains(entry)) assert drawn.remove(entry) == ordered.remove(entry);
-            else { drawn.add(entry); ordered.add(entry); }
+            else {
+                drawn.add(entry);
+                ordered.add(entry);
+            }
             assert drawn.size() == ordered.size();
         }
-        drawn.add(pool[0]); ordered.add(pool[0]);
-        drawn.add(pool[0]); ordered.add(pool[0]);
+        drawn.add(pool[0]);
+        ordered.add(pool[0]);
+        drawn.add(pool[0]);
+        ordered.add(pool[0]);
         assert drawn.equals(ordered);
         System.out.println("Archive, pixels, tick order and FIFO tests passed");
     }

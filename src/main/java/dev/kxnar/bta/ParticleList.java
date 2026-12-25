@@ -13,16 +13,17 @@ import java.util.Objects;
 public final class ParticleList<T> extends ObjectArrayList<T> {
     private int split, gap;
 
-    @Override public T get(int index) {
+    @Override
+    public T get(int index) {
         Objects.checkIndex(index, size);
         return a[index < split ? index : index + gap];
     }
 
-    @Override public T remove(int index) {
+    @Override
+    public T remove(int index) {
         Objects.checkIndex(index, size);
         if (index < split) compact();
-        if (gap != 0 && index != split)
-            System.arraycopy(a, split + gap, a, split, index - split);
+        if (gap != 0 && index != split) System.arraycopy(a, split + gap, a, split, index - split);
         T old = a[index + gap];
         a[index + gap] = null;
         split = index;
@@ -38,12 +39,14 @@ public final class ParticleList<T> extends ObjectArrayList<T> {
         split = gap = 0;
     }
 
-    @Override public boolean add(T item) {
+    @Override
+    public boolean add(T item) {
         compact();
         return super.add(item);
     }
 
-    @Override public void clear() {
+    @Override
+    public void clear() {
         Arrays.fill(a, 0, size + gap, null);
         split = gap = size = 0;
     }

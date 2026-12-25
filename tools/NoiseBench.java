@@ -25,9 +25,25 @@ public final class NoiseBench {
             for (int chunk = 0; chunk < 512; chunk++) {
                 for (int octave = 0; octave < 16; octave++) {
                     double scale = 684.412 / (1 << octave);
-                    PerlinFast.addRegion(permutations[octave], 21.5, 105.111, 79.439,
-                            false, false, false, out, (chunk % 32 - 16) * 4, 0, (chunk / 32 - 8) * 4,
-                            5, 33, 5, scale, scale, scale, 1 << octave);
+                    PerlinFast.addRegion(
+                            permutations[octave],
+                            21.5,
+                            105.111,
+                            79.439,
+                            false,
+                            false,
+                            false,
+                            out,
+                            (chunk % 32 - 16) * 4,
+                            0,
+                            (chunk / 32 - 8) * 4,
+                            5,
+                            33,
+                            5,
+                            scale,
+                            scale,
+                            scale,
+                            1 << octave);
                 }
             }
             long elapsed = System.nanoTime() - start;

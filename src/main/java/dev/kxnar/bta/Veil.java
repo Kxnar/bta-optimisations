@@ -11,32 +11,36 @@ public final class Veil {
     private Veil() {}
 
     /** Longest time to leave it up, in nanoseconds. */
-    private static final long MOST=Long.getLong("btaopt.veilMillis",1500)*1_000_000;
+    private static final long MOST = Long.getLong("btaopt.veilMillis", 1500) * 1_000_000;
     /** It goes once no frame has taken longer than this for that long. That includes a few ticks. */
-    private static final long SHORT=16_000_000,CALM=250_000_000;
+    private static final long SHORT = 16_000_000, CALM = 250_000_000;
 
     private static boolean down;
-    private static long since,last,calm;
+    private static long since, last, calm;
 
     /** The game thread is done with loading a world. */
     public static void drop() {
-        if (MOST<=0) return;
-        down=true;
-        since=last=calm=System.nanoTime();
+        if (MOST <= 0) return;
+        down = true;
+        since = last = calm = System.nanoTime();
     }
 
     /** Before each frame of a world. */
     public static void frame() {
         if (!down) return;
-        long now=System.nanoTime();
-        if (now-last>SHORT) calm=now;
-        last=now;
+        long now = System.nanoTime();
+        if (now - last > SHORT) calm = now;
+        last = now;
         // What the world missed while it was loading it catches up on before anybody looks.
-        if (now-calm>CALM && !Slices.behind() || now-since>MOST) lift();
+        if (now - calm > CALM && !Slices.behind() || now - since > MOST) lift();
     }
 
-    public static void lift() { down=false; }
+    public static void lift() {
+        down = false;
+    }
 
     /** Whether to draw frames without showing them. */
-    public static boolean down() { return down; }
+    public static boolean down() {
+        return down;
+    }
 }

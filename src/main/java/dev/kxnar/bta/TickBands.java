@@ -3,8 +3,11 @@ package dev.kxnar.bta;
 /** One conservative bit for each four consecutive 16 by 16 planes. */
 public interface TickBands {
     long btaopt$bands();
+
     void btaopt$include(long bits);
+
     void btaopt$seed(long bits);
+
     void btaopt$resetBands();
 
     static int flags(short[] blocks, boolean[] ticks) {
@@ -12,7 +15,7 @@ public interface TickBands {
         if (blocks.length != 4096) return 15;
         int mask = 0;
         for (int group = 0; group < 4; ++group) {
-            for (int i = group << 10, end = i+1024; i < end; ++i) {
+            for (int i = group << 10, end = i + 1024; i < end; ++i) {
                 if (ticks[blocks[i] & 0x3fff]) {
                     mask |= 1 << group;
                     break;
@@ -31,5 +34,7 @@ public interface TickBands {
     }
 
     /** Exact three steps of World.updateLCG = updateLCG * 3 + 1013904223. */
-    static int skip3(int lcg) { return lcg * 27 + (1013904223 * 13); }
+    static int skip3(int lcg) {
+        return lcg * 27 + (1013904223 * 13);
+    }
 }

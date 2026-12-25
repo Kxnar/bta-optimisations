@@ -13,81 +13,140 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
 
 abstract class FinalSaveMixin {
-    @Mixin(value=ScreenPause.class,remap=false)
-    static abstract class Pause {
-        @Redirect(method="buttonClicked",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/client/Minecraft;changeWorld(Lnet/minecraft/client/world/WorldClient;)V"),allow=1)
-        private void opt$leave(Minecraft mc,WorldClient destination) {
-            if (destination!=null || mc.isMultiplayerWorld()) mc.changeWorld(destination);
-            else FinalWrites.menu(mc.currentWorld,()->mc.changeWorld(null));
+    @Mixin(value = ScreenPause.class, remap = false)
+    abstract static class Pause {
+        @Redirect(
+                method = "buttonClicked",
+                at =
+                        @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/client/Minecraft;changeWorld(Lnet/minecraft/client/world/WorldClient;)V"),
+                allow = 1)
+        private void opt$leave(Minecraft mc, WorldClient destination) {
+            if (destination != null || mc.isMultiplayerWorld()) mc.changeWorld(destination);
+            else FinalWrites.menu(mc.currentWorld, () -> mc.changeWorld(null));
         }
     }
 
-    @Mixin(value=ChunkLoaderRegion.class,remap=false)
-    static abstract class Frame {
-        @Redirect(method="saveChunk",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/core/world/save/LevelData;getSizeOnDisk()J"),allow=1)
-        private long opt$size(LevelData level) { return FinalWrites.capturing() ? 0L : level.getSizeOnDisk(); }
+    @Mixin(value = ChunkLoaderRegion.class, remap = false)
+    abstract static class Frame {
+        @Redirect(
+                method = "saveChunk",
+                at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/save/LevelData;getSizeOnDisk()J"),
+                allow = 1)
+        private long opt$size(LevelData level) {
+            return FinalWrites.capturing() ? 0L : level.getSizeOnDisk();
+        }
 
-        @Redirect(method="saveChunk",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkOutputStream(Ljava/io/File;II)Ljava/io/DataOutputStream;"),allow=1)
-        private DataOutputStream opt$frame(File dir,int x,int z) { return FinalWrites.output(dir,x,z); }
+        @Redirect(
+                method = "saveChunk",
+                at =
+                        @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/core/world/save/mcregion/RegionFileCache;getChunkOutputStream(Ljava/io/File;II)Ljava/io/DataOutputStream;"),
+                allow = 1)
+        private DataOutputStream opt$frame(File dir, int x, int z) {
+            return FinalWrites.output(dir, x, z);
+        }
     }
 
-    @Mixin(value=RegionFile.class,remap=false)
-    static abstract class Receipt implements FinalWrites.Region {
-        @org.spongepowered.asm.mixin.Shadow protected abstract void write(int x,int z,byte[] data,int size);
+    @Mixin(value = RegionFile.class, remap = false)
+    abstract static class Receipt implements FinalWrites.Region {
+        @org.spongepowered.asm.mixin.Shadow
+        protected abstract void write(int x, int z, byte[] data, int size);
 
-        public void btaopt$publish(int x,int z,byte[] encoded) { write(x,z,encoded,encoded.length); }
+        public void btaopt$publish(int x, int z, byte[] encoded) {
+            write(x, z, encoded, encoded.length);
+        }
 
-        @Inject(method="setChunkTimestamp",at=@At("RETURN"),allow=1)
-        private void opt$commit(int x,int z,int stamp,CallbackInfo ci) { FinalWrites.committed(x,z); }
+        @Inject(method = "setChunkTimestamp", at = @At("RETURN"), allow = 1)
+        private void opt$commit(int x, int z, int stamp, CallbackInfo ci) {
+            FinalWrites.committed(x, z);
+        }
     }
 
-    @Mixin(value=RegionFileCache.class,remap=false)
-    static abstract class Read {
-        @Inject(method="getChunkInputStream",at=@At("HEAD"),allow=1)
-        private static void opt$read(CallbackInfoReturnable<DataInputStream> cir) { FinalWrites.await(); }
+    @Mixin(value = RegionFileCache.class, remap = false)
+    abstract static class Read {
+        @Inject(method = "getChunkInputStream", at = @At("HEAD"), allow = 1)
+        private static void opt$read(CallbackInfoReturnable<DataInputStream> cir) {
+            FinalWrites.await();
+        }
     }
 
-    @Mixin(value=LevelStorageBase.class,remap=false)
-    static abstract class Lock {
-        @Redirect(method={"saveLevelDataAndPlayerData","saveDimensionDataRaw"},at=@At(value="INVOKE",
-                target="Ljava/io/File;renameTo(Ljava/io/File;)Z",ordinal=1),require=2,allow=2)
-        private boolean opt$metadata(File from,File to) { return FinalWrites.rename(from,to); }
+    @Mixin(value = LevelStorageBase.class, remap = false)
+    abstract static class Lock {
+        @Redirect(
+                method = {"saveLevelDataAndPlayerData", "saveDimensionDataRaw"},
+                at = @At(value = "INVOKE", target = "Ljava/io/File;renameTo(Ljava/io/File;)Z", ordinal = 1),
+                require = 2,
+                allow = 2)
+        private boolean opt$metadata(File from, File to) {
+            return FinalWrites.rename(from, to);
+        }
 
-        @Redirect(method="save",at=@At(value="INVOKE",
-                target="Ljava/io/File;renameTo(Ljava/io/File;)Z"),allow=1)
-        private boolean opt$player(File from,File to) { return FinalWrites.rename(from,to); }
+        @Redirect(
+                method = "save",
+                at = @At(value = "INVOKE", target = "Ljava/io/File;renameTo(Ljava/io/File;)Z"),
+                allow = 1)
+        private boolean opt$player(File from, File to) {
+            return FinalWrites.rename(from, to);
+        }
 
-        @Inject(method="lockSession",at=@At("HEAD"),allow=1)
-        private void opt$lock(CallbackInfo ci) { FinalWrites.await(); }
+        @Inject(method = "lockSession", at = @At("HEAD"), allow = 1)
+        private void opt$lock(CallbackInfo ci) {
+            FinalWrites.await();
+        }
     }
 
-    @Mixin(value=SaveFormatBase.class,remap=false)
-    static abstract class Delete {
-        @Inject(method={"deleteSave","renameWorld"},at=@At("HEAD"),require=2,allow=2)
-        private void opt$modify(CallbackInfo ci) { FinalWrites.await(); }
+    @Mixin(value = SaveFormatBase.class, remap = false)
+    abstract static class Delete {
+        @Inject(
+                method = {"deleteSave", "renameWorld"},
+                at = @At("HEAD"),
+                require = 2,
+                allow = 2)
+        private void opt$modify(CallbackInfo ci) {
+            FinalWrites.await();
+        }
 
-        @Inject(method={"getLevelDataRaw","getDimensionDataRaw","getSaveFileList"},at=@At("HEAD"),require=3,allow=3)
-        private void opt$metadataRead(CallbackInfoReturnable<?> cir) { FinalWrites.await(); }
+        @Inject(
+                method = {"getLevelDataRaw", "getDimensionDataRaw", "getSaveFileList"},
+                at = @At("HEAD"),
+                require = 3,
+                allow = 3)
+        private void opt$metadataRead(CallbackInfoReturnable<?> cir) {
+            FinalWrites.await();
+        }
     }
 
-    @Mixin(value=SaveFormat19135.class,remap=false)
-    static abstract class Flush {
-        @Inject(method="flushCache",at=@At("HEAD"),allow=1)
-        private void opt$flush(CallbackInfo ci) { FinalWrites.await(); }
+    @Mixin(value = SaveFormat19135.class, remap = false)
+    abstract static class Flush {
+        @Inject(method = "flushCache", at = @At("HEAD"), allow = 1)
+        private void opt$flush(CallbackInfo ci) {
+            FinalWrites.await();
+        }
     }
 
-    @Mixin(value=Minecraft.class,remap=false)
-    static abstract class Client {
-        @Inject(method={"startWorld","createAndStartWorld","usePortal"},at=@At("HEAD"),require=3,allow=3)
-        private void opt$open(CallbackInfo ci) { FinalWrites.await(); }
+    @Mixin(value = Minecraft.class, remap = false)
+    abstract static class Client {
+        @Inject(
+                method = {"startWorld", "createAndStartWorld", "usePortal"},
+                at = @At("HEAD"),
+                require = 3,
+                allow = 3)
+        private void opt$open(CallbackInfo ci) {
+            FinalWrites.await();
+        }
 
-        @Inject(method="shutdownMinecraftApplet",at=@At("HEAD"),allow=1)
+        @Inject(method = "shutdownMinecraftApplet", at = @At("HEAD"), allow = 1)
         private void opt$exit(CallbackInfo ci) {
-            try { FinalWrites.await(); }
-            catch (IllegalStateException failed) { failed.printStackTrace(); }
+            try {
+                FinalWrites.await();
+            } catch (IllegalStateException failed) {
+                failed.printStackTrace();
+            }
         }
     }
 }

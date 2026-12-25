@@ -1,42 +1,71 @@
 package dev.kxnar.bta.mixin;
 
-import java.util.Arrays;
 import dev.kxnar.bta.site.SiteWorld;
-import net.minecraft.core.world.chunk.Chunk;
-import org.spongepowered.asm.mixin.injection.callback.*;
+import java.util.Arrays;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.biome.Biome;
 import net.minecraft.core.world.biome.provider.*;
+import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.generate.chunk.ChunkGenerator;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.*;
 
-@Mixin(value=ChunkGenerator.class, remap=false)
+@Mixin(value = ChunkGenerator.class, remap = false)
 abstract class ClimateMixin {
-    @Shadow @Final protected World world;
-    @Unique private static final ThreadLocal<Chunk> opt$building = new ThreadLocal<>();
+    @Shadow
+    @Final
+    protected World world;
 
-    @Redirect(method="generate", at=@At(value="NEW", target="(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"), allow=1)
+    @Unique
+    private static final ThreadLocal<Chunk> opt$building = new ThreadLocal<>();
+
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "NEW",
+                            target = "(Lnet/minecraft/core/world/World;II)Lnet/minecraft/core/world/chunk/Chunk;"),
+            allow = 1)
     private Chunk opt$chunk(World w, int x, int z) {
         Chunk c = dev.kxnar.bta.site.Stock.chunk(w, x, z);
         opt$building.set(c);
         return c;
     }
 
-    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getTemperatures([DIIII)[D"), allow=1)
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getTemperatures([DIIII)[D"),
+            allow = 1)
     private double[] opt$temp(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
         Chunk c = opt$building.get();
         return provider.getTemperatures(c != null ? c.temperature : out, x, z, xs, zs);
     }
 
-    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getHumidities([DIIII)[D"), allow=1)
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getHumidities([DIIII)[D"),
+            allow = 1)
     private double[] opt$humid(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
         Chunk c = opt$building.get();
         return provider.getHumidities(c != null ? c.humidity : out, x, z, xs, zs);
     }
 
-    @Redirect(method="generate", at=@At(value="INVOKE", target="Lnet/minecraft/core/world/biome/provider/BiomeProvider;getVarieties([DIIII)[D"), allow=1)
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getVarieties([DIIII)[D"),
+            allow = 1)
     private double[] opt$variety(BiomeProvider provider, double[] out, int x, int z, int xs, int zs) {
         Chunk c = opt$building.get();
         opt$building.set(null);
@@ -44,53 +73,87 @@ abstract class ClimateMixin {
     }
 
     // A worker lights the finished column in one pass once its neighbours are decorated.
-    @Redirect(method="generate",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/core/world/chunk/Chunk;recalcHeightmapAndLightmap()V"),allow=1)
+    @Redirect(
+            method = "generate",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/chunk/Chunk;recalcHeightmapAndLightmap()V"),
+            allow = 1)
     private void opt$sky(Chunk chunk) {
         if (world instanceof SiteWorld) chunk.recalcHeightmapOnly();
         else chunk.recalcHeightmapAndLightmap();
     }
-    @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+
+    @Unique
+    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     // generate() populates the three private arrays immediately before its section loop.
     // The stock overworld provider would evaluate the very same 2D noise a further 16 times.
-    @Redirect(method="generate", at=@At(value="INVOKE", target=
-        "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getBiomes([Lnet/minecraft/core/world/biome/Biome;[D[D[DIIIIII)[Lnet/minecraft/core/world/biome/Biome;"), allow=1)
-    private Biome[] opt$columns(BiomeProvider provider, Biome[] out, double[] heat, double[] humidity, double[] variety,
-                                int x, int y, int z, int width, int height, int depth) {
-        if (provider.getClass() != BiomeProviderOverworld.class || world.getClass() != WorldClient.class && !(world instanceof SiteWorld)
-                || width != 16 || height != 2 || depth != 16)
-            return provider.getBiomes(out, heat, humidity, variety, x, y, z, width, height, depth);
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/world/biome/provider/BiomeProvider;getBiomes([Lnet/minecraft/core/world/biome/Biome;[D[D[DIIIIII)[Lnet/minecraft/core/world/biome/Biome;"),
+            allow = 1)
+    private Biome[] opt$columns(
+            BiomeProvider provider,
+            Biome[] out,
+            double[] heat,
+            double[] humidity,
+            double[] variety,
+            int x,
+            int y,
+            int z,
+            int width,
+            int height,
+            int depth) {
+        if (provider.getClass() != BiomeProviderOverworld.class
+                || world.getClass() != WorldClient.class && !(world instanceof SiteWorld)
+                || width != 16
+                || height != 2
+                || depth != 16) return provider.getBiomes(out, heat, humidity, variety, x, y, z, width, height, depth);
         for (int dy = 0; dy < 2; dy++) {
             // Java shifts the sum, including the section origin.
             double altitude = world.getWorldType().getYPercentage(world, (y + dy) << 3);
-            for (int dx = 0; dx < 16; dx++) for (int dz = 0; dz < 16; dz++) {
-                int sample = dx * 16 + dz;
-                out[dy * 256 + dz * 16 + dx] = provider.lookupBiome(
-                        heat[sample], humidity[sample], altitude, variety[sample]);
-            }
+            for (int dx = 0; dx < 16; dx++)
+                for (int dz = 0; dz < 16; dz++) {
+                    int sample = dx * 16 + dz;
+                    out[dy * 256 + dz * 16 + dx] =
+                            provider.lookupBiome(heat[sample], humidity[sample], altitude, variety[sample]);
+                }
         }
         if (opt$audit) {
             double[] a = heat.clone(), b = humidity.clone(), c = variety.clone();
             Biome[] check = provider.getBiomes(null, a, b, c, x, y, z, width, height, depth);
-            if (!Arrays.equals(a, heat) || !Arrays.equals(b, humidity) || !Arrays.equals(c, variety)
+            if (!Arrays.equals(a, heat)
+                    || !Arrays.equals(b, humidity)
+                    || !Arrays.equals(c, variety)
                     || !Arrays.equals(check, out)) throw new AssertionError("climate drift");
         }
         return out;
     }
 
-    @Unique private Biome opt$biome;
-    @Unique private int opt$id;
+    @Unique
+    private Biome opt$biome;
+
+    @Unique
+    private int opt$id;
 
     // BTA searches its list of biomes for each of the 8192 cells.
-    @Redirect(method="generate",at=@At(value="INVOKE",target=
-            "Lnet/minecraft/core/data/registry/Registry;getNumericIdOfItem(Ljava/lang/Object;)I"),allow=1)
-    private int opt$number(net.minecraft.core.data.registry.Registry<Object> registry,Object item) {
+    @Redirect(
+            method = "generate",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/data/registry/Registry;getNumericIdOfItem(Ljava/lang/Object;)I"),
+            allow = 1)
+    private int opt$number(net.minecraft.core.data.registry.Registry<Object> registry, Object item) {
         // A worker owns its generator.
         if (!(world instanceof SiteWorld)) return registry.getNumericIdOfItem(item);
-        if (item!=opt$biome || item==null) {
-            opt$id=registry.getNumericIdOfItem(item);
-            opt$biome=(Biome)item;
+        if (item != opt$biome || item == null) {
+            opt$id = registry.getNumericIdOfItem(item);
+            opt$biome = (Biome) item;
         }
         return opt$id;
     }

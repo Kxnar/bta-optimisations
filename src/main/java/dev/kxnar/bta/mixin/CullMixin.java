@@ -11,19 +11,30 @@ import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** {@link TerrainView} decides what is drawn, once every section and the grid are up to date. */
-@Mixin(value=RenderGlobal.class, remap=false)
+@Mixin(value = RenderGlobal.class, remap = false)
 abstract class CullMixin {
-    @Inject(method="cull", at=@At("HEAD"), cancellable=true, allow=1)
-    private void opt$cull(CameraFrustum frustum, float partial, CallbackInfo ci) { ci.cancel(); }
+    @Inject(method = "cull", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$cull(CameraFrustum frustum, float partial, CallbackInfo ci) {
+        ci.cancel();
+    }
 
-    @Mixin(value=TerrainRendererMultiDraw.class, remap=false)
-    static abstract class Lists {
-        @Shadow @Final private Vector3d renderPos;
+    @Mixin(value = TerrainRendererMultiDraw.class, remap = false)
+    abstract static class Lists {
+        @Shadow
+        @Final
+        private Vector3d renderPos;
 
-        @Inject(method="renderSolidTerrain", allow=1, at=@At(value="INVOKE", ordinal=0,
-                target="Lnet/minecraft/client/render/tessellator/TessellatorTerrainImpl$TerrainVertexConfig;enable(II)V"))
+        @Inject(
+                method = "renderSolidTerrain",
+                allow = 1,
+                at =
+                        @At(
+                                value = "INVOKE",
+                                ordinal = 0,
+                                target =
+                                        "Lnet/minecraft/client/render/tessellator/TessellatorTerrainImpl$TerrainVertexConfig;enable(II)V"))
         private void opt$view(float t, CallbackInfo ci) {
-            TerrainView.MAIN.look(Minecraft.getMinecraft().currentWorld,renderPos.x,renderPos.y,renderPos.z);
+            TerrainView.MAIN.look(Minecraft.getMinecraft().currentWorld, renderPos.x, renderPos.y, renderPos.z);
             Meshes.reveal();
         }
     }

@@ -20,13 +20,29 @@ public final class DrawEntries<E> extends AbstractList<E> {
         return ordinary;
     }
 
-    public int size() { return ordinary == null ? entries.size() : ordinary.size(); }
+    public int size() {
+        return ordinary == null ? entries.size() : ordinary.size();
+    }
 
     // An indexed access, duplicate entry or external mutation needs all List semantics.
-    public E get(int index) { return list().get(index); }
-    public E set(int index, E value) { return list().set(index, value); }
-    public void add(int index, E value) { list().add(index, value); modCount++; }
-    public E remove(int index) { E old = list().remove(index); modCount++; return old; }
+    public E get(int index) {
+        return list().get(index);
+    }
+
+    public E set(int index, E value) {
+        return list().set(index, value);
+    }
+
+    public void add(int index, E value) {
+        list().add(index, value);
+        modCount++;
+    }
+
+    public E remove(int index) {
+        E old = list().remove(index);
+        modCount++;
+        return old;
+    }
 
     public boolean add(E value) {
         if (ordinary != null || !entries.add(value)) list().add(value);

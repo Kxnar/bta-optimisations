@@ -41,7 +41,8 @@ final class ArchiveTest {
                 assert Files.exists(next.getPath("/textures/second.png"));
                 assert !Files.exists(next.getPath("/textures/first.png"));
             }
-            try (var mounted = FileSystems.newFileSystem(uri, Map.of()); var walk = new ArchiveWalk()) {
+            try (var mounted = FileSystems.newFileSystem(uri, Map.of());
+                    var walk = new ArchiveWalk()) {
                 try {
                     ArchiveWalk.open(uri, Map.of());
                     throw new AssertionError("Unexpectedly shadowed an existing mount");

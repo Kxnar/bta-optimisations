@@ -17,15 +17,15 @@ import net.minecraft.core.world.settings.WorldConfiguration;
  * whole thing stops as soon as a real world opens.
  */
 public final class Rehearsal implements Crew.Source {
-    private static final int REACH=Integer.getInteger("btaopt.rehearsal",8);
-    private static final int CROWD=Math.max(1,Crew.SIZE/2);
+    private static final int REACH = Integer.getInteger("btaopt.rehearsal", 8);
+    private static final int CROWD = Math.max(1, Crew.SIZE / 2);
     private static Rehearsal running;
 
-    private final Map<Long,Chunk> columns=new HashMap<>();
-    private final ArrayDeque<Chunk[]> ready=new ArrayDeque<>();
+    private final Map<Long, Chunk> columns = new HashMap<>();
+    private final ArrayDeque<Chunk[]> ready = new ArrayDeque<>();
     private Pipeline pipeline;
     private World world;
-    private int busy,left=(2*REACH-1)*(2*REACH-1);
+    private int busy, left = (2 * REACH - 1) * (2 * REACH - 1);
     private volatile boolean over;
     private boolean started;
 
@@ -34,57 +34,59 @@ public final class Rehearsal implements Crew.Source {
         // Links a hundred lambdas, otherwise in the tick that has the first particle.
         net.minecraft.client.render.particle.ParticleDispatcher.getInstance();
         // Without our chunk pipeline there is nothing to rehearse.
-        if (REACH<2 || running!=null || !SiteHooks.class.isAssignableFrom(World.class)) return;
-        running=new Rehearsal();
+        if (REACH < 2 || running != null || !SiteHooks.class.isAssignableFrom(World.class)) return;
+        running = new Rehearsal();
         Stock.fill();
         Crew.join(running);
     }
 
     /** A real world is about to be made. */
     public static void end() {
-        var r=running;
-        if (r!=null && !r.over) r.finish();
+        var r = running;
+        if (r != null && !r.over) r.finish();
     }
 
     private void finish() {
-        over=true;
+        over = true;
         Crew.leave(this);
         // World construction is not safe on two threads, so wait for that part.
-        synchronized (SiteWorld.class) {}
+        synchronized (SiteWorld.class) {
+        }
         Pipeline p;
         synchronized (this) {
-            p=pipeline;
+            p = pipeline;
             columns.clear();
             ready.clear();
         }
-        if (p!=null) p.abandon();
+        if (p != null) p.abandon();
     }
 
-    @Override public boolean work(Worker worker,int band) {
+    @Override
+    public boolean work(Worker worker, int band) {
         // Behind everything that a real world asks for.
-        if (band!=Crew.IDLE || over) return false;
+        if (band != Crew.IDLE || over) return false;
         Chunk[] near;
         synchronized (this) {
-            if (busy>=(started?CROWD:1)) return false;
+            if (busy >= (started ? CROWD : 1)) return false;
             busy++;
-            near=ready.poll();
+            near = ready.poll();
         }
         try {
             if (!started) open();
-            else if (near!=null) mesh(worker,near);
-            else if (!pipeline.work(worker,Crew.NORMAL)) return false;
+            else if (near != null) mesh(worker, near);
+            else if (!pipeline.work(worker, Crew.NORMAL)) return false;
             else collect();
             return true;
         } catch (Throwable failure) {
             // It only exists to save time. The real world reports real problems.
-            System.getLogger("BTA Optimisations").log(System.Logger.Level.DEBUG,"Rehearsal stopped",failure);
+            System.getLogger("BTA Optimisations").log(System.Logger.Level.DEBUG, "Rehearsal stopped", failure);
             finish();
             return true;
         } finally {
             boolean done;
             synchronized (this) {
                 busy--;
-                done=left<=0 && ready.isEmpty();
+                done = left <= 0 && ready.isEmpty();
             }
             if (done && !over) finish();
             else Crew.wake();
@@ -94,45 +96,64 @@ public final class Rehearsal implements Crew.Source {
     private void open() {
         synchronized (SiteWorld.class) {
             if (over) return;
-            var config=new WorldConfiguration();
+            var config = new WorldConfiguration();
             config.setWorldName("Rehearsal");
             config.setNumericSeed(1);
-            world=new Stage(config);
-            pipeline=Pipeline.offstage(world,REACH);
-            started=true;
+            world = new Stage(config);
+            pipeline = Pipeline.offstage(world, REACH);
+            started = true;
         }
     }
 
     private synchronized void collect() {
-        for (Pipeline.Cell cell;(cell=pipeline.next())!=null;) {
-            Chunk c=cell.chunk();
-            columns.put(key(c.pos.x,c.pos.z),c);
-            for (int dz=-1;dz<=1;dz++) for (int dx=-1;dx<=1;dx++) {
-                var near=new Chunk[9];
-                int found=0;
-                for (int i=0;i<9;i++) {
-                    near[i]=columns.get(key(c.pos.x+dx+i%3-1,c.pos.z+dz+i/3-1));
-                    if (near[i]!=null) found++;
+        for (Pipeline.Cell cell; (cell = pipeline.next()) != null; ) {
+            Chunk c = cell.chunk();
+            columns.put(key(c.pos.x, c.pos.z), c);
+            for (int dz = -1; dz <= 1; dz++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    var near = new Chunk[9];
+                    int found = 0;
+                    for (int i = 0; i < 9; i++) {
+                        near[i] = columns.get(key(c.pos.x + dx + i % 3 - 1, c.pos.z + dz + i / 3 - 1));
+                        if (near[i] != null) found++;
+                    }
+                    if (found == 9) ready.add(near);
                 }
-                if (found==9) ready.add(near);
-            }
         }
     }
 
-    private void mesh(Worker worker,Chunk[] near) {
-        var scratch=Scratch.of(worker);
-        for (int y=0;y<16 && !over;y++) scratch.mesher.build(scratch,world,near,near[4].pos.x<<4,y<<4,near[4].pos.z<<4,true);
-        synchronized (this) { left--; }
+    private void mesh(Worker worker, Chunk[] near) {
+        var scratch = Scratch.of(worker);
+        for (int y = 0; y < 16 && !over; y++)
+            scratch.mesher.build(scratch, world, near, near[4].pos.x << 4, y << 4, near[4].pos.z << 4, true);
+        synchronized (this) {
+            left--;
+        }
     }
 
-    private static long key(int x,int z) { return (long)x<<32|z&0xffffffffL; }
+    private static long key(int x, int z) {
+        return (long) x << 32 | z & 0xffffffffL;
+    }
 
     /** Has the default settings, no storage and no resident columns. */
     private static final class Stage extends World {
         Stage(WorldConfiguration config) {
-            super(Dimension.OVERWORLD,new LevelStorageDummy(),config,new LevelData(config),new DimensionData(Dimension.OVERWORLD,config));
+            super(
+                    Dimension.OVERWORLD,
+                    new LevelStorageDummy(),
+                    config,
+                    new LevelData(config),
+                    new DimensionData(Dimension.OVERWORLD, config));
         }
-        @Override public void setLightningFlicker(int value) { lightningFlicker=value; }
-        @Override protected ChunkProvider createChunkProvider(LevelStorage storage) { return Pipeline.nothing(); }
+
+        @Override
+        public void setLightningFlicker(int value) {
+            lightningFlicker = value;
+        }
+
+        @Override
+        protected ChunkProvider createChunkProvider(LevelStorage storage) {
+            return Pipeline.nothing();
+        }
     }
 }

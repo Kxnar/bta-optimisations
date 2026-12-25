@@ -4,73 +4,80 @@ import it.unimi.dsi.fastutil.longs.*;
 
 /** Best-fit allocator for the shared vertex buffer. Neighbouring gaps are merged when freed. */
 public final class Space {
-    private final Long2LongOpenHashMap starts=new Long2LongOpenHashMap(),ends=new Long2LongOpenHashMap();
+    private final Long2LongOpenHashMap starts = new Long2LongOpenHashMap(), ends = new Long2LongOpenHashMap();
     // Gap size in the high half and its start, in units, in the low half.
-    private final LongRBTreeSet sizes=new LongRBTreeSet();
+    private final LongRBTreeSet sizes = new LongRBTreeSet();
     private final int unit;
-    private long top,used;
+    private long top, used;
 
     public Space(int unit) {
-        this.unit=unit;
+        this.unit = unit;
         starts.defaultReturnValue(-1);
         ends.defaultReturnValue(-1);
     }
 
-    private long order(long at,long size) { return size/unit<<32|at/unit; }
-
-    private void link(long at,long size) {
-        starts.put(at,size);
-        ends.put(at+size,at);
-        sizes.add(order(at,size));
+    private long order(long at, long size) {
+        return size / unit << 32 | at / unit;
     }
 
-    private void unlink(long at,long size) {
+    private void link(long at, long size) {
+        starts.put(at, size);
+        ends.put(at + size, at);
+        sizes.add(order(at, size));
+    }
+
+    private void unlink(long at, long size) {
         starts.remove(at);
-        ends.remove(at+size);
-        sizes.remove(order(at,size));
+        ends.remove(at + size);
+        sizes.remove(order(at, size));
     }
 
     /** End of the highest allocation. */
-    public long top() { return top; }
-    public long used() { return used; }
+    public long top() {
+        return top;
+    }
+
+    public long used() {
+        return used;
+    }
 
     /** O(1) reset when all live allocations are gone. */
     public void clear() {
         starts.clear();
         ends.clear();
         sizes.clear();
-        top=used=0;
+        top = used = 0;
     }
 
     public long take(long size) {
-        if (size<=0 || size%unit!=0) throw new IllegalArgumentException("size "+size);
-        used+=size;
-        var fit=sizes.iterator(order(0,size)-1);
+        if (size <= 0 || size % unit != 0) throw new IllegalArgumentException("size " + size);
+        used += size;
+        var fit = sizes.iterator(order(0, size) - 1);
         if (!fit.hasNext()) {
-            long at=top;
-            top+=size;
+            long at = top;
+            top += size;
             return at;
         }
-        long key=fit.nextLong(),at=(key&0xffffffffL)*unit,gap=(key>>>32)*unit;
-        unlink(at,gap);
-        if (gap>size) link(at+size,gap-size);
+        long key = fit.nextLong(), at = (key & 0xffffffffL) * unit, gap = (key >>> 32) * unit;
+        unlink(at, gap);
+        if (gap > size) link(at + size, gap - size);
         return at;
     }
 
-    public void free(long at,long size) {
-        used-=size;
-        long before=ends.get(at);
-        if (before>=0) {
-            unlink(before,at-before);
-            size+=at-before;
-            at=before;
+    public void free(long at, long size) {
+        used -= size;
+        long before = ends.get(at);
+        if (before >= 0) {
+            unlink(before, at - before);
+            size += at - before;
+            at = before;
         }
-        long after=starts.get(at+size);
-        if (after>=0) {
-            unlink(at+size,after);
-            size+=after;
+        long after = starts.get(at + size);
+        if (after >= 0) {
+            unlink(at + size, after);
+            size += after;
         }
-        if (at+size==top) top=at;
-        else link(at,size);
+        if (at + size == top) top = at;
+        else link(at, size);
     }
 }

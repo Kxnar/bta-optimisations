@@ -8,38 +8,68 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value=Chunk.class, remap=false)
+@Mixin(value = Chunk.class, remap = false)
 abstract class BandsMixin implements TickBands {
-    @Unique private long opt$bands = -1L;
-    @Unique private boolean opt$seeded;
-    @Shadow @Final protected ChunkSection[] sections;
+    @Unique
+    private long opt$bands = -1L;
 
-    public long btaopt$bands() { return opt$bands; }
-    public void btaopt$include(long bits) { opt$bands |= bits; }
-    public void btaopt$seed(long bits) { opt$bands = bits; opt$seeded = true; }
-    public void btaopt$resetBands() { opt$bands = -1L; opt$seeded = false; }
+    @Unique
+    private boolean opt$seeded;
+
+    @Shadow
+    @Final
+    protected ChunkSection[] sections;
+
+    public long btaopt$bands() {
+        return opt$bands;
+    }
+
+    public void btaopt$include(long bits) {
+        opt$bands |= bits;
+    }
+
+    public void btaopt$seed(long bits) {
+        opt$bands = bits;
+        opt$seeded = true;
+    }
+
+    public void btaopt$resetBands() {
+        opt$bands = -1L;
+        opt$seeded = false;
+    }
 
     // A chunk is seeded only after the generator or region reader relinquishes the arrays.
-    @Inject(method="onLoad", at=@At("RETURN"), allow=1)
+    @Inject(method = "onLoad", at = @At("RETURN"), allow = 1)
     private void opt$initial(CallbackInfo ci) {
-        Chunk c = (Chunk)(Object)this;
+        Chunk c = (Chunk) (Object) this;
         if (opt$seeded) {
             opt$seeded = false;
-            if (c.getClass() == Chunk.class && c.world.getClass() == WorldClient.class
-                    && !Blocks.shouldTick[0] && sections.length == 16) return;
+            if (c.getClass() == Chunk.class
+                    && c.world.getClass() == WorldClient.class
+                    && !Blocks.shouldTick[0]
+                    && sections.length == 16) return;
         }
         opt$bands = -1L;
-        if (c.getClass() != Chunk.class || c.world.getClass() != WorldClient.class
-                || Blocks.shouldTick[0] || sections.length != 16) return;
+        if (c.getClass() != Chunk.class
+                || c.world.getClass() != WorldClient.class
+                || Blocks.shouldTick[0]
+                || sections.length != 16) return;
         long present = 0;
         for (int i = 0; i < sections.length; i++) {
             var section = sections[i];
             if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != c) return;
-            present |= (long)TickBands.flags(section.blocks, Blocks.shouldTick) << (i << 2);
+            present |= (long) TickBands.flags(section.blocks, Blocks.shouldTick) << (i << 2);
         }
         opt$bands = present;
     }
 
-    @Inject(method={"fixMissingBlocks", "onUnload"}, at=@At("HEAD"), require=2, allow=2)
-    private void opt$forget(CallbackInfo ci) { opt$bands = -1L; opt$seeded = false; }
+    @Inject(
+            method = {"fixMissingBlocks", "onUnload"},
+            at = @At("HEAD"),
+            require = 2,
+            allow = 2)
+    private void opt$forget(CallbackInfo ci) {
+        opt$bands = -1L;
+        opt$seeded = false;
+    }
 }

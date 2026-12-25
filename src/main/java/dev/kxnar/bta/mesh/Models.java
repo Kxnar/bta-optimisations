@@ -33,8 +33,20 @@ public final class Models {
     }
 
     /** 0 = nothing visible, 1 = drawn, -1 = BTA has to draw this one. */
-    public int draw(MixedEmitter m, BlockModelGeneric<?> source, TessellatorTerrainImpl out, WorldSource world, TilePosc pos,
-                    int rx, int ry, int rz, double x, double y, double z, boolean lock, boolean cull) {
+    public int draw(
+            MixedEmitter m,
+            BlockModelGeneric<?> source,
+            TessellatorTerrainImpl out,
+            WorldSource world,
+            TilePosc pos,
+            int rx,
+            int ry,
+            int rz,
+            double x,
+            double y,
+            double z,
+            boolean lock,
+            boolean cull) {
         if (owner == null || ((rx | ry | rz) & ~3) != 0) return -1;
         int slot = rx | ry << 2 | rz << 4 | (lock ? 64 : 0);
         Model model = turned.get(slot);
@@ -49,15 +61,20 @@ public final class Models {
         out.data.getBuffer().get(from, mine).position(from);
         out.data.vertexCount = count;
         m.checking = true;
-        try { owner.renderAttached(source, out, world, pos, rx, ry, rz, x, y, z, lock, cull, null); }
-        finally { m.checking = false; }
+        try {
+            owner.renderAttached(source, out, world, pos, rx, ry, rz, x, y, z, lock, cull, null);
+        } finally {
+            m.checking = false;
+        }
         byte[] theirs = new byte[out.data.getBuffer().position() - from];
         out.data.getBuffer().get(from, theirs);
         int at = java.util.Arrays.mismatch(mine, theirs);
-        if (at >= 0) throw new AssertionError("model " + source.block.id() + " differs at byte " + at + " of " + theirs.length
-                + " mine " + mine.length + " turned " + slot + " at " + pos.x() + "," + pos.y() + "," + pos.z());
+        if (at >= 0)
+            throw new AssertionError("model " + source.block.id() + " differs at byte " + at + " of " + theirs.length
+                    + " mine " + mine.length + " turned " + slot + " at " + pos.x() + "," + pos.y() + "," + pos.z());
         if (checked.incrementAndGet() % 500000 == 0) System.out.println("AUDIT models=" + checked);
         return r;
     }
+
     private static final java.util.concurrent.atomic.AtomicLong checked = new java.util.concurrent.atomic.AtomicLong();
 }

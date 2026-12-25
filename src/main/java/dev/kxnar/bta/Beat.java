@@ -7,31 +7,31 @@ package dev.kxnar.bta;
  */
 public final class Beat {
     /** Follows the frames without copying what is uneven about them. */
-    private static final double RATE=1/32.,PULL=1/16.;
+    private static final double RATE = 1 / 32., PULL = 1 / 16.;
 
-    private double period,uneven;
-    private long last,shown;
+    private double period, uneven;
+    private long last, shown;
     private int steady;
 
     /** The time to show in a frame that is drawn {@code now}. */
     public long time(long now) {
-        long gap=now-last;
-        last=now;
-        if (gap<=0 || gap>100_000_000 || period==0) {
-            period=gap>0 && gap<=100_000_000?gap:0;
-            uneven=period;
-            steady=0;
-            return shown=now;
+        long gap = now - last;
+        last = now;
+        if (gap <= 0 || gap > 100_000_000 || period == 0) {
+            period = gap > 0 && gap <= 100_000_000 ? gap : 0;
+            uneven = period;
+            steady = 0;
+            return shown = now;
         }
         // One long frame says little about the others.
-        double bound=Math.min(gap,1.5*period);
-        uneven+=(Math.min(Math.abs(gap-period),period)-uneven)*RATE;
-        period+=(bound-period)*RATE;
-        long next=shown+Math.round(period*Math.max(1,Math.rint((now-shown)/period)));
-        long off=now-next;
+        double bound = Math.min(gap, 1.5 * period);
+        uneven += (Math.min(Math.abs(gap - period), period) - uneven) * RATE;
+        period += (bound - period) * RATE;
+        long next = shown + Math.round(period * Math.max(1, Math.rint((now - shown) / period)));
+        long off = now - next;
         // Without a beat, or far from it, the clock is right.
-        steady=uneven<period/4 && Math.abs(off)<period?steady+1:0;
+        steady = uneven < period / 4 && Math.abs(off) < period ? steady + 1 : 0;
         // Whoever flies must not go back, not even by a hair.
-        return shown=Math.max(shown,steady<16?now:next+Math.round(off*PULL));
+        return shown = Math.max(shown, steady < 16 ? now : next + Math.round(off * PULL));
     }
 }

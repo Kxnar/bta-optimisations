@@ -22,7 +22,8 @@ public final class UploadTrial {
         GL41.glFinish();
         if (index != 0) {
             long time = System.nanoTime() - start;
-            System.out.println("UPLOAD " + ORDER.charAt(index-1) + " " + time + " " + calls + " " + dirty + " " + (tick-ticks));
+            System.out.println("UPLOAD " + ORDER.charAt(index - 1) + " " + time + " " + calls + " " + dirty + " "
+                    + (tick - ticks));
             if (calls == 0) throw new AssertionError("upload observer inactive");
         }
         bypass = index < ORDER.length() && ORDER.charAt(index) == 'A';

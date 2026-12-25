@@ -12,10 +12,15 @@ import paulscode.sound.*;
  */
 abstract class SoundWakeMixin {
     @Mixin(value = SoundSystem.class, remap = false)
-    static abstract class System {
-        @Shadow protected CommandThread commandThread;
-        @Unique private static final Object opt$initSync = new Object();
-        @Unique private static volatile boolean opt$initDone;
+    abstract static class System {
+        @Shadow
+        protected CommandThread commandThread;
+
+        @Unique
+        private static final Object opt$initSync = new Object();
+
+        @Unique
+        private static volatile boolean opt$initDone;
 
         @Inject(method = "initialized(ZZ)Z", at = @At("RETURN"), allow = 1)
         private static void opt$onInitialized(boolean action, boolean value, CallbackInfoReturnable<Boolean> cir) {
@@ -31,39 +36,49 @@ abstract class SoundWakeMixin {
 
         // CommandThread.start() transitions the thread to RUNNABLE before returning;
         // newLibrary() immediately enqueues INITIALIZE and sets the sticky interrupt flag.
-        @Redirect(method = "init(Ljava/lang/Class;)V",
-                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        @Redirect(
+                method = "init(Ljava/lang/Class;)V",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"),
+                allow = 1)
         private void opt$skipStartupSnooze(long millis) {}
 
-        @Redirect(method = "newLibrary(Ljava/lang/Class;)Z",
-                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        @Redirect(
+                method = "newLibrary(Ljava/lang/Class;)Z",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"),
+                allow = 1)
         private void opt$waitInitialized(long millis) {
             if (opt$initDone) return;
             synchronized (opt$initSync) {
                 if (!opt$initDone) {
-                    try { opt$initSync.wait(millis); }
-                    catch (InterruptedException ignored) {}
+                    try {
+                        opt$initSync.wait(millis);
+                    } catch (InterruptedException ignored) {
+                    }
                 }
             }
         }
 
-        @Redirect(method = "cleanup()V",
-                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"), allow = 1)
+        @Redirect(
+                method = "cleanup()V",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/SoundSystem;snooze(J)V"),
+                allow = 1)
         private void opt$joinCommandThread(long millis) {
             CommandThread t = this.commandThread;
             if (t != null) {
-                try { t.join(millis); }
-                catch (InterruptedException ignored) {}
+                try {
+                    t.join(millis);
+                } catch (InterruptedException ignored) {
+                }
             }
         }
     }
 
     @Mixin(value = Library.class, remap = false)
-    static abstract class Lib {
-        @Shadow protected StreamThread streamThread;
+    abstract static class Lib {
+        @Shadow
+        protected StreamThread streamThread;
 
-        @Redirect(method = "cleanup()V",
-                at = @At(value = "INVOKE", target = "Ljava/lang/Thread;sleep(J)V"), allow = 1)
+        @Redirect(method = "cleanup()V", at = @At(value = "INVOKE", target = "Ljava/lang/Thread;sleep(J)V"), allow = 1)
         private void opt$joinStreamThread(long millis) throws InterruptedException {
             StreamThread t = this.streamThread;
             if (t != null) t.join(millis);
@@ -73,42 +88,53 @@ abstract class SoundWakeMixin {
     // The command thread holds one lock for as long as it works off its queue, which includes
     // decoding a sound. Whoever wanted to add to the queue, the listener in every frame, had to
     // wait for that. Now they leave their command in front of it, in the same order.
-    @Mixin(value=SoundSystem.class,remap=false)
-    static abstract class Inbox {
-        @Shadow protected java.util.List<CommandObject> commandQueue;
-        @Unique private static final boolean opt$AUDIT=Boolean.getBoolean("btaopt.audit");
-        @Unique private int opt$moved;
-        @Unique private final java.util.Queue<CommandObject> opt$inbox=new java.util.concurrent.ConcurrentLinkedQueue<>();
+    @Mixin(value = SoundSystem.class, remap = false)
+    abstract static class Inbox {
+        @Shadow
+        protected java.util.List<CommandObject> commandQueue;
 
-        @Inject(method="CommandQueue",at=@At("HEAD"),cancellable=true,allow=1)
-        private void opt$queue(CommandObject command,CallbackInfoReturnable<Boolean> cir) {
-            if (commandQueue==null) return;
-            if (command!=null) {
+        @Unique
+        private static final boolean opt$AUDIT = Boolean.getBoolean("btaopt.audit");
+
+        @Unique
+        private int opt$moved;
+
+        @Unique
+        private final java.util.Queue<CommandObject> opt$inbox = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+        @Inject(method = "CommandQueue", at = @At("HEAD"), cancellable = true, allow = 1)
+        private void opt$queue(CommandObject command, CallbackInfoReturnable<Boolean> cir) {
+            if (commandQueue == null) return;
+            if (command != null) {
                 opt$inbox.add(command);
                 cir.setReturnValue(true);
                 return;
             }
             synchronized (SoundSystemConfig.THREAD_SYNC) {
-                if (commandQueue!=null) for (CommandObject next;(next=opt$inbox.poll())!=null;) {
-                    commandQueue.add(next);
-                    if (opt$AUDIT && ++opt$moved==1024) java.lang.System.out.println("AUDIT sound commands=1024");
-                }
+                if (commandQueue != null)
+                    for (CommandObject next; (next = opt$inbox.poll()) != null; ) {
+                        commandQueue.add(next);
+                        if (opt$AUDIT && ++opt$moved == 1024) java.lang.System.out.println("AUDIT sound commands=1024");
+                    }
             }
         }
     }
 
     // The listener queues two commands per frame. An interrupt still wakes
     // the queue immediately, but need not allocate an exception and backtrace.
-    @Mixin(value=CommandThread.class,remap=false)
-    static abstract class Commands {
-        @Redirect(method="run",at=@At(value="INVOKE",
-                target="Lpaulscode/sound/CommandThread;snooze(J)V"),require=2,allow=2)
-        private void opt$park(CommandThread thread,long millis) {
-            long left=java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
-            long deadline=java.lang.System.nanoTime()+left;
-            while (!Thread.interrupted() && left>0) {
-                java.util.concurrent.locks.LockSupport.parkNanos(thread,left);
-                left=deadline-java.lang.System.nanoTime();
+    @Mixin(value = CommandThread.class, remap = false)
+    abstract static class Commands {
+        @Redirect(
+                method = "run",
+                at = @At(value = "INVOKE", target = "Lpaulscode/sound/CommandThread;snooze(J)V"),
+                require = 2,
+                allow = 2)
+        private void opt$park(CommandThread thread, long millis) {
+            long left = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(millis);
+            long deadline = java.lang.System.nanoTime() + left;
+            while (!Thread.interrupted() && left > 0) {
+                java.util.concurrent.locks.LockSupport.parkNanos(thread, left);
+                left = deadline - java.lang.System.nanoTime();
             }
         }
     }

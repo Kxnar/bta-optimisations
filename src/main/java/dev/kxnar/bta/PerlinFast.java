@@ -25,11 +25,25 @@ public final class PerlinFast {
         return a + t * (b - a);
     }
 
-    public static double[] addRegion(int[] p, double xo, double yo, double zo,
-                                     boolean edgeY, boolean edgeZ, boolean farLands,
-                                     double[] out, double x, double y, double z,
-                                     int xSize, int ySize, int zSize,
-                                     double xScale, double yScale, double zScale, double amplitude) {
+    public static double[] addRegion(
+            int[] p,
+            double xo,
+            double yo,
+            double zo,
+            boolean edgeY,
+            boolean edgeZ,
+            boolean farLands,
+            double[] out,
+            double x,
+            double y,
+            double z,
+            int xSize,
+            int ySize,
+            int zSize,
+            double xScale,
+            double yScale,
+            double zScale,
+            double amplitude) {
         if (out == null || out.length != xSize * ySize * zSize) {
             out = new double[xSize * ySize * zSize];
         }
@@ -45,6 +59,7 @@ public final class PerlinFast {
 
     /** By hash, how a gradient whose y is 0 weighs x and z. Every weight is -1, 0 or 1. */
     private static final double[] ACROSS = new double[16], ALONG = new double[16];
+
     static {
         for (int h = 0; h < 16; h++) {
             double u = (h & 1) == 0 ? 1 : -1, v = (h & 2) == 0 ? 1 : -1;
@@ -55,9 +70,19 @@ public final class PerlinFast {
     }
 
     /** One layer of samples. BTA has this twice, for a missing y and a missing z, with the same steps in both. */
-    private static void flat(int[] p, double xo, double zo, boolean farLands,
-                             double[] out, double x, double z, int xSize, int zSize,
-                             double xScale, double zScale, double amplitude) {
+    private static void flat(
+            int[] p,
+            double xo,
+            double zo,
+            boolean farLands,
+            double[] out,
+            double x,
+            double z,
+            int xSize,
+            int zSize,
+            double xScale,
+            double zScale,
+            double amplitude) {
         Work work = WORK.get();
         work.heights(zSize);
         double[] zs = work.ys, fades = work.fades;
@@ -86,8 +111,12 @@ public final class PerlinFast {
                 double az = ALONG[a], bz = ALONG[b], cz = ALONG[c], dz = ALONG[d];
                 do {
                     double zz = zs[zi], zz1 = zz - 1.0;
-                    out[i] = out[i] + lerp(fades[zi], lerp(u, ax + az * zz, bx + bz * zz),
-                            lerp(u, cx + cz * zz1, dx + dz * zz1)) * amplitude;
+                    out[i] = out[i]
+                            + lerp(
+                                            fades[zi],
+                                            lerp(u, ax + az * zz, bx + bz * zz),
+                                            lerp(u, cx + cz * zz1, dx + dz * zz1))
+                                    * amplitude;
                     i++;
                 } while (++zi < zSize && cells[zi] == Z);
             }
@@ -103,6 +132,7 @@ public final class PerlinFast {
         int[] cells = new int[33];
         /** Samples that somebody will read, or null for all of them. */
         boolean[] wanted;
+
         boolean[] low = new boolean[0], high = low;
 
         void heights(int size) {
@@ -112,6 +142,7 @@ public final class PerlinFast {
             cells = new int[size];
         }
     }
+
     private static final ThreadLocal<Work> WORK = ThreadLocal.withInitial(Work::new);
 
     /** Which of the two limits each point of BTA's density depends on, by its main noise. */
@@ -134,10 +165,13 @@ public final class PerlinFast {
         work.wanted = high ? work.high : work.low;
     }
 
-    public static void all() { WORK.get().wanted = null; }
+    public static void all() {
+        WORK.get().wanted = null;
+    }
 
     /** By hash, how a gradient weighs x, y and z. One of the three is 0, the others are -1 or 1. */
     private static final double[] GX = new double[16], GY = new double[16], GZ = new double[16];
+
     static {
         for (int h = 0; h < 16; h++) {
             double u = (h & 1) == 0 ? 1 : -1, v = (h & 2) == 0 ? 1 : -1;
@@ -156,10 +190,23 @@ public final class PerlinFast {
         return flat[base + h] + GY[h] * y;
     }
 
-    private static void add3D(int[] p, double xo, double yo, double zo, boolean farLands,
-                              double[] out, double x, double y, double z,
-                              int xSize, int ySize, int zSize,
-                              double xScale, double yScale, double zScale, double amplitude) {
+    private static void add3D(
+            int[] p,
+            double xo,
+            double yo,
+            double zo,
+            boolean farLands,
+            double[] out,
+            double x,
+            double y,
+            double z,
+            int xSize,
+            int ySize,
+            int zSize,
+            double xScale,
+            double yScale,
+            double zScale,
+            double amplitude) {
         double lerpedX = 0.0;
         double lerpedXNegY = 0.0;
         double lerpedXNegZ = 0.0;

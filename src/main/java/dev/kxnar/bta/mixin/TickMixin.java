@@ -23,32 +23,60 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value=World.class, remap=false)
+@Mixin(value = World.class, remap = false)
 abstract class TickMixin {
-    @Shadow @Final public List<Player> players;
-    @Shadow @Final private LongOpenHashSet positionsToUpdate;
-    @Shadow @Final private ChunkProvider chunkProvider;
-    @Shadow protected int updateLCG;
-    @Shadow private int caveSoundCounter;
-    @Shadow public boolean findingSpawnPoint;
-    @Shadow public Random rand;
+    @Shadow
+    @Final
+    public List<Player> players;
 
-    @Unique private final StableCentre opt$centre = new StableCentre();
-    @Unique private boolean opt$reuse;
-    @Unique private final TilePos opt$tickPos = new TilePos();
-    @Unique private static final boolean opt$auditBands = Boolean.getBoolean("btaopt.audit");
-    @Unique private static final long[] opt$sectionReach = new long[16];
+    @Shadow
+    @Final
+    private LongOpenHashSet positionsToUpdate;
+
+    @Shadow
+    @Final
+    private ChunkProvider chunkProvider;
+
+    @Shadow
+    protected int updateLCG;
+
+    @Shadow
+    private int caveSoundCounter;
+
+    @Shadow
+    public boolean findingSpawnPoint;
+
+    @Shadow
+    public Random rand;
+
+    @Unique
+    private final StableCentre opt$centre = new StableCentre();
+
+    @Unique
+    private boolean opt$reuse;
+
+    @Unique
+    private final TilePos opt$tickPos = new TilePos();
+
+    @Unique
+    private static final boolean opt$auditBands = Boolean.getBoolean("btaopt.audit");
+
+    @Unique
+    private static final long[] opt$sectionReach = new long[16];
+
     static {
         for (int s = 0; s < 16; s++) opt$sectionReach[s] = TickBands.sectionReach(s);
     }
 
-    @Redirect(method="updateBlocksAndPlayCaveSounds", at=@At(value="INVOKE",
-            target="Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;clear()V"), allow=1)
+    @Redirect(
+            method = "updateBlocksAndPlayCaveSounds",
+            at = @At(value = "INVOKE", target = "Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;clear()V"),
+            allow = 1)
     private void opt$begin(LongOpenHashSet positions) {
         if (players.getClass() == ObjectArrayList.class && players.size() == 1) {
             Player player = players.get(0);
-            opt$reuse = opt$centre.reuse(MathHelper.floor(player.x / 16.0),
-                    MathHelper.floor(player.z / 16.0), positions.size());
+            opt$reuse = opt$centre.reuse(
+                    MathHelper.floor(player.x / 16.0), MathHelper.floor(player.z / 16.0), positions.size());
         } else {
             opt$centre.invalidate();
             opt$reuse = false;
@@ -57,21 +85,31 @@ abstract class TickMixin {
     }
 
     // Skip only the fill loop. The original iterator, loaded tests, LCG and all callbacks still run.
-    @Redirect(method="updateBlocksAndPlayCaveSounds", at=@At(value="INVOKE",
-            target="Ljava/util/List;size()I"), allow=1)
+    @Redirect(
+            method = "updateBlocksAndPlayCaveSounds",
+            at = @At(value = "INVOKE", target = "Ljava/util/List;size()I"),
+            allow = 1)
     private int opt$fillCount(List<?> list) {
         return opt$reuse ? 0 : list.size();
     }
 
     // Single chunk lookup per column, O(1) LCG skip for empty tick-band sections, and direct block reads.
-    @Inject(method="updateBlocksAndPlayCaveSounds", at=@At(value="INVOKE",
-            target="Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;iterator()Lit/unimi/dsi/fastutil/longs/LongIterator;"),
-            cancellable=true, allow=1)
+    @Inject(
+            method = "updateBlocksAndPlayCaveSounds",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lit/unimi/dsi/fastutil/longs/LongOpenHashSet;iterator()Lit/unimi/dsi/fastutil/longs/LongIterator;"),
+            cancellable = true,
+            allow = 1)
     private void opt$randomTicks(CallbackInfo ci) {
-        if (((Object)this).getClass() != WorldClient.class || this.findingSpawnPoint
+        if (((Object) this).getClass() != WorldClient.class
+                || this.findingSpawnPoint
                 || !(chunkProvider instanceof StreamProvider stream)
-                || !stream.owns() || Blocks.shouldTick[0]) return;
-        World self = (World)(Object)this;
+                || !stream.owns()
+                || Blocks.shouldTick[0]) return;
+        World self = (World) (Object) this;
         int randomTicks = self.getGameRuleValue(GameRules.RANDOM_TICK_SPEED);
         boolean[] shouldTick = Blocks.shouldTick;
         var blocksList = Blocks.blocksList;
@@ -79,8 +117,8 @@ abstract class TickMixin {
         LongIterator it = positionsToUpdate.iterator();
         while (it.hasNext()) {
             long packed = it.nextLong();
-            int cX = (int)packed;
-            int cZ = (int)(packed >> 32);
+            int cX = (int) packed;
+            int cZ = (int) (packed >> 32);
             Slices.pause();
             Chunk chunk = stream.loadless(cX, cZ);
             if (chunk == null) continue;
@@ -100,10 +138,17 @@ abstract class TickMixin {
                         && self.getFullBlockLightValue(blockX, blockY, blockZ) <= this.rand.nextInt(8)
                         && self.getSavedLightValue(LightLayer.Sky, blockX, blockY, blockZ) <= 0) {
                     Player closestPlayer = self.getClosestPlayer(blockX + 0.5, blockY + 0.5, blockZ + 0.5, 8.0);
-                    if (closestPlayer != null && closestPlayer.distanceToSqr(blockX + 0.5, blockY + 0.5, blockZ + 0.5) > 4.0) {
-                        self.playSoundEffect(null, SoundCategory.CAVE_SOUNDS,
-                                blockX + 0.5, blockY + 0.5, blockZ + 0.5,
-                                "ambient.cave.cave", 0.7F, 0.8F + this.rand.nextFloat() * 0.2F);
+                    if (closestPlayer != null
+                            && closestPlayer.distanceToSqr(blockX + 0.5, blockY + 0.5, blockZ + 0.5) > 4.0) {
+                        self.playSoundEffect(
+                                null,
+                                SoundCategory.CAVE_SOUNDS,
+                                blockX + 0.5,
+                                blockY + 0.5,
+                                blockZ + 0.5,
+                                "ambient.cave.cave",
+                                0.7F,
+                                0.8F + this.rand.nextFloat() * 0.2F);
                         this.caveSoundCounter = this.rand.nextInt(12000) + 6000;
                     }
                 }
@@ -159,7 +204,8 @@ abstract class TickMixin {
                     }
                     if (shouldTick[id]) {
                         this.updateLCG = lcg;
-                        blocksList[id].updateTick(self, tileQueryPos.set(x + chunkBlockX, y, z + chunkBlockZ), this.rand, true);
+                        blocksList[id].updateTick(
+                                self, tileQueryPos.set(x + chunkBlockX, y, z + chunkBlockZ), this.rand, true);
                         lcg = this.updateLCG;
                         if (plain && chunk instanceof TickBands tb) bands = tb.btaopt$bands();
                     }

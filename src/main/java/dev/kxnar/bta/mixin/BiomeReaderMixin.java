@@ -8,11 +8,16 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(value={ChunkReaderVersion2.class, ChunkReaderVersion3.class}, remap=false)
+@Mixin(
+        value = {ChunkReaderVersion2.class, ChunkReaderVersion3.class},
+        remap = false)
 abstract class BiomeReaderMixin {
-    @Shadow(remap=false) private CompoundTag findSection(int y) { throw new AssertionError(); }
+    @Shadow(remap = false)
+    private CompoundTag findSection(int y) {
+        throw new AssertionError();
+    }
 
-    @Inject(method="getBiomeMap", at=@At("HEAD"), cancellable=true, allow=1)
+    @Inject(method = "getBiomeMap", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$remap(int y, Int2ObjectMap<String> names, CallbackInfoReturnable<byte[]> cir) {
         if (names == null || names.getClass() != Int2ObjectArrayMap.class) return;
         CompoundTag section = findSection(y);
@@ -29,7 +34,7 @@ abstract class BiomeReaderMixin {
             if (old != previous) {
                 String name = names.get(old);
                 var biome = name == null ? null : Registries.BIOMES.getItem(name);
-                id = biome == null ? -1 : (byte)Registries.BIOMES.getNumericIdOfItem(biome);
+                id = biome == null ? -1 : (byte) Registries.BIOMES.getNumericIdOfItem(biome);
                 previous = old;
             }
             map[i] = id;

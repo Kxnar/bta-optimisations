@@ -9,8 +9,10 @@ import org.spongepowered.asm.mixin.injection.*;
  * BTA counts whole milliseconds between two frames. At 400 frames per second those are two or
  * three, so what moves evenly is drawn moving half as far again in every other frame.
  */
-@Mixin(value=Timer.class,remap=false)
+@Mixin(value = Timer.class, remap = false)
 abstract class ClockMixin {
-    @ModifyVariable(method="advanceTime",at=@At("STORE"),ordinal=0,require=1,allow=1)
-    private double opt$exact(double seconds) { return (Slices.read=System.nanoTime())/1e9; }
+    @ModifyVariable(method = "advanceTime", at = @At("STORE"), ordinal = 0, require = 1, allow = 1)
+    private double opt$exact(double seconds) {
+        return (Slices.read = System.nanoTime()) / 1e9;
+    }
 }

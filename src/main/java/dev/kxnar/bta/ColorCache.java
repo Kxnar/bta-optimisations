@@ -31,19 +31,27 @@ public final class ColorCache {
     private static final int MAX_BUNDLE_BYTES = 10 << 20;
     private static final int MAX_SOURCE = 512 << 10;
     private static final byte[] RUNTIME = (System.getProperty("java.runtime.version") + "/"
-            + System.getProperty("java.vendor")).getBytes(StandardCharsets.UTF_8);
+                    + System.getProperty("java.vendor"))
+            .getBytes(StandardCharsets.UTF_8);
 
     private record Key(byte[] bytes) {
-        @Override public int hashCode() { return Arrays.hashCode(bytes); }
-        @Override public boolean equals(Object o) { return o instanceof Key k && Arrays.equals(bytes, k.bytes); }
+        @Override
+        public int hashCode() {
+            return Arrays.hashCode(bytes);
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return o instanceof Key k && Arrays.equals(bytes, k.bytes);
+        }
     }
 
-    private static final Map<Key, int[]> CACHE = Collections.synchronizedMap(
-            new LinkedHashMap<>(64, 0.75f, true) {
-                @Override protected boolean removeEldestEntry(Map.Entry<Key, int[]> eldest) {
-                    return size() > MAX_ENTRIES;
-                }
-            });
+    private static final Map<Key, int[]> CACHE = Collections.synchronizedMap(new LinkedHashMap<>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Key, int[]> eldest) {
+            return size() > MAX_ENTRIES;
+        }
+    });
     private static final Map<Key, int[]> BUNDLE = Collections.synchronizedMap(new LinkedHashMap<>());
     private static volatile Path bundleDir;
     private static volatile boolean bundleLoaded;
@@ -74,15 +82,20 @@ public final class ColorCache {
             }
             int body = raw.length - 4;
             ByteBuffer in = ByteBuffer.wrap(raw);
-            if (crc32c(raw, body) != in.getInt(body)
-                    || in.getInt() != BUNDLE_MAGIC
-                    || in.getInt() != RUNTIME.length) {
+            if (crc32c(raw, body) != in.getInt(body) || in.getInt() != BUNDLE_MAGIC || in.getInt() != RUNTIME.length) {
                 bundleLoaded = true;
                 return;
             }
-            for (byte b : RUNTIME) if (in.get() != b) { bundleLoaded = true; return; }
+            for (byte b : RUNTIME)
+                if (in.get() != b) {
+                    bundleLoaded = true;
+                    return;
+                }
             int count = in.getInt();
-            if (count < 0 || count > MAX_BUNDLE_ENTRIES) { bundleLoaded = true; return; }
+            if (count < 0 || count > MAX_BUNDLE_ENTRIES) {
+                bundleLoaded = true;
+                return;
+            }
             Map<Key, int[]> parsed = new LinkedHashMap<>(count * 2);
             for (int i = 0; i < count; i++) {
                 if (in.remaining() < 4 + 4) return;
@@ -165,28 +178,35 @@ public final class ColorCache {
             staging = null;
         } catch (IOException | RuntimeException ignored) {
         } finally {
-            if (staging != null) try { Files.deleteIfExists(staging); } catch (IOException | SecurityException ignored) {}
+            if (staging != null)
+                try {
+                    Files.deleteIfExists(staging);
+                } catch (IOException | SecurityException ignored) {
+                }
         }
     }
 
     public static ColorMap load(TexturePack pack, String path) {
-        try (InputStream in=pack.getResourceAsStream(path)) {
-            if (in==null) return null;
-            byte[] raw=in.readNBytes(MAX_SOURCE+1);
+        try (InputStream in = pack.getResourceAsStream(path)) {
+            if (in == null) return null;
+            byte[] raw = in.readNBytes(MAX_SOURCE + 1);
             int[] pixels;
-            if (raw.length<=MAX_SOURCE) pixels=decodeOrCached(raw,path);
-            else pixels=fromImage(ImageIO.read(new SequenceInputStream(new ByteArrayInputStream(raw),in)));
-            ColorMap map=new ColorMap();
-            System.arraycopy(pixels,0,map.buffer,0,map.buffer.length);
+            if (raw.length <= MAX_SOURCE) pixels = decodeOrCached(raw, path);
+            else pixels = fromImage(ImageIO.read(new SequenceInputStream(new ByteArrayInputStream(raw), in)));
+            ColorMap map = new ColorMap();
+            System.arraycopy(pixels, 0, map.buffer, 0, map.buffer.length);
             return map;
         } catch (IOException failure) {
-            throw new RuntimeException("Loading colormap '"+path+"'",failure);
+            throw new RuntimeException("Loading colormap '" + path + "'", failure);
         }
     }
 
     private static Path gameDirOrNull() {
-        try { return FabricLoader.getInstance().getGameDir(); }
-        catch (Throwable ignored) { return null; }
+        try {
+            return FabricLoader.getInstance().getGameDir();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private static int[] decodeOrCached(byte[] raw, String path) {
@@ -233,7 +253,9 @@ public final class ColorCache {
         cached = CACHE.get(key);
         if (cached != null) return cached;
         int[] pixels = decodePixels(raw, path);
-        synchronized (BUNDLE) { BUNDLE.putIfAbsent(key, pixels); }
+        synchronized (BUNDLE) {
+            BUNDLE.putIfAbsent(key, pixels);
+        }
         CACHE.putIfAbsent(key, pixels);
         writeBundle(gameDir.resolve(".bta-optimisations"));
         return pixels;

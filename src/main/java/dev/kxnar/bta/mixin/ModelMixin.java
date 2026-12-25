@@ -8,14 +8,19 @@ import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(value=BlockModelDispatcher.class, remap=false)
+@Mixin(value = BlockModelDispatcher.class, remap = false)
 abstract class ModelMixin implements ModelLookup {
     // reload() runs inside the constructor. Allocate on first successful registration.
-    @Unique private Block<?>[] opt$keys;
-    @Unique private BlockModel<?>[] opt$models;
-    @Unique private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+    @Unique
+    private Block<?>[] opt$keys;
 
-    @Inject(method="reload", at=@At("HEAD"), allow=1)
+    @Unique
+    private BlockModel<?>[] opt$models;
+
+    @Unique
+    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
+
+    @Inject(method = "reload", at = @At("HEAD"), allow = 1)
     private void opt$clear(CallbackInfo ci) {
         dev.kxnar.bta.mesh.Cubes.invalidate();
         if (opt$keys != null) {
@@ -24,8 +29,11 @@ abstract class ModelMixin implements ModelLookup {
         }
     }
 
-    @Inject(method="addDispatch(Lnet/minecraft/core/block/Block;Lnet/minecraft/client/render/block/model/BlockModel;)V",
-            at=@At("RETURN"), allow=1)
+    @Inject(
+            method =
+                    "addDispatch(Lnet/minecraft/core/block/Block;Lnet/minecraft/client/render/block/model/BlockModel;)V",
+            at = @At("RETURN"),
+            allow = 1)
     private void opt$registered(Block<?> key, BlockModel<?> model, CallbackInfo ci) {
         if (key == null || (key.id() & ~0x3fff) != 0) return;
         if (opt$keys == null) {
@@ -37,10 +45,9 @@ abstract class ModelMixin implements ModelLookup {
     }
 
     public BlockModel<?> btaopt$model(Block<?> block) {
-        var dispatcher = (BlockModelDispatcher)(Object)this;
+        var dispatcher = (BlockModelDispatcher) (Object) this;
         int id = block.id();
-        if (opt$keys == null || (id & ~0x3fff) != 0 || opt$keys[id] != block)
-            return dispatcher.getDispatch(block);
+        if (opt$keys == null || (id & ~0x3fff) != 0 || opt$keys[id] != block) return dispatcher.getDispatch(block);
         BlockModel<?> model = opt$models[id];
         if (opt$audit && model != dispatcher.getDispatch(block)) throw new AssertionError("stale model");
         return model;

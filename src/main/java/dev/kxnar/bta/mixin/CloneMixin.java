@@ -5,15 +5,20 @@ import net.minecraft.core.net.command.commands.CommandClone;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
 
-@Mixin(value=CommandClone.class, remap=false)
+@Mixin(value = CommandClone.class, remap = false)
 abstract class CloneMixin {
-    @Unique private static final CompoundTag opt$noTile = new CompoundTag();
-    @Unique private static final boolean opt$auditClone = Boolean.getBoolean("btaopt.audit");
-    @Unique private static int opt$skippedTags;
+    @Unique
+    private static final CompoundTag opt$noTile = new CompoundTag();
+
+    @Unique
+    private static final boolean opt$auditClone = Boolean.getBoolean("btaopt.audit");
+
+    @Unique
+    private static int opt$skippedTags;
 
     // Slot 22 has two reads. The first feeds a tile's writeToNBT, the other feeds
     // the read-only command filter. Preserve that filter even when there is no tile.
-    @Redirect(method="clone", at=@At(value="NEW", target="()Lcom/mojang/nbt/tags/CompoundTag;"), allow=1)
+    @Redirect(method = "clone", at = @At(value = "NEW", target = "()Lcom/mojang/nbt/tags/CompoundTag;"), allow = 1)
     private static CompoundTag opt$empty() {
         if (opt$auditClone) {
             if (!opt$noTile.getValues().isEmpty()) throw new AssertionError("escaped clone tag");
@@ -24,7 +29,7 @@ abstract class CloneMixin {
 
     // Materialise a unique writable tag before its first load on the tile branch.
     // The local now contains this same object for the later comparison.
-    @ModifyVariable(method="clone", index=22, at=@At(value="LOAD", ordinal=0), allow=1)
+    @ModifyVariable(method = "clone", index = 22, at = @At(value = "LOAD", ordinal = 0), allow = 1)
     private static CompoundTag opt$writable(CompoundTag current) {
         return current == opt$noTile ? new CompoundTag() : current;
     }

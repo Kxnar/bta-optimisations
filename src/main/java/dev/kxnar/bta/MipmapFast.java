@@ -15,18 +15,25 @@ public final class MipmapFast {
 
     private MipmapFast() {}
 
-    public static boolean generate(int textureType, ByteBuffer buffer, BufferedImage image, int levels, boolean smooth) {
-        if (image == null || image.getClass() != BufferedImage.class
-                || image.getType() != BufferedImage.TYPE_INT_ARGB || levels < 0 || levels > 8) return false;
+    public static boolean generate(
+            int textureType, ByteBuffer buffer, BufferedImage image, int levels, boolean smooth) {
+        if (image == null
+                || image.getClass() != BufferedImage.class
+                || image.getType() != BufferedImage.TYPE_INT_ARGB
+                || levels < 0
+                || levels > 8) return false;
         int width = image.getWidth(), height = image.getHeight();
         if (width <= 0 || height <= 0 || (width >> levels) <= 0 || (height >> levels) <= 0) return false;
         int count = width * height;
         var raster = image.getRaster();
         if (!(raster.getDataBuffer() instanceof DataBufferInt db)
-                || db.getNumBanks() != 1 || db.getOffset() != 0 || db.getData().length < count
+                || db.getNumBanks() != 1
+                || db.getOffset() != 0
+                || db.getData().length < count
                 || !(raster.getSampleModel() instanceof SinglePixelPackedSampleModel sp)
                 || sp.getScanlineStride() != width
-                || raster.getSampleModelTranslateX() != 0 || raster.getSampleModelTranslateY() != 0) return false;
+                || raster.getSampleModelTranslateX() != 0
+                || raster.getSampleModelTranslateY() != 0) return false;
         if (buffer.capacity() < count * 4) return false;
         int totalBytes = pyramidBytes(width, height, levels);
         if (totalBytes <= 0 || totalBytes > MAX_PYRAMID) return false;
@@ -34,8 +41,15 @@ public final class MipmapFast {
         int[] src = db.getData();
         Path gameDir = gameDirOrNull();
         PreparedFile cache = gameDir != null
-                ? PreparedFile.forInts(gameDir, "menu-", 24, 6, MAX_PYRAMID,
-                "mip1/" + width + "x" + height + "/" + levels + "/" + smooth, src, count)
+                ? PreparedFile.forInts(
+                        gameDir,
+                        "menu-",
+                        24,
+                        6,
+                        MAX_PYRAMID,
+                        "mip1/" + width + "x" + height + "/" + levels + "/" + smooth,
+                        src,
+                        count)
                 : null;
         byte[] pyramid = cache != null ? cache.read() : null;
         if (pyramid == null || pyramid.length != totalBytes) {
@@ -144,7 +158,8 @@ public final class MipmapFast {
         return pyramid;
     }
 
-    private static void uploadPyramid(int textureType, ByteBuffer buffer, byte[] pyramid, int width, int height, int levels) {
+    private static void uploadPyramid(
+            int textureType, ByteBuffer buffer, byte[] pyramid, int width, int height, int levels) {
         int off = 0;
         int w = width, h = height;
         for (int level = 0; level <= levels; ++level) {
@@ -189,7 +204,10 @@ public final class MipmapFast {
     }
 
     private static Path gameDirOrNull() {
-        try { return FabricLoader.getInstance().getGameDir(); }
-        catch (Throwable ignored) { return null; }
+        try {
+            return FabricLoader.getInstance().getGameDir();
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 }
