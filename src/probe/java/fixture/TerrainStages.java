@@ -24,19 +24,19 @@ public final class TerrainStages {
         }
     }
 
-    static void run(Minecraft mc) throws Exception {
+    static void run(Minecraft minecraft) throws Exception {
         int[] axis = {-2000000, -1999999, -33, -32, -1, 0, 31, 32, 1999999, 2000000};
         var sample = new TerrainStages();
         var chunks = new TerrainCheck();
-        var gen = new ChunkGeneratorOverworld(mc.currentWorld);
-        var density = new DensityGeneratorOverworld(mc.currentWorld);
+        var gen = new ChunkGeneratorOverworld(minecraft.currentWorld);
+        var density = new DensityGeneratorOverworld(minecraft.currentWorld);
         for (int i = 0; i < axis.length; i++)
             for (int j = 0; j < 3; j++) {
-                var c = gen.generate(axis[i], axis[(axis.length - 1 - i + 3 * j) % axis.length]);
-                chunks.state(c);
+                var chunk = gen.generate(axis[i], axis[(axis.length - 1 - i + 3 * j) % axis.length]);
+                chunks.state(chunk);
                 active.set(sample);
                 try {
-                    density.generateDensityMap(c);
+                    density.generateDensityMap(chunk);
                 } finally {
                     active.remove();
                 }

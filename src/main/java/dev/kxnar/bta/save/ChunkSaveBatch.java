@@ -245,9 +245,9 @@ public final class ChunkSaveBatch {
     private static boolean next(ChunkLoaderRegion loader, Drain scope, Chunk first, int pending) {
         World world = scope.world;
         if (worlds.peek() != world || loaders.peek() != loader || CLOSING.get() != scope) return false;
-        var c = chunks.peek();
-        if (!plain(world, c)) return false;
-        if ((first.pos.x >> 5) == (c.pos.x >> 5) && (first.pos.z >> 5) == (c.pos.z >> 5)) return true;
+        var chunk = chunks.peek();
+        if (!plain(world, chunk)) return false;
+        if ((first.pos.x >> 5) == (chunk.pos.x >> 5) && (first.pos.z >> 5) == (chunk.pos.z >> 5)) return true;
         // The first check precedes opening any stream. Recheck immediately
         // before consuming another entry under the cache monitor.
         return pending == 0
@@ -293,14 +293,14 @@ public final class ChunkSaveBatch {
     private void publish() {
         Error fatal = null;
         for (int i = 0; i < count; i++) {
-            Entry e = entries[i];
+            Entry entry = entries[i];
             try {
-                e.finish();
+                entry.finish();
             } catch (Exception failure) {
                 System.getLogger("BTA Optimisations")
                         .log(
                                 System.Logger.Level.ERROR,
-                                "Exception while attempting to save chunk at " + e.x + ", " + e.z,
+                                "Exception while attempting to save chunk at " + entry.x + ", " + entry.z,
                                 failure);
             } catch (Error problem) {
                 if (fatal == null) fatal = problem;

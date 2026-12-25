@@ -35,7 +35,7 @@ abstract class OreMixin {
             allow = 1)
     private void opt$place(World world, Random random, TilePosc pos, CallbackInfoReturnable<Boolean> cir) {
         if (!(world instanceof WorkerWorld site) || ((Object) this).getClass() != WorldFeatureOre.class) return;
-        site.vein(random, pos, minableBlockId, numberOfBlocks, variantMap);
+        site.placeVein(random, pos, minableBlockId, numberOfBlocks, variantMap);
         cir.setReturnValue(true);
     }
 }

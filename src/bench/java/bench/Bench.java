@@ -125,18 +125,19 @@ public final class Bench {
 
     private static Field dirtyField, slots, loadedField;
 
-    private static int loaded(Minecraft mc) throws Exception {
-        var provider = mc.currentWorld.getChunkProvider();
+    private static int loaded(Minecraft minecraft) throws Exception {
+        var provider = minecraft.currentWorld.getChunkProvider();
         // Only the default one of BTA's three providers has this.
         if (!(provider instanceof ChunkProviderThreaded)) return -1;
         if (loadedField == null) loadedField = find(provider.getClass(), "loadedChunks");
         return ((Map<?, ?>) loadedField.get(provider)).size();
     }
     /** Sections in range whose current position has not been meshed yet. */
-    private static int missing(Minecraft mc) throws Exception {
-        if (slots == null) slots = find(mc.renderGlobal.getClass(), "chunkRenderers");
+    private static int missing(Minecraft minecraft) throws Exception {
+        if (slots == null) slots = find(minecraft.renderGlobal.getClass(), "chunkRenderers");
         int k = 0;
-        for (ChunkRenderer r : (ChunkRenderer[]) slots.get(mc.renderGlobal)) if (!((Compiled) r).bench$compiled()) k++;
+        for (ChunkRenderer r : (ChunkRenderer[]) slots.get(minecraft.renderGlobal))
+            if (!((Compiled) r).bench$compiled()) k++;
         return k;
     }
 
@@ -145,9 +146,9 @@ public final class Bench {
      * The same a part at a time, one per frame, or it would make every twentieth frame longer.
      * Returns -1 until it has seen all of them.
      */
-    private static int glance(Minecraft mc) throws Exception {
-        if (slots == null) slots = find(mc.renderGlobal.getClass(), "chunkRenderers");
-        var all = (ChunkRenderer[]) slots.get(mc.renderGlobal);
+    private static int glance(Minecraft minecraft) throws Exception {
+        if (slots == null) slots = find(minecraft.renderGlobal.getClass(), "chunkRenderers");
+        var all = (ChunkRenderer[]) slots.get(minecraft.renderGlobal);
         int end = Math.min(all.length, cursor + 1024);
         for (; cursor < end; cursor++) if (!((Compiled) all[cursor]).bench$compiled()) counted++;
         if (cursor < all.length) return -1;
@@ -156,9 +157,9 @@ public final class Bench {
         return found;
     }
 
-    private static int dirty(Minecraft mc) throws Exception {
-        if (dirtyField == null) dirtyField = find(mc.renderGlobal.getClass(), "dirtyChunks");
-        return ((List<?>) dirtyField.get(mc.renderGlobal)).size();
+    private static int dirty(Minecraft minecraft) throws Exception {
+        if (dirtyField == null) dirtyField = find(minecraft.renderGlobal.getClass(), "dirtyChunks");
+        return ((List<?>) dirtyField.get(minecraft.renderGlobal)).size();
     }
 
     private static int total() {
@@ -216,7 +217,7 @@ public final class Bench {
             if (window == null)
                 window = Class.forName("dev.kxnar.bta.vulkan.FrameStats").getMethod("window", int.class);
             window.invoke(null, i);
-        } catch (Throwable t) {
+        } catch (Throwable thrown) {
             absent = true;
         }
     }
@@ -281,16 +282,16 @@ public final class Bench {
         Parts.report(name, times, n, state);
     }
 
-    private static void put(Minecraft mc, double x, double y, double z, double yaw, double pitch) {
-        mc.thePlayer.xd = mc.thePlayer.yd = mc.thePlayer.zd = 0;
-        mc.thePlayer.moveTo(x, y, z, (float) yaw, (float) pitch);
-        mc.thePlayer.xo = x;
-        mc.thePlayer.yo = y;
-        mc.thePlayer.zo = z;
+    private static void put(Minecraft minecraft, double x, double y, double z, double yaw, double pitch) {
+        minecraft.thePlayer.xd = minecraft.thePlayer.yd = minecraft.thePlayer.zd = 0;
+        minecraft.thePlayer.moveTo(x, y, z, (float) yaw, (float) pitch);
+        minecraft.thePlayer.xo = x;
+        minecraft.thePlayer.yo = y;
+        minecraft.thePlayer.zo = z;
     }
 
-    private static void kit(Minecraft mc) {
-        var player = mc.thePlayer;
+    private static void kit(Minecraft minecraft) {
+        var player = minecraft.thePlayer;
         player.setGamemode(Gamemodes.SURVIVAL);
         var things = new ItemStack[] {
             new ItemStack(Blocks.ICE, 3),
@@ -307,23 +308,24 @@ public final class Bench {
         for (int i = 0; i < 12; i++) {
             double a = i * Math.PI / 6;
             var item = new EntityItem(
-                    mc.currentWorld,
+                    minecraft.currentWorld,
                     px - 5 * Math.sin(a),
                     py - 1.5,
                     pz + 5 * Math.cos(a),
                     things[i % things.length].copy());
-            mc.currentWorld.entityJoinedWorld(item);
-            var pig = new MobPig(mc.currentWorld);
+            minecraft.currentWorld.entityJoinedWorld(item);
+            var pig = new MobPig(minecraft.currentWorld);
             double x = px - 9 * Math.sin(a + .2), z = pz + 9 * Math.cos(a + .2);
-            pig.moveTo(x, mc.currentWorld.getHeightValue((int) Math.floor(x), (int) Math.floor(z)), z, 30 * i, 0);
-            mc.currentWorld.entityJoinedWorld(pig);
+            pig.moveTo(
+                    x, minecraft.currentWorld.getHeightValue((int) Math.floor(x), (int) Math.floor(z)), z, 30 * i, 0);
+            minecraft.currentWorld.entityJoinedWorld(pig);
         }
     }
 
     private static boolean wanted;
     /** Everything in a loaded column must be on the world's lists once, and belong to that world. */
-    private static void lists(Minecraft mc) throws Exception {
-        var world = mc.currentWorld;
+    private static void lists(Minecraft minecraft) throws Exception {
+        var world = minecraft.currentWorld;
         var tiles = new IdentityHashMap<Object, Integer>();
         for (Object t : world.tileEntityList) tiles.merge(t, 1, Integer::sum);
         var entities = new IdentityHashMap<Object, Integer>();
@@ -357,7 +359,7 @@ public final class Bench {
     }
 
     /** Takes the picture once the next frame is complete. */
-    private static void shoot(Minecraft mc) {
+    private static void shoot(Minecraft minecraft) {
         wanted = SHOTS;
     }
 
@@ -374,18 +376,21 @@ public final class Bench {
         }
     }
 
-    private static void resize(Minecraft mc) {
+    private static void resize(Minecraft minecraft) {
         int i = resized++;
-        if (i % 12 == 11) mc.gameWindow.toggleFullscreen();
-        else mc.gameWindow.setWindowSize(SIZES[i % SIZES.length][0], SIZES[i % SIZES.length][1]);
+        if (i % 12 == 11) minecraft.gameWindow.toggleFullscreen();
+        else minecraft.gameWindow.setWindowSize(SIZES[i % SIZES.length][0], SIZES[i % SIZES.length][1]);
     }
 
     public static void drawn() {
         if (!wanted) return;
         wanted = false;
-        Minecraft mc = Minecraft.getMinecraft();
+        Minecraft minecraft = Minecraft.getMinecraft();
         ScreenShot.saveScreenshot(
-                mc, mc.getMinecraftDir(), mc.gameWindow.getWidthPixels(), mc.gameWindow.getHeightPixels());
+                minecraft,
+                minecraft.getMinecraftDir(),
+                minecraft.gameWindow.getWidthPixels(),
+                minecraft.gameWindow.getHeightPixels());
     }
 
     /** Looking at every section takes long at a high distance, so it is not part of most frames. */
@@ -393,19 +398,19 @@ public final class Bench {
 
     private static long looked;
 
-    private static boolean settled(Minecraft mc, long now, String name) throws Exception {
+    private static boolean settled(Minecraft minecraft, long now, String name) throws Exception {
         if (quiet == 0 && cursor == 0 && now - looked < LOOK) return false;
-        int miss = quiet == 0 ? glance(mc) : missing(mc), all = total();
+        int miss = quiet == 0 ? glance(minecraft) : missing(minecraft), all = total();
         if (miss < 0) return false;
         looked = now;
         // The parts are from different frames.
-        if (miss == 0) miss = missing(mc);
+        if (miss == 0) miss = missing(minecraft);
         // After a teleport some sections count as finished until the renderer has moved them.
         if (miss > all / 2) half = 0;
         if (miss > all / 10) ninety = 0;
         if (half == 0 && miss <= all / 2) half = now - phase;
         if (ninety == 0 && miss <= all / 10) ninety = now - phase;
-        int columns = loaded(mc);
+        int columns = loaded(minecraft);
         if (now >= sampleAt) {
             sampleAt = now + 1_000_000_000L;
             System.out.printf(
@@ -414,12 +419,13 @@ public final class Bench {
                     (now - phase) / 1e9,
                     columns,
                     miss,
-                    dirty(mc),
-                    mc.currentWorld.getLightingEngine().pendingUpdates());
+                    dirty(minecraft),
+                    minecraft.currentWorld.getLightingEngine().pendingUpdates());
         }
         // Distant relights keep a few sections dirty. The world is filled when
         // every section has been meshed at least once and the light queue is empty.
-        boolean done = miss == 0 && mc.currentWorld.getLightingEngine().pendingUpdates() == 0 && dirty(mc) < 32;
+        boolean done =
+                miss == 0 && minecraft.currentWorld.getLightingEngine().pendingUpdates() == 0 && dirty(minecraft) < 32;
         if (!done) {
             quiet = 0;
             if (now - phase > LIMIT) {
@@ -435,7 +441,7 @@ public final class Bench {
                 frames(name + "-frames", now);
             }
         }
-        if (quiet == 20 && PAIRS == 0) shoot(mc);
+        if (quiet == 20 && PAIRS == 0) shoot(minecraft);
         if (quiet < 60) return false;
         System.out.printf(
                 Locale.ROOT,
@@ -450,9 +456,9 @@ public final class Bench {
         return true;
     }
 
-    private static void dump(Minecraft mc) throws Exception {
-        var provider = mc.currentWorld.getChunkProvider();
-        loaded(mc);
+    private static void dump(Minecraft minecraft) throws Exception {
+        var provider = minecraft.currentWorld.getChunkProvider();
+        loaded(minecraft);
         var columns = new ArrayList<Chunk>();
         for (Object c : ((Map<?, ?>) loadedField.get(provider)).values()) columns.add((Chunk) c);
         try (var out = new DataOutputStream(new BufferedOutputStream(
@@ -464,15 +470,15 @@ public final class Bench {
                 1 << 16))) {
             byte[] page = new byte[16384];
             int orphans = 0;
-            for (var c : columns) {
-                out.writeInt(c.pos.x);
-                out.writeInt(c.pos.z);
-                out.writeByte(c.isTerrainPopulated ? 1 : 0);
-                for (int i = 0; i < 256; i++) out.writeShort(c.heightMap[i]);
-                out.writeInt(c.tileEntityMap.size());
-                for (var p : c.tileEntityMap.keySet()) if (!c.getBlock(p).isEntityTile) orphans++;
+            for (var chunk : columns) {
+                out.writeInt(chunk.pos.x);
+                out.writeInt(chunk.pos.z);
+                out.writeByte(chunk.isTerrainPopulated ? 1 : 0);
+                for (int i = 0; i < 256; i++) out.writeShort(chunk.heightMap[i]);
+                out.writeInt(chunk.tileEntityMap.size());
+                for (var p : chunk.tileEntityMap.keySet()) if (!chunk.getBlock(p).isEntityTile) orphans++;
                 for (int i = 0; i < 16; i++) {
-                    var section = c.getSection(i);
+                    var section = chunk.getSection(i);
                     Arrays.fill(page, (byte) 0);
                     for (int k = 0; k < 4096; k++) {
                         if (section.blocks != null) {
@@ -491,19 +497,19 @@ public final class Bench {
         System.out.println("BENCH dumped columns=" + columns.size());
     }
 
-    private static Screen inventory(Minecraft mc) throws Exception {
+    private static Screen inventory(Minecraft minecraft) throws Exception {
         var m = Minecraft.class.getDeclaredMethod("getInventoryScreen");
         m.setAccessible(true);
-        return (Screen) m.invoke(mc);
+        return (Screen) m.invoke(minecraft);
     }
 
-    private static void visit(Minecraft mc, int stop) throws Exception {
+    private static void visit(Minecraft minecraft, int stop) throws Exception {
         GameSettings.SHOW_DEBUG_SCREEN.value = stop == 1;
-        mc.displayScreen(
+        minecraft.displayScreen(
                 switch (stop) {
                     case 2 -> new ScreenPause();
                     case 3 -> new ScreenOptions(null);
-                    case 4 -> inventory(mc);
+                    case 4 -> inventory(minecraft);
                     case 5 -> new ScreenChat();
                     case 6 -> new ScreenGuidebook(null);
                     case 7 -> new ScreenPhotoMode();
@@ -516,7 +522,7 @@ public final class Bench {
     /** Quit to the title and open the same world again this many times, comparing the blocks. */
     private static int reopens = Integer.getInteger("bench.reopen", 0);
 
-    private static void leave(Minecraft mc) throws Exception {
+    private static void leave(Minecraft minecraft) throws Exception {
         // The mod may be in the middle of a tick, which it finishes before it saves.
         try {
             Class.forName("dev.kxnar.bta.pacing.TickSlicer").getMethod("finish").invoke(null);
@@ -528,35 +534,37 @@ public final class Bench {
         for (int dz = -5; dz <= 5; dz++)
             for (int dx = -5; dx <= 5; dx++) {
                 // Something to find again in every column.
-                mc.currentWorld.setBlockTypeNotify(
+                minecraft.currentWorld.setBlockTypeNotify(
                         at.set((x + dx) * 16 + dx + 7, 200 + reopens, (z + dz) * 16 + dz + 7), Blocks.BRICK_GOLD);
-                columns.add(mc.currentWorld.getChunkFromChunkCoords(x + dx, z + dz));
+                columns.add(minecraft.currentWorld.getChunkFromChunkCoords(x + dx, z + dz));
             }
-        mc.currentWorld.setBlockTypeNotify(at.set(x * 16 + 7, 210 + reopens, z * 16 + 7), Blocks.CHEST_PLANKS_OAK);
-        ((TileEntityChest) mc.currentWorld.getTileEntity(at)).setItem(3, new ItemStack(Items.FOOD_APPLE, 2 + reopens));
-        Reopen.leave(mc.currentWorld, columns);
-        mc.displayScreen(new ScreenPause());
+        minecraft.currentWorld.setBlockTypeNotify(
+                at.set(x * 16 + 7, 210 + reopens, z * 16 + 7), Blocks.CHEST_PLANKS_OAK);
+        ((TileEntityChest) minecraft.currentWorld.getTileEntity(at))
+                .setItem(3, new ItemStack(Items.FOOD_APPLE, 2 + reopens));
+        Reopen.leave(minecraft.currentWorld, columns);
+        minecraft.displayScreen(new ScreenPause());
         var click = ScreenPause.class.getDeclaredMethod("buttonClicked", ButtonElement.class);
         click.setAccessible(true);
         long start = System.nanoTime();
         // The progress screen presents frames of its own.
         state = -2;
-        click.invoke(mc.currentScreen, new ButtonElement(1, 0, 0, ""));
+        click.invoke(minecraft.currentScreen, new ButtonElement(1, 0, 0, ""));
         System.out.printf(
                 Locale.ROOT,
                 "BENCH quit s=%.3f screen=%s%n",
                 (System.nanoTime() - start) / 1e9,
-                mc.currentScreen.getClass().getSimpleName());
+                minecraft.currentScreen.getClass().getSimpleName());
         begin(8);
     }
 
-    private static void enter(Minecraft mc) throws Exception {
-        String name = OPEN.isEmpty() ? new File(mc.getMinecraftDir(), "saves").list()[0] : OPEN;
+    private static void enter(Minecraft minecraft) throws Exception {
+        String name = OPEN.isEmpty() ? new File(minecraft.getMinecraftDir(), "saves").list()[0] : OPEN;
         long start = System.nanoTime();
         state = -2;
-        mc.playerController = new PlayerControllerSP(mc);
-        mc.startWorld(name);
-        mc.displayScreen(null);
+        minecraft.playerController = new PlayerControllerSP(minecraft);
+        minecraft.startWorld(name);
+        minecraft.displayScreen(null);
         System.out.printf(Locale.ROOT, "BENCH reopen s=%.3f%n", (System.nanoTime() - start) / 1e9);
         begin(9);
     }
@@ -566,15 +574,15 @@ public final class Bench {
             Play.frame();
             return;
         }
-        Minecraft mc = Minecraft.getMinecraft();
-        if (state < 0 || mc == null) return;
+        Minecraft minecraft = Minecraft.getMinecraft();
+        if (state < 0 || minecraft == null) return;
         try {
-            step(mc);
+            step(minecraft);
             if (state > 0) Sampler.frame(state, n, last);
-        } catch (Throwable t) {
+        } catch (Throwable thrown) {
             state = -1;
-            t.printStackTrace();
-            System.out.println("BENCH failed " + t);
+            thrown.printStackTrace();
+            System.out.println("BENCH failed " + thrown);
             Runtime.getRuntime().halt(1);
         }
     }
@@ -596,14 +604,14 @@ public final class Bench {
 
     private static boolean absentVeil;
 
-    private static void step(Minecraft mc) throws Exception {
+    private static void step(Minecraft minecraft) throws Exception {
         long now = System.nanoTime();
         // Nobody sees these frames. They count as opening the world.
         if (state == 1 && !filled && veiled >= 0) {
             if (veiled()) {
                 if (veiled == 0) veiled = now;
-                put(mc, px, py, pz, 0, 20);
-                if (mc.currentWorld != null) mc.currentWorld.setWorldTime(TIME);
+                put(minecraft, px, py, pz, 0, 20);
+                if (minecraft.currentWorld != null) minecraft.currentWorld.setWorldTime(TIME);
                 return;
             }
             if (veiled > 0) {
@@ -616,23 +624,23 @@ public final class Bench {
             veiled = -1;
         }
         if (state == 0) {
-            if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
+            if (!(minecraft.currentScreen instanceof ScreenMainMenu)) return;
             // Nobody opens a world in the first frame of the title screen.
             if (phase == 0) {
                 phase = now;
-                System.out.println("BENCH display " + mc.gameWindow.getWidthPixels() + "x"
-                        + mc.gameWindow.getHeightPixels() + " renderer=" + OpenGLHelper.renderer);
+                System.out.println("BENCH display " + minecraft.gameWindow.getWidthPixels() + "x"
+                        + minecraft.gameWindow.getHeightPixels() + " renderer=" + OpenGLHelper.renderer);
                 System.out.println(
                         "BENCH title ms=" + ManagementFactory.getRuntimeMXBean().getUptime());
             }
             if (TOUR && now - phase >= TITLE / 2 && n == 0) {
                 n = 1;
-                shoot(mc);
+                shoot(minecraft);
             }
             if (now - phase < TITLE) return;
             state = -2;
             // What choosing another texture pack does.
-            if (Boolean.getBoolean("bench.reload")) mc.texturePackList.refresh();
+            if (Boolean.getBoolean("bench.reload")) minecraft.texturePackList.refresh();
             WorldConfiguration config = new WorldConfiguration();
             config.setWorldName("Bench");
             config.setGamemode(Gamemodes.CREATIVE);
@@ -642,20 +650,22 @@ public final class Bench {
                 config.setWorldTypeGroup(new WorldTypeGroups.Group(
                         (WorldType) WorldTypes.class.getField(WORLD).get(null)));
             begin(-2);
-            if (OPEN.isEmpty()) mc.createAndStartWorld(config);
+            if (OPEN.isEmpty()) minecraft.createAndStartWorld(config);
             else {
-                mc.playerController = new PlayerControllerSP(mc);
-                mc.startWorld(OPEN);
+                minecraft.playerController = new PlayerControllerSP(minecraft);
+                minecraft.startWorld(OPEN);
             }
             if (DIMENSION != 0) {
-                mc.thePlayer.setPos(mc.thePlayer.x + SHIFT * 8, mc.thePlayer.y, mc.thePlayer.z);
-                mc.usePortal(DIMENSION, null);
+                minecraft.thePlayer.setPos(
+                        minecraft.thePlayer.x + SHIFT * 8, minecraft.thePlayer.y, minecraft.thePlayer.z);
+                minecraft.usePortal(DIMENSION, null);
             }
-            mc.displayScreen(null);
+            minecraft.displayScreen(null);
             System.out.printf(Locale.ROOT, "BENCH open s=%.3f%n", (System.nanoTime() - phase) / 1e9);
-            px = mc.thePlayer.x;
-            pz = mc.thePlayer.z;
-            py = Math.max(mc.thePlayer.y, mc.currentWorld.getHeightValue((int) Math.floor(px), (int) Math.floor(pz)))
+            px = minecraft.thePlayer.x;
+            pz = minecraft.thePlayer.z;
+            py = Math.max(minecraft.thePlayer.y, minecraft.currentWorld.getHeightValue((int) Math.floor(px), (int)
+                            Math.floor(pz)))
                     + 18;
             state = 1;
             last = System.nanoTime();
@@ -669,34 +679,34 @@ public final class Bench {
         Sampler.frame(state, n, now);
         last = now;
         double t = (now - phase) / 1e9;
-        if (mc.currentWorld != null) mc.currentWorld.setWorldTime(TIME);
+        if (minecraft.currentWorld != null) minecraft.currentWorld.setWorldTime(TIME);
         switch (state) {
             case 1 -> {
-                put(mc, px, py, pz, t * 36 % 360, 20);
+                put(minecraft, px, py, pz, t * 36 % 360, 20);
                 // Java goes on compiling for a while, which whoever loads faster should not pay for.
-                if ((filled || (filled = settled(mc, now, "fill"))) && now - phase >= WARM) {
-                    if (KIT) kit(mc);
+                if ((filled || (filled = settled(minecraft, now, "fill"))) && now - phase >= WARM) {
+                    if (KIT) kit(minecraft);
                     begin(TOUR ? 7 : PAIRS > 0 ? 6 : STILL > 0 ? 2 : FLY > 0 ? 3 : GLIDE > 0 ? 10 : JUMPS > 0 ? 4 : 5);
                 }
             }
             case 2 -> {
-                put(mc, px, py, pz, t * 360e9 / STILL, 20);
-                if (RESIZE && t * 5 > resized) resize(mc);
+                put(minecraft, px, py, pz, t * 360e9 / STILL, 20);
+                if (RESIZE && t * 5 > resized) resize(minecraft);
                 if (now - phase >= STILL / 3 && !settledDown) {
                     settledDown = true;
                     profile(1);
                 }
                 if (now - phase >= STILL) {
                     frames("still", now);
-                    shoot(mc);
+                    shoot(minecraft);
                     begin(FLY > 0 ? 3 : GLIDE > 0 ? 10 : JUMPS > 0 ? 4 : 5);
                 }
             }
             case 3 -> {
                 // Turning around every second unloads and reloads the same columns.
                 double x = SWING ? SPEED * Math.abs((t + 1) % 2 - 1) : SPEED * t;
-                put(mc, px + x, py + 12, pz, 270 + 20 * Math.sin(t), 18);
-                int miss = glance(mc);
+                put(minecraft, px + x, py + 12, pz, 270 + 20 * Math.sin(t), 18);
+                int miss = glance(minecraft);
                 if (miss >= 0) {
                     holes += miss / (double) total();
                     samples++;
@@ -714,25 +724,25 @@ public final class Bench {
                     px += 6000 + SHIFT;
                     pz += 4000;
                 }
-                put(mc, px, py + 12, pz, t * 36 % 360, 20);
+                put(minecraft, px, py + 12, pz, t * 36 % 360, 20);
                 if (n < 8) return;
-                if (settled(mc, now, "jump" + jump)) {
+                if (settled(minecraft, now, "jump" + jump)) {
                     if (jump < JUMPS) begin(4);
                     else begin(5);
                 }
             }
             case 10 -> {
-                if (n == 1 && !settledDown2) put(mc, px, py + 12, pz, 270, 18);
+                if (n == 1 && !settledDown2) put(minecraft, px, py + 12, pz, 270, 18);
                 // Speeding up is not part of it.
-                if (!settledDown2 && Glide.fly(mc, now - phase)) {
+                if (!settledDown2 && Glide.fly(minecraft, now - phase)) {
                     settledDown2 = true;
                     begin(10);
                     n = 0;
                     return;
                 }
                 if (!settledDown2) return;
-                Glide.frame(mc, now, t);
-                int miss = glance(mc);
+                Glide.frame(minecraft, now, t);
+                int miss = glance(minecraft);
                 if (miss >= 0) {
                     holes += miss / (double) total();
                     samples++;
@@ -740,10 +750,10 @@ public final class Bench {
                 if (now - phase >= GLIDE) {
                     frames("glide", now);
                     Glide.report();
-                    Glide.stop(mc);
-                    px = mc.thePlayer.x;
-                    py = mc.thePlayer.y - 12;
-                    pz = mc.thePlayer.z;
+                    Glide.stop(minecraft);
+                    px = minecraft.thePlayer.x;
+                    py = minecraft.thePlayer.y - 12;
+                    pz = minecraft.thePlayer.z;
                     begin(JUMPS > 0 ? 4 : 5);
                     jump = 0;
                 }
@@ -755,12 +765,12 @@ public final class Bench {
                     half = now;
                 }
                 // Both pictures of a pair show the same moment.
-                mc.timer.fps = quiet % 4 == 0 && now - half < 500_000_000L ? 1 : 0;
-                mc.thePlayer.setNoclip(true);
+                minecraft.timer.fps = quiet % 4 == 0 && now - half < 500_000_000L ? 1 : 0;
+                minecraft.thePlayer.setNoclip(true);
                 int i = quiet / 2;
                 int view = i / 2 % 4;
                 put(
-                        mc,
+                        minecraft,
                         px,
                         py + (view == 1 ? -16 : view == 3 ? 90 : 0),
                         pz,
@@ -770,42 +780,42 @@ public final class Bench {
                 long wait = quiet % 4 == 0 ? 1_200_000_000L : 300_000_000L;
                 if (now - half >= wait) {
                     half = now;
-                    if (quiet++ % 2 == 0) shoot(mc);
+                    if (quiet++ % 2 == 0) shoot(minecraft);
                 }
                 if (i == 2 * PAIRS) begin(5);
             }
             case 8 -> {
-                if (now - phase > 300_000_000L) enter(mc);
+                if (now - phase > 300_000_000L) enter(minecraft);
             }
             case 9 -> {
-                put(mc, px, py + 12, pz, 45, 20);
-                if (settled(mc, now, "refill")) {
-                    Reopen.compare(mc.currentWorld);
+                put(minecraft, px, py + 12, pz, 45, 20);
+                if (settled(minecraft, now, "refill")) {
+                    Reopen.compare(minecraft.currentWorld);
                     begin(5);
                 }
             }
             case 7 -> {
                 // One stop per 1.2 s. The picture is taken at the end of it.
                 int stop = (int) (t / 1.2);
-                put(mc, px, py, pz, 45, 20);
-                mc.thePlayer.setNoclip(true);
+                put(minecraft, px, py, pz, 45, 20);
+                minecraft.thePlayer.setNoclip(true);
                 if (stop != jump - 100) {
                     jump = stop + 100;
                     half = now;
                     ninety = 0;
-                    visit(mc, stop);
+                    visit(minecraft, stop);
                 }
                 if (ninety == 0 && now - half > 900_000_000L) {
                     ninety = 1;
-                    shoot(mc);
+                    shoot(minecraft);
                 }
                 if (stop > 8) {
-                    mc.displayScreen(null);
+                    minecraft.displayScreen(null);
                     begin(5);
                 }
             }
             case 5 -> {
-                put(mc, px, py + 12, pz, 45, 20);
+                put(minecraft, px, py + 12, pz, 45, 20);
                 if (n < 30) return;
                 if (reopens > 0 && HURRY && !moved) {
                     moved = true;
@@ -816,23 +826,24 @@ public final class Bench {
                 if (reopens > 0 && HURRY) {
                     int cx = (int) Math.floor(px) >> 4, cz = (int) Math.floor(pz) >> 4;
                     for (int dz = -5; dz <= 5; dz++)
-                        for (int dx = -5; dx <= 5; dx++) if (!mc.currentWorld.isChunkLoaded(cx + dx, cz + dz)) return;
+                        for (int dx = -5; dx <= 5; dx++)
+                            if (!minecraft.currentWorld.isChunkLoaded(cx + dx, cz + dz)) return;
                     moved = false;
                 }
                 if (reopens > 0) {
                     reopens--;
-                    leave(mc);
+                    leave(minecraft);
                     return;
                 }
                 state = -1;
                 var rt = Runtime.getRuntime();
-                if (SWING) lists(mc);
+                if (SWING) lists(minecraft);
                 System.out.printf(
                         "BENCH heap used=%d committed=%d%n",
                         (rt.totalMemory() - rt.freeMemory()) >> 20, rt.totalMemory() >> 20);
-                if (!DUMP.isEmpty()) dump(mc);
+                if (!DUMP.isEmpty()) dump(minecraft);
                 System.out.println("BENCH complete");
-                mc.shutdown();
+                minecraft.shutdown();
             }
             default -> {}
         }

@@ -32,27 +32,27 @@ public final class Reopen {
     private record Write(long column, int cell, int after, boolean live, String cause) {}
 
     /** Block and data of every cell, by section. */
-    private static int[][] copy(Chunk c) {
+    private static int[][] copy(Chunk chunk) {
         var all = new int[16][];
         for (int i = 0; i < 16; i++) {
-            var s = c.getSection(i);
-            short[] blocks = s.blocks;
+            var section = chunk.getSection(i);
+            short[] blocks = section.blocks;
             if (blocks == null) continue;
-            byte[] data = s.data == null ? null : s.data.data;
+            byte[] data = section.data == null ? null : section.data.data;
             var page = all[i] = new int[4096];
             for (int k = 0; k < 4096; k++) page[k] = (blocks[k] & 0x3fff) << 8 | (data == null ? 0 : data[k] & 255);
         }
         return all;
     }
     /** Everything else that a column saves, in full: items, animals, falling blocks, chests with what is in them. */
-    private static List<String> contents(Chunk c) {
+    private static List<String> contents(Chunk chunk) {
         var all = new ArrayList<String>();
         for (int i = 0; i < 16; i++)
-            for (var e : List.copyOf(c.getSection(i).entities)) {
+            for (var entity : List.copyOf(chunk.getSection(i).entities)) {
                 var tag = new CompoundTag();
-                if (!(e instanceof Player) && e.save(tag)) all.add(text(tag));
+                if (!(entity instanceof Player) && entity.save(tag)) all.add(text(tag));
             }
-        for (var t : List.copyOf(c.tileEntityMap.values())) {
+        for (var t : List.copyOf(chunk.tileEntityMap.values())) {
             var tag = new CompoundTag();
             t.writeToNBT(tag);
             all.add(text(tag));
@@ -65,7 +65,7 @@ public final class Reopen {
         Object value = tag.getValue();
         if (value instanceof Map<?, ?> map) {
             var sorted = new TreeMap<String, String>();
-            for (var e : map.entrySet()) sorted.put(e.getKey().toString(), text((Tag<?>) e.getValue()));
+            for (var entry : map.entrySet()) sorted.put(entry.getKey().toString(), text((Tag<?>) entry.getValue()));
             // BTA drops full turns when it loads an entity.
             if (map.get("Rotation") instanceof ListTag turn)
                 sorted.put(
@@ -111,9 +111,9 @@ public final class Reopen {
         writes.clear();
         held.clear();
         found.clear();
-        for (Chunk c : columns) {
-            left.put(key(c.pos.x, c.pos.z), copy(c));
-            held.put(key(c.pos.x, c.pos.z), contents(c));
+        for (Chunk chunk : columns) {
+            left.put(key(chunk.pos.x, chunk.pos.z), copy(chunk));
+            held.put(key(chunk.pos.x, chunk.pos.z), contents(chunk));
         }
         old = world;
         tracked.addAll(left.keySet());
@@ -121,30 +121,31 @@ public final class Reopen {
 
     // ---- Called by the mixins, on any thread.
 
-    public static void read(World world, int x, int z, Chunk c) {
+    public static void read(World world, int x, int z, Chunk chunk) {
         if (world == old || !tracked.contains(key(x, z))) return;
-        if (c != null) read.put(key(x, z), copy(c));
+        if (chunk != null) read.put(key(x, z), copy(chunk));
     }
 
-    public static void entered(Chunk c) {
-        long at = key(c.pos.x, c.pos.z);
-        if (c.world == old || !tracked.contains(at)) return;
-        if (entered.isEmpty()) opened = c.world.getLevelData().getTotalWorldTime();
-        entered.put(at, copy(c));
-        found.put(at, contents(c));
+    public static void entered(Chunk chunk) {
+        long at = key(chunk.pos.x, chunk.pos.z);
+        if (chunk.world == old || !tracked.contains(at)) return;
+        if (entered.isEmpty()) opened = chunk.world.getLevelData().getTotalWorldTime();
+        entered.put(at, copy(chunk));
+        found.put(at, contents(chunk));
     }
 
-    public static void write(Chunk c, int x, int y, int z, int id, int data) {
-        long at = key(c.pos.x, c.pos.z);
+    public static void write(Chunk chunk, int x, int y, int z, int id, int data) {
+        long at = key(chunk.pos.x, chunk.pos.z);
         if (tracked.isEmpty() || !tracked.contains(at) || y < 0 || y > 255) return;
-        var s = c.getSection(y >> 4);
+        var section = chunk.getSection(y >> 4);
         int k = (y & 15) << 8 | z << 4 | x;
-        int before = s.blocks == null
+        int before = section.blocks == null
                 ? 0
-                : (s.blocks[k] & 0x3fff) << 8 | (s.data == null || s.data.data == null ? 0 : s.data.data[k] & 255);
+                : (section.blocks[k] & 0x3fff) << 8
+                        | (section.data == null || section.data.data == null ? 0 : section.data.data[k] & 255);
         int after = (id < 0 ? before >> 8 : id & 0x3fff) << 8 | data & 255;
         if (before == after) return;
-        writes.add(new Write(at, y << 8 | z << 4 | x, after, c.world != old && entered.containsKey(at), cause()));
+        writes.add(new Write(at, y << 8 | z << 4 | x, after, chunk.world != old && entered.containsKey(at), cause()));
     }
 
     /** What BTA was doing, and the first thing outside of world and column that asked for the write. */
@@ -183,18 +184,19 @@ public final class Reopen {
     /** Number of cells that differ, and what is known about the first few. */
     private static int differ(String what, Map<Long, int[][]> from, Map<Long, int[][]> to, Map<String, String> causes) {
         int n = 0;
-        for (var e : from.entrySet()) {
-            int[][] a = e.getValue(), b = to.get(e.getKey());
+        for (var entry : from.entrySet()) {
+            int[][] a = entry.getValue(), b = to.get(entry.getKey());
             if (b == null) {
                 n += 65536;
                 System.out.println(
-                        "BENCH " + what + " no column " + (e.getKey() >> 32) + "," + (int) (long) e.getKey());
+                        "BENCH " + what + " no column " + (entry.getKey() >> 32) + "," + (int) (long) entry.getKey());
                 continue;
             }
             for (int at = 0; at < 65536; at++)
                 if (cell(a, at) != cell(b, at) && n++ < 20)
-                    System.out.println("BENCH " + what + " " + place(e.getKey(), at) + " " + name(cell(a, at)) + " -> "
-                            + name(cell(b, at)) + " " + causes.getOrDefault(place(e.getKey(), at), "without a write"));
+                    System.out.println("BENCH " + what + " " + place(entry.getKey(), at) + " " + name(cell(a, at))
+                            + " -> " + name(cell(b, at)) + " "
+                            + causes.getOrDefault(place(entry.getKey(), at), "without a write"));
         }
         return n;
     }
@@ -215,10 +217,10 @@ public final class Reopen {
         for (long k : left.keySet()) now.put(k, copy(world.getChunkFromChunkCoords((int) (k >> 32), (int) k)));
         // Put the recorded writes on top of what entered the world. That must give what is there now.
         var expected = new HashMap<Long, int[][]>();
-        for (var e : entered.entrySet()) {
+        for (var entry : entered.entrySet()) {
             var pages = new int[16][];
-            for (int i = 0; i < 16; i++) if (e.getValue()[i] != null) pages[i] = e.getValue()[i].clone();
-            expected.put(e.getKey(), pages);
+            for (int i = 0; i < 16; i++) if (entry.getValue()[i] != null) pages[i] = entry.getValue()[i].clone();
+            expected.put(entry.getKey(), pages);
         }
         var causes = new HashMap<String, String>();
         for (Write w : writes) {
@@ -231,22 +233,22 @@ public final class Reopen {
         int saving = differ("saving", left, read, causes), loading = differ("loading", read, entered, causes);
         int unexplained = differ("unexplained", expected, now, causes);
         int objects = 0, contents = 0;
-        for (var e : held.entrySet()) {
-            var a = e.getValue();
-            var b = found.getOrDefault(e.getKey(), List.of());
+        for (var entry : held.entrySet()) {
+            var a = entry.getValue();
+            var b = found.getOrDefault(entry.getKey(), List.of());
             objects += a.size();
             if (a.equals(b)) continue;
             contents++;
-            System.out.println(
-                    "BENCH contents " + (e.getKey() >> 32) + "," + (int) (long) e.getKey() + " " + a + " -> " + b);
+            System.out.println("BENCH contents " + (entry.getKey() >> 32) + "," + (int) (long) entry.getKey() + " " + a
+                    + " -> " + b);
         }
         int changed = 0;
         var why = new TreeMap<String, Integer>();
-        for (var e : entered.entrySet())
+        for (var entry : entered.entrySet())
             for (int at = 0; at < 65536; at++)
-                if (cell(e.getValue(), at) != cell(now.get(e.getKey()), at)) {
+                if (cell(entry.getValue(), at) != cell(now.get(entry.getKey()), at)) {
                     changed++;
-                    why.merge(causes.getOrDefault(place(e.getKey(), at), "without a write"), 1, Integer::sum);
+                    why.merge(causes.getOrDefault(place(entry.getKey(), at), "without a write"), 1, Integer::sum);
                 }
         System.out.println("BENCH reopened columns=" + left.size() + " objects=" + objects + " saving=" + saving
                 + " loading=" + loading + " contents=" + contents + " unexplained=" + unexplained);

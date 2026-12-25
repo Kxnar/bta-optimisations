@@ -55,8 +55,8 @@ public final class ColormapCache {
         }
 
         @Override
-        public boolean equals(Object o) {
-            return o instanceof Key k && Arrays.equals(bytes, k.bytes);
+        public boolean equals(Object object) {
+            return object instanceof Key key && Arrays.equals(bytes, key.bytes);
         }
     }
 
@@ -124,9 +124,9 @@ public final class ColormapCache {
             }
             if (in.remaining() != 4) return;
             synchronized (BUNDLE) {
-                for (var e : parsed.entrySet()) {
-                    BUNDLE.putIfAbsent(e.getKey(), e.getValue());
-                    CACHE.putIfAbsent(e.getKey(), e.getValue());
+                for (var entry : parsed.entrySet()) {
+                    BUNDLE.putIfAbsent(entry.getKey(), entry.getValue());
+                    CACHE.putIfAbsent(entry.getKey(), entry.getValue());
                 }
             }
         } catch (IOException | RuntimeException ignored) {
@@ -163,20 +163,20 @@ public final class ColormapCache {
         int totalBytes = 16 + RUNTIME.length;
         synchronized (BUNDLE) {
             snapshot = new ArrayList<>(BUNDLE.size());
-            for (var e : BUNDLE.entrySet()) {
-                int entryCost = 4 + e.getKey().bytes.length + 65536 * 4;
+            for (var entry : BUNDLE.entrySet()) {
+                int entryCost = 4 + entry.getKey().bytes.length + 65536 * 4;
                 if (snapshot.size() >= MAX_BUNDLE_ENTRIES || totalBytes + entryCost > MAX_BUNDLE_BYTES) break;
-                snapshot.add(e);
+                snapshot.add(entry);
                 totalBytes += entryCost;
             }
         }
         if (snapshot.isEmpty()) return;
         ByteBuffer out = ByteBuffer.allocate(totalBytes);
         out.putInt(BUNDLE_MAGIC).putInt(RUNTIME.length).put(RUNTIME).putInt(snapshot.size());
-        for (var e : snapshot) {
-            byte[] src = e.getKey().bytes;
+        for (var entry : snapshot) {
+            byte[] src = entry.getKey().bytes;
             out.putInt(src.length).put(src);
-            out.asIntBuffer().put(e.getValue());
+            out.asIntBuffer().put(entry.getValue());
             out.position(out.position() + 65536 * 4);
         }
         byte[] arr = out.array();

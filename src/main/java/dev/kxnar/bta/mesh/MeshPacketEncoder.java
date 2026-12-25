@@ -134,17 +134,18 @@ final class MeshPacketEncoder {
                 int bits = 0;
                 float u0 = 2, v0 = 2, u1 = -1, v1 = -1;
                 for (int i = 0; i < 4; i++) {
-                    var v = face.corners().get(i);
-                    if ((v.x() != 0 && v.x() != 1) || (v.y() != 0 && v.y() != 1) || (v.z() != 0 && v.z() != 1))
-                        return null;
-                    bits |= ((int) v.x() | (int) v.y() << 1 | (int) v.z() << 2) << (3 * i);
-                    this.shape[3 * i] = v.x();
-                    this.shape[3 * i + 1] = v.y();
-                    this.shape[3 * i + 2] = v.z();
-                    u0 = Math.min(u0, v.u());
-                    u1 = Math.max(u1, v.u());
-                    v0 = Math.min(v0, v.v());
-                    v1 = Math.max(v1, v.v());
+                    var vertex = face.corners().get(i);
+                    if ((vertex.x() != 0 && vertex.x() != 1)
+                            || (vertex.y() != 0 && vertex.y() != 1)
+                            || (vertex.z() != 0 && vertex.z() != 1)) return null;
+                    bits |= ((int) vertex.x() | (int) vertex.y() << 1 | (int) vertex.z() << 2) << (3 * i);
+                    this.shape[3 * i] = vertex.x();
+                    this.shape[3 * i + 1] = vertex.y();
+                    this.shape[3 * i + 2] = vertex.z();
+                    u0 = Math.min(u0, vertex.u());
+                    u1 = Math.max(u1, vertex.u());
+                    v0 = Math.min(v0, vertex.v());
+                    v1 = Math.max(v1, vertex.v());
                 }
                 faces[s << 3 | f] = (byte) (QuadFacing.RANK[QuadFacing.of(this.shape)] + behind(u0, v0, u1, v1));
                 int cell = tileCell(u0, v0, u1, v1);
@@ -153,8 +154,8 @@ final class MeshPacketEncoder {
                 int nf = normalFace(face.nx(), face.ny(), face.nz());
                 int normal = (face.nx() & 255) | (face.ny() & 255) << 8 | (face.nz() & 255) << 16 | glow | nf << 25;
                 for (int i = 0; i < 4; i++) {
-                    var v = face.corners().get(i);
-                    out.putFloat(v.u()).putFloat(v.v()).putInt(bits).putInt(normal);
+                    var vertex = face.corners().get(i);
+                    out.putFloat(vertex.u()).putFloat(vertex.v()).putInt(bits).putInt(normal);
                 }
             }
         }

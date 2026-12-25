@@ -37,9 +37,9 @@ final class SaveTrial {
         }
     }
 
-    static void run(Minecraft mc, boolean async) throws Exception {
+    static void run(Minecraft minecraft, boolean async) throws Exception {
         var root = Files.createDirectory(Path.of("save-replay"));
-        var world = mc.currentWorld;
+        var world = minecraft.currentWorld;
         var gen = new ChunkGeneratorOverworld(world);
         var chunks = new ArrayList<Chunk>();
         for (int i = 0; i < 96; i++) chunks.add(gen.generate(-12 + i % 24, -2 + i / 24));

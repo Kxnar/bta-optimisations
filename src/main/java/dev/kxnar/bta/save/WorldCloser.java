@@ -100,8 +100,8 @@ public final class WorldCloser {
             // appended. Metadata, player NBT, eligibility and FIFO admission
             // now belong to the same exclusive session as chunk capture.
             session.world.saveWorldIndirectly(null);
-        } catch (Throwable e) {
-            FENCE.fail(e);
+        } catch (Throwable thrown) {
+            FENCE.fail(thrown);
         } finally {
             try {
                 writing = session;
@@ -193,7 +193,7 @@ public final class WorldCloser {
         Closing scope = pending;
         if (scope == null
                 || scope.captured.getCount() != 0
-                || scope.owner != TickSlicer.self()
+                || scope.owner != TickSlicer.logicalThread()
                 || requested(scope.world)) return;
         pending = null;
         try {
@@ -238,8 +238,8 @@ public final class WorldCloser {
             // flush before waking an opener, even if other writes failed.
             try {
                 if (writing.receipt != null) FENCE.submit(writing.receipt);
-            } catch (Throwable e) {
-                FENCE.fail(e);
+            } catch (Throwable thrown) {
+                FENCE.fail(thrown);
             } finally {
                 writing.captured.countDown();
                 writing = null;
@@ -355,17 +355,17 @@ public final class WorldCloser {
         }
 
         @Override
-        public void write(byte[] b, int off, int len) throws IOException {
+        public void write(byte[] bytes, int off, int len) throws IOException {
             if (len <= 0) return;
             if (direct == null) {
                 if (len <= MAX_PAGE - count) {
-                    System.arraycopy(b, off, scratch, count, len);
+                    System.arraycopy(bytes, off, scratch, count, len);
                     count += len;
                     return;
                 }
                 spill();
             }
-            direct.write(b, off, len);
+            direct.write(bytes, off, len);
         }
 
         @Override

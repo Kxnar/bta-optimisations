@@ -1,6 +1,6 @@
 package dev.kxnar.bta.vulkan;
 
-import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.pacing.LateTickView;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.EntityRendererDispatcher;
 import net.minecraft.client.render.TileEntityRenderDispatcher;
@@ -21,24 +21,25 @@ public final class ActorRecorder {
     private ActorRecorder() {}
 
     public static <T extends Entity> void actor(
-            EntityRendererDispatcher dispatch, TessellatorGeneral mesh, T actor, float t) {
-        actor(dispatch.getRenderer(actor), mesh, actor, t);
+            EntityRendererDispatcher dispatch, TessellatorGeneral mesh, T actor, float partialTick) {
+        actor(dispatch.getRenderer(actor), mesh, actor, partialTick);
     }
 
-    public static <T extends Entity> void actor(EntityRenderer<T> model, TessellatorGeneral mesh, T actor, float t) {
+    public static <T extends Entity> void actor(
+            EntityRenderer<T> model, TessellatorGeneral mesh, T actor, float partialTick) {
         if (model == null) return;
-        t = TickSlicer.entity(actor, t);
-        double x = actor.xo + (actor.x - actor.xo) * t;
-        double y = actor.yo + (actor.y - actor.yo) * t;
-        double z = actor.zo + (actor.z - actor.zo) * t;
-        float yaw = actor.yRotO + (actor.yRot - actor.yRotO) * t;
-        GLRenderer.setLightmapCoord1i(actor.getLightIndex(t));
+        partialTick = LateTickView.entity(actor, partialTick);
+        double x = actor.xo + (actor.x - actor.xo) * partialTick;
+        double y = actor.yo + (actor.y - actor.yo) * partialTick;
+        double z = actor.zo + (actor.z - actor.zo) * partialTick;
+        float yaw = actor.yRotO + (actor.yRot - actor.yRotO) * partialTick;
+        GLRenderer.setLightmapCoord1i(actor.getLightIndex(partialTick));
         GLRenderer.setColor3f(1, 1, 1);
         x -= EntityRendererDispatcher.renderPosX;
         y -= EntityRendererDispatcher.renderPosY;
         z -= EntityRendererDispatcher.renderPosZ;
-        model.render(mesh, actor, x, y, z, yaw, t);
-        model.postRender(mesh, actor, x, y, z, yaw, t);
+        model.render(mesh, actor, x, y, z, yaw, partialTick);
+        model.postRender(mesh, actor, x, y, z, yaw, partialTick);
         models++;
     }
 
@@ -48,10 +49,10 @@ public final class ActorRecorder {
             ICamera camera,
             World world,
             T tile,
-            float t) {
+            float partialTick) {
         double maxDist = 4096.0 * GameSettings.ENTITY_RENDER_DISTANCE.value;
         if (tile.getDistanceFrom(dispatch.viewLerpPosX, dispatch.viewLerpPosY, dispatch.viewLerpPosZ) > maxDist) return;
-        tileNear(dispatch, mesh, camera, world, tile, TickSlicer.tile(t));
+        tileNear(dispatch, mesh, camera, world, tile, LateTickView.blockEntity(partialTick));
     }
 
     public static <T extends TileEntity> void tileNear(

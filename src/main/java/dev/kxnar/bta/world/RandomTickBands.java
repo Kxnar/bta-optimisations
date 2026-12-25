@@ -16,7 +16,7 @@ public interface RandomTickBands {
         int mask = 0;
         for (int group = 0; group < 4; ++group) {
             for (int i = group << 10, end = i + 1024; i < end; ++i) {
-                if (ticks[blocks[i] & 0x3fff]) {
+                if (ticks[blocks[i] & BlockCells.ID_MASK]) {
                     mask |= 1 << group;
                     break;
                 }

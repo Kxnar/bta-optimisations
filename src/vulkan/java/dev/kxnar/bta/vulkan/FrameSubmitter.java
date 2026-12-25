@@ -25,12 +25,12 @@ public final class FrameSubmitter {
 
     // A short idle update provides little overlap. Avoid a worker wake
     // immediately followed by a wait unless a tick or lighting pass is due.
-    public static boolean useful(Minecraft mc) {
+    public static boolean useful(Minecraft minecraft) {
         if (!ACTIVE || ALWAYS) return true;
         // Without long ticks the next frame is begun at once, and would only wait for the worker.
-        if (TickSlicer.on() && !mc.isMultiplayerWorld()) return false;
-        return mc.timer.partialTicks >= 0.94f
-                || mc.currentWorld.getLightingEngine().pendingUpdates() > 0;
+        if (TickSlicer.enabled() && !minecraft.isMultiplayerWorld()) return false;
+        return minecraft.timer.partialTicks >= 0.94f
+                || minecraft.currentWorld.getLightingEngine().pendingUpdates() > 0;
     }
 
     private final Thread owner = Thread.currentThread();
@@ -74,15 +74,15 @@ public final class FrameSubmitter {
                 Thread.interrupted();
                 continue;
             }
-            try (var s = MemoryStack.stackPush()) {
+            try (var stack = MemoryStack.stackPush()) {
                 long t = PROFILE ? System.nanoTime() : 0;
-                VulkanDevice.submit(s, queue, graphics, compute, acquired, finished, fence);
-                var info = VkPresentInfoKHR.calloc(s)
+                VulkanDevice.submit(stack, queue, graphics, compute, acquired, finished, fence);
+                var info = VkPresentInfoKHR.calloc(stack)
                         .sType$Default()
-                        .pWaitSemaphores(s.longs(finished))
+                        .pWaitSemaphores(stack.longs(finished))
                         .swapchainCount(1)
-                        .pSwapchains(s.longs(chain))
-                        .pImageIndices(s.ints(index));
+                        .pSwapchains(stack.longs(chain))
+                        .pImageIndices(stack.ints(index));
                 long start = PROFILE ? System.nanoTime() : 0;
                 result = vkQueuePresentKHR(queue, info);
                 if (PROFILE) {

@@ -55,8 +55,8 @@ abstract class WorldKeysMixin {
                                     "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;provideChunk(Lnet/minecraft/core/world/pos/ChunkPosc;Z)Lnet/minecraft/core/world/chunk/Chunk;"),
             allow = 1)
     private Chunk opt$get(ChunkProvider provider, ChunkPosc key, boolean priority) {
-        if (opt$area != null && key instanceof ChunkPos p) {
-            Chunk hit = opt$area.btaopt$hit(p);
+        if (opt$area != null && key instanceof ChunkPos pos) {
+            Chunk hit = opt$area.btaopt$hit(pos);
             if (hit != null) return hit;
         }
         return provider.provideChunk(key, priority);
@@ -71,9 +71,9 @@ abstract class WorldKeysMixin {
                                     "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;isChunkLoaded(Lnet/minecraft/core/world/pos/ChunkPosc;)Z"),
             allow = 1)
     private boolean opt$test(ChunkProvider provider, ChunkPosc key) {
-        if (opt$area != null && opt$stream != null && !findingSpawnPoint && opt$stream.owns())
+        if (opt$area != null && opt$stream != null && !findingSpawnPoint && opt$stream.onGameThread())
             return opt$stream.findOwned(key.x(), key.z()) != null;
-        return opt$area != null && key instanceof ChunkPos p && opt$area.btaopt$hit(p) != null
+        return opt$area != null && key instanceof ChunkPos pos && opt$area.btaopt$hit(pos) != null
                 || provider.isChunkLoaded(key);
     }
 
@@ -128,7 +128,8 @@ abstract class WorldKeysMixin {
     @Unique
     private ChunkPos opt$lookup(int x, int z) {
         ChunkPos[] table;
-        if ((table = opt$keys) == null || (opt$stream != null ? !opt$stream.owns() : TickSlicer.self() != opt$reader))
+        if ((table = opt$keys) == null
+                || (opt$stream != null ? !opt$stream.onGameThread() : TickSlicer.logicalThread() != opt$reader))
             return new ChunkPos(x, z);
         int mask = table.length == 64 ? 7 : 63, shift = table.length == 64 ? 3 : 6;
         int slot = (x & mask) | ((z & mask) << shift);

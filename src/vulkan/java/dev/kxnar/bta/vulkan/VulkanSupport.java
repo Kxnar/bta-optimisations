@@ -70,14 +70,14 @@ public final class VulkanSupport {
                 if (reason == null) reason = problem;
             }
             return reason;
-        } catch (Throwable e) {
-            return "Vulkan is not available (" + e + ")";
+        } catch (Throwable thrown) {
+            return "Vulkan is not available (" + thrown + ")";
         }
     }
 
     private static void open() {
-        try (var s = MemoryStack.stackPush()) {
-            var count = s.ints(0);
+        try (var stack = MemoryStack.stackPush()) {
+            var count = stack.ints(0);
             check(vkEnumerateInstanceExtensionProperties((ByteBuffer) null, count, null));
             var found = VkExtensionProperties.calloc(count.get(0));
             try {
@@ -85,17 +85,17 @@ public final class VulkanSupport {
                 var names = new ArrayList<String>();
                 for (var entry : found)
                     if (SURFACES.contains(entry.extensionNameString())) names.add(entry.extensionNameString());
-                PointerBuffer enabled = s.mallocPointer(names.size());
-                for (String name : names) enabled.put(s.UTF8(name));
-                var app = VkApplicationInfo.calloc(s)
+                PointerBuffer enabled = stack.mallocPointer(names.size());
+                for (String name : names) enabled.put(stack.UTF8(name));
+                var app = VkApplicationInfo.calloc(stack)
                         .sType$Default()
                         .apiVersion(VK_API_VERSION_1_3)
-                        .pApplicationName(s.UTF8("Better than Adventure!"));
-                var info = VkInstanceCreateInfo.calloc(s)
+                        .pApplicationName(stack.UTF8("Better than Adventure!"));
+                var info = VkInstanceCreateInfo.calloc(stack)
                         .sType$Default()
                         .pApplicationInfo(app)
                         .ppEnabledExtensionNames(enabled.flip());
-                var out = s.mallocPointer(1);
+                var out = stack.mallocPointer(1);
                 check(vkCreateInstance(info, null, out));
                 instance = new VkInstance(out.get(0), info);
             } finally {
@@ -106,13 +106,13 @@ public final class VulkanSupport {
 
     /** Discrete ones first. */
     static List<VkPhysicalDevice> devices() {
-        try (var s = MemoryStack.stackPush()) {
-            var count = s.ints(0);
+        try (var stack = MemoryStack.stackPush()) {
+            var count = stack.ints(0);
             check(vkEnumeratePhysicalDevices(instance, count, null));
-            var handles = s.mallocPointer(count.get(0));
+            var handles = stack.mallocPointer(count.get(0));
             check(vkEnumeratePhysicalDevices(instance, count, handles));
             var result = new ArrayList<VkPhysicalDevice>();
-            var props = VkPhysicalDeviceProperties.malloc(s);
+            var props = VkPhysicalDeviceProperties.malloc(stack);
             int discrete = 0;
             for (int i = 0; i < handles.capacity(); i++) {
                 var device = new VkPhysicalDevice(handles.get(i), instance);
@@ -125,8 +125,8 @@ public final class VulkanSupport {
     }
 
     static boolean has(VkPhysicalDevice device, String extension) {
-        try (var s = MemoryStack.stackPush()) {
-            var count = s.ints(0);
+        try (var stack = MemoryStack.stackPush()) {
+            var count = stack.ints(0);
             check(vkEnumerateDeviceExtensionProperties(device, (ByteBuffer) null, count, null));
             var list = VkExtensionProperties.malloc(count.get(0));
             try {
@@ -141,13 +141,13 @@ public final class VulkanSupport {
 
     /** What the renderer needs and this device does not have, or null. */
     static String lacks(VkPhysicalDevice device) {
-        try (var s = MemoryStack.stackPush()) {
-            var props = VkPhysicalDeviceProperties.malloc(s);
+        try (var stack = MemoryStack.stackPush()) {
+            var props = VkPhysicalDeviceProperties.malloc(stack);
             vkGetPhysicalDeviceProperties(device, props);
             String who = props.deviceNameString() + " ";
             if (props.deviceType() == VK_PHYSICAL_DEVICE_TYPE_CPU) return who + "is a software renderer";
             if (props.apiVersion() < VK_API_VERSION_1_3) return who + "does not support Vulkan 1.3";
-            var count = s.ints(0);
+            var count = stack.ints(0);
             check(vkEnumerateDeviceExtensionProperties(device, (ByteBuffer) null, count, null));
             var needed = new TreeSet<>(NEEDED);
             var list = VkExtensionProperties.malloc(count.get(0));
@@ -158,20 +158,20 @@ public final class VulkanSupport {
                 list.free();
             }
             if (!needed.isEmpty()) return who + "lacks " + needed.first();
-            var push = VkPhysicalDevicePushDescriptorPropertiesKHR.calloc(s).sType$Default();
+            var push = VkPhysicalDevicePushDescriptorPropertiesKHR.calloc(stack).sType$Default();
             vkGetPhysicalDeviceProperties2(
                     device,
-                    VkPhysicalDeviceProperties2.calloc(s).sType$Default().pNext(push.address()));
+                    VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(push.address()));
             if (push.maxPushDescriptors() < 14) return who + "has too few push descriptors";
-            var format = VkFormatProperties.malloc(s);
+            var format = VkFormatProperties.malloc(stack);
             vkGetPhysicalDeviceFormatProperties(device, VK_FORMAT_D32_SFLOAT, format);
             int usage = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT;
             if ((format.optimalTilingFeatures() & usage) != usage) return who + "cannot sample depth";
-            var clip = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(s).sType$Default();
-            var dyn = VkPhysicalDeviceDynamicRenderingFeatures.calloc(s)
+            var clip = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack).sType$Default();
+            var dyn = VkPhysicalDeviceDynamicRenderingFeatures.calloc(stack)
                     .sType$Default()
                     .pNext(clip.address());
-            var f = VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(dyn.address());
+            var f = VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(dyn.address());
             vkGetPhysicalDeviceFeatures2(device, f);
             var base = f.features();
             if (!base.geometryShader()

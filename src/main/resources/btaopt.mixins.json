@@ -128,7 +128,6 @@
     "entity.ParticleMixin",
     "world.WeatherMixin",
     "mesh.ModelMixin",
-    "lighting.Lights$Recycle",
     "lighting.Lights$Cursor",
     "lighting.Lights$Neighbours",
     "save.HeaderMixin",

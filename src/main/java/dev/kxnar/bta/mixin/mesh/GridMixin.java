@@ -71,8 +71,8 @@ abstract class GridMixin {
             opt$meshes.lag(z * xChunks + x);
             return 0;
         }
-        var at = ((MeshScheduler.Slot) chunkRenderers[z * height * xChunks + x]).btaopt$position();
-        return at.x() == xx && at.z() == zz ? 0 : height;
+        var pos = ((MeshScheduler.SectionRenderer) chunkRenderers[z * height * xChunks + x]).btaopt$position();
+        return pos.x() == xx && pos.z() == zz ? 0 : height;
     }
 
     @Inject(method = "resortChunks", at = @At("HEAD"), allow = 1)
@@ -83,18 +83,18 @@ abstract class GridMixin {
     @Inject(method = "resortChunks", at = @At("RETURN"), allow = 1)
     private void opt$moved(int x, int y, int z, CallbackInfo ci) {
         opt$meshes.resorting(false);
-        opt$meshes.moved();
+        opt$meshes.gridMoved();
     }
 
     @Inject(method = "allChanged", at = @At("RETURN"), allow = 2)
     private void opt$allChanged(CallbackInfo ci) {
         if (world != null && chunkRenderers != null && xChunks > 0 && yChunks > 0 && zChunks > 0)
-            opt$meshes.adopt(world, chunkRenderers, xChunks, yChunks, zChunks);
+            opt$meshes.setGrid(world, chunkRenderers, xChunks, yChunks, zChunks);
     }
 
     @Inject(method = "setDirty", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$dirty(int x0, int y0, int z0, int x1, int y1, int z1, CallbackInfo ci) {
-        opt$meshes.touch(x0 >> 4, y0 >> 4, z0 >> 4, x1 >> 4, y1 >> 4, z1 >> 4);
+        opt$meshes.blocksChanged(x0 >> 4, y0 >> 4, z0 >> 4, x1 >> 4, y1 >> 4, z1 >> 4);
         ci.cancel();
     }
 

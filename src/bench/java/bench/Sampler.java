@@ -39,10 +39,10 @@ final class Sampler {
         } catch (Exception none) {
             /* another kind of graphics */
         }
-        var t = new Thread(Sampler::run, "Bench sampler");
-        t.setDaemon(true);
-        t.setPriority(Thread.MAX_PRIORITY);
-        t.start();
+        var thread = new Thread(Sampler::run, "Bench sampler");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MAX_PRIORITY);
+        thread.start();
     }
 
     private static void run() {
@@ -52,8 +52,8 @@ final class Sampler {
             long began = since, now = System.nanoTime();
             if (began == 0 || now - began < AFTER) continue;
             if (tick == null)
-                for (var t : Thread.getAllStackTraces().keySet())
-                    if (t.getName().equals("BTA tick")) tick = t;
+                for (var thread : Thread.getAllStackTraces().keySet())
+                    if (thread.getName().equals("BTA tick")) tick = thread;
             int s = state, n = frame, mhz = 0;
             var stack = game.getStackTrace();
             var other = tick == null ? null : tick.getStackTrace();
@@ -113,7 +113,7 @@ final class Sampler {
         seen.entrySet().stream()
                 .sorted((a, b) -> b.getValue() - a.getValue())
                 .limit(6)
-                .forEach(e -> System.out.println("BENCH look   " + e.getValue() + " " + e.getKey()));
+                .forEach(entry -> System.out.println("BENCH look   " + entry.getValue() + " " + entry.getKey()));
     }
 
     static void clear() {

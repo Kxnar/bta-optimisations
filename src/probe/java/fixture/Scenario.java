@@ -113,16 +113,16 @@ public final class Scenario {
     private static int menuFrames;
 
     public static void step() {
-        Minecraft mc = Minecraft.getMinecraft();
-        if (state == -1 || mc == null || !mc.running) return;
+        Minecraft minecraft = Minecraft.getMinecraft();
+        if (state == -1 || minecraft == null || !minecraft.running) return;
         try {
             if (state == 0) {
-                if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
+                if (!(minecraft.currentScreen instanceof ScreenMainMenu)) return;
                 if (Boolean.getBoolean("fixture.resizeCheck") && ++menuFrames <= 200) {
-                    if (menuFrames == 20) mc.gameWindow.setWindowSize(960, 540);
-                    if (menuFrames == 100) mc.gameWindow.setWindowSize(854, 480);
+                    if (menuFrames == 20) minecraft.gameWindow.setWindowSize(960, 540);
+                    if (menuFrames == 100) minecraft.gameWindow.setWindowSize(854, 480);
                     if (menuFrames == 70 || menuFrames == 170) {
-                        int w = mc.gameWindow.getWidthPixels(), h = mc.gameWindow.getHeightPixels();
+                        int w = minecraft.gameWindow.getWidthPixels(), h = minecraft.gameWindow.getHeightPixels();
                         if (w != (menuFrames == 70 ? 960 : 854) || h != (menuFrames == 70 ? 540 : 480))
                             throw new AssertionError("window resize " + w + "x" + h);
                         var data = BufferUtils.createByteBuffer(w * h * 4);
@@ -133,7 +133,7 @@ public final class Scenario {
                         System.out.println("FIXTURE menu resize=" + w + "x" + h);
                         if (w == 854) {
                             var file = new File("screenshots");
-                            ScreenShot.saveScreenshot(mc, mc.getMinecraftDir(), w, h);
+                            ScreenShot.saveScreenshot(minecraft, minecraft.getMinecraftDir(), w, h);
                             for (int attempt = 0; attempt < 12; attempt++) {
                                 GL41.glFinish();
                                 if (ScreenShot.tickScreenShot() != null) break;
@@ -156,7 +156,7 @@ public final class Scenario {
                     return;
                 }
                 state = -1;
-                Path root = mc.getMinecraftDir().toPath().toRealPath();
+                Path root = minecraft.getMinecraftDir().toPath().toRealPath();
                 if (!root.equals(Path.of("").toRealPath())
                         || !Files.readString(root.resolve(".fixture")).equals(System.getProperty("fixture.key")))
                     throw new IllegalStateException("Not a disposable world");
@@ -170,7 +170,7 @@ public final class Scenario {
                         GL41.glFinish();
                         long t = System.nanoTime();
                         long bytes = bean.getCurrentThreadAllocatedBytes();
-                        mc.textureManager.refreshTextures(errors);
+                        minecraft.textureManager.refreshTextures(errors);
                         GL41.glFinish();
                         long dt = System.nanoTime() - t;
                         long used = bean.getCurrentThreadAllocatedBytes() - bytes;
@@ -184,24 +184,24 @@ public final class Scenario {
                     new Checks().climate();
                     new Checks().blockTables();
                     new Checks().sound();
-                    AudioCheck.verify(mc);
+                    AudioCheck.verify(minecraft);
                     new Checks().region();
                     new Checks().terrain();
                     List<Throwable> errors = new ArrayList<>();
-                    mc.textureManager.refreshTextures(errors);
+                    minecraft.textureManager.refreshTextures(errors);
                     if (!errors.isEmpty()) throw new AssertionError(errors.toString());
                     new Checks().atlas();
                     if (Boolean.getBoolean("fixture.packs")) {
-                        PackCheck.verify(mc);
-                        LanguageCheck.verify(mc);
+                        PackCheck.verify(minecraft);
+                        LanguageCheck.verify(minecraft);
                     }
                 }
-                mc.displayScreen(null);
+                minecraft.displayScreen(null);
                 if (Lifecycle.ENABLED) Lifecycle.start();
                 if (PipelineTrace.ENABLED) PipelineTrace.begin();
                 if (reopen) {
-                    mc.playerController = new PlayerControllerSP(mc);
-                    mc.startWorld("Trial");
+                    minecraft.playerController = new PlayerControllerSP(minecraft);
+                    minecraft.startWorld("Trial");
                 } else {
                     WorldConfiguration config = new WorldConfiguration();
                     config.setWorldName("Trial");
@@ -218,26 +218,26 @@ public final class Scenario {
                         config.getSpawnerConfig().setPassiveSpawning(false);
                         config.getSpawnerConfig().setHostileSpawning(false);
                     }
-                    mc.createAndStartWorld(config);
+                    minecraft.createAndStartWorld(config);
                 }
-                mc.displayScreen(null);
+                minecraft.displayScreen(null);
                 if (Boolean.getBoolean("fixture.nativeSpawn")) {
-                    y = (int) mc.thePlayer.y;
+                    y = (int) minecraft.thePlayer.y;
                 } else {
                     if (Boolean.getBoolean("fixture.overworld")) {
-                        mc.thePlayer.moveTo(8.5, 252, 8.5, 0, 20);
-                        mc.currentWorld.getChunkFromChunkCoords(0, 0);
+                        minecraft.thePlayer.moveTo(8.5, 252, 8.5, 0, 20);
+                        minecraft.currentWorld.getChunkFromChunkCoords(0, 0);
                     }
-                    y = mc.currentWorld.getHeightValue(8, 8);
-                    mc.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
-                    mc.renderGlobal.resortChunks(8, y, 8);
+                    y = minecraft.currentWorld.getHeightValue(8, 8);
+                    minecraft.thePlayer.moveTo(8.5, y, 8.5, 0, 20);
+                    minecraft.renderGlobal.resortChunks(8, y, 8);
                 }
                 if (RenderRoute.ENABLED) RenderRoute.anchor(y);
                 System.out.println("FIXTURE open " + y + " "
-                        + field(mc.renderGlobal, "dirtyChunks").getClass());
-                if (verify) new Checks().columns(mc);
-                if (Lifecycle.ENABLED) Lifecycle.entered(mc);
-                if (StreamAudit.ENABLED) StreamAudit.start(mc.currentWorld);
+                        + field(minecraft.renderGlobal, "dirtyChunks").getClass());
+                if (verify) new Checks().columns(minecraft);
+                if (Lifecycle.ENABLED) Lifecycle.entered(minecraft);
+                if (StreamAudit.ENABLED) StreamAudit.start(minecraft.currentWorld);
                 state = 1;
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 if (Travel.ENABLED) RenderRoute.window(1);
@@ -246,15 +246,15 @@ public final class Scenario {
                 if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.start();
                 return;
             }
-            if (verify) mc.currentWorld.setWorldTime(0);
+            if (verify) minecraft.currentWorld.setWorldTime(0);
             long now = System.nanoTime();
             times[frame++] = now - begin;
-            var dirty = (List<?>) field(mc.renderGlobal, "dirtyChunks");
+            var dirty = (List<?>) field(minecraft.renderGlobal, "dirtyChunks");
             if (verify) {
-                Checks.edits(mc, frame);
-                if (frame % 37 == 0) Checks.audit(mc, dirty);
+                Checks.edits(minecraft, frame);
+                if (frame % 37 == 0) Checks.audit(minecraft, dirty);
             }
-            var provider = mc.currentWorld.getChunkProvider();
+            var provider = minecraft.currentWorld.getChunkProvider();
             var worker = field(provider, "genThread");
             var queue = (List<?>) field(worker, "chunkQueueSet");
             int queued;
@@ -262,7 +262,7 @@ public final class Scenario {
                 queued = queue.size();
             }
             if (PipelineTrace.ENABLED) PipelineTrace.sample(queue, provider);
-            int light = mc.currentWorld.getLightingEngine().pendingUpdates();
+            int light = minecraft.currentWorld.getLightingEngine().pendingUpdates();
             boolean drained = dirty.isEmpty()
                     && queued == 0
                     && light == 0
@@ -274,13 +274,13 @@ public final class Scenario {
             quiet = drained ? quiet + 1 : 0;
             if (frame == 1) System.out.println("FIXTURE requests=" + queue.getClass() + " save=" + saveQueue());
             if (quiet == 1 && !RenderRoute.measuring())
-                System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + mc.ticksRan);
+                System.out.println("FIXTURE drained " + provider.getInfoString() + " ticks=" + minecraft.ticksRan);
             if (frame % 120 == 1)
                 System.out.printf(
                         "FIXTURE frame=%d dirty=%d light=%d requests=%d %s%n",
                         frame, dirty.size(), light, queued, provider.getInfoString());
             if (DrainTrace.enabled
-                    && DrainTrace.sample(frame, mc.ticksRan, dirty.size(), light, queued, quiet)
+                    && DrainTrace.sample(frame, minecraft.ticksRan, dirty.size(), light, queued, quiet)
                     && frame < 28000) return;
             // An eight-turn route times 16,384 swaps in addition to the
             // initial load and final drain. Give it the same watchdog as
@@ -294,7 +294,7 @@ public final class Scenario {
             } else if (Travel.ENABLED) {
                 frameLimit = times.length;
                 limit = 180_000_000_000L;
-                if (quiet == 180 && Travel.advance(mc, provider, frame, now - begin)) {
+                if (quiet == 180 && Travel.advance(minecraft, provider, frame, now - begin)) {
                     quiet = 0;
                     return;
                 }
@@ -302,11 +302,11 @@ public final class Scenario {
                 frameLimit *= scale;
                 limit *= scale;
             }
-            if (DenseScene.prepare(mc, quiet)) {
+            if (DenseScene.prepare(minecraft, quiet)) {
                 quiet = 0;
                 return;
             }
-            if (RenderRoute.ENABLED && RenderRoute.advance(mc, frame, quiet, times)) {
+            if (RenderRoute.ENABLED && RenderRoute.advance(minecraft, frame, quiet, times)) {
                 if (frame >= frameLimit || now - begin >= limit) throw new AssertionError("route timeout");
                 quiet = 0;
                 return;
@@ -316,20 +316,21 @@ public final class Scenario {
                     stableStart = frame;
                     RenderRoute.window(MovingReplay.ENABLED ? 2 : 1);
                     if (TerrainTimers.ENABLED) TerrainTimers.start();
-                    stableTicks = mc.ticksRan;
+                    stableTicks = minecraft.ticksRan;
                     System.out.println("STABLE start=" + stableStart + " length=" + steadyFrames);
                 }
                 if (stableStart != 0) {
                     int elapsed = frame - stableStart;
-                    if (MovingReplay.ENABLED) MovingReplay.step(mc, provider, elapsed);
+                    if (MovingReplay.ENABLED) MovingReplay.step(minecraft, provider, elapsed);
                     int length = UploadTrial.ENABLED ? UploadTrial.WINDOW * UploadTrial.ORDER.length() : steadyFrames;
-                    if (UploadTrial.ENABLED) UploadTrial.boundary(elapsed, mc.ticksRan, drained);
+                    if (UploadTrial.ENABLED) UploadTrial.boundary(elapsed, minecraft.ticksRan, drained);
                     if (elapsed > 0 && elapsed <= length && !drained) dirtySamples++;
                     if (elapsed < length) return;
                     if (elapsed == length) {
                         RenderRoute.window(0);
                         if (TerrainTimers.ENABLED) TerrainTimers.finish();
-                        System.out.println("STABLE ticks=" + (mc.ticksRan - stableTicks) + " dirty=" + dirtySamples);
+                        System.out.println(
+                                "STABLE ticks=" + (minecraft.ticksRan - stableTicks) + " dirty=" + dirtySamples);
                         // A new continuous clean interval is required after the measurement.
                         quiet = 0;
                         return;
@@ -346,82 +347,82 @@ public final class Scenario {
                 if (quiet < 180) throw new AssertionError("backlog at timeout");
                 System.out.println("FIXTURE idle generation=parked writes=0 pending=0");
                 if (verify) {
-                    if (Boolean.getBoolean("fixture.legacyClock")) LegacyClock.scene(mc);
-                    else new Checks().scene(mc);
-                    TickAudit.verify(mc);
-                    new Checks().uploads(mc);
-                    new Checks().reads(mc);
-                    new Checks().entities(mc);
+                    if (Boolean.getBoolean("fixture.legacyClock")) LegacyClock.scene(minecraft);
+                    else new Checks().scene(minecraft);
+                    TickAudit.verify(minecraft);
+                    new Checks().uploads(minecraft);
+                    new Checks().reads(minecraft);
+                    new Checks().entities(minecraft);
                     new Checks().recipes();
-                    new Checks().weather(mc);
-                    new Checks().lighting(mc);
-                    LightTrace.verify(mc);
-                    new Checks().particles(mc);
+                    new Checks().weather(minecraft);
+                    new Checks().lighting(minecraft);
+                    LightTrace.verify(minecraft);
+                    new Checks().particles(minecraft);
                     new Checks().guide();
-                    new Checks().spawning(mc);
-                    new Checks().saveBarrier(mc);
-                    new Checks().collision(mc);
-                    new Checks().bands(mc);
-                    WorldReadCheck.run(mc);
-                    new Checks().meshes(mc);
-                    PortalCheck.verify(mc, false);
-                    CloneCheck.verify(mc);
+                    new Checks().spawning(minecraft);
+                    new Checks().saveBarrier(minecraft);
+                    new Checks().collision(minecraft);
+                    new Checks().bands(minecraft);
+                    WorldReadCheck.run(minecraft);
+                    new Checks().meshes(minecraft);
+                    PortalCheck.verify(minecraft, false);
+                    CloneCheck.verify(minecraft);
                     ItemModelsCheck.verify();
-                    DropTrial.run(mc, false);
-                    FontTrial.verify(mc);
-                    SweepTrial.run(mc, false);
+                    DropTrial.run(minecraft, false);
+                    FontTrial.verify(minecraft);
+                    SweepTrial.run(minecraft, false);
                 }
                 if (Boolean.getBoolean("fixture.angles")) {
-                    AngleCheck.run(mc);
-                    ParticleFrames.check(mc);
-                    ContainerCheck.run(mc);
+                    AngleCheck.run(minecraft);
+                    ParticleFrames.check(minecraft);
+                    ContainerCheck.run(minecraft);
                 }
-                if (verify || Boolean.getBoolean("fixture.frameTrial")) FrameTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.pathTrial")) PathTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.mixedTrial")) MixedTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.deadlineTrial")) ScheduleTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.pendingTrial")) PendingTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.packetTrial")) PacketTrial.run(mc, !verify);
-                if (verify || Boolean.getBoolean("fixture.sectionTrial")) SectionTrial.run(mc, !verify);
-                if (Boolean.getBoolean("fixture.sweepTrial")) SweepTrial.run(mc, true);
-                if (Boolean.getBoolean("fixture.fontTrial")) FontTrial.trial(mc);
+                if (verify || Boolean.getBoolean("fixture.frameTrial")) FrameTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.pathTrial")) PathTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.mixedTrial")) MixedTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.deadlineTrial")) ScheduleTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.pendingTrial")) PendingTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.fluidTrial")) FluidTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.packetTrial")) PacketTrial.run(minecraft, !verify);
+                if (verify || Boolean.getBoolean("fixture.sectionTrial")) SectionTrial.run(minecraft, !verify);
+                if (Boolean.getBoolean("fixture.sweepTrial")) SweepTrial.run(minecraft, true);
+                if (Boolean.getBoolean("fixture.fontTrial")) FontTrial.trial(minecraft);
                 if (Boolean.getBoolean("fixture.biomeTrial")) BiomeTrial.run();
-                if (Boolean.getBoolean("fixture.lightTrial")) LightTrace.trial(mc);
-                if (Boolean.getBoolean("fixture.dropTrial")) DropTrial.run(mc, true);
-                if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(mc);
-                if (Boolean.getBoolean("fixture.portalTrial")) PortalCheck.verify(mc, true);
-                if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(mc);
+                if (Boolean.getBoolean("fixture.lightTrial")) LightTrace.trial(minecraft);
+                if (Boolean.getBoolean("fixture.dropTrial")) DropTrial.run(minecraft, true);
+                if (Boolean.getBoolean("fixture.viewTrial")) ViewTrial.measure(minecraft);
+                if (Boolean.getBoolean("fixture.portalTrial")) PortalCheck.verify(minecraft, true);
+                if (Boolean.getBoolean("fixture.closeTrial")) Checks.reopen(minecraft);
                 if (Boolean.getBoolean("fixture.checkExit"))
-                    System.out.println("FIXTURE stock exit edits=" + QuitTrial.edits(mc, true));
-                if (Boolean.getBoolean("fixture.dimensions")) TransitionCheck.run(mc);
-                if (MeshTrial.ENABLED) MeshTrial.measure(mc);
+                    System.out.println("FIXTURE stock exit edits=" + QuitTrial.edits(minecraft, true));
+                if (Boolean.getBoolean("fixture.dimensions")) TransitionCheck.run(minecraft);
+                if (MeshTrial.ENABLED) MeshTrial.measure(minecraft);
                 if (terrain && (Boolean.getBoolean("fixture.verify") || Boolean.getBoolean("fixture.densityBench")))
-                    new Checks().generation(mc);
-                if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
-                if (Boolean.getBoolean("fixture.terrainViews")) TerrainViews.run(mc);
+                    new Checks().generation(minecraft);
+                if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(minecraft);
+                if (Boolean.getBoolean("fixture.terrainViews")) TerrainViews.run(minecraft);
                 if (terrain && Boolean.getBoolean("fixture.verify"))
                     System.out.println("FIXTURE OpenGL43=" + GL.getCapabilities().OpenGL43);
-                if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(mc);
-                if (terrain && Boolean.getBoolean("fixture.verify")) TerrainStages.run(mc);
-                if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(mc);
+                if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(minecraft);
+                if (terrain && Boolean.getBoolean("fixture.verify")) TerrainStages.run(minecraft);
+                if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(minecraft);
                 if (System.getProperty("fixture.saves") != null)
-                    SaveTrial.run(mc, "async".equals(System.getProperty("fixture.saves")));
-                if (Boolean.getBoolean("fixture.regionTrial")) RegionTrial.run(mc);
-                if (Boolean.getBoolean("fixture.terrainTrial")) TerrainCheck.trial(mc);
+                    SaveTrial.run(minecraft, "async".equals(System.getProperty("fixture.saves")));
+                if (Boolean.getBoolean("fixture.regionTrial")) RegionTrial.run(minecraft);
+                if (Boolean.getBoolean("fixture.terrainTrial")) TerrainCheck.trial(minecraft);
                 System.out.println("FIXTURE threadBytes=" + (bean.getCurrentThreadAllocatedBytes() - allocated));
                 Files.write(
                         Path.of("frames.txt"),
                         Arrays.stream(times, 0, frame).mapToObj(Long::toString).toList());
                 if (Travel.ENABLED) RenderRoute.window(0);
                 System.out.println("FIXTURE complete frames=" + frame + " quiet=" + quiet);
-                if (Boolean.getBoolean("fixture.quitTrial")) QuitTrial.open(mc);
-                else mc.shutdown();
+                if (Boolean.getBoolean("fixture.quitTrial")) QuitTrial.open(minecraft);
+                else minecraft.shutdown();
             }
-        } catch (Throwable e) {
+        } catch (Throwable thrown) {
             state = -1;
-            e.printStackTrace();
-            mc.shutdown();
+            thrown.printStackTrace();
+            minecraft.shutdown();
         }
     }
 }

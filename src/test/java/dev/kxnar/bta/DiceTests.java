@@ -3,7 +3,7 @@ package dev.kxnar.bta;
 import dev.kxnar.bta.worldgen.BaseTerrain;
 import dev.kxnar.bta.worldgen.PerlinNoise;
 import dev.kxnar.bta.worldgen.SingleThreadRandom;
-import dev.kxnar.bta.worldgen.SurfaceGenerator;
+import dev.kxnar.bta.worldgen.StoneLayers;
 import java.util.Arrays;
 import java.util.Random;
 
@@ -85,44 +85,64 @@ final class DiceTests {
         System.out.println("Unshared random numbers, skipped draws, whole cells and unread noise passed");
     }
 
-    /** Runs of stone whose variant is certain, against one stone at a time. */
+    /** Predicted runs of stone, and stones picked one at a time, against the conditions as BTA has them. */
     private static void stones() {
         var random = new Random(77);
-        int certain = 0, all = 0;
+        var ids = new StoneLayers.Ids(1, 2, 3, 4);
+        int predicted = 0, all = 0;
         for (int round = 0; round < 20000; round++) {
-            boolean glacier = round % 5 == 0,
-                    tundra = round % 5 == 1,
-                    a = random.nextBoolean(),
-                    b = random.nextBoolean(),
-                    c = random.nextBoolean();
-            int bottom = random.nextInt(3) * 16, top = bottom + (random.nextBoolean() ? 127 : 200);
-            int basalt = random.nextInt(25) - 12, granite = random.nextInt(25) - 12, lime = random.nextInt(25) - 12;
+            boolean glacier = round % 5 == 0, tundra = round % 5 == 1;
+            int minY = random.nextInt(3) * 16;
+            var layers = new StoneLayers(
+                    ids,
+                    minY,
+                    minY + (random.nextBoolean() ? 127 : 200),
+                    random.nextBoolean(),
+                    random.nextBoolean(),
+                    random.nextBoolean(),
+                    random.nextInt(25) - 12,
+                    random.nextInt(25) - 12,
+                    random.nextInt(25) - 12);
             long seed = random.nextLong();
-            var slow = new SingleThreadRandom(seed);
+            var original = new Random(seed);
             var fast = new SingleThreadRandom(seed);
-            for (int y = top; y >= bottom; ) {
+            for (int y = layers.maxY(); y >= minY; ) {
                 all++;
-                long sure =
-                        SurfaceGenerator.sure(glacier, tundra, y, bottom, a, b, c, basalt, granite, lime, 1, 2, 3, 4);
-                if (sure == 0) {
-                    assert SurfaceGenerator.pickStone(
-                                    glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, slow)
-                            == SurfaceGenerator.pickStone(
-                                    glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, fast);
+                long prediction = layers.predict(glacier, tundra, y);
+                if (prediction == 0) {
+                    assert originalStone(layers, glacier, tundra, y, original) == layers.pick(glacier, tundra, y, fast);
                     y--;
                     continue;
                 }
-                int low = Math.max(bottom, (int) (sure >> 32)), stone = (int) sure >> 4;
-                assert low <= y;
-                fast.skip(((int) sure & 15) * (y - low + 1));
-                for (; y >= low; y--, certain++)
-                    assert SurfaceGenerator.pickStone(
-                                    glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, slow)
-                            == (stone == 0 ? -1 : stone);
+                int lowest = Math.max(minY, StoneLayers.lowest(prediction)), stone = StoneLayers.stone(prediction);
+                assert lowest <= y;
+                fast.skip(StoneLayers.draws(prediction) * (y - lowest + 1));
+                for (; y >= lowest; y--, predicted++)
+                    assert originalStone(layers, glacier, tundra, y, original)
+                            == (stone == 0 ? StoneLayers.KEEP : stone);
             }
-            assert slow.nextLong() == fast.nextLong();
+            assert original.nextLong() == fast.nextLong();
         }
-        assert certain > all;
+        assert predicted > all;
+    }
+
+    /** From SurfaceGeneratorOverworld.generateSurface. */
+    private static int originalStone(StoneLayers l, boolean glacier, boolean tundra, int y, Random random) {
+        int minY = l.minY(), granite = l.graniteShift(), limestone = l.limestoneShift();
+        if (y >= minY + l.basaltShift() - random.nextInt(3)
+                && y <= minY + 30 + l.basaltShift() - random.nextInt(3)
+                && l.basalt()) return 1;
+        if (glacier && y >= minY + 56 + granite / 4 - random.nextInt(3) && y <= l.maxY()) return 2;
+        if (tundra
+                && y >= minY + 56 + granite / 4 - random.nextInt(3)
+                && y <= minY + 92 + granite / 8 - random.nextInt(3)) return 2;
+        if (y >= minY + 64 + granite - random.nextInt(3)
+                && y <= minY + 128 + granite - random.nextInt(3)
+                && l.granite()) return 3;
+        if (y >= minY + 64 + limestone - random.nextInt(3)
+                && y <= minY + 128 + limestone - random.nextInt(3)
+                && l.limestone()) return 4;
+        return -1;
     }
 
     /** The state before this one. */

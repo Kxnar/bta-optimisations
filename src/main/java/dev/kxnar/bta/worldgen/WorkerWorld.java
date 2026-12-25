@@ -1,12 +1,10 @@
 package dev.kxnar.bta.worldgen;
 
 import dev.kxnar.bta.lighting.UnlitLava;
-import dev.kxnar.bta.world.ChunkHooks;
+import dev.kxnar.bta.world.BlockCells;
 import it.unimi.dsi.fastutil.ints.Int2IntArrayMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
-import java.util.IdentityHashMap;
-import java.util.Map;
 import java.util.Random;
 import net.minecraft.core.NextTickListEntry;
 import net.minecraft.core.block.Block;
@@ -21,7 +19,6 @@ import net.minecraft.core.util.helper.NeighborUpdates;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.biome.Biome;
 import net.minecraft.core.world.chunk.Chunk;
-import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import net.minecraft.core.world.generate.LargeFeature;
 import net.minecraft.core.world.generate.chunk.ChunkGenerator;
@@ -40,7 +37,7 @@ import net.minecraft.core.world.save.LevelStorage;
 public final class WorkerWorld extends World {
     final World parent;
     public final ChunkPipeline pipeline;
-    final WorkerChunkProvider site;
+    final WorkerChunkProvider chunks;
     final ChunkGenerator generator;
     private final WorkerWorldHooks hooks = (WorkerWorldHooks) (Object) this;
 
@@ -48,8 +45,8 @@ public final class WorkerWorld extends World {
         super(parent.dimension, parent.getLevelStorage(), null, parent.getLevelData(), pipeline.dimensionData());
         this.parent = parent;
         this.pipeline = pipeline;
-        site = (WorkerChunkProvider) getChunkProvider();
-        site.bind(this);
+        chunks = (WorkerChunkProvider) getChunkProvider();
+        chunks.bind(this);
         generator = getWorldType().createChunkGenerator(this);
     }
 
@@ -62,44 +59,48 @@ public final class WorkerWorld extends World {
 
     /** The same steps as ChunkProviderThreaded.loadChunk for a column that was never saved. */
     Chunk generate(int x, int z) {
-        site.leave();
+        chunks.decorationEnds();
         Chunk chunk;
         try {
             chunk = generator.generate(x, z);
         } finally {
-            shaping = null;
+            terrainChunk = null;
         }
         chunk.fixMissingBlocks();
         return chunk;
     }
 
     /** Falling-block cells already checked during immediate decoration, matching World.immediatelyUpdatedPositions without allocations. */
-    private final LongOpenHashSet immediateFall = new LongOpenHashSet(256);
+    private final LongOpenHashSet standingBlocks = new LongOpenHashSet(256);
 
-    private static long packFall(int x, int y, int z, int id) {
+    private static long packStanding(int x, int y, int z, int id) {
         // Decoration stays within three columns, so the lower bits of x and z are enough.
-        return (long) (x & 0xffff) << 38 | (long) (z & 0xffff) << 22 | (long) (y & 0xff) << 14 | id & 0x3fff;
+        return (long) (x & 0xffff) << 38
+                | (long) (z & 0xffff) << 22
+                | (long) (y & 0xff) << 14
+                | id & BlockCells.ID_MASK;
     }
 
-    private boolean loaded8(int x, int z) {
-        return site.held(x - 8 >> 4, z - 8 >> 4) != null && site.held(x + 8 >> 4, z + 8 >> 4) != null;
+    private boolean isLoadedAround(int x, int z) {
+        return chunks.held(x - 8 >> 4, z - 8 >> 4) != null && chunks.held(x + 8 >> 4, z + 8 >> 4) != null;
     }
 
     /** ChunkProviderThreaded.decorate on the held 3x3. */
     void decorate(Chunk chunk, Chunk[] held) {
-        embers.enter(chunk.pos.x, chunk.pos.z, held, getWorldType().hasCeiling());
+        unlitLava.decorationBegins(
+                chunk.pos.x, chunk.pos.z, held, getWorldType().hasCeiling());
         boolean done = false;
         try {
             decorate(chunk);
             done = true;
         } finally {
-            embers.leave(done);
+            unlitLava.decorationEnds(done);
         }
     }
 
     private void decorate(Chunk chunk) {
-        hooks.btaopt$immediate().clear();
-        immediateFall.clear();
+        hooks.btaopt$immediatelyUpdated().clear();
+        standingBlocks.clear();
         chunk.isTerrainPopulated = true;
         try {
             generator.decorate(chunk);
@@ -109,14 +110,14 @@ public final class WorkerWorld extends World {
         chunk.setChunkModified();
         var weather = parent.getCurrentWeather();
         if (weather != null) {
-            var sky = parent.getWeatherManager();
+            var parentWeather = parent.getWeatherManager();
             getWeatherManager()
                     .overrideWeather(
                             weather,
-                            sky.getNextWeather(),
-                            sky.getWeatherDuration(),
-                            sky.getWeatherIntensity(),
-                            sky.getWeatherPower());
+                            parentWeather.getNextWeather(),
+                            parentWeather.getWeatherDuration(),
+                            parentWeather.getWeatherIntensity(),
+                            parentWeather.getWeatherPower());
             weather.doChunkLoadEffect(this, chunk);
         }
     }
@@ -131,20 +132,18 @@ public final class WorkerWorld extends World {
         int id = block.id();
         if (scheduledUpdatesAreImmediate && BlockTraits.FALLS[id]) {
             int x = pos.x(), y = pos.y(), z = pos.z();
-            boolean loaded = loaded8(x, z);
-            long k = packFall(x, y, z, id);
-            if (loaded && immediateFall.contains(k)) {
+            boolean loaded = isLoadedAround(x, z);
+            long key = packStanding(x, y, z, id);
+            if (loaded && standingBlocks.contains(key)) {
                 var entry = new NextTickListEntry(pos, block);
                 if (hooks.btaopt$tickSet().add(entry)) hooks.btaopt$ticks().add(entry.setDelay(delay));
                 return;
             }
             if (y > 0) {
-                Chunk chunk = site.held(x >> 4, z >> 4);
+                Chunk chunk = chunks.held(x >> 4, z >> 4);
                 if (chunk != null) {
-                    short[] ids = chunk.getSection(y - 1 >> 4).blocks;
-                    if (ids != null
-                            && !BlockTraits.OVERWRITE[ids[(y - 1 & 15) << 8 | (z & 15) << 4 | x & 15] & 0x3fff]) {
-                        if (loaded && getBlockType(pos) == block) immediateFall.add(k);
+                    if (!canFallTo(chunk, x, y - 1, z)) {
+                        if (loaded && getBlockType(pos) == block) standingBlocks.add(key);
                         return;
                     }
                 }
@@ -166,18 +165,18 @@ public final class WorkerWorld extends World {
     int[] drainTicks() {
         tileEntityList.clear();
         entities.clear();
-        hooks.btaopt$immediate().clear();
-        immediateFall.clear();
+        hooks.btaopt$immediatelyUpdated().clear();
+        standingBlocks.clear();
         var ticks = hooks.btaopt$ticks();
         if (ticks.isEmpty()) return null;
         int[] packed = new int[ticks.size() * 4];
-        int n = 0;
+        int count = 0;
         for (var tick : ticks) {
-            packed[n++] = tick.tilePos.x;
-            packed[n++] = tick.tilePos.y;
-            packed[n++] = tick.tilePos.z;
-            int d = (int) Math.min(0x3ffffL, Math.max(0L, tick.delay));
-            packed[n++] = d << 14 | tick.block.id() & 0x3fff;
+            packed[count++] = tick.tilePos.x;
+            packed[count++] = tick.tilePos.y;
+            packed[count++] = tick.tilePos.z;
+            int delay = (int) Math.min(0x3ffffL, Math.max(0L, tick.delay));
+            packed[count++] = delay << 14 | tick.block.id() & BlockCells.ID_MASK;
         }
         ticks.clear();
         hooks.btaopt$tickSet().clear();
@@ -201,7 +200,7 @@ public final class WorkerWorld extends World {
 
     // The whole column is lit once, after every neighbour has been decorated. Only
     // lava needs to know which updates there would have been.
-    private final UnlitLava embers = new UnlitLava();
+    private final UnlitLava unlitLava = new UnlitLava();
 
     @Override
     public void scheduleLightingUpdate(LightLayer layer, TilePos pos) {
@@ -210,8 +209,8 @@ public final class WorkerWorld extends World {
 
     @Override
     public void scheduleLightingUpdate(LightLayer layer, TilePos a, TilePos b) {
-        if (embers.on())
-            embers.add(
+        if (unlitLava.enabled())
+            unlitLava.schedule(
                     layer == LightLayer.Sky,
                     Math.min(a.x, b.x),
                     Math.min(a.y, b.y),
@@ -222,13 +221,16 @@ public final class WorkerWorld extends World {
     }
     // Mushrooms ask for it.
     @Override
-    public int getSavedLightValue(LightLayer layer, TilePosc p) {
-        int value = super.getSavedLightValue(layer, p);
-        return layer == LightLayer.Block && embers.on() ? Math.max(value, embers.light(p.x(), p.y(), p.z())) : value;
+    public int getSavedLightValue(LightLayer layer, TilePosc pos) {
+        int value = super.getSavedLightValue(layer, pos);
+        return layer == LightLayer.Block && unlitLava.enabled()
+                ? Math.max(value, unlitLava.light(pos.x(), pos.y(), pos.z()))
+                : value;
     }
 
-    public void gaps(Chunk chunk, int x, int z) {
-        if (embers.on()) embers.gaps(chunk.pos.x * 16 + x, chunk.pos.z * 16 + z, chunk.heightMap[z << 4 | x]);
+    public void heightChanged(Chunk chunk, int x, int z) {
+        if (unlitLava.enabled())
+            unlitLava.heightChanged(chunk.pos.x * 16 + x, chunk.pos.z * 16 + z, chunk.heightMap[z << 4 | x]);
     }
 
     @Override
@@ -238,7 +240,7 @@ public final class WorkerWorld extends World {
 
     @Override
     public boolean entityJoinedWorld(Entity entity) {
-        Chunk chunk = site.held(MathHelper.floor(entity.x / 16.0), MathHelper.floor(entity.z / 16.0));
+        Chunk chunk = chunks.held(MathHelper.floor(entity.x / 16.0), MathHelper.floor(entity.z / 16.0));
         return chunk != null && chunk.addEntity(entity);
     }
 
@@ -262,28 +264,28 @@ public final class WorkerWorld extends World {
         return (y & ~255) != 0 || x < -32000000 || z < -32000000 || x > 32000000 || z > 32000000;
     }
 
-    private static boolean outside(TilePosc p) {
-        return outside(p.x(), p.y(), p.z());
+    private static boolean outside(TilePosc pos) {
+        return outside(pos.x(), pos.y(), pos.z());
     }
 
     private int id(int x, int y, int z) {
         if (outside(x, y, z)) return 0;
-        short[] blocks = site.column(x >> 4, z >> 4).getSection(y >> 4).blocks;
-        return blocks == null ? 0 : blocks[(y & 15) << 8 | (z & 15) << 4 | x & 15] & 0x3fff;
+        short[] blocks = chunks.column(x >> 4, z >> 4).getSection(y >> 4).blocks;
+        return BlockCells.id(blocks, BlockCells.index(x, y, z));
     }
 
-    private int id(TilePosc p) {
-        return id(p.x(), p.y(), p.z());
-    }
-
-    @Override
-    public Block<?> getBlockType(TilePosc p) {
-        return Blocks.getBlock(id(p));
+    private int id(TilePosc pos) {
+        return id(pos.x(), pos.y(), pos.z());
     }
 
     @Override
-    public Material getBlockMaterial(TilePosc p) {
-        return getBlockType(p).getMaterial();
+    public Block<?> getBlockType(TilePosc pos) {
+        return Blocks.getBlock(id(pos));
+    }
+
+    @Override
+    public Material getBlockMaterial(TilePosc pos) {
+        return getBlockType(pos).getMaterial();
     }
 
     @Override
@@ -304,60 +306,61 @@ public final class WorkerWorld extends World {
     @Override
     public int getBlockMetadata(int x, int y, int z) {
         if (outside(x, y, z)) return 0;
-        var sec = site.column(x >> 4, z >> 4).getSection(y >> 4);
-        return sec.blocks == null || sec.data == null ? 0 : sec.data.get(x & 15, y & 15, z & 15);
+        var section = chunks.column(x >> 4, z >> 4).getSection(y >> 4);
+        return section.blocks == null || section.data == null ? 0 : section.data.get(x & 15, y & 15, z & 15);
     }
 
     @Override
     public int getHeightValue(int x, int z) {
-        Chunk chunk = site.held(x >> 4, z >> 4);
+        Chunk chunk = chunks.held(x >> 4, z >> 4);
         return chunk == null ? 0 : chunk.heightMap[(z & 15) << 4 | x & 15];
     }
 
     @Override
-    public boolean isBlockLoaded(TilePosc p) {
-        return !outside(p) && site.held(p.x() >> 4, p.z() >> 4) != null;
+    public boolean isBlockLoaded(TilePosc pos) {
+        return !outside(pos) && chunks.held(pos.x() >> 4, pos.z() >> 4) != null;
     }
 
     @Override
-    public boolean areBlocksLoaded(TilePosc p, int radius) {
-        int r = radius < 0 ? -radius : radius, x = p.x(), z = p.z();
-        return site.held(x - r >> 4, z - r >> 4) != null && site.held(x + r >> 4, z + r >> 4) != null;
+    public boolean areBlocksLoaded(TilePosc pos, int radius) {
+        int distance = radius < 0 ? -radius : radius, x = pos.x(), z = pos.z();
+        return chunks.held(x - distance >> 4, z - distance >> 4) != null
+                && chunks.held(x + distance >> 4, z + distance >> 4) != null;
     }
 
     @Override
     public boolean areBlocksLoaded(TilePosc a, TilePosc b) {
-        return site.held(Math.min(a.x(), b.x()) >> 4, Math.min(a.z(), b.z()) >> 4) != null
-                && site.held(Math.max(a.x(), b.x()) >> 4, Math.max(a.z(), b.z()) >> 4) != null;
+        return chunks.held(Math.min(a.x(), b.x()) >> 4, Math.min(a.z(), b.z()) >> 4) != null
+                && chunks.held(Math.max(a.x(), b.x()) >> 4, Math.max(a.z(), b.z()) >> 4) != null;
     }
 
     @Override
-    public Chunk getChunk(TilePosc p) {
-        return site.column(p.x() >> 4, p.z() >> 4);
+    public Chunk getChunk(TilePosc pos) {
+        return chunks.column(pos.x() >> 4, pos.z() >> 4);
     }
 
     /** The biome planes of this column are complete from here on. */
-    public void shape(Chunk chunk) {
-        shaping = chunk;
+    public void beginTerrain(Chunk chunk) {
+        terrainChunk = chunk;
     }
 
-    private Chunk shaping;
+    private Chunk terrainChunk;
 
-    public void carve(LargeFeature feature, int x, int z, ChunkGeneratorResult result) {
+    public void generateFeature(LargeFeature feature, int x, int z, ChunkGeneratorResult result) {
         CaveCarver.generate(feature, this, x, z, result);
     }
 
     @Override
-    public Biome getBlockBiome(TilePosc p) {
-        return getBlockBiome(p.x(), p.y(), p.z());
+    public Biome getBlockBiome(TilePosc pos) {
+        return getBlockBiome(pos.x(), pos.y(), pos.z());
     }
 
     @Override
     public Biome getBlockBiome(int x, int y, int z) {
         if ((y & ~255) == 0) {
-            int cx = x >> 4, cz = z >> 4;
-            Chunk chunk = shaping;
-            if (chunk == null || chunk.pos.x != cx || chunk.pos.z != cz) chunk = site.held(cx, cz);
+            int chunkX = x >> 4, chunkZ = z >> 4;
+            Chunk chunk = terrainChunk;
+            if (chunk == null || chunk.pos.x != chunkX || chunk.pos.z != chunkZ) chunk = chunks.held(chunkX, chunkZ);
             if (chunk != null) {
                 int id = chunk.getSection(y >> 4).biome[(y & 8) << 5 | (z & 15) << 4 | x & 15];
                 var biome = id < 0 ? null : Registries.BIOMES.getItemByNumericId(id);
@@ -367,124 +370,37 @@ public final class WorkerWorld extends World {
         return super.getBlockBiome(new TilePos(x, y, z));
     }
 
-    /** WorldFeatureOre.place. The random draws and the order of writes are BTA's. */
-    public void vein(Random random, TilePosc at, int ore, int length, Int2IntArrayMap map) {
-        float angle = random.nextFloat() * (float) Math.PI;
-        int x = at.x(), y = at.y(), z = at.z();
-        double ax = (float) (x + 8) + MathHelper.sin(angle) * (float) length / 8.0f,
-                bx = (float) (x + 8) - MathHelper.sin(angle) * (float) length / 8.0f;
-        double az = (float) (z + 8) + MathHelper.cos(angle) * (float) length / 8.0f,
-                bz = (float) (z + 8) - MathHelper.cos(angle) * (float) length / 8.0f;
-        double ay = y + random.nextInt(3) + 2, by = y - random.nextInt(3) + 2;
-        // BTA places as many above the ground as in it.
-        if (hollow(
-                x + 8,
-                z + 8,
-                (int) Math.ceil(length * 0.1875 + 0.5),
-                (int) Math.min(ay, by) - length / 16 - 2,
-                (int) Math.max(ay, by) + length / 16 + 2)) {
-            for (int l = 0; l <= length; l++) random.nextDouble();
-            return;
-        }
-        short[] variants = map == null ? null : veins.computeIfAbsent(map, pipeline::variants);
-        for (int l = 0; l <= length; l++) {
-            double cx = ax + (bx - ax) * (double) l / (double) length,
-                    cy = ay + (by - ay) * (double) l / (double) length,
-                    cz = az + (bz - az) * (double) l / (double) length;
-            double spread = random.nextDouble() * (double) length / 16.0;
-            double size = (double) (MathHelper.sin((float) l * (float) Math.PI / (float) length) + 1.0f) * spread + 1.0,
-                    half = size / 2.0;
-            int x0 = MathHelper.floor(cx - half), y0 = MathHelper.floor(cy - half), z0 = MathHelper.floor(cz - half);
-            int x1 = MathHelper.floor(cx + half), y1 = MathHelper.floor(cy + half), z1 = MathHelper.floor(cz + half);
-            if (z1 - z0 >= squares.length) squares = new double[z1 - z0 + 16];
-            double[] across = squares;
-            for (int k = z0; k <= z1; k++) {
-                double w = ((double) k + 0.5 - cz) / half;
-                across[k - z0] = w * w;
-            }
-            for (int i = x0; i <= x1; i++) {
-                double u = ((double) i + 0.5 - cx) / half;
-                if (u * u >= 1.0) continue;
-                for (int j = y0; j <= y1; j++) {
-                    double v = ((double) j + 0.5 - cy) / half, flat = u * u + v * v;
-                    if (flat >= 1.0 || (j & ~255) != 0) continue;
-                    // One column after the other along z, so most cells share theirs.
-                    ChunkSection section = null;
-                    Chunk chunk = null;
-                    int last = 0;
-                    for (int k = z0; k <= z1; k++) {
-                        if (flat + across[k - z0] >= 1.0) continue;
-                        if (chunk == null || k >> 4 != last) {
-                            last = k >> 4;
-                            chunk = site.column(i >> 4, last);
-                            section = chunk.getSection(j >> 4);
-                        }
-                        if (section.blocks != null) replace(chunk, section, i, j, k, ore, variants);
-                    }
-                }
-            }
-        }
+    /** Called by VeinMixin in place of WorldFeatureOre.place. */
+    public void placeVein(Random random, TilePosc pos, int ore, int length, Int2IntArrayMap variants) {
+        oreVeins.place(random, pos, ore, length, variants);
     }
 
-    /** Whether no section that a vein could reach has any blocks. */
-    private boolean hollow(int x, int z, int reach, int low, int high) {
-        for (int cz = z - reach >> 4; cz <= z + reach >> 4; cz++)
-            for (int cx = x - reach >> 4; cx <= x + reach >> 4; cx++) {
-                // Anything further away gets a copy when a vein touches it.
-                Chunk chunk = site.held(cx, cz);
-                if (chunk == null) return false;
-                for (int s = Math.max(0, low >> 4); s <= Math.min(15, high >> 4); s++)
-                    if (chunk.getSection(s).blocks != null) return false;
-            }
+    private final OreVeins oreVeins = new OreVeins(this);
+
+    /** Before a block is swapped for another opaque one without BTA's own code. */
+    void beforePlainChange(Chunk chunk, int x, int y, int z) {
+        if (unlitLava.enabled()) unlitLava.blockChanged(x, y, z, chunk.heightMap[(z & 15) << 4 | x & 15]);
+    }
+
+    /**
+     * Whether placing this block does nothing because it would fall but cannot. BTA would find that out by
+     * scheduling an update that runs at once.
+     */
+    boolean staysUp(Chunk chunk, int x, int y, int z, int id) {
+        if (!scheduledUpdatesAreImmediate || !BlockTraits.FALLS[id] || y <= 0 || canFallTo(chunk, x, y - 1, z))
+            return false;
+        if (isLoadedAround(x, z)) standingBlocks.add(packStanding(x, y, z, id));
         return true;
     }
 
-    private double[] squares = new double[32];
-    private final Map<Int2IntArrayMap, short[]> veins = new IdentityHashMap<>();
-
-    private static final int STONE = Blocks.STONE.id(),
-            NETHER = Blocks.COBBLE_NETHERRACK.id(),
-            BASALT = Blocks.BASALT.id(),
-            LIMESTONE = Blocks.LIMESTONE.id(),
-            GRANITE = Blocks.GRANITE.id();
-
-    private void replace(Chunk chunk, ChunkSection section, int x, int y, int z, int ore, short[] variants) {
-        int cell = (y & 15) << 8 | (z & 15) << 4 | x & 15, id = section.blocks[cell] & 0x3fff;
-        if (id == 0) return;
-        if (variants != null) {
-            ore = variants[id];
-            if (ore < 0) return;
-        } else if (id != STONE && id != NETHER && id != BASALT && id != LIMESTONE && id != GRANITE) return;
-        if (!BlockTraits.PLAIN[id] || !BlockTraits.PLAIN[ore] || !site.exclusive(chunk)) {
-            setBlockType(new TilePos(x, y, z), Blocks.blocksList[ore]);
-            return;
-        }
-        if (embers.on()) embers.change(x, y, z, chunk.heightMap[(z & 15) << 4 | x & 15]);
-        section.blocks[cell] = (short) ore;
-        if (section.data != null) section.data.data[cell] = 0;
-        chunk.isModified = true;
-        ((ChunkHooks) (Object) chunk).btaopt$edited();
-        if (BlockTraits.PLACED[ore]) {
-            if (scheduledUpdatesAreImmediate
-                    && BlockTraits.FALLS[ore]
-                    && y > 0
-                    && !canFallBelow(chunk, section, x, y, z)) {
-                if (loaded8(x, z)) immediateFall.add(packFall(x, y, z, ore));
-                return;
-            }
-            Blocks.blocksList[ore].onPlacedByWorld(this, new TilePos(x, y, z));
-        }
-    }
-
-    private static boolean canFallBelow(Chunk chunk, ChunkSection section, int x, int y, int z) {
-        int by = y - 1;
-        short[] ids = ((by >> 4) == (y >> 4) ? section : chunk.getSection(by >> 4)).blocks;
-        return ids == null || BlockTraits.OVERWRITE[ids[(by & 15) << 8 | (z & 15) << 4 | x & 15] & 0x3fff];
+    private static boolean canFallTo(Chunk chunk, int x, int y, int z) {
+        short[] blocks = chunk.getSection(y >> 4).blocks;
+        return blocks == null || BlockTraits.OVERWRITE[blocks[BlockCells.index(x, y, z)] & BlockCells.ID_MASK];
     }
 
     @Override
     public void updateTileEntityChunkAndSendToPlayer(TilePos pos, TileEntity entity) {
-        Chunk chunk = site.held(pos.x >> 4, pos.z >> 4);
+        Chunk chunk = chunks.held(pos.x >> 4, pos.z >> 4);
         if (chunk != null) chunk.setChunkModified();
     }
 }

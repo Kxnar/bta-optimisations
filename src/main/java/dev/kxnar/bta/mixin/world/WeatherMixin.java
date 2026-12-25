@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.world;
 
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.material.Materials;
@@ -34,7 +35,7 @@ abstract class WeatherMixin {
             short[] blocks = section.blocks;
             if (blocks == null) continue;
             for (int row = 15; row >= (level == 0 ? 1 : 0); row--) {
-                int id = blocks[row << 8 | column] & 0x3fff;
+                int id = blocks[row << 8 | column] & BlockCells.ID_MASK;
                 if (id == 0) continue;
                 var material = Blocks.blocksList[id].getMaterial();
                 if (material.blocksMotion() || material.isLiquid()) {

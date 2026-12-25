@@ -1,3 +1,9 @@
+import java.nio.file.*;
+import java.time.*;
+import java.util.*;
+import java.util.regex.Pattern;
+import jdk.jfr.consumer.*;
+
 /** Run as java src/test/RenderJfr.java build/mod-... after a --jit-profile diagnostic.
  * All overlaps use the wall-clock anchor in Scenario, with sub-millisecond uncertainty. */
 public class RenderJfr {
@@ -109,21 +115,20 @@ public class RenderJfr {
             deoptimized.entrySet().stream()
                     .sorted(Map.Entry.<String, Integer>comparingByValue().reversed())
                     .limit(5)
-                    .forEach(e -> System.out.println("deopt " + e));
+                    .forEach(entry -> System.out.println("deopt " + entry));
             allocated.entrySet().stream()
                     .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                     .limit(5)
-                    .forEach(e -> System.out.println("sampled_bytes " + e));
+                    .forEach(entry -> System.out.println("sampled_bytes " + entry));
             classes.entrySet().stream()
                     .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                     .limit(10)
-                    .forEach(e -> System.out.println("sampled_type " + e));
+                    .forEach(entry -> System.out.println("sampled_type " + entry));
             threads.entrySet().stream()
                     .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
                     .limit(8)
-                    .forEach(e -> System.out.println("sampled_thread " + e));
-            System.out.println(
-                    "sampled_pipeline_keys=" + classes.getOrDefault("dev.kxnar.bta.vulkan.DrawPipelines$Key", 0L));
+                    .forEach(entry -> System.out.println("sampled_thread " + entry));
+            System.out.println("sampled_pipeline_keys=" + classes.getOrDefault("dev.kxnar.bta.vulkan.PipelineKey", 0L));
             for (int i : order.subList(0, Math.min(order.size(), 12))) {
                 long a = i == 0 ? 0 : times[i - 1], b = times[i];
                 long pause = 0, allocation = 0, longest = 0;

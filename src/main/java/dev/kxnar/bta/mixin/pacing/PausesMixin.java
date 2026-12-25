@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.pacing;
 
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import dev.kxnar.bta.pacing.LateTickView;
 import dev.kxnar.bta.pacing.TickSlicer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.EntityRendererDispatcher;
@@ -40,7 +41,7 @@ final class PausesMixin {
                                         "Lnet/minecraft/core/world/World;updateEntity(Lnet/minecraft/core/entity/Entity;)V"),
                 allow = 1)
         private void opt$entity(CallbackInfo ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         @Inject(
@@ -56,7 +57,7 @@ final class PausesMixin {
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/core/block/entity/TileEntity;tick()V"),
                 allow = 1)
         private void opt$tile(CallbackInfo ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         // The pause menu saves while it is drawn. Never save half a tick.
@@ -76,7 +77,7 @@ final class PausesMixin {
 
         @Inject(method = "updateEntityWithOptionalForce", at = @At("HEAD"), allow = 1)
         private void opt$moved(Entity entity, boolean force, CallbackInfo ci) {
-            ((TickSlicer.Moved) entity).btaopt$moved(TickSlicer.tick());
+            ((TickSlicer.TickStamped) entity).btaopt$lastTick(TickSlicer.tickNumber());
         }
 
         @Inject(
@@ -93,7 +94,7 @@ final class PausesMixin {
                 require = 4,
                 allow = 4)
         private void opt$part(CallbackInfo ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         // The time has just been advanced.
@@ -103,7 +104,7 @@ final class PausesMixin {
                 allow = 1)
         private void opt$clock(CallbackInfo ci) {
             TickSlicer.clockDone();
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         @Inject(
@@ -111,7 +112,7 @@ final class PausesMixin {
                 at = @At(value = "INVOKE", target = "Ljava/util/TreeSet;first()Ljava/lang/Object;"),
                 allow = 1)
         private void opt$pending(CallbackInfoReturnable<Boolean> ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         @Inject(
@@ -119,27 +120,27 @@ final class PausesMixin {
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/World;isChunkLoaded(II)Z"),
                 allow = 1)
         private void opt$chunk(CallbackInfo ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         @ModifyVariable(method = "getCelestialAngle", at = @At("HEAD"), argsOnly = true, allow = 1)
         private float opt$angle(float part) {
-            return TickSlicer.clock(part);
+            return LateTickView.sky(part);
         }
     }
 
     @Mixin(value = Entity.class, remap = false)
-    abstract static class Entities implements TickSlicer.Moved {
+    abstract static class Entities implements TickSlicer.TickStamped {
         @Unique
         private int opt$moved;
 
         @Override
-        public int btaopt$moved() {
+        public int btaopt$lastTick() {
             return opt$moved;
         }
 
         @Override
-        public void btaopt$moved(int tick) {
+        public void btaopt$lastTick(int tick) {
             opt$moved = tick;
         }
     }
@@ -156,7 +157,7 @@ final class PausesMixin {
                                 ordinal = 1),
                 allow = 1)
         private static void opt$chunk(CallbackInfoReturnable<Integer> ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
     }
 
@@ -164,7 +165,7 @@ final class PausesMixin {
     abstract static class Actors {
         @ModifyVariable(method = "renderEntity", at = @At("HEAD"), argsOnly = true, allow = 1)
         private float opt$entity(float part, TessellatorGeneral mesh, Entity entity) {
-            return TickSlicer.entity(entity, part);
+            return LateTickView.entity(entity, part);
         }
     }
 
@@ -177,17 +178,17 @@ final class PausesMixin {
 
         @ModifyReturnValue(method = "getX(F)D", at = @At("RETURN"), allow = 2)
         private double opt$x(double x) {
-            return opt$mine() ? x + TickSlicer.aheadX() : x;
+            return opt$mine() ? x + LateTickView.aheadX() : x;
         }
 
         @ModifyReturnValue(method = "getY(F)D", at = @At("RETURN"), allow = 2)
         private double opt$y(double y) {
-            return opt$mine() ? y + TickSlicer.aheadY() : y;
+            return opt$mine() ? y + LateTickView.aheadY() : y;
         }
 
         @ModifyReturnValue(method = "getZ(F)D", at = @At("RETURN"), allow = 2)
         private double opt$z(double z) {
-            return opt$mine() ? z + TickSlicer.aheadZ() : z;
+            return opt$mine() ? z + LateTickView.aheadZ() : z;
         }
 
         @Unique
@@ -200,7 +201,7 @@ final class PausesMixin {
     abstract static class Steps {
         @ModifyVariable(method = "setupViewBobbing", at = @At("HEAD"), argsOnly = true, allow = 1)
         private float opt$bob(float part) {
-            return TickSlicer.sway(part);
+            return LateTickView.walking(part);
         }
     }
 
@@ -213,7 +214,7 @@ final class PausesMixin {
                 argsOnly = true,
                 allow = 1)
         private float opt$tile(float part) {
-            return TickSlicer.tile(part);
+            return LateTickView.blockEntity(part);
         }
     }
 
@@ -224,7 +225,7 @@ final class PausesMixin {
                 at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/particle/Particle;tick()V"),
                 allow = 1)
         private void opt$pause(CallbackInfo ci) {
-            TickSlicer.pause();
+            TickSlicer.yieldPoint();
         }
 
         @ModifyArg(
@@ -236,7 +237,7 @@ final class PausesMixin {
                                         "Lnet/minecraft/client/render/particle/Particle;render(Lnet/minecraft/client/render/tessellator/TessellatorParticle;F)V"),
                 allow = 1)
         private float opt$particle(float part) {
-            return TickSlicer.particle(part);
+            return LateTickView.particle(part);
         }
     }
 
@@ -249,7 +250,7 @@ final class PausesMixin {
 
         @ModifyVariable(method = "renderLit", at = @At(value = "STORE", ordinal = 0), index = 8, allow = 1)
         private float opt$age(float time) {
-            return TickSlicer.late() ? Math.min(time + 1f / lifeTime, 1) : time;
+            return LateTickView.particlesLate() ? Math.min(time + 1f / lifeTime, 1) : time;
         }
     }
 }

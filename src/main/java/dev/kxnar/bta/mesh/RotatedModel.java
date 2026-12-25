@@ -99,28 +99,28 @@ final class RotatedModel {
         for (var e : data.elements) {
             var turned = e.sourceElement.rotation;
             for (int f = 0; f < e.faces; f++) {
-                var q = new Quad();
+                var quad = new Quad();
                 var icon = e.textures[f];
                 if (icon == null || icon.getClass() != IconCoordinate.class) return null;
                 if (e.cullfaces[f] != null) {
-                    q.cull = e.cullfaces[f].rotateX(rx).rotateY(ry).rotateZ(rz);
-                    q.cullStep = step(q.cull.offsetX(), q.cull.offsetY(), q.cull.offsetZ());
+                    quad.cull = e.cullfaces[f].rotateX(rx).rotateY(ry).rotateZ(rz);
+                    quad.cullStep = step(quad.cull.offsetX(), quad.cull.offsetY(), quad.cull.offsetZ());
                 }
                 var direction = e.directions[f].rotateX(rx).rotateY(ry).rotateZ(rz);
                 int[] up = round(turn(e.faceUps[f], rx, ry, rz)), left = round(turn(e.faceLefts[f], rx, ry, rz));
-                corners(q, e, e.directions[f]);
-                q.glow = e.lightEmission;
-                q.least = (float) e.lightEmission / 15.0f;
-                q.shaded = e.shade;
-                q.full = q.depth <= 0.0625f && (turned == null || turned.angle % 90.0f == 0.0f);
-                q.tint = e.tintIndices[f];
-                tinted |= q.tint >= 0;
+                corners(quad, e, e.directions[f]);
+                quad.glow = e.lightEmission;
+                quad.least = (float) e.lightEmission / 15.0f;
+                quad.shaded = e.shade;
+                quad.full = quad.depth <= 0.0625f && (turned == null || turned.angle % 90.0f == 0.0f);
+                quad.tint = e.tintIndices[f];
+                tinted |= quad.tint >= 0;
                 int s = e.flip ? -1 : 1;
-                ring(q.front, s * direction.offsetX(), s * direction.offsetY(), s * direction.offsetZ(), up, left);
-                ring(q.level, 0, 0, 0, up, left);
+                ring(quad.front, s * direction.offsetX(), s * direction.offsetY(), s * direction.offsetZ(), up, left);
+                ring(quad.level, 0, 0, 0, up, left);
                 var n = e.shade ? turn(e.faceNormals[f], rx, ry, rz) : new Vector3f(0, 1, 0);
-                q.normalX = (byte) (n.x() * 127.0f) & 255;
-                q.normalYZ = (byte) (n.y() * 127.0f) & 255 | ((byte) (n.z() * 127.0f) & 255) << 8;
+                quad.normalX = (byte) (n.x() * 127.0f) & 255;
+                quad.normalYZ = (byte) (n.y() * 127.0f) & 255 | ((byte) (n.z() * 127.0f) & 255) << 8;
                 for (int c = 0; c < 4; c++) {
                     var p = new Vector3d(e.vertexPoses[f * 4 + c]);
                     if ((rx | ry | rz) != 0)
@@ -129,58 +129,58 @@ final class RotatedModel {
                                 .rotateY((double) ry * 1.5707963267948966)
                                 .rotateZ((double) rz * 1.5707963267948966)
                                 .add(0.5, 0.5, 0.5);
-                    q.at[c * 3] = p.x();
-                    q.at[c * 3 + 1] = p.y();
-                    q.at[c * 3 + 2] = p.z();
+                    quad.at[c * 3] = p.x();
+                    quad.at[c * 3 + 1] = p.y();
+                    quad.at[c * 3 + 2] = p.z();
                     var t = e.vertexUvs[f * 4 + c];
                     if (lock) t = owner.rotateUV(t, rx, ry, rz, e.directions[f], new Vector2f());
-                    q.uv[c * 2] = Float.floatToRawIntBits((float) icon.getSubIconU(t.x()));
-                    q.uv[c * 2 + 1] = Float.floatToRawIntBits((float) icon.getSubIconV(t.y()));
+                    quad.uv[c * 2] = Float.floatToRawIntBits((float) icon.getSubIconU(t.x()));
+                    quad.uv[c * 2 + 1] = Float.floatToRawIntBits((float) icon.getSubIconV(t.y()));
                 }
-                quads.add(q);
+                quads.add(quad);
             }
         }
         return new RotatedModel(data.data.ambientOcclusion, tinted, quads.toArray(new Quad[0]));
     }
 
     /** The table in renderAttached. A flipped element is inside out, which only moves its depth. */
-    private static void corners(Quad q, CompiledBlockModelMojangData.C_Element e, Direction d) {
-        q.top = e.maxZ;
-        q.bottom = e.minZ;
+    private static void corners(Quad quad, CompiledBlockModelMojangData.C_Element e, Direction d) {
+        quad.top = e.maxZ;
+        quad.bottom = e.minZ;
         switch (d) {
             case DOWN -> {
-                q.depth = e.flip ? 1.0f - e.minY : 0.0f + e.minY;
-                q.left = 1.0f - e.minX;
-                q.right = 1.0f - e.maxX;
+                quad.depth = e.flip ? 1.0f - e.minY : 0.0f + e.minY;
+                quad.left = 1.0f - e.minX;
+                quad.right = 1.0f - e.maxX;
             }
             case UP -> {
-                q.depth = e.flip ? 0.0f + e.maxY : 1.0f - e.maxY;
-                q.left = e.maxX;
-                q.right = e.minX;
+                quad.depth = e.flip ? 0.0f + e.maxY : 1.0f - e.maxY;
+                quad.left = e.maxX;
+                quad.right = e.minX;
             }
             case NORTH -> {
-                q.depth = e.flip ? 1.0f - e.minZ : 0.0f + e.minZ;
-                q.top = 1.0f - e.minX;
-                q.bottom = 1.0f - e.maxX;
-                q.left = e.maxY;
-                q.right = e.minY;
+                quad.depth = e.flip ? 1.0f - e.minZ : 0.0f + e.minZ;
+                quad.top = 1.0f - e.minX;
+                quad.bottom = 1.0f - e.maxX;
+                quad.left = e.maxY;
+                quad.right = e.minY;
             }
             case SOUTH -> {
-                q.depth = e.flip ? 0.0f + e.maxZ : 1.0f - e.maxZ;
-                q.top = e.maxY;
-                q.bottom = e.minY;
-                q.left = 1.0f - e.minX;
-                q.right = 1.0f - e.maxX;
+                quad.depth = e.flip ? 0.0f + e.maxZ : 1.0f - e.maxZ;
+                quad.top = e.maxY;
+                quad.bottom = e.minY;
+                quad.left = 1.0f - e.minX;
+                quad.right = 1.0f - e.maxX;
             }
             case WEST -> {
-                q.depth = e.flip ? 1.0f - e.maxX : 0.0f + e.minX;
-                q.left = e.maxY;
-                q.right = e.minY;
+                quad.depth = e.flip ? 1.0f - e.maxX : 0.0f + e.minX;
+                quad.left = e.maxY;
+                quad.right = e.minY;
             }
             default -> {
-                q.depth = e.flip ? 0.0f + e.minX : 1.0f - e.maxX;
-                q.left = 1.0f - e.minY;
-                q.right = 1.0f - e.maxY;
+                quad.depth = e.flip ? 0.0f + e.minX : 1.0f - e.maxX;
+                quad.left = 1.0f - e.minY;
+                quad.right = 1.0f - e.maxY;
             }
         }
     }

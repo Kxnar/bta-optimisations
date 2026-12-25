@@ -14,11 +14,11 @@ import org.lwjgl.opengl.GL41;
 
 /** Force the general renderer with translucent and fluid cells in otherwise dense sections. */
 final class MixedTrial {
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        var terrain = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
         var renderer = (ChunkRendererMultiDraw)
-                terrain.createChunkRenderer(mc.currentWorld, new ObjectArrayList<>(), -16, 112, -16, 16);
-        var part = mc.currentWorld.getChunkFromChunkCoords(-1, -1).getSection(7);
+                terrain.createChunkRenderer(minecraft.currentWorld, new ObjectArrayList<>(), -16, 112, -16, 16);
+        var part = minecraft.currentWorld.getChunkFromChunkCoords(-1, -1).getSection(7);
         int previous = GL41.glGetInteger(GL41.GL_ARRAY_BUFFER_BINDING);
         short[] blocks = part.blocks;
         byte[] light = part.lightData;

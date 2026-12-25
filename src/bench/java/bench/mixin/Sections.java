@@ -59,9 +59,9 @@ abstract class Sections {
         long now = System.nanoTime();
         if (now - bench$since < 10_000_000_000L) return;
         bench$since = now;
-        for (var e : bench$sums.entrySet())
-            if (e.getValue() > 50_000 * bench$frames / 100)
-                System.out.printf("SECTION %d %.1f %s%n", bench$frames, e.getValue() / 1e7, e.getKey());
+        for (var entry : bench$sums.entrySet())
+            if (entry.getValue() > 50_000 * bench$frames / 100)
+                System.out.printf("SECTION %d %.1f %s%n", bench$frames, entry.getValue() / 1e7, entry.getKey());
         bench$sums.clear();
         bench$frames = 0;
     }

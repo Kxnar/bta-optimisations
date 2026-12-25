@@ -17,7 +17,7 @@ final class Travel {
         }
     }
 
-    static boolean advance(Minecraft mc, Object provider, int frame, long now) throws Exception {
+    static boolean advance(Minecraft minecraft, Object provider, int frame, long now) throws Exception {
         Map<?, ?> loaded = (Map<?, ?>) Scenario.field(provider, "loadedChunks");
         int cx = CENTRES[stop][0], cz = CENTRES[stop][1];
         synchronized (loaded) {
@@ -27,17 +27,17 @@ final class Travel {
                     if (!loaded.containsKey(new ChunkPos(cx + dx, cz + dz)))
                         throw new AssertionError("resident mismatch");
         }
-        var player = mc.thePlayer;
+        var player = minecraft.thePlayer;
         if (!player.isAlive() || ((int) player.x >> 4) != cx || ((int) player.z >> 4) != cz)
             throw new AssertionError("player left route");
         System.out.println("TRAVEL stop=" + stop + " x=" + cx + " z=" + cz + " frame=" + frame + " ns=" + now
-                + " ticks=" + mc.ticksRan);
+                + " ticks=" + minecraft.ticksRan);
         if (++stop == CENTRES.length) return false;
         int x = CENTRES[stop][0] * 16 + 8, z = CENTRES[stop][1] * 16 + 8;
-        int y = mc.currentWorld.getHeightValue(x, z);
+        int y = minecraft.currentWorld.getHeightValue(x, z);
         player.xd = player.yd = player.zd = 0;
         player.moveTo(x + 0.5, y, z + 0.5, 90 * stop, 20);
-        mc.renderGlobal.resortChunks(x, y, z);
+        minecraft.renderGlobal.resortChunks(x, y, z);
         return true;
     }
 }

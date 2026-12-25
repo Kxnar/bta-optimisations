@@ -36,18 +36,18 @@ public final class PopulationShadow implements AutoCloseable {
         return (data ? 4096 : 0) | p.y() << 8 | p.z() << 4 | p.x();
     }
 
-    public static void write(ChunkSection s, ChunkSectionTilePosc p, int input, boolean data) {
+    public static void write(ChunkSection section, ChunkSectionTilePosc p, int input, boolean data) {
         var trace = CURRENT.get();
-        if (trace == null || !p.inBounds() || (data && s.blocks == null)) return;
+        if (trace == null || !p.inBounds() || (data && section.blocks == null)) return;
         int key = key(p, data), value = input & (data ? 255 : 0x3fff);
-        var page = trace.changed.computeIfAbsent(s, unused -> new HashMap<>());
+        var page = trace.changed.computeIfAbsent(section, unused -> new HashMap<>());
         if (page.put(key, value) != null) trace.overwrites++;
         trace.writes++;
         try {
             var out = trace.order.data;
-            out.writeInt(s.chunk.pos.x);
-            out.writeInt(s.chunk.pos.z);
-            out.writeInt(s.yPosition);
+            out.writeInt(section.chunk.pos.x);
+            out.writeInt(section.chunk.pos.z);
+            out.writeInt(section.yPosition);
             out.writeInt(key);
             out.writeInt(input);
         } catch (IOException e) {
@@ -55,10 +55,10 @@ public final class PopulationShadow implements AutoCloseable {
         }
     }
 
-    public static void read(ChunkSection s, ChunkSectionTilePosc p, int value, boolean data) {
+    public static void read(ChunkSection section, ChunkSectionTilePosc p, int value, boolean data) {
         var trace = CURRENT.get();
         if (trace == null || !p.inBounds()) return;
-        var page = trace.changed.get(s);
+        var page = trace.changed.get(section);
         if (page == null) return;
         Integer expected = page.get(key(p, data));
         if (expected == null) return;

@@ -6,7 +6,7 @@ import static org.lwjgl.vulkan.VK13.*;
 
 import dev.kxnar.bta.mesh.RendererChoice;
 import dev.kxnar.bta.pacing.TickSlicer;
-import dev.kxnar.bta.threads.WorkerPool;
+import dev.kxnar.bta.threads.WorkerLimit;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
@@ -124,23 +124,23 @@ final class VulkanDevice {
     boolean logic;
 
     void open(long window) {
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             instance = VulkanSupport.instance;
             need(instance != null, "Vulkan was not opened at startup");
             cleanup.push(() -> vkDestroyInstance(instance, null));
-            var p = s.mallocPointer(1);
-            var out = s.mallocLong(1);
+            var p = stack.mallocPointer(1);
+            var out = stack.mallocLong(1);
             // GLFW knows whether this is an X11, Wayland or Windows window.
             check(GLFWVulkan.glfwCreateWindowSurface(instance, window, null, out));
             surface = out.get(0);
             cleanup.push(() -> vkDestroySurfaceKHR(instance, surface, null));
-            var count = s.ints(0);
+            var count = stack.ints(0);
             for (var candidate : VulkanSupport.devices()) {
                 if (VulkanSupport.lacks(candidate) != null) continue;
                 vkGetPhysicalDeviceQueueFamilyProperties(candidate, count, null);
-                var families = VkQueueFamilyProperties.calloc(count.get(0), s);
+                var families = VkQueueFamilyProperties.calloc(count.get(0), stack);
                 vkGetPhysicalDeviceQueueFamilyProperties(candidate, count, families);
-                var ok = s.ints(0);
+                var ok = stack.ints(0);
                 for (family = 0; family < families.capacity(); family++) {
                     check(vkGetPhysicalDeviceSurfaceSupportKHR(candidate, family, surface, ok));
                     if (ok.get(0) != 0 && (families.get(family).queueFlags() & VK_QUEUE_GRAPHICS_BIT) != 0) break;
@@ -152,20 +152,21 @@ final class VulkanDevice {
                 break;
             }
             need(physical != null, "No Vulkan device can draw to this window");
-            var props = VkPhysicalDeviceProperties.malloc(s);
+            var props = VkPhysicalDeviceProperties.malloc(stack);
             vkGetPhysicalDeviceProperties(physical, props);
-            var f = VkPhysicalDeviceFeatures.calloc(s);
+            var f = VkPhysicalDeviceFeatures.calloc(stack);
             vkGetPhysicalDeviceFeatures(physical, f);
             name = props.deviceNameString();
             discrete = props.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
             amd = props.vendorID() == 0x1002;
             // For the debug screen and crash reports.
-            var subgroup = VkPhysicalDeviceSubgroupProperties.calloc(s).sType$Default();
-            var driver =
-                    VkPhysicalDeviceDriverProperties.calloc(s).sType$Default().pNext(subgroup.address());
+            var subgroup = VkPhysicalDeviceSubgroupProperties.calloc(stack).sType$Default();
+            var driver = VkPhysicalDeviceDriverProperties.calloc(stack)
+                    .sType$Default()
+                    .pNext(subgroup.address());
             vkGetPhysicalDeviceProperties2(
                     physical,
-                    VkPhysicalDeviceProperties2.calloc(s).sType$Default().pNext(driver.address()));
+                    VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(driver.address()));
             subgroupVote = (subgroup.supportedStages() & VK_SHADER_STAGE_FRAGMENT_BIT) != 0
                     && (subgroup.supportedOperations() & (VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT))
                             == (VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT);
@@ -179,9 +180,9 @@ final class VulkanDevice {
             maximum = props.limits().maxImageDimension2D();
             maxArrayLayers = props.limits().maxImageArrayLayers();
             nsPerTick = props.limits().timestampPeriod();
-            var queues = VkDeviceQueueCreateInfo.calloc(1, s);
-            queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(s.floats(1));
-            var enabled = VkPhysicalDeviceFeatures.calloc(s)
+            var queues = VkDeviceQueueCreateInfo.calloc(1, stack);
+            queues.get(0).sType$Default().queueFamilyIndex(family).pQueuePriorities(stack.floats(1));
+            var enabled = VkPhysicalDeviceFeatures.calloc(stack)
                     .geometryShader(true)
                     .multiDrawIndirect(true)
                     .drawIndirectFirstInstance(true)
@@ -189,36 +190,38 @@ final class VulkanDevice {
                     .logicOp(logic = f.logicOp())
                     .fragmentStoresAndAtomics(probes = f.fragmentStoresAndAtomics());
             // Query support separately. Never enable all features reported by a driver.
-            var v12Query = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default();
+            var v12Query = VkPhysicalDeviceVulkan12Features.calloc(stack).sType$Default();
             vkGetPhysicalDeviceFeatures2(
                     physical,
-                    VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(v12Query.address()));
+                    VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(v12Query.address()));
             indirectCount = v12Query.drawIndirectCount();
-            var v12 = VkPhysicalDeviceVulkan12Features.calloc(s).sType$Default().drawIndirectCount(indirectCount);
-            var clip = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(s)
+            var v12 = VkPhysicalDeviceVulkan12Features.calloc(stack)
+                    .sType$Default()
+                    .drawIndirectCount(indirectCount);
+            var clip = VkPhysicalDeviceDepthClipControlFeaturesEXT.calloc(stack)
                     .sType$Default()
                     .depthClipControl(true)
                     .pNext(v12.address());
-            var dyn = VkPhysicalDeviceDynamicRenderingFeatures.calloc(s)
+            var dyn = VkPhysicalDeviceDynamicRenderingFeatures.calloc(stack)
                     .sType$Default()
                     .dynamicRendering(true)
                     .pNext(clip.address());
             local = VulkanSupport.has(physical, GammaCurve.EXTENSION);
-            var extensions = s.mallocPointer(VulkanSupport.NEEDED.size() + 1);
-            for (String name : VulkanSupport.NEEDED) extensions.put(s.UTF8(name));
+            var extensions = stack.mallocPointer(VulkanSupport.NEEDED.size() + 1);
+            for (String name : VulkanSupport.NEEDED) extensions.put(stack.UTF8(name));
             if (local) {
                 // VkPhysicalDeviceDynamicRenderingLocalReadFeaturesKHR is newer than these bindings.
-                var read = s.calloc(8, 24).putInt(0, GammaCurve.LAYOUT);
+                var read = stack.calloc(8, 24).putInt(0, GammaCurve.LAYOUT);
                 vkGetPhysicalDeviceFeatures2(
                         physical,
-                        VkPhysicalDeviceFeatures2.calloc(s).sType$Default().pNext(MemoryUtil.memAddress(read)));
+                        VkPhysicalDeviceFeatures2.calloc(stack).sType$Default().pNext(MemoryUtil.memAddress(read)));
                 local = read.getInt(16) != 0;
                 if (local) {
-                    extensions.put(s.UTF8(GammaCurve.EXTENSION));
+                    extensions.put(stack.UTF8(GammaCurve.EXTENSION));
                     v12.pNext(MemoryUtil.memAddress(read));
                 }
             }
-            var create = VkDeviceCreateInfo.calloc(s)
+            var create = VkDeviceCreateInfo.calloc(stack)
                     .sType$Default()
                     .pNext(dyn.address())
                     .pEnabledFeatures(enabled)
@@ -229,10 +232,11 @@ final class VulkanDevice {
             cleanup.push(() -> vkDestroyDevice(dev, null));
             vkGetDeviceQueue(dev, family, 0, p);
             queue = new VkQueue(p.get(0), dev);
-            check(vkCreatePipelineCache(dev, VkPipelineCacheCreateInfo.calloc(s).sType$Default(), null, out));
+            check(vkCreatePipelineCache(
+                    dev, VkPipelineCacheCreateInfo.calloc(stack).sType$Default(), null, out));
             pipelineCache = out.get(0);
             cleanup.push(() -> vkDestroyPipelineCache(dev, pipelineCache, null));
-            var memory = VkPhysicalDeviceMemoryProperties.malloc(s);
+            var memory = VkPhysicalDeviceMemoryProperties.malloc(stack);
             vkGetPhysicalDeviceMemoryProperties(physical, memory);
             types = new int[memory.memoryTypeCount()];
             heaps = new long[types.length];
@@ -242,11 +246,11 @@ final class VulkanDevice {
             }
             // The queue owner can be submitting the other slot. Pool
             // synchronization is local to a slot, including visibility work.
-            var cmds = s.mallocPointer(2);
+            var cmds = stack.mallocPointer(2);
             for (Slot frame : frames) {
                 check(vkCreateCommandPool(
                         dev,
-                        VkCommandPoolCreateInfo.calloc(s)
+                        VkCommandPoolCreateInfo.calloc(stack)
                                 .sType$Default()
                                 .queueFamilyIndex(family)
                                 .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT),
@@ -256,7 +260,7 @@ final class VulkanDevice {
                 cleanup.push(() -> vkDestroyCommandPool(dev, pool, null));
                 check(vkAllocateCommandBuffers(
                         dev,
-                        VkCommandBufferAllocateInfo.calloc(s)
+                        VkCommandBufferAllocateInfo.calloc(stack)
                                 .sType$Default()
                                 .commandPool(pool)
                                 .commandBufferCount(2),
@@ -266,7 +270,7 @@ final class VulkanDevice {
                 if (PROFILE && timeMask != 0) {
                     check(vkCreateQueryPool(
                             dev,
-                            VkQueryPoolCreateInfo.calloc(s)
+                            VkQueryPoolCreateInfo.calloc(stack)
                                     .sType$Default()
                                     .queryType(VK_QUERY_TYPE_TIMESTAMP)
                                     .queryCount(2 + FrameStats.LIMIT),
@@ -275,9 +279,9 @@ final class VulkanDevice {
                     frame.timestamps = out.get(0);
                     cleanup.push(() -> vkDestroyQueryPool(dev, frame.timestamps, null));
                 }
-                check(vkCreateFence(dev, VkFenceCreateInfo.calloc(s).sType$Default(), null, out));
+                check(vkCreateFence(dev, VkFenceCreateInfo.calloc(stack).sType$Default(), null, out));
                 frame.fence = out.get(0);
-                frame.acquire = semaphore(s);
+                frame.acquire = semaphore(stack);
                 frame.arena = buffer(32 * M, true);
                 cleanup.push(() -> {
                     frame.arena.free();
@@ -294,9 +298,9 @@ final class VulkanDevice {
         System.out.println("VULKAN_ONLY api=none device=" + name + " queue=" + family + " frames=" + frames.length);
     }
 
-    long semaphore(MemoryStack s) {
-        var out = s.mallocLong(1);
-        check(vkCreateSemaphore(dev, VkSemaphoreCreateInfo.calloc(s).sType$Default(), null, out));
+    long semaphore(MemoryStack stack) {
+        var out = stack.mallocLong(1);
+        check(vkCreateSemaphore(dev, VkSemaphoreCreateInfo.calloc(stack).sType$Default(), null, out));
         return out.get(0);
     }
 
@@ -314,21 +318,21 @@ final class VulkanDevice {
         peak = Math.max(peak, allocated);
     }
 
-    private long allocate(MemoryStack s, long size, int type) {
-        return allocate(s, size, type, false);
+    private long allocate(MemoryStack stack, long size, int type) {
+        return allocate(stack, size, type, false);
     }
 
-    private long allocate(MemoryStack s, long size, int type, boolean apart) {
+    private long allocate(MemoryStack stack, long size, int type, boolean apart) {
         need(type >= 0, "No compatible Vulkan heap");
-        var addr = s.mallocLong(1);
+        var addr = stack.mallocLong(1);
         var export = !apart
                 ? null
-                : VkExportMemoryAllocateInfo.calloc(s)
+                : VkExportMemoryAllocateInfo.calloc(stack)
                         .sType$Default()
                         .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
         check(vkAllocateMemory(
                 dev,
-                VkMemoryAllocateInfo.calloc(s)
+                VkMemoryAllocateInfo.calloc(stack)
                         .sType$Default()
                         .allocationSize(size)
                         .memoryTypeIndex(type)
@@ -339,8 +343,8 @@ final class VulkanDevice {
         return addr.get(0);
     }
 
-    long allocate(MemoryStack s, VkMemoryRequirements r) {
-        return allocate(s, r.size(), type(r.memoryTypeBits(), LOCAL));
+    long allocate(MemoryStack stack, VkMemoryRequirements r) {
+        return allocate(stack, r.size(), type(r.memoryTypeBits(), LOCAL));
     }
 
     static final class Buffer {
@@ -379,21 +383,21 @@ final class VulkanDevice {
     }
 
     private Buffer buffer(int length, int flags, boolean preferLocal) {
-        var b = new Buffer();
-        b.length = length;
-        try (var s = MemoryStack.stackPush()) {
-            var out = s.mallocLong(1);
+        var buffer = new Buffer();
+        buffer.length = length;
+        try (var stack = MemoryStack.stackPush()) {
+            var out = stack.mallocLong(1);
             // Mesa puts memory that nobody else can see under one lock with all of the queue. The kernel holds it
             // while it clears what a new buffer gets, and submissions wait for that. This has a lock of its own.
             boolean apart = mesa && !discrete && length >= 32 * M;
             var shared = !apart
                     ? null
-                    : VkExternalMemoryBufferCreateInfo.calloc(s)
+                    : VkExternalMemoryBufferCreateInfo.calloc(stack)
                             .sType$Default()
                             .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
             check(vkCreateBuffer(
                     dev,
-                    VkBufferCreateInfo.calloc(s)
+                    VkBufferCreateInfo.calloc(stack)
                             .sType$Default()
                             .size(length)
                             .pNext(shared == null ? 0 : shared.address())
@@ -406,10 +410,10 @@ final class VulkanDevice {
                                     | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT),
                     null,
                     out));
-            b.id = out.get(0);
-            var r = VkMemoryRequirements.malloc(s);
-            vkGetBufferMemoryRequirements(dev, b.id, r);
-            b.size = r.size();
+            buffer.id = out.get(0);
+            var r = VkMemoryRequirements.malloc(stack);
+            vkGetBufferMemoryRequirements(dev, buffer.id, r);
+            buffer.size = r.size();
             int selected = type(r.memoryTypeBits(), flags);
             if (preferLocal) {
                 int mapped = type(r.memoryTypeBits(), HOST | LOCAL);
@@ -417,14 +421,14 @@ final class VulkanDevice {
                 System.out.println("VK_DRAW_BUFFER bytes=" + length + " local="
                         + (selected >= 0 && (types[selected] & LOCAL) != 0));
             }
-            b.memory = allocate(s, b.size, selected, apart);
-            check(vkBindBufferMemory(dev, b.id, b.memory, 0));
+            buffer.memory = allocate(stack, buffer.size, selected, apart);
+            check(vkBindBufferMemory(dev, buffer.id, buffer.memory, 0));
             if ((flags & HOST) != 0) {
-                var p = s.mallocPointer(1);
-                check(vkMapMemory(dev, b.memory, 0, length, 0, p));
-                b.mapped = MemoryUtil.memByteBuffer(p.get(0), length);
+                var p = stack.mallocPointer(1);
+                check(vkMapMemory(dev, buffer.memory, 0, length, 0, p));
+                buffer.mapped = MemoryUtil.memByteBuffer(p.get(0), length);
             }
-            return b;
+            return buffer;
         }
     }
 
@@ -439,7 +443,7 @@ final class VulkanDevice {
     }
 
     int reserve(int bytes, int align) {
-        if (RendererChoice.AUDIT && TickSlicer.away()) throw new AssertionError("drawing from a tick");
+        if (RendererChoice.AUDIT && TickSlicer.onTickThread()) throw new AssertionError("drawing from a tick");
         int start = (slot.used + align - 1) & -align;
         if (start + bytes > slot.arena.mapped.capacity()) {
             flushUploads();
@@ -462,12 +466,12 @@ final class VulkanDevice {
 
     // Frustum-only compute reads immutable host inputs. It never references
     // the scene, textures or attachments being built by the graphics buffer.
-    VkCommandBuffer visibility(MemoryStack s) {
+    VkCommandBuffer visibility(MemoryStack stack) {
         if (!slot.grouped) {
             check(vkResetCommandBuffer(slot.visibility, 0));
             check(vkBeginCommandBuffer(
                     slot.visibility,
-                    VkCommandBufferBeginInfo.calloc(s)
+                    VkCommandBufferBeginInfo.calloc(stack)
                             .sType$Default()
                             .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
             slot.grouped = true;
@@ -477,12 +481,12 @@ final class VulkanDevice {
 
     private void sample(Slot frame) {
         if (frame.timestamps == 0) return;
-        try (var s = MemoryStack.stackPush()) {
-            var pair = s.mallocLong(2);
+        try (var stack = MemoryStack.stackPush()) {
+            var pair = stack.mallocLong(2);
             check(vkGetQueryPoolResults(dev, frame.timestamps, 0, 2, pair, 8, VK_QUERY_RESULT_64_BIT));
             long duration = Math.round((double) nsPerTick * ((pair.get(1) - pair.get(0)) & timeMask));
             deviceNs += duration;
-            frame.stats.resolve(s, frame.timestamps, duration);
+            frame.stats.resolve(stack, frame.timestamps, duration);
             measured++;
         }
     }
@@ -509,7 +513,7 @@ final class VulkanDevice {
         t = System.nanoTime() - t;
         waitNs += t;
         // With vsync this also waits for the screen.
-        if (!discrete && !OpenGlOnVulkan.sync) WorkerPool.waited(t);
+        if (!discrete && !OpenGlOnVulkan.sync) WorkerLimit.waitedForGpu(t);
     }
 
     void begin() {
@@ -528,18 +532,18 @@ final class VulkanDevice {
         slot.grouped = false;
         slot.used = START;
         cmd = slot.cmd;
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             check(vkResetCommandBuffer(cmd, 0));
             check(vkBeginCommandBuffer(
                     cmd,
-                    VkCommandBufferBeginInfo.calloc(s)
+                    VkCommandBufferBeginInfo.calloc(stack)
                             .sType$Default()
                             .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
         }
         lastPipeline = 0;
         if (slot.timestamps != 0)
-            try (var s = MemoryStack.stackPush()) {
-                var first = visibility(s);
+            try (var stack = MemoryStack.stackPush()) {
+                var first = visibility(stack);
                 vkCmdResetQueryPool(first, slot.timestamps, 0, 2 + FrameStats.LIMIT);
                 vkCmdWriteTimestamp(first, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.timestamps, 0);
             }
@@ -554,22 +558,22 @@ final class VulkanDevice {
     }
 
     static void submit(
-            MemoryStack s,
+            MemoryStack stack,
             VkQueue queue,
             VkCommandBuffer cmd,
             VkCommandBuffer visibility,
             long acquire,
             long signal,
             long fence) {
-        var info = VkSubmitInfo.calloc(s)
+        var info = VkSubmitInfo.calloc(stack)
                 .sType$Default()
-                .pCommandBuffers(visibility != null ? s.pointers(visibility, cmd) : s.pointers(cmd));
+                .pCommandBuffers(visibility != null ? stack.pointers(visibility, cmd) : stack.pointers(cmd));
         if (acquire != 0) {
             int mask = VK_PIPELINE_STAGE_TRANSFER_BIT
                     | (Swapchain.DIRECT ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : 0);
-            info.pWaitSemaphores(s.longs(acquire)).waitSemaphoreCount(1).pWaitDstStageMask(s.ints(mask));
+            info.pWaitSemaphores(stack.longs(acquire)).waitSemaphoreCount(1).pWaitDstStageMask(stack.ints(mask));
         }
-        if (signal != 0) info.pSignalSemaphores(s.longs(signal));
+        if (signal != 0) info.pSignalSemaphores(stack.longs(signal));
         check(vkQueueSubmit(queue, info, fence));
     }
 
@@ -586,13 +590,13 @@ final class VulkanDevice {
         if (slot.timestamps != 0) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.timestamps, 1);
         highWater = Math.max(highWater, slot.used);
         check(vkEndCommandBuffer(cmd));
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             if (slot.grouped) check(vkEndCommandBuffer(slot.visibility));
             if (chain != 0) flight.offer(slot, waitAcquire, signal, chain, index);
             else {
                 long start = PROFILE ? System.nanoTime() : 0;
                 submit(
-                        s,
+                        stack,
                         queue,
                         cmd,
                         slot.grouped ? slot.visibility : null,
@@ -664,7 +668,7 @@ final class VulkanDevice {
     void copies() {
         if (filling.isEmpty()) return;
         endPass();
-        for (var t : filling) t.fill();
+        for (var texture : filling) texture.fill();
         filling.clear();
     }
 
@@ -672,24 +676,24 @@ final class VulkanDevice {
     void finishUploads() {
         if (filling.isEmpty()) return;
         endPass();
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             int n = filling.size(), count = 0;
-            var barriers = VkImageMemoryBarrier.calloc(n, s);
+            var barriers = VkImageMemoryBarrier.calloc(n, stack);
             for (int i = 0; i < n; i++) {
-                var t = filling.get(i);
-                if (!t.fill()) continue;
+                var texture = filling.get(i);
+                if (!texture.fill()) continue;
                 var b = barriers.get(count++)
                         .sType$Default()
-                        .image(t.id)
+                        .image(texture.id)
                         .oldLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
                         .newLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
                         .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
                         .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
                         .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-                b.subresourceRange().set(t.aspect, 0, t.levels, 0, 1);
-                t.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                t.loose = false;
+                b.subresourceRange().set(texture.aspect, 0, texture.levels, 0, 1);
+                texture.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                texture.loose = false;
             }
             filling.clear();
             if (count > 0) {
@@ -715,9 +719,9 @@ final class VulkanDevice {
     void barrier(long image, int aspect, int mip, int count, int layers, int old, int layout) {
         endPass();
         copies();
-        try (var s = MemoryStack.stackPush()) {
-            var b = VkImageMemoryBarrier.calloc(1, s);
-            var e = b.get(0)
+        try (var stack = MemoryStack.stackPush()) {
+            var buffer = VkImageMemoryBarrier.calloc(1, stack);
+            var e = buffer.get(0)
                     .sType$Default()
                     .image(image)
                     .oldLayout(old)
@@ -730,21 +734,21 @@ final class VulkanDevice {
             // The presentable image is acquired at TRANSFER. Its first layout
             // transition must also be ordered after that semaphore wait.
             int src = old == VK_IMAGE_LAYOUT_UNDEFINED ? stage(layout) : stage(old);
-            vkCmdPipelineBarrier(cmd, src, stage(layout), 0, null, null, b);
+            vkCmdPipelineBarrier(cmd, src, stage(layout), 0, null, null, buffer);
         }
     }
 
     void bufferBarrier() {
         endPass();
         copies();
-        try (var s = MemoryStack.stackPush()) {
-            var b = VkMemoryBarrier.calloc(1, s);
-            b.get(0)
+        try (var stack = MemoryStack.stackPush()) {
+            var buffer = VkMemoryBarrier.calloc(1, stack);
+            buffer.get(0)
                     .sType$Default()
                     .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT)
                     .dstAccessMask(VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
             vkCmdPipelineBarrier(
-                    cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, b, null, null);
+                    cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, buffer, null, null);
         }
     }
 }

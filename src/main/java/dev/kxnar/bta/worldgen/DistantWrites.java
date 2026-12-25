@@ -13,12 +13,12 @@ import net.minecraft.core.world.pos.TilePos;
  * Blocks that a structure placed outside the 3x3 its worker held, such as the
  * far rooms of a labyrinth. Applied by whoever owns the target column next.
  */
-record DistantWrites(int x, int z, int[] cells, List<TileEntity> tiles) {
+record DistantWrites(int x, int z, int[] blocks, List<TileEntity> tiles) {
     /** Exclusive owner, column not published. */
-    void apply(Chunk chunk) {
+    void applyTo(Chunk chunk) {
         var pos = new ChunkTilePos();
-        for (int i = 0; i < cells.length; i += 2) {
-            int at = cells[i], value = cells[i + 1];
+        for (int i = 0; i < blocks.length; i += 2) {
+            int at = blocks[i], value = blocks[i + 1];
             pos.set(at & 15, at >> 8, at >> 4 & 15);
             chunk.setBlockIdDataRaw(pos, value >> 8, value & 255);
             UnlitLava.touch(chunk, at);
@@ -33,9 +33,9 @@ record DistantWrites(int x, int z, int[] cells, List<TileEntity> tiles) {
     }
 
     /** Game thread, column already live. */
-    void place(World world, Chunk chunk) {
-        for (int i = 0; i < cells.length; i += 2) {
-            int at = cells[i], value = cells[i + 1];
+    void placeInWorld(World world, Chunk chunk) {
+        for (int i = 0; i < blocks.length; i += 2) {
+            int at = blocks[i], value = blocks[i + 1];
             var pos = new TilePos(x * 16 + (at & 15), at >> 8, z * 16 + (at >> 4 & 15));
             var block = Blocks.getBlock(value >> 8);
             if (world.setBlockTypeDataRaw(pos, block, value & 255)) world.markBlockNeedsUpdate(pos);

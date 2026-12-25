@@ -26,10 +26,10 @@ final class CloneCheck {
                         new IntegerCoordinate(false, z)));
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         var trace = new Checks();
         var out = trace.data;
-        var world = mc.currentWorld;
+        var world = minecraft.currentWorld;
         var source = (CommandSource) Proxy.newProxyInstance(
                 CommandSource.class.getClassLoader(),
                 new Class<?>[] {CommandSource.class},

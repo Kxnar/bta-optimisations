@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.world;
 
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.LoadedChunkLookup;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -107,14 +108,13 @@ abstract class ScheduleMixin {
                 && pos.getClass() == TilePos.class
                 && (pos.y() & ~255) == 0
                 && world.getChunkProvider() instanceof ChunkStreamer stream
-                && stream.owns()) {
-            Chunk c = stream.resident(pos.x() >> 4, pos.z() >> 4);
-            if (c != null && c.getClass() == Chunk.class) {
-                ChunkSection s = c.getSection(pos.y() >> 4);
-                if (s.getClass() == ChunkSection.class) {
-                    short[] ids = s.blocks;
-                    return Blocks.getBlock(
-                            ids == null ? 0 : ids[(pos.y() & 15) << 8 | (pos.z() & 15) << 4 | pos.x() & 15] & 0x3fff);
+                && stream.onGameThread()) {
+            Chunk chunk = stream.peek(pos.x() >> 4, pos.z() >> 4);
+            if (chunk != null && chunk.getClass() == Chunk.class) {
+                ChunkSection section = chunk.getSection(pos.y() >> 4);
+                if (section.getClass() == ChunkSection.class) {
+                    short[] ids = section.blocks;
+                    return Blocks.getBlock(BlockCells.id(ids, BlockCells.index(pos.x(), pos.y(), pos.z())));
                 }
             }
         }

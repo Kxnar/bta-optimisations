@@ -8,13 +8,13 @@ import net.minecraft.core.entity.Entity;
 
 /** Mixed into World. */
 public interface WorkerWorldHooks {
-    Set<NextTickListEntry> btaopt$immediate();
+    Set<NextTickListEntry> btaopt$immediatelyUpdated();
 
     TreeSet<NextTickListEntry> btaopt$ticks();
 
     Set<NextTickListEntry> btaopt$tickSet();
     /** Entities of unloaded columns. BTA takes them off its list in its next tick. */
-    List<Entity> btaopt$departing();
+    List<Entity> btaopt$unloadedEntities();
     /** Whether BTA is going through its list of block entities, by index. */
-    boolean btaopt$ticking();
+    boolean btaopt$tickingBlockEntities();
 }

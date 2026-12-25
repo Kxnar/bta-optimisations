@@ -16,8 +16,8 @@ import net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGenerator
 final class TerrainRace {
     // Generate two copies at the same position, then overwrite every
     // published block array. A third request must still be pristine.
-    private static void repeated(Minecraft mc, ExecutorService pool, boolean parallel) throws Exception {
-        var generator = new ChunkGeneratorOverworld(mc.currentWorld);
+    private static void repeated(Minecraft minecraft, ExecutorService pool, boolean parallel) throws Exception {
+        var generator = new ChunkGeneratorOverworld(minecraft.currentWorld);
         var trace = new TerrainCheck();
         for (int i = 0; i < 24; i++) {
             int x = -617 + i * 97, z = 101 - i * 61;
@@ -54,8 +54,8 @@ final class TerrainRace {
         System.out.println("CHECK reuse-73 " + trace.finish());
     }
 
-    static void check(Minecraft mc) throws Exception {
-        var world = mc.currentWorld;
+    static void check(Minecraft minecraft) throws Exception {
+        var world = minecraft.currentWorld;
         var serial = new ChunkGeneratorOverworld(world);
         var shared = new ChunkGeneratorOverworld(world);
         var oracle = new TerrainCheck();
@@ -89,7 +89,7 @@ final class TerrainRace {
             String reference = oracle.finish();
             if (parallel && !reference.equals(actual.finish())) throw new AssertionError("shared generator drift");
             System.out.println("CHECK parallel-32 " + reference);
-            repeated(mc, pool, parallel);
+            repeated(minecraft, pool, parallel);
 
             // Exercise the pinned Java method directly with no mixin on this call.
             // Record how often the single generator's Random interleaves. Never publish it.

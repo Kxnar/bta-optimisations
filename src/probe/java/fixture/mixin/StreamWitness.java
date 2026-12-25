@@ -59,10 +59,10 @@ abstract class StreamWitness {
                         @At(
                                 value = "INVOKE",
                                 target =
-                                        "Ldev/kxnar/bta/lighting/SharedLightPages;accept(Lnet/minecraft/core/world/chunk/Chunk;)V"),
+                                        "Ldev/kxnar/bta/lighting/SharedLightPages;share(Lnet/minecraft/core/world/chunk/Chunk;)V"),
                 allow = 1)
-        private void prior(CallbackInfo ci, @Local(ordinal = 0) Chunk c) throws Exception {
-            StreamAudit.stage(c, true);
+        private void prior(CallbackInfo ci, @Local(ordinal = 0) Chunk chunk) throws Exception {
+            StreamAudit.stage(chunk, true);
         }
 
         @Inject(
@@ -73,8 +73,8 @@ abstract class StreamWitness {
                                 target = "Ldev/kxnar/bta/ColumnStage$Slot;btaopt$plan(Ldev/kxnar/bta/ColumnStage;)V",
                                 shift = At.Shift.AFTER),
                 allow = 1)
-        private void next(CallbackInfo ci, @Local(ordinal = 0) Chunk c) throws Exception {
-            StreamAudit.stage(c, false);
+        private void next(CallbackInfo ci, @Local(ordinal = 0) Chunk chunk) throws Exception {
+            StreamAudit.stage(chunk, false);
         }
     }
 

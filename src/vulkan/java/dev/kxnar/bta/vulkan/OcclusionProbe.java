@@ -13,11 +13,11 @@ final class OcclusionProbe {
     /** Words per box: corner, size and sides, first command, number of commands, bit or -1, another command or 0. */
     static final int WORDS = 8;
 
-    static ShaderProgram link(MemoryStack s) {
-        var p = new ShaderProgram();
-        p.name = "probe";
-        p.modules[0] =
-                ShaderCache.module(s, "#version 450\n" + TerrainShaders.BLOCK + VERTEX, shaderc_vertex_shader, "probe");
+    static ShaderProgram link(MemoryStack stack) {
+        var program = new ShaderProgram();
+        program.name = "probe";
+        program.modules[0] = ShaderCache.module(
+                stack, "#version 450\n" + TerrainShaders.BLOCK + VERTEX, shaderc_vertex_shader, "probe");
         String fragHead = "#version 450\n";
         String fragBody = PIXEL;
         if (VulkanDevice.gpu.subgroupVote) {
@@ -27,9 +27,9 @@ final class OcclusionProbe {
                     "void main() {\n",
                     "void main() {\n            if (subgroupAllEqual(what.z) && !subgroupElect()) return;\n");
         }
-        p.modules[1] =
-                ShaderCache.module(s, fragHead + TerrainShaders.BLOCK + fragBody, shaderc_fragment_shader, "probe");
-        return p;
+        program.modules[1] =
+                ShaderCache.module(stack, fragHead + TerrainShaders.BLOCK + fragBody, shaderc_fragment_shader, "probe");
+        return program;
     }
 
     private static final String VERTEX = """

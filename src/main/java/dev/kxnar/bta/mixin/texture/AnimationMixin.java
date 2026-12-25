@@ -107,7 +107,7 @@ abstract class AnimationMixin implements AnimationScheduler.Sliced {
             prev = new byte[layers][];
             opt$lastPixels.put(dt, prev);
         }
-        int w = icon.width, h = icon.height, ix = icon.iconX, iy = icon.iconY;
+        int width = icon.width, height = icon.height, ix = icon.iconX, iy = icon.iconY;
         boolean doMips = GameSettings.MIPMAP_LEVELS.value > 0 && atlas.hasMipmaps();
         for (int i = 0; i < layers; i++) {
             byte[] src = dt.getImageData(i);
@@ -124,20 +124,20 @@ abstract class AnimationMixin implements AnimationScheduler.Sliced {
             buf.clear();
             buf.put(src);
             buf.flip();
-            if (opt$uploadTrial) TextureUploads.submit(layerId, false, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
-            else TextureUploads.submitDirect(layerId, 3553, 0, ix, iy, w, h, 6408, 5121, buf);
+            if (opt$uploadTrial) TextureUploads.submit(layerId, false, 3553, 0, ix, iy, width, height, 6408, 5121, buf);
+            else TextureUploads.submitDirect(layerId, 3553, 0, ix, iy, width, height, 6408, 5121, buf);
             if (!doMips) continue;
             int maxLevel = TextureUploads.maxLevel(layerId, 3553, 33085);
             if (opt$uploadTrial
                     && !TextureUploads.lastUploaded()
-                    && TextureUploads.mipsClean(layerId, ix, iy, w, h, maxLevel)) continue;
+                    && TextureUploads.mipsClean(layerId, ix, iy, width, height, maxLevel)) continue;
             for (int level = 1; level <= maxLevel; level++) {
                 int step = 1 << level;
-                int mw = w / step, mh = h / step;
+                int mw = width / step, mh = height / step;
                 if (mw <= 0 || mh <= 0) break;
                 buf.clear();
                 for (int my = 0; my < mh; my++) {
-                    int row = (my * step) * w;
+                    int row = (my * step) * width;
                     for (int mx = 0; mx < mw; mx++) {
                         int si = (row + mx * step) << 2;
                         buf.put(src[si]).put(src[si + 1]).put(src[si + 2]).put(src[si + 3]);
@@ -148,7 +148,7 @@ abstract class AnimationMixin implements AnimationScheduler.Sliced {
                     TextureUploads.submit(layerId, false, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
                 else TextureUploads.submitDirect(layerId, 3553, level, ix / step, iy / step, mw, mh, 6408, 5121, buf);
             }
-            if (opt$uploadTrial && maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, w, h, maxLevel);
+            if (opt$uploadTrial && maxLevel > 0) TextureUploads.markMipsClean(layerId, ix, iy, width, height, maxLevel);
         }
         ci.cancel();
     }
@@ -181,13 +181,13 @@ abstract class AnimationMixin implements AnimationScheduler.Sliced {
             require = 2,
             allow = 2)
     private void opt$upload(
-            int target, int level, int x, int y, int w, int h, int format, int type, ByteBuffer pixels) {
-        TextureUploads.submit(opt$layer, false, target, level, x, y, w, h, format, type, pixels);
+            int target, int level, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
+        TextureUploads.submit(opt$layer, false, target, level, x, y, width, height, format, type, pixels);
         if (level == 0) {
             opt$x = x;
             opt$y = y;
-            opt$w = w;
-            opt$h = h;
+            opt$w = width;
+            opt$h = height;
             opt$baseUnchanged = !TextureUploads.lastUploaded();
         } else if (level == opt$maxMip && opt$maxMip > 0) {
             TextureUploads.markMipsClean(opt$layer, opt$x, opt$y, opt$w, opt$h, opt$maxMip);

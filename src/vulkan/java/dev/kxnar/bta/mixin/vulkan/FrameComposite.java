@@ -91,7 +91,7 @@ abstract class FrameComposite {
     }
 
     @Inject(method = "beginRenderGame", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$game(float t, CallbackInfo ci) {
+    private void opt$game(float partialTick, CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
         setupFramebuffer();
@@ -117,7 +117,7 @@ abstract class FrameComposite {
     }
 
     @Inject(method = "beginRenderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$world(float t, CallbackInfo ci) {
+    private void opt$world(float partialTick, CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
         setupFramebuffer();
@@ -160,7 +160,7 @@ abstract class FrameComposite {
     }
 
     @Unique
-    private void opt$resolve(FrameBuffer input, Shader shader, float t, boolean world) {
+    private void opt$resolve(FrameBuffer input, Shader shader, float partialTick, boolean world) {
         input.blit();
         var output = input.getOutputBuffer();
         if (shader.isEnabled()) {
@@ -176,7 +176,7 @@ abstract class FrameComposite {
                 mc.ppm.enabled = true;
             }
             try {
-                ShaderHelper.setUniforms(mc, shader, t);
+                ShaderHelper.setUniforms(mc, shader, partialTick);
             } finally {
                 if (world) mc.ppm.enabled = false;
             }
@@ -201,7 +201,7 @@ abstract class FrameComposite {
     }
 
     @Inject(method = "endRenderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$post(float t, CallbackInfo ci) {
+    private void opt$post(float partialTick, CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
         if (opt$corrected) {
@@ -218,12 +218,12 @@ abstract class FrameComposite {
             opt$plain();
             LightmapHelper.instance.enableLightmapRendering();
             OpenGlOnVulkan.useProgram(0);
-        } else opt$resolve(worldFrameBuffer, postShader, t, true);
+        } else opt$resolve(worldFrameBuffer, postShader, partialTick, true);
         GameFrame.composites++;
     }
 
     @Inject(method = "endRenderGame", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$final(float t, CallbackInfo ci) {
+    private void opt$final(float partialTick, CallbackInfo ci) {
         if (!opt$supported()) return;
         ci.cancel();
         GammaCurve.end();
@@ -233,7 +233,7 @@ abstract class FrameComposite {
             OpenGlOnVulkan.viewport(0, 0, fbWidth, fbHeight);
             opt$plain();
             OpenGlOnVulkan.useProgram(0);
-        } else opt$resolve(gameFrameBuffer, finalShader, t, false);
+        } else opt$resolve(gameFrameBuffer, finalShader, partialTick, false);
         GameFrame.finals++;
     }
 }

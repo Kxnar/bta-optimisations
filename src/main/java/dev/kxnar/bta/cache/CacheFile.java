@@ -35,8 +35,8 @@ public final class CacheFile {
         }
 
         @Override
-        public boolean equals(Object o) {
-            return o instanceof SourceKey k && hash == k.hash && Arrays.equals(raw, k.raw);
+        public boolean equals(Object object) {
+            return object instanceof SourceKey k && hash == k.hash && Arrays.equals(raw, k.raw);
         }
     }
 
@@ -106,11 +106,11 @@ public final class CacheFile {
         }
     }
 
-    private static void putInt(byte[] b, int off, int v) {
-        b[off] = (byte) (v >>> 24);
-        b[off + 1] = (byte) (v >>> 16);
-        b[off + 2] = (byte) (v >>> 8);
-        b[off + 3] = (byte) v;
+    private static void putInt(byte[] bytes, int off, int v) {
+        bytes[off] = (byte) (v >>> 24);
+        bytes[off + 1] = (byte) (v >>> 16);
+        bytes[off + 2] = (byte) (v >>> 8);
+        bytes[off + 3] = (byte) v;
     }
 
     private static int crc(byte[] bytes) {

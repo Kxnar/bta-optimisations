@@ -72,8 +72,8 @@ abstract class CompiledMixin implements CompiledModelView {
             IconCoordinate override,
             Operation<Boolean> original) {
         if (override == null && out instanceof TessellatorTerrainImpl terrain) {
-            SectionQuadBuilder m = SectionQuadBuilder.current();
-            if (m != null && m.draws(world, pos)) {
+            SectionQuadBuilder builder = SectionQuadBuilder.current();
+            if (builder != null && builder.draws(world, pos)) {
                 long epoch = CubeModels.epoch();
                 var known = opt$models;
                 if (known == null || known.epoch != epoch) {
@@ -81,7 +81,7 @@ abstract class CompiledMixin implements CompiledModelView {
                     opt$models = known = new RotatedModels(
                             epoch, self.getClass() == StaticBlockModelMojang.class ? self : null, compiled);
                 }
-                int r = known.draw(m, source, terrain, world, pos, rx, ry, rz, x, y, z, lock, cull);
+                int r = known.draw(builder, source, terrain, world, pos, rx, ry, rz, x, y, z, lock, cull);
                 if (r >= 0) return r != 0;
             }
         }

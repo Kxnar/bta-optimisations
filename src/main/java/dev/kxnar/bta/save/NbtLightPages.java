@@ -20,19 +20,19 @@ public final class NbtLightPages {
     private CompoundTag lease;
     private int next, checks;
 
-    public static void store(Chunk c, World world, CompoundTag tag) {
+    public static void store(Chunk chunk, World world, CompoundTag tag) {
         NbtLightPages state = LOCAL.get();
         if (state.source != null
                 || state.lease != null
-                || c.getClass() != Chunk.class
+                || chunk.getClass() != Chunk.class
                 || world.getClass() != WorldClient.class) {
-            ChunkLoaderLegacy.storeChunkInCompound(c, world, tag);
+            ChunkLoaderLegacy.storeChunkInCompound(chunk, world, tag);
             return;
         }
-        state.source = c;
+        state.source = chunk;
         state.next = 0;
         try {
-            ChunkLoaderLegacy.storeChunkInCompound(c, world, tag);
+            ChunkLoaderLegacy.storeChunkInCompound(chunk, world, tag);
             state.lease = tag;
         } finally {
             state.source = null;

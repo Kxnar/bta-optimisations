@@ -2,6 +2,7 @@ package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.OpenGlOnVulkan.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.vulkan.KHRPushDescriptor.*;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -20,28 +21,11 @@ import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.vulkan.VkClearColorValue;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
-import org.lwjgl.vulkan.VkGraphicsPipelineCreateInfo;
-import org.lwjgl.vulkan.VkPipelineColorBlendAttachmentState;
-import org.lwjgl.vulkan.VkPipelineColorBlendStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineDepthStencilStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineDynamicStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineInputAssemblyStateCreateInfo;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
-import org.lwjgl.vulkan.VkPipelineMultisampleStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineRasterizationStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineRenderingCreateInfo;
-import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
-import org.lwjgl.vulkan.VkPipelineVertexInputStateCreateInfo;
-import org.lwjgl.vulkan.VkPipelineViewportDepthClipControlCreateInfoEXT;
-import org.lwjgl.vulkan.VkPipelineViewportStateCreateInfo;
 import org.lwjgl.vulkan.VkPushConstantRange;
 import org.lwjgl.vulkan.VkRect2D;
 import org.lwjgl.vulkan.VkRenderingAttachmentInfo;
 import org.lwjgl.vulkan.VkRenderingInfo;
-import org.lwjgl.vulkan.VkSpecializationInfo;
-import org.lwjgl.vulkan.VkSpecializationMapEntry;
-import org.lwjgl.vulkan.VkVertexInputAttributeDescription;
-import org.lwjgl.vulkan.VkVertexInputBindingDescription;
 
 /** Pipelines keyed by the linked stages, target formats, vertex layout and
  * fixed-function state. Geometry, descriptors and constants live in frame order. */
@@ -55,36 +39,16 @@ final class DrawPipelines {
 
     private VulkanDevice.Buffer indices;
 
-    record Key(
-            ShaderProgram shader,
-            int color,
-            int depth,
-            int mode,
-            int face,
-            int front,
-            int compare,
-            boolean writeZ,
-            int mask,
-            int src,
-            int dst,
-            boolean offset,
-            long formats,
-            long strides,
-            boolean pulled,
-            boolean neutral,
-            long fields,
-            int grade,
-            boolean behind) {}
     // A linked program normally alternates among very few pipelines.
     // Keep the exact keys with their handles. Hits no longer construct a
     // query key, hash it, or box a handle. The lifetime map owns deletion.
     static final class Variant {
-        final Key key;
+        final PipelineState state;
         final long handle;
         Variant next;
 
-        Variant(Key key, long handle, Variant next) {
-            this.key = key;
+        Variant(PipelineState state, long handle, Variant next) {
+            this.state = state;
             this.handle = handle;
             this.next = next;
         }
@@ -114,7 +78,7 @@ final class DrawPipelines {
         return dest;
     }
 
-    final Map<Key, Long> pipelines = new HashMap<>();
+    final Map<PipelineKey, Long> pipelines = new HashMap<>();
     // All programs share a compatible push descriptor layout. Keep bindings
     // only inside one command buffer. Retired handles cannot be reused in it.
     private long serial = -1, packetBuffer;
@@ -142,9 +106,9 @@ final class DrawPipelines {
         under = 0;
     }
 
-    private static int stride(Attribute a) {
-        if (a.buffer.staticStride > 0) return a.buffer.staticStride;
-        return a.buffer.shadow != null ? (a.stride + 3) & -4 : a.stride;
+    private static int stride(Attribute attribute) {
+        if (attribute.buffer.staticStride > 0) return attribute.buffer.staticStride;
+        return attribute.buffer.shadow != null ? (attribute.stride + 3) & -4 : attribute.stride;
     }
 
     void init() {
@@ -160,8 +124,8 @@ final class DrawPipelines {
                     .put((short) (i + 2))
                     .put((short) (i + 3));
         gpu.cleanup.push(indices::free);
-        try (var s = MemoryStack.stackPush()) {
-            var desc = VkDescriptorSetLayoutBinding.calloc(gpu.local ? 15 : 14, s);
+        try (var stack = MemoryStack.stackPush()) {
+            var desc = VkDescriptorSetLayoutBinding.calloc(gpu.local ? 15 : 14, stack);
             if (gpu.local)
                 desc.get(14)
                         .binding(14)
@@ -185,19 +149,20 @@ final class DrawPipelines {
                         .stageFlags(VK_SHADER_STAGE_ALL_GRAPHICS)
                         .descriptorType(
                                 i < 4 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-            var out = s.mallocLong(1);
+            var out = stack.mallocLong(1);
             check(vkCreateDescriptorSetLayout(
                     gpu.dev,
-                    VkDescriptorSetLayoutCreateInfo.calloc(s)
+                    VkDescriptorSetLayoutCreateInfo.calloc(stack)
                             .sType$Default()
                             .flags(VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR)
                             .pBindings(desc),
                     null,
                     out));
             set = out.get(0);
-            var create = VkPipelineLayoutCreateInfo.calloc(s).sType$Default().pSetLayouts(s.longs(set));
+            var create =
+                    VkPipelineLayoutCreateInfo.calloc(stack).sType$Default().pSetLayouts(stack.longs(set));
             if (Swapchain.DIRECT) {
-                var range = VkPushConstantRange.calloc(1, s);
+                var range = VkPushConstantRange.calloc(1, stack);
                 range.get(0).stageFlags(VK_SHADER_STAGE_FRAGMENT_BIT).size(80);
                 create.pPushConstantRanges(range);
             }
@@ -210,37 +175,33 @@ final class DrawPipelines {
             if (gpu.bounds) {
                 fill = new ShaderProgram();
                 fill.name = "fill";
-                fill.modules[0] = ShaderCache.module(s, FILL_VERTEX, Shaderc.shaderc_vertex_shader, "fill");
-                fill.modules[1] = ShaderCache.module(s, FILL_PIXEL, Shaderc.shaderc_fragment_shader, "fill");
+                fill.modules[0] = ShaderCache.module(stack, FILL_VERTEX, Shaderc.shaderc_vertex_shader, "fill");
+                fill.modules[1] = ShaderCache.module(stack, FILL_PIXEL, Shaderc.shaderc_fragment_shader, "fill");
             }
-            if (gpu.probes) probe = OcclusionProbe.link(s);
+            if (gpu.probes) probe = OcclusionProbe.link(stack);
         }
     }
 
-    private void warm(MemoryStack s, Key key) {
-        if (!pipelines.containsKey(key)) build(s, key, key.shader());
+    /** The pipeline for this state, made now if it is new. */
+    private long pipeline(MemoryStack stack, ShaderProgram program, PipelineState state) {
+        var key = new PipelineKey(program, state);
+        Long known = pipelines.get(key);
+        return known != null ? known : build(stack, key);
     }
 
-    /** What earlier sessions needed. The driver has most of it on disk. */
-    private void remembered(MemoryStack s) {
-        for (var p : List.copyOf(programs.values()))
-            for (var q = p; q != null; q = q.ground)
-                if (q.modules[1] != 0)
-                    for (var recipe : PipelineHistory.of(q.identity)) {
-                        s.push();
-                        try {
-                            warm(s, recipe.with(q));
-                        } finally {
-                            s.pop();
-                        }
-                    }
+    private long build(MemoryStack stack, PipelineKey key) {
+        long handle = PipelineBuilder.build(stack, key, layout);
+        pipelines.put(key, handle);
+        created++;
+        return handle;
     }
 
     /** Pipelines that were made in the middle of a frame, and how long that took. */
     long late, lateNs;
 
-    private long build(MemoryStack s, Key key) {
-        long from = System.nanoTime(), handle = build(s, key, key.shader());
+    /** Also remembers the pipeline, so that the next session makes it before the first frame. */
+    private long buildDuringFrame(MemoryStack stack, PipelineKey key) {
+        long from = System.nanoTime(), handle = build(stack, key);
         late++;
         lateNs += System.nanoTime() - from;
         PipelineHistory.add(key);
@@ -250,345 +211,79 @@ final class DrawPipelines {
         return handle;
     }
 
-    private ShaderProgram shader(Shader shader, int attr) {
-        if (shader == null) return null;
-        ShaderProgram p = programs.get(shader.id());
-        return p != null && p.modules[0] != 0 && p.attributes == attr ? p : null;
+    // ---- Pipelines that are made before the first frame.
+
+    private void prepare(MemoryStack stack, ShaderProgram program, List<PipelineState> states) {
+        if (program == null) return;
+        for (var state : states) {
+            var key = new PipelineKey(program, state);
+            if (!pipelines.containsKey(key)) build(stack, key);
+        }
     }
 
-    /** Pre-build the common gameplay pipelines during world open instead of frame 0 or mid-flight. */
-    void prewarm() {
-        if (!Swapchain.DIRECT || screen.z == null) return;
-        CloudRenderer.prewarm();
-        int colorFmt = VK_FORMAT_B8G8R8A8_UNORM, depthFmt = screen.z.format;
-        int plainCurve = GammaCurve.active && GammaCurve.readable ? GammaCurve.PLAIN << 2 : 0;
-        int readCurve = GammaCurve.active && GammaCurve.readable ? GammaCurve.READ << 2 : 0;
-        int baseGrade = ColourGrade.FULL | plainCurve;
-        int blendGrade = ColourGrade.FULL | readCurve;
-        try (var s = MemoryStack.stackPush()) {
-            remembered(s);
-            if (fill != null)
-                warm(
-                        s,
-                        new Key(
-                                fill, colorFmt, depthFmt, 3, 0, 0, -1, false, 15, -1, -1, false, 0, 0, false, false, 0,
-                                0, true));
-            if (probe != null)
-                warm(
-                        s,
-                        new Key(
-                                probe, colorFmt, depthFmt, 3, 0, 0, 3, false, 0, -1, -1, false, 0, 0, false, false, 0,
-                                0, false));
-            ShaderProgram g = null;
-            for (var p : programs.values())
-                if (p.ground != null) {
-                    g = p.ground;
-                    break;
+    /** What earlier sessions needed. The driver has most of it on disk. */
+    private void prepareRemembered(MemoryStack stack) {
+        for (var program : List.copyOf(programs.values())) {
+            for (var p = program; p != null; p = p.ground) {
+                if (p.modules[1] == 0) continue;
+                for (var recipe : PipelineHistory.of(p.identity)) {
+                    // One stack frame each, or many of them would fill the stack.
+                    try (var s = stack.push()) {
+                        prepare(s, p, List.of(recipe.state()));
+                    }
                 }
-            if (g != null) {
-                int mips = OpenGlOnVulkan.ground.atlasMips() ? MIPS : 0;
-                int tiled = TerrainShaders.greedyReady() ? TILED | mips : 0;
-                int extra = FAST | EARLY | FULL_LIGHT;
-                for (int gr :
-                        new int[] {baseGrade | extra, baseGrade | extra | tiled, baseGrade | WHOLE | extra | tiled})
-                    warm(
-                            s,
-                            new Key(
-                                    g, colorFmt, depthFmt, 3, 1029, 2304, 3, true, 15, -1, -1, false, 0, 0, true, false,
-                                    0, gr, false));
-                int wExtra = FAST | tiled | FULL_LIGHT;
-                warm(
-                        s,
-                        new Key(
-                                g,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                0,
-                                2304,
-                                3,
-                                true,
-                                0,
-                                770,
-                                771,
-                                false,
-                                0,
-                                0,
-                                true,
-                                false,
-                                0,
-                                baseGrade | wExtra,
-                                false));
-                warm(
-                        s,
-                        new Key(
-                                g,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                0,
-                                2304,
-                                3,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0,
-                                0,
-                                true,
-                                false,
-                                0,
-                                blendGrade | wExtra,
-                                false));
-            }
-            for (var cp : new ShaderProgram[] {CloudRenderer.layer, CloudRenderer.walls})
-                if (cp != null)
-                    warm(
-                            s,
-                            new Key(
-                                    cp,
-                                    colorFmt,
-                                    depthFmt,
-                                    3,
-                                    0,
-                                    2304,
-                                    3,
-                                    true,
-                                    15,
-                                    770,
-                                    771,
-                                    false,
-                                    0,
-                                    0,
-                                    true,
-                                    false,
-                                    0,
-                                    blendGrade,
-                                    false));
-            var sky = shader(Shaders.COLOR_WORLD, 0x1b);
-            if (sky != null)
-                warm(
-                        s,
-                        new Key(
-                                sky,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                1029,
-                                2304,
-                                3,
-                                false,
-                                15,
-                                -1,
-                                -1,
-                                false,
-                                0x6d6d006d6aL,
-                                0xcL,
-                                false,
-                                false,
-                                0L,
-                                baseGrade,
-                                true));
-            var lines = shader(Shaders.LINES, 0x3);
-            if (lines != null && lines.modules[2] != 0) {
-                warm(
-                        s,
-                        new Key(
-                                lines, colorFmt, depthFmt, 1, 1029, 2304, 3, false, 15, 770, 771, false, 0x6d6aL, 0xcL,
-                                false, false, 0L, baseGrade, false));
-                warm(
-                        s,
-                        new Key(
-                                lines, colorFmt, depthFmt, 2, 1029, 2304, 3, false, 15, 770, 771, false, 0x6d6aL, 0xcL,
-                                false, false, 0L, baseGrade, false));
-            }
-            var entity = shader(Shaders.ENTITY, 0xf);
-            if (entity != null) {
-                warm(
-                        s,
-                        new Key(
-                                entity,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                1029,
-                                2304,
-                                1,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0x6426676aL,
-                                0x1c1c1c1cL,
-                                false,
-                                false,
-                                0x18140c00L,
-                                blendGrade,
-                                false));
-                warm(
-                        s,
-                        new Key(
-                                entity,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                0,
-                                2304,
-                                3,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0x6426676aL,
-                                0x1c1c1c1cL,
-                                false,
-                                false,
-                                0x18140c00L,
-                                blendGrade,
-                                false));
-            }
-            var particle = shader(Shaders.PARTICLE, 0x7f);
-            if (particle != null)
-                warm(
-                        s,
-                        new Key(
-                                particle,
-                                colorFmt,
-                                depthFmt,
-                                4,
-                                1029,
-                                2304,
-                                1,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0x0b676725646a67L,
-                                0xa8a8a8a8a8a808L,
-                                false,
-                                false,
-                                0x241c14100c0000L,
-                                baseGrade,
-                                false));
-            var world = shader(Shaders.WORLD, 0x1f);
-            if (world != null) {
-                int sunGrade = ColourGrade.LINEAR | (GammaCurve.active && GammaCurve.readable ? SKIP | readCurve : 0);
-                warm(
-                        s,
-                        new Key(
-                                world,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                1029,
-                                2304,
-                                3,
-                                false,
-                                15,
-                                770,
-                                1,
-                                false,
-                                0x6d6d676d6aL,
-                                0x140014L,
-                                false,
-                                false,
-                                0L,
-                                sunGrade,
-                                true));
-                warm(
-                        s,
-                        new Key(
-                                world,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                0,
-                                2304,
-                                3,
-                                true,
-                                15,
-                                -1,
-                                -1,
-                                false,
-                                0x6d6d676d6aL,
-                                0x140014L,
-                                false,
-                                false,
-                                0L,
-                                baseGrade,
-                                false));
-                warm(
-                        s,
-                        new Key(
-                                world,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                0,
-                                2304,
-                                3,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0x260b67256aL,
-                                0x1c1c1c1c1cL,
-                                false,
-                                false,
-                                0x1918100c00L,
-                                blendGrade,
-                                false));
-            }
-            var item = shader(Shaders.ITEM, 0x1f);
-            if (item != null)
-                warm(
-                        s,
-                        new Key(
-                                item,
-                                colorFmt,
-                                depthFmt,
-                                3,
-                                1029,
-                                2304,
-                                3,
-                                true,
-                                15,
-                                770,
-                                771,
-                                false,
-                                0x260b67256aL,
-                                0x1c1c1c1c1cL,
-                                false,
-                                false,
-                                0x1918100c00L,
-                                0,
-                                false));
-            var ui = shader(Shaders.INTERFACE, 0x7);
-            if (ui != null) {
-                warm(
-                        s,
-                        new Key(
-                                ui, colorFmt, depthFmt, 3, 0, 2304, -1, false, 15, 0, 769, false, 0x676d6aL, 0x140014L,
-                                false, false, 0L, 0, false));
-                warm(
-                        s,
-                        new Key(
-                                ui, colorFmt, depthFmt, 3, 0, 2304, 3, true, 15, 775, 769, false, 0x676d6aL, 0x140014L,
-                                false, false, 0L, 0, false));
             }
         }
     }
 
-    void drop(ShaderProgram p) {
-        pipelines.entrySet().removeIf(e -> {
-            if (p != null && e.getKey().shader() != p && e.getKey().shader() != p.ground) return false;
-            e.getKey().shader().variants = null;
-            long handle = e.getValue();
+    /** BTA's program for this shader, if it is linked and has exactly these vertex attributes. */
+    private ShaderProgram linked(Shader shader, int attributes) {
+        if (shader == null) return null;
+        ShaderProgram program = programs.get(shader.id());
+        return program != null && program.modules[0] != 0 && program.attributes == attributes ? program : null;
+    }
+
+    /** Makes the pipelines that nearly every session needs while the world opens. */
+    void prewarm() {
+        if (!Swapchain.DIRECT || screen.z == null) return;
+        CloudRenderer.prewarm();
+        int color = VK_FORMAT_B8G8R8A8_UNORM, depth = screen.z.format;
+        var common = new CommonPipelines(color, depth, GammaCurve.active && GammaCurve.readable);
+        try (var stack = MemoryStack.stackPush()) {
+            prepareRemembered(stack);
+            prepare(stack, fill, List.of(PipelineState.background(color, depth)));
+            prepare(stack, probe, List.of(PipelineState.occlusionProbe(color, depth)));
+            prepare(
+                    stack,
+                    terrainProgram(),
+                    common.terrain(TerrainShaders.greedyReady(), OpenGlOnVulkan.ground.atlasMips()));
+            prepare(stack, CloudRenderer.layer, common.clouds());
+            prepare(stack, CloudRenderer.walls, common.clouds());
+            prepare(stack, linked(Shaders.COLOR_WORLD, 0b11011), common.sky());
+            var lines = linked(Shaders.LINES, 0b11);
+            boolean hasGeometryStage = lines != null && lines.modules[2] != 0;
+            if (hasGeometryStage) prepare(stack, lines, common.lines());
+            prepare(stack, linked(Shaders.ENTITY, 0b1111), common.entities());
+            prepare(stack, linked(Shaders.PARTICLE, 0b1111111), common.particles());
+            prepare(stack, linked(Shaders.WORLD, 0b11111), common.world());
+            prepare(stack, linked(Shaders.ITEM, 0b11111), common.items());
+            prepare(stack, linked(Shaders.INTERFACE, 0b111), common.interfaceElements());
+        }
+    }
+
+    /** Our own terrain shader, or null while BTA's is not linked or a texture pack has replaced it. */
+    private static ShaderProgram terrainProgram() {
+        for (var program : programs.values()) if (program.ground != null) return program.ground;
+        return null;
+    }
+
+    void drop(ShaderProgram program) {
+        pipelines.entrySet().removeIf(entry -> {
+            if (program != null
+                    && entry.getKey().shader() != program
+                    && entry.getKey().shader() != program.ground) return false;
+            entry.getKey().shader().variants = null;
+            long handle = entry.getValue();
             gpu.slot.retired.add(() -> vkDestroyPipeline(gpu.dev, handle, null));
             return true;
         });
@@ -600,37 +295,40 @@ final class DrawPipelines {
         if (probe != null) probe.release();
     }
 
-    private boolean active(Target f) {
-        return gpu.rendering && f.rgba == gpu.color && f.z == gpu.depth;
+    private boolean active(Target target) {
+        return gpu.rendering && target.rgba == gpu.color && target.z == gpu.depth;
     }
 
-    void begin(MemoryStack s, Target f, int clear) {
-        if (active(f)) return;
+    void begin(MemoryStack stack, Target target, int clear) {
+        if (active(target)) return;
         gpu.endPass();
         gpu.finishUploads();
-        gpu.color = f.rgba;
-        gpu.depth = f.z;
-        VulkanTexture main = f.rgba != null ? f.rgba : f.z;
-        var info = VkRenderingInfo.calloc(s).sType$Default().layerCount(1);
+        gpu.color = target.rgba;
+        gpu.depth = target.z;
+        VulkanTexture main = target.rgba != null ? target.rgba : target.z;
+        var info = VkRenderingInfo.calloc(stack).sType$Default().layerCount(1);
         info.renderArea().extent().set(main.w, main.h);
-        if (f.rgba != null) {
-            var color = VkRenderingAttachmentInfo.calloc(1, s);
-            attach(f.rgba, color.get(0), curved(f) ? GammaCurve.LAYOUT : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-            f.rgba.cover = null;
+        if (target.rgba != null) {
+            var color = VkRenderingAttachmentInfo.calloc(1, stack);
+            attach(
+                    target.rgba,
+                    color.get(0),
+                    curved(target) ? GammaCurve.LAYOUT : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+            target.rgba.cover = null;
             if ((clear & UNDEFINED) != 0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE);
-            if ((clear & 16384) != 0)
+            if ((clear & GL_COLOR_BUFFER_BIT) != 0)
                 paint(
-                        f,
+                        target,
                         color.get(0)
                                 .loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR)
                                 .clearValue()
                                 .color());
             info.pColorAttachments(color);
         }
-        if (f.z != null) {
-            var depth = VkRenderingAttachmentInfo.calloc(s);
-            attach(f.z, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-            if ((clear & 256) != 0)
+        if (target.z != null) {
+            var depth = VkRenderingAttachmentInfo.calloc(stack);
+            attach(target.z, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            if ((clear & GL_DEPTH_BUFFER_BIT) != 0)
                 depth.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR)
                         .clearValue()
                         .depthStencil()
@@ -662,12 +360,12 @@ final class DrawPipelines {
                 || f.rgba == null
                 || mask != 15
                 || clearZ != 1) {
-            clear(16640);
+            clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             return;
         }
-        try (var s = MemoryStack.stackPush()) {
-            begin(s, f, UNDEFINED | 256);
-            var c = VkClearColorValue.calloc(s);
+        try (var stack = MemoryStack.stackPush()) {
+            begin(stack, f, UNDEFINED | GL_DEPTH_BUFFER_BIT);
+            var c = VkClearColorValue.calloc(stack);
             paint(f, c);
             for (int i = 0; i < 4; i++) ground[i] = c.float32(i);
         }
@@ -689,36 +387,15 @@ final class DrawPipelines {
         if (!waiting) return;
         aside(false);
         waiting = false;
-        try (var s = MemoryStack.stackPush()) {
-            begin(s, canvas, 0);
+        try (var stack = MemoryStack.stackPush()) {
+            begin(stack, canvas, 0);
             if (fill == null) {
                 fill = new ShaderProgram();
                 fill.name = "fill";
-                fill.modules[0] = ShaderCache.module(s, FILL_VERTEX, Shaderc.shaderc_vertex_shader, "fill");
-                fill.modules[1] = ShaderCache.module(s, FILL_PIXEL, Shaderc.shaderc_fragment_shader, "fill");
+                fill.modules[0] = ShaderCache.module(stack, FILL_VERTEX, Shaderc.shaderc_vertex_shader, "fill");
+                fill.modules[1] = ShaderCache.module(stack, FILL_PIXEL, Shaderc.shaderc_fragment_shader, "fill");
             }
-            var key = new Key(
-                    fill,
-                    canvas.rgba.format,
-                    canvas.z.format,
-                    3,
-                    0,
-                    0,
-                    -1,
-                    false,
-                    15,
-                    -1,
-                    -1,
-                    false,
-                    0,
-                    0,
-                    false,
-                    false,
-                    0,
-                    0,
-                    true);
-            Long known = pipelines.get(key);
-            long handle = known == null ? build(s, key, fill) : known;
+            long handle = pipeline(stack, fill, PipelineState.background(canvas.rgba.format, canvas.z.format));
             stream.viewport(new int[] {0, 0, canvas.rgba.w, canvas.rgba.h}, 0, false);
             stream.scissor(0, 0, canvas.rgba.w, canvas.rgba.h);
             stream.fill(handle, ground);
@@ -739,31 +416,31 @@ final class DrawPipelines {
         void main() { result=colour; }
         """;
 
-    private static boolean curved(Target f) {
-        return GammaCurve.active && f.rgba != null && f.rgba.surface;
+    private static boolean curved(Target target) {
+        return GammaCurve.active && target.rgba != null && target.rgba.surface;
     }
 
-    private static void paint(Target f, VkClearColorValue out) {
-        boolean map = graded(f);
+    private static void paint(Target target, VkClearColorValue out) {
+        boolean map = graded(target);
         out.float32(0, map ? ColourGrade.map(0, red, green, blue) : red)
                 .float32(1, map ? ColourGrade.map(1, red, green, blue) : green)
                 .float32(2, map ? ColourGrade.map(2, red, green, blue) : blue)
                 .float32(3, alpha);
-        if (curved(f)) for (int i = 0; i < 3; i++) out.float32(i, GammaCurve.map(out.float32(i)));
+        if (curved(target)) for (int i = 0; i < 3; i++) out.float32(i, GammaCurve.map(out.float32(i)));
     }
 
-    void attach(VulkanTexture t, VkRenderingAttachmentInfo a, int layout) {
-        if (t.layout == layout) gpu.barrier(t.id, t.aspect, 0, 1, layout, layout);
-        else t.layout(layout);
+    void attach(VulkanTexture texture, VkRenderingAttachmentInfo a, int layout) {
+        if (texture.layout == layout) gpu.barrier(texture.id, texture.aspect, 0, 1, layout, layout);
+        else texture.layout(layout);
         a.sType$Default()
-                .imageView(t.target)
+                .imageView(texture.target)
                 .imageLayout(layout)
                 .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
                 .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
     }
 
-    boolean bounds(VkRect2D rect, Target f) {
-        var image = f.rgba != null ? f.rgba : f.z;
+    boolean bounds(VkRect2D rect, Target target) {
+        var image = target.rgba != null ? target.rgba : target.z;
         int x = 0, y = 0, w = image.w, h = image.h;
         if (scissors) {
             x = Math.max(0, clip[0]);
@@ -779,220 +456,43 @@ final class DrawPipelines {
 
     void clear(int bits) {
         var f = target(write);
-        if (!writeDepth || f.z == null) bits &= ~256;
+        if (!writeDepth || f.z == null) bits &= ~GL_DEPTH_BUFFER_BIT;
         if (mask == 0 || f.rgba == null) bits &= ~16384;
-        if ((bits & (16384 | 256)) == 0) return;
-        try (var s = MemoryStack.stackPush()) {
+        if ((bits & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)) == 0) return;
+        try (var stack = MemoryStack.stackPush()) {
             if (!scissors && !active(f)) {
-                begin(s, f, bits);
+                begin(stack, f, bits);
                 return;
             }
-            var rect = VkRect2D.calloc(s);
+            var rect = VkRect2D.calloc(stack);
             if (!bounds(rect, f)) return;
-            var colour = VkClearColorValue.calloc(s);
+            var colour = VkClearColorValue.calloc(stack);
             paint(f, colour);
-            begin(s, f, 0);
+            begin(stack, f, 0);
             stream.clear(
-                    ((bits & 16384) != 0 ? VK_IMAGE_ASPECT_COLOR_BIT : 0)
-                            | ((bits & 256) != 0 ? VK_IMAGE_ASPECT_DEPTH_BIT : 0),
+                    ((bits & GL_COLOR_BUFFER_BIT) != 0 ? VK_IMAGE_ASPECT_COLOR_BIT : 0)
+                            | ((bits & GL_DEPTH_BUFFER_BIT) != 0 ? VK_IMAGE_ASPECT_DEPTH_BIT : 0),
                     colour,
                     clearZ,
                     rect);
         }
     }
 
-    static int format(Attribute a) {
-        if (!a.enabled) return VK_FORMAT_R32G32B32A32_SFLOAT;
-        int n = a.width;
-        if (a.type == 5126) return VK_FORMAT_R32_SFLOAT + (n - 1) * 3;
-        if (n == 3) n = 4;
-        int base = switch (a.type) {
-            case 5120 -> a.normalized ? VK_FORMAT_R8_SNORM : VK_FORMAT_R8_SSCALED;
-            case 5121 -> a.normalized ? VK_FORMAT_R8_UNORM : VK_FORMAT_R8_USCALED;
-            case 5122 -> a.normalized ? VK_FORMAT_R16_SNORM : VK_FORMAT_R16_SSCALED;
-            case 5123 -> a.normalized ? VK_FORMAT_R16_UNORM : VK_FORMAT_R16_USCALED;
-            default -> throw new IllegalStateException("vertex component type " + a.type);
-        };
-        return base + (n == 1 ? 0 : n == 2 ? 7 : a.type <= 5121 ? 28 : 21);
-    }
-
-    /** Added to a logic operation that takes the place of the blend factors. */
-    private static final int LOGIC = 1 << 24;
-
-    private static int alpha(int factors) {
-        return factors >> 10 == 0 ? factors : (factors >> 10) - 1;
-    }
-
-    private static int factor(int a) {
-        return switch (a) {
-            case 0, 1 -> a;
-            case 768, 769, 770, 771, 772, 773, 774, 775, 776 ->
-                switch (a) {
-                    case 768 -> 2;
-                    case 769 -> 3;
-                    case 770 -> 6;
-                    case 771 -> 7;
-                    case 772 -> 8;
-                    case 773 -> 9;
-                    case 774 -> 4;
-                    case 775 -> 5;
-                    default -> 14;
-                };
-            default -> throw new IllegalStateException("blend factor " + a);
-        };
-    }
-
-    /** Bit of Key.grade above the mode of Grade and that of Curve. */
-    private static final int SKIP = 16, WHOLE = 32, FAST = 64, EARLY = 128, TILED = 256, MIPS = 512, FULL_LIGHT = 1024;
-
-    private static int fogBits() {
-        int m = TerrainShaders.fogMode;
-        return ((m >= 0 && m <= 2 ? m : 3) << 11) | (TerrainShaders.fullLight ? FULL_LIGHT : 0);
-    }
-
-    private long build(MemoryStack s, Key key, ShaderProgram p) {
-        int curve = key.grade >> 2 & 3;
-        boolean reads = curve == GammaCurve.READ;
-        var stages = VkPipelineShaderStageCreateInfo.calloc(p.modules[2] == 0 ? 2 : 3, s);
-        for (int i = 0; i < stages.capacity(); i++)
-            stages.get(i)
-                    .sType$Default()
-                    .module(
-                            i == 0 && key.pulled
-                                    ? p.pulled
-                                    : i == 1 && reads
-                                            ? p.reading(s)
-                                            : i == 1 && key.neutral ? p.neutral.module : p.modules[i])
-                    .pName(s.UTF8("main"))
-                    .stage(
-                            i == 0
-                                    ? VK_SHADER_STAGE_VERTEX_BIT
-                                    : i == 1 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_GEOMETRY_BIT);
-        if (key.grade != 0) {
-            // See Program.GRADE, Curve.CODE and Ground.PIXELS.
-            var entries = VkSpecializationMapEntry.calloc(7, s);
-            for (int i = 0; i < 7; i++) entries.get(i).set(i, i * 4, 4);
-            stages.get(1)
-                    .pSpecializationInfo(VkSpecializationInfo.calloc(s)
-                            .pMapEntries(entries)
-                            .pData(s.malloc(28)
-                                    .putInt(0, key.grade & 3)
-                                    .putInt(4, curve)
-                                    .putInt(8, key.src)
-                                    .putInt(12, key.dst)
-                                    .putInt(16, key.grade & SKIP)
-                                    .putInt(20, key.grade & WHOLE)
-                                    .putInt(24, (key.grade >> 6) & 127)));
-        }
-        int n = key.pulled ? 0 : Integer.bitCount(p.attributes);
-        var attribs = VkVertexInputAttributeDescription.calloc(n, s);
-        var bindings = VkVertexInputBindingDescription.calloc(n, s);
-        int streams = 0, binding = 0;
-        for (int i = 0, j = 0; j < n && i < 8; i++)
-            if ((p.attributes & (1 << i)) != 0) {
-                int delta = (int) (key.fields >>> (i * 8)) & 255;
-                if (delta == 0) {
-                    int st = (int) (key.strides >>> (i * 8)) & 255;
-                    binding = i;
-                    bindings.get(streams++)
-                            .binding(i)
-                            .stride(st & 127)
-                            .inputRate((st & 128) != 0 ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
-                }
-                int fmt = (int) (key.formats >>> (i * 8)) & 255;
-                attribs.get(j++)
-                        .location(i)
-                        .binding(binding)
-                        .offset(delta)
-                        .format(p.terrain && i == 1 ? VK_FORMAT_R32G32B32A32_UINT : fmt);
-            }
-        bindings.limit(streams);
-        var vi = VkPipelineVertexInputStateCreateInfo.calloc(s)
-                .sType$Default()
-                .pVertexBindingDescriptions(bindings)
-                .pVertexAttributeDescriptions(attribs);
-        var clip = VkPipelineViewportDepthClipControlCreateInfoEXT.calloc(s)
-                .sType$Default()
-                .negativeOneToOne(true);
-        var vp = VkPipelineViewportStateCreateInfo.calloc(s)
-                .sType$Default()
-                .pNext(clip)
-                .viewportCount(1)
-                .scissorCount(1);
-        var raster = VkPipelineRasterizationStateCreateInfo.calloc(s)
-                .sType$Default()
-                .lineWidth(1)
-                .frontFace(key.front == 2305 ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE)
-                .cullMode(
-                        key.face == 0
-                                ? VK_CULL_MODE_NONE
-                                : key.face == 1029 ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_FRONT_BIT)
-                .depthBiasEnable(key.offset);
-        var depth = VkPipelineDepthStencilStateCreateInfo.calloc(s)
-                .sType$Default()
-                .depthTestEnable(key.compare >= 0)
-                .depthWriteEnable(key.writeZ)
-                .depthCompareOp(Math.max(0, key.compare));
-        // Only pixels that still have the cleared depth.
-        if (key.behind) depth.depthBoundsTestEnable(true).minDepthBounds(1).maxDepthBounds(1);
-        var formats = VkPipelineRenderingCreateInfo.calloc(s).sType$Default().depthAttachmentFormat(key.depth);
-        var blending = VkPipelineColorBlendStateCreateInfo.calloc(s).sType$Default();
-        if (key.color != 0) {
-            formats.pColorAttachmentFormats(s.ints(key.color));
-            var colors = VkPipelineColorBlendAttachmentState.calloc(1, s);
-            boolean logic = key.src >= LOGIC;
-            var c = colors.get(0).colorWriteMask(key.mask).blendEnable(key.src >= 0 && !logic && !reads);
-            if (logic) blending.logicOpEnable(true).logicOp(key.src - LOGIC);
-            else if (key.src >= 0)
-                c.srcColorBlendFactor(factor(key.src & 1023))
-                        .dstColorBlendFactor(factor(key.dst & 1023))
-                        .srcAlphaBlendFactor(factor(alpha(key.src)))
-                        .dstAlphaBlendFactor(factor(alpha(key.dst)));
-            blending.pAttachments(colors);
-        }
-        var info = VkGraphicsPipelineCreateInfo.calloc(1, s);
-        info.get(0)
-                .sType$Default()
-                .pNext(formats)
-                .layout(layout)
-                .pStages(stages)
-                .pVertexInputState(vi)
-                .pInputAssemblyState(VkPipelineInputAssemblyStateCreateInfo.calloc(s)
-                        .sType$Default()
-                        .topology(key.mode))
-                .pViewportState(vp)
-                .pRasterizationState(raster)
-                .pMultisampleState(VkPipelineMultisampleStateCreateInfo.calloc(s)
-                        .sType$Default()
-                        .rasterizationSamples(VK_SAMPLE_COUNT_1_BIT))
-                .pDepthStencilState(depth)
-                .pColorBlendState(blending)
-                .pDynamicState(VkPipelineDynamicStateCreateInfo.calloc(s)
-                        .sType$Default()
-                        .pDynamicStates(s.ints(
-                                VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS)));
-        var handle = s.mallocLong(1);
-        check(vkCreateGraphicsPipelines(gpu.dev, gpu.pipelineCache, info, null, handle));
-        pipelines.put(key, handle.get(0));
-        created++;
-        return handle.get(0);
-    }
-
     /** @param storage terrain buffer that the shader reads, or 0 */
-    private void descriptors(ShaderProgram p, Target f, long storage) {
+    private void descriptors(ShaderProgram program, Target target, long storage) {
         int changed = 0;
         for (int i = 0; i < 4; i++) {
-            if (i != 0 && !p.blocks[i - 1]) continue;
-            int size = p.bytes, off;
+            if (i != 0 && !program.blocks[i - 1]) continue;
+            int size = program.bytes, off;
             if (i == 0) {
-                off = p.parameters();
+                off = program.parameters();
             } else {
-                int slot = p.bindings[i - 1];
-                Data b = blocks[slot];
-                if (b == null || b.shadow == null)
+                int slot = program.bindings[i - 1];
+                Data data = blocks[slot];
+                if (data == null || data.shadow == null)
                     throw new IllegalStateException("unbound " + ShaderProgram.BLOCKS[i - 1]);
                 size = blockSizes[slot];
-                off = b.expose(blockAt[slot], size, 0);
+                off = data.expose(blockAt[slot], size, 0);
             }
             // Allocations are immutable and uniquely identified by offset
             // until the slot is submitted. A changed size gets a new offset.
@@ -1001,9 +501,9 @@ final class DrawPipelines {
             uniformOffsets[i] = off;
             changed |= 1 << i;
         }
-        for (int i = 0; i < p.samplers; i++) {
-            VulkanTexture image = images.get(textures[p.units[i]]);
-            if (image == null || image.id == 0 || image == f.rgba || image == f.z) image = white;
+        for (int i = 0; i < program.samplers; i++) {
+            VulkanTexture image = images.get(textures[program.units[i]]);
+            if (image == null || image.id == 0 || image == target.rgba || image == target.z) image = white;
             image.layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             long sampler = image.sampler();
             if (samplerIds[i] == sampler && views[i] == image.view) continue;
@@ -1047,60 +547,64 @@ final class DrawPipelines {
 
     // A buffer can be orphaned or frozen without another attribute-pointer
     // call. Validate the effective stride and charge the live size every time.
-    private int inputs(Mesh m, ShaderProgram p) {
-        if (!m.valid || m.attributes != p.attributes || m.terrain != p.terrain) return describe(m, p);
+    private int inputs(Mesh mesh, ShaderProgram program) {
+        if (!mesh.valid || mesh.attributes != program.attributes || mesh.terrain != program.terrain)
+            return describe(mesh, program);
         int required = 0;
-        for (int mask = m.sources; mask != 0; mask &= mask - 1) {
+        for (int mask = mesh.sources; mask != 0; mask &= mask - 1) {
             int i = Integer.numberOfTrailingZeros(mask);
-            Attribute a = m.input[i];
-            if (!a.enabled) continue;
-            Data b = a.buffer;
-            if (b.staticStride < 0 || stride(a) != ((m.strides >>> (i * 8)) & 127)) return describe(m, p);
-            if (b.shadow != null) required += ((b.size + a.stride - 1) / a.stride) * stride(a) + 16;
+            Attribute attribute = mesh.input[i];
+            if (!attribute.enabled) continue;
+            Data data = attribute.buffer;
+            if (data.staticStride < 0 || stride(attribute) != ((mesh.strides >>> (i * 8)) & 127))
+                return describe(mesh, program);
+            if (data.shadow != null)
+                required += ((data.size + attribute.stride - 1) / attribute.stride) * stride(attribute) + 16;
         }
         layoutHits++;
         return required;
     }
 
-    private int describe(Mesh m, ShaderProgram p) {
+    private int describe(Mesh mesh, ShaderProgram program) {
         long formats = 0, strides = 0, fields = 0;
         Attribute base = null;
-        int required = 0, sources = p.attributes & 255;
-        m.valid = false;
+        int required = 0, sources = program.attributes & 255;
+        mesh.valid = false;
         for (int i = 0; i < 8; i++)
-            if ((p.attributes & (1 << i)) != 0) {
-                Attribute a = m.input[i];
-                formats |= (long) format(a) << (i * 8);
-                if (!a.enabled) {
+            if ((program.attributes & (1 << i)) != 0) {
+                Attribute attribute = mesh.input[i];
+                formats |= (long) PipelineBuilder.vertexFormat(attribute) << (i * 8);
+                if (!attribute.enabled) {
                     base = null;
                     continue;
                 }
-                if (a.buffer.staticStride < 0) freeze(a.buffer, a.stride);
-                need(a.stride < 128 && a.divisor <= 1, "vertex layout");
-                int step = stride(a);
-                strides |= (long) (step | a.divisor << 7) << (i * 8);
-                int delta = base == null ? 0 : a.offset - base.offset;
+                if (attribute.buffer.staticStride < 0) freeze(attribute.buffer, attribute.stride);
+                need(attribute.stride < 128 && attribute.divisor <= 1, "vertex layout");
+                int step = stride(attribute);
+                strides |= (long) (step | attribute.divisor << 7) << (i * 8);
+                int delta = base == null ? 0 : attribute.offset - base.offset;
                 if (FIELDS
-                        && !p.terrain
+                        && !program.terrain
                         && delta > 0
                         && delta < step
-                        && a.buffer == base.buffer
-                        && a.stride == base.stride
-                        && a.divisor == base.divisor) {
+                        && attribute.buffer == base.buffer
+                        && attribute.stride == base.stride
+                        && attribute.divisor == base.divisor) {
                     fields |= (long) delta << (i * 8);
                     sources &= ~(1 << i);
                 } else {
-                    base = a;
-                    if (a.buffer.shadow != null) required += ((a.buffer.size + a.stride - 1) / a.stride) * step + 16;
+                    base = attribute;
+                    if (attribute.buffer.shadow != null)
+                        required += ((attribute.buffer.size + attribute.stride - 1) / attribute.stride) * step + 16;
                 }
             }
-        m.formats = formats;
-        m.strides = strides;
-        m.fields = fields;
-        m.sources = sources;
-        m.attributes = p.attributes;
-        m.terrain = p.terrain;
-        m.valid = true;
+        mesh.formats = formats;
+        mesh.strides = strides;
+        mesh.fields = fields;
+        mesh.sources = sources;
+        mesh.attributes = program.attributes;
+        mesh.terrain = program.terrain;
+        mesh.valid = true;
         layoutMisses++;
         return required;
     }
@@ -1114,19 +618,19 @@ final class DrawPipelines {
         if (mesh.fields != 0) interleaved++;
         for (int mask = mesh.sources; mask != 0; mask &= mask - 1) {
             int i = Integer.numberOfTrailingZeros(mask);
-            var a = mesh.input[i];
+            var attribute = mesh.input[i];
             long id = gpu.slot.arena.id;
             int at = 0;
-            if (a.enabled) {
-                Data b = a.buffer;
-                if (b.shadow != null) {
-                    if (b != last) {
-                        mapped = b.expose(0, b.size, a.stride);
-                        last = b;
+            if (attribute.enabled) {
+                Data data = attribute.buffer;
+                if (data.shadow != null) {
+                    if (data != last) {
+                        mapped = data.expose(0, data.size, attribute.stride);
+                        last = data;
                     }
                     at = mapped;
-                } else id = b.storage.id;
-                at += a.offset;
+                } else id = data.storage.id;
+                at += attribute.offset;
             } else {
                 at = constant(i);
             }
@@ -1145,87 +649,88 @@ final class DrawPipelines {
     }
 
     private void prepare(
-            MemoryStack s,
-            ShaderProgram p,
-            Target f,
+            MemoryStack stack,
+            ShaderProgram program,
+            Target target,
             int mode,
             Mesh mesh,
             long storage,
             int start,
             int count,
             int instances) {
-        prepare(s, p, f, mode, mesh, storage, start, count, instances, 0);
+        prepare(stack, program, target, mode, mesh, storage, start, count, instances, 0);
     }
 
     /** Pipeline for the current state, with every other binding made. Nothing may flush uploads after this. */
     private void prepare(
-            MemoryStack s,
-            ShaderProgram p,
-            Target f,
+            MemoryStack stack,
+            ShaderProgram program,
+            Target target,
             int mode,
             Mesh mesh,
             long storage,
             int start,
             int count,
             int instances,
-            int extraGrade) {
-        int surfaceHeight = f.rgba != null && f.rgba.surface ? f.rgba.h : 0;
-        boolean depth = test && f.z != null, pulled = storage != 0;
+            int terrainFeatures) {
+        int surfaceHeight = target.rgba != null && target.rgba.surface ? target.rgba.h : 0;
+        boolean depth = test && target.z != null, pulled = storage != 0;
         long formats = pulled ? 0 : mesh.formats,
                 strides = pulled ? 0 : mesh.strides,
                 fields = pulled ? 0 : mesh.fields;
-        int color = f.rgba == null ? 0 : f.rgba.format, depthFormat = f.z == null ? 0 : f.z.format;
+        int color = target.rgba == null ? 0 : target.rgba.format, depthFormat = target.z == null ? 0 : target.z.format;
         int topology = mode >= 3 ? mode - 1 : mode,
                 culling = cull ? face : 0,
                 winding = surfaceHeight == 0 ? front : front ^ 1;
-        int depthTest = depth ? compare - 512 : -1, from = blend ? src : -1, to = blend ? dst : -1;
+        int depthTest = depth ? compare - GL_NEVER : PipelineState.NO_DEPTH_TEST;
+        int from = blend ? src : PipelineState.NO_BLENDING, to = blend ? dst : PipelineState.NO_BLENDING;
         if (logic && gpu.logic) {
-            from = LOGIC + operation;
-            to = -1;
+            from = PipelineState.LOGIC_OPERATION + operation;
+            to = PipelineState.NO_BLENDING;
         }
         boolean writeZ = depth && writeDepth;
-        boolean neutral = p.neutral != null && p.neutral.enabled(p.data);
-        int grade = graded(f) ? ColourGrade.mode(blend, src, dst) : ColourGrade.NONE, curve = GammaCurve.NONE;
-        if (curved(f) && (mask & 7) != 0) {
-            if (p.pixels == null || logic && gpu.logic || (src | dst) >> 10 != 0)
-                GammaCurve.overlap(p.name + " " + src + " " + dst);
-            else if (!blend || GammaCurve.sharp(p, mesh, start, count, instances)) curve = GammaCurve.PLAIN;
+        boolean neutral = program.neutral != null && program.neutral.enabled(program.data);
+        int features = graded(target) ? ColourGrade.mode(blend, src, dst) : ColourGrade.NONE, curve = GammaCurve.NONE;
+        if (curved(target) && (mask & 7) != 0) {
+            if (program.pixels == null || logic && gpu.logic || (src | dst) >> 10 != 0)
+                GammaCurve.overlap(program.name + " " + src + " " + dst);
+            else if (!blend || GammaCurve.sharp(program, mesh, start, count, instances)) curve = GammaCurve.PLAIN;
             else {
                 curve = GammaCurve.READ;
-                GammaCurve.read(p, instances > 1 || count > 6);
+                GammaCurve.read(program, instances > 1 || count > 6);
                 // Without any effect on colour or depth.
-                if (!writeZ && src == 770 && (dst == 771 || dst == 1)) grade |= SKIP;
+                if (!writeZ && src == GL_SRC_ALPHA && (dst == GL_ONE_MINUS_SRC_ALPHA || dst == GL_ONE))
+                    features |= ShaderFeatures.SKIP_INVISIBLE;
             }
-            grade |= curve << 2;
+            features |= ShaderFeatures.gamma(curve);
         }
-        grade |= extraGrade;
-        Variant hit = p.variants, prior = null;
+        features |= terrainFeatures;
+        Variant hit = program.variants, prior = null;
         while (hit != null) {
-            var key = hit.key;
-            if (key.color == color
-                    && key.depth == depthFormat
-                    && key.mode == topology
-                    && key.face == culling
-                    && key.front == winding
-                    && key.compare == depthTest
-                    && key.writeZ == writeZ
-                    && key.mask == mask
-                    && key.src == from
-                    && key.dst == to
-                    && key.offset == offset
-                    && key.formats == formats
-                    && key.strides == strides
-                    && key.pulled == pulled
-                    && key.neutral == neutral
-                    && key.fields == fields
-                    && key.grade == grade
-                    && key.behind == aside) break;
+            var state = hit.state;
+            if (state.colorFormat() == color
+                    && state.depthFormat() == depthFormat
+                    && state.topology() == topology
+                    && state.cullFace() == culling
+                    && state.frontFace() == winding
+                    && state.depthCompare() == depthTest
+                    && state.depthWrite() == writeZ
+                    && state.colorMask() == mask
+                    && state.blendSource() == from
+                    && state.blendDestination() == to
+                    && state.depthBias() == offset
+                    && state.vertexFormats() == formats
+                    && state.vertexStrides() == strides
+                    && state.pullsVertices() == pulled
+                    && state.neutralPost() == neutral
+                    && state.vertexOffsets() == fields
+                    && state.features() == features
+                    && state.onlyBackground() == aside) break;
             prior = hit;
             hit = hit.next;
         }
         if (hit == null) {
-            var key = new Key(
-                    p,
+            var state = new PipelineState(
                     color,
                     depthFormat,
                     topology,
@@ -1242,24 +747,26 @@ final class DrawPipelines {
                     pulled,
                     neutral,
                     fields,
-                    grade,
+                    features,
                     aside);
+            var key = new PipelineKey(program, state);
             Long existing = pipelines.get(key);
-            p.variants = hit = new Variant(key, existing != null ? existing : build(s, key), p.variants);
+            long handle = existing != null ? existing : buildDuringFrame(stack, key);
+            program.variants = hit = new Variant(state, handle, program.variants);
         } else if (prior != null) {
             variantHits++;
             prior.next = hit.next;
-            hit.next = p.variants;
-            p.variants = hit;
+            hit.next = program.variants;
+            program.variants = hit;
         }
-        descriptors(p, f, storage);
-        begin(s, f, 0);
+        descriptors(program, target, storage);
+        begin(stack, target, 0);
         if (hit.handle != gpu.lastPipeline) {
             stream.pipeline(hit.handle);
             gpu.lastPipeline = hit.handle;
         }
         dynamicState(clipRect, surfaceHeight);
-        if ((grade & 3) != ColourGrade.NONE && corrected != ColourGrade.version) {
+        if (ShaderFeatures.gradeMode(features) != ColourGrade.NONE && corrected != ColourGrade.version) {
             corrected = ColourGrade.version;
             stream.grade(ColourGrade.rows);
         }
@@ -1269,31 +776,32 @@ final class DrawPipelines {
             stream.curve(GammaCurve.power);
         }
         if (curve == GammaCurve.READ) {
-            stream.under(under == f.rgba.target ? 0 : f.rgba.target);
-            under = f.rgba.target;
+            stream.under(under == target.rgba.target ? 0 : target.rgba.target);
+            under = target.rgba.target;
         }
     }
 
     private int corrected = -1, curved = -1;
     private long under;
 
-    private void room(ShaderProgram p, int required) {
-        required += p.bytes + 4 * gpu.alignment + 256;
-        for (int i = 0; i < p.blocks.length; i++) if (p.blocks[i]) required += blockSizes[p.bindings[i]];
+    private void room(ShaderProgram program, int required) {
+        required += program.bytes + 4 * gpu.alignment + 256;
+        for (int i = 0; i < program.blocks.length; i++)
+            if (program.blocks[i]) required += blockSizes[program.bindings[i]];
         need(required <= gpu.slot.arena.mapped.capacity() - VulkanDevice.START, "draw exceeds upload ring");
         if (required + gpu.slot.used > gpu.slot.arena.mapped.capacity()) gpu.flushUploads();
         if (gpu.sent != serial) resetBindings();
     }
 
-    private void issued(ShaderProgram p, int n) {
+    private void issued(ShaderProgram program, int n) {
         if (VulkanDevice.PROFILE) {
-            categories.merge(p.name, 1L, Long::sum);
-            FrameStats.issued(p.name, n);
+            categories.merge(program.name, 1L, Long::sum);
+            FrameStats.issued(program.name, n);
         }
         draws++;
-        if (p.pulled != 0 && terrain++ == 0) {
+        if (program.pulled != 0 && terrain++ == 0) {
             first = swap.presents;
-            System.out.println("VULKAN_TERRAIN first=" + first + " commands=" + n + " shader=" + p.name);
+            System.out.println("VULKAN_TERRAIN first=" + first + " commands=" + n + " shader=" + program.name);
         }
     }
 
@@ -1302,7 +810,7 @@ final class DrawPipelines {
         need(p != null, "draw without shader");
         Target f = target(write);
         if (viewport[2] <= 0 || viewport[3] <= 0) return;
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             if (!bounds(clipRect.get(0), f)) return;
             Mesh mesh = meshes.get(array);
             int step = GammaCurve.active && blend && mode == 4 && instances == 1 && curved(f)
@@ -1310,7 +818,7 @@ final class DrawPipelines {
                     : count;
             for (int end = start + count; start < end; start += step) {
                 room(p, inputs(mesh, p));
-                prepare(s, p, f, mode, mesh, 0, start, step, instances);
+                prepare(stack, p, f, mode, mesh, 0, start, step, instances);
                 bind(mesh);
                 stream.draw(step, instances, start, !p.vertexIdentity);
                 issued(p, 0);
@@ -1338,12 +846,27 @@ final class DrawPipelines {
                 : null;
     }
 
+    private void bindIndices() {
+        if (indexedBound) return;
+        stream.index(indices.id);
+        indexedBound = true;
+    }
+
+    private static int quadFlagFeatures() {
+        return OpenGlOnVulkan.ground.flagsValid() ? ShaderFeatures.QUAD_FLAGS : 0;
+    }
+
+    private static int mergedQuadFeatures() {
+        if (!OpenGlOnVulkan.ground.greedy()) return 0;
+        return ShaderFeatures.MERGED_QUADS | (OpenGlOnVulkan.ground.atlasMips() ? ShaderFeatures.ATLAS_MIPMAPS : 0);
+    }
+
     /** A pass that {@link TerrainRenderer#record} fills in later. */
     boolean ground(int kind, Vector3d camera) {
         var p = quick(camera);
         if (p == null) return false;
         Target f = target(write);
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             if (viewport[2] <= 0 || viewport[3] <= 0 || !bounds(clipRect.get(0), f)) return false;
             room(p, 16);
             // The second pass can come after an early submission, when nothing is left to record.
@@ -1351,100 +874,27 @@ final class DrawPipelines {
             if (kind == 0) {
                 var light = GammaCurve.image(programs.get(program), "lighttex");
                 boolean isWhole = OpenGlOnVulkan.ground.whole(light) && !(PROFILE && FrameStats.without("whole"));
-                int tiledBits =
-                        OpenGlOnVulkan.ground.greedy() ? TILED | (OpenGlOnVulkan.ground.atlasMips() ? MIPS : 0) : 0;
-                int extra = (OpenGlOnVulkan.ground.flagsValid() ? FAST : 0) | (isWhole ? EARLY : 0) | fogBits();
-                prepare(s, p, f, 4, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1, extra);
-                if (!indexedBound) {
-                    stream.index(indices.id);
-                    indexedBound = true;
-                }
-                if (probe == null && gpu.probes) probe = OcclusionProbe.link(s);
-                long handle = 0;
-                if (gpu.probes && f.rgba != null && f.z != null && test && writeDepth && compare == 515) {
-                    var key = new Key(
-                            probe,
-                            f.rgba.format,
-                            f.z.format,
-                            3,
-                            0,
-                            0,
-                            3,
-                            false,
-                            0,
-                            -1,
-                            -1,
-                            false,
-                            0,
-                            0,
-                            false,
-                            false,
-                            0,
-                            0,
-                            false);
-                    Long known = pipelines.get(key);
-                    handle = known == null ? build(s, key, probe) : known;
-                }
-                long cut = gpu.lastPipeline, whole = cut, hiddenPipe = cut;
-                var k = p.variants.key;
-                if (tiledBits != 0) {
-                    var hk = new Key(
-                            p,
-                            k.color,
-                            k.depth,
-                            k.mode,
-                            k.face,
-                            k.front,
-                            k.compare,
-                            k.writeZ,
-                            k.mask,
-                            k.src,
-                            k.dst,
-                            k.offset,
-                            k.formats,
-                            k.strides,
-                            k.pulled,
-                            k.neutral,
-                            k.fields,
-                            k.grade | tiledBits,
-                            k.behind);
-                    Long hKnown = pipelines.get(hk);
-                    hiddenPipe = hKnown == null ? build(s, hk, p) : hKnown;
-                } else hiddenPipe = cut;
-                if (isWhole) {
-                    var key = new Key(
-                            p,
-                            k.color,
-                            k.depth,
-                            k.mode,
-                            k.face,
-                            k.front,
-                            k.compare,
-                            k.writeZ,
-                            k.mask,
-                            k.src,
-                            k.dst,
-                            k.offset,
-                            k.formats,
-                            k.strides,
-                            k.pulled,
-                            k.neutral,
-                            k.fields,
-                            k.grade | WHOLE | tiledBits,
-                            k.behind);
-                    Long known = pipelines.get(key);
-                    whole = known == null ? build(s, key, p) : known;
-                } else whole = hiddenPipe;
-                OpenGlOnVulkan.ground.target(f, cut, whole, hiddenPipe, handle);
+                int merged = mergedQuadFeatures();
+                int features = quadFlagFeatures()
+                        | (isWhole ? ShaderFeatures.ALPHA_FROM_TEXTURE : 0)
+                        | ShaderFeatures.currentLighting();
+                prepare(stack, p, f, GL_TRIANGLES, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1, features);
+                bindIndices();
+                if (probe == null && gpu.probes) probe = OcclusionProbe.link(stack);
+                long probing = 0;
+                if (gpu.probes && f.rgba != null && f.z != null && test && writeDepth && compare == GL_LEQUAL)
+                    probing = pipeline(stack, probe, PipelineState.occlusionProbe(f.rgba.format, f.z.format));
+                // The same state for quads that may have holes, may be merged, and have no holes at all.
+                var state = p.variants.state;
+                long cut = gpu.lastPipeline;
+                long mergedCut = merged == 0 ? cut : pipeline(stack, p, state.withFeatures(merged));
+                long whole =
+                        isWhole ? pipeline(stack, p, state.withFeatures(merged | ShaderFeatures.NO_HOLES)) : mergedCut;
+                OpenGlOnVulkan.ground.target(f, cut, whole, mergedCut, probing);
             } else {
-                int wExtra = (OpenGlOnVulkan.ground.flagsValid() ? FAST : 0)
-                        | (OpenGlOnVulkan.ground.greedy() ? TILED | (OpenGlOnVulkan.ground.atlasMips() ? MIPS : 0) : 0)
-                        | fogBits();
-                prepare(s, p, f, 4, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1, wExtra);
-                if (!indexedBound) {
-                    stream.index(indices.id);
-                    indexedBound = true;
-                }
+                int features = quadFlagFeatures() | mergedQuadFeatures() | ShaderFeatures.currentLighting();
+                prepare(stack, p, f, GL_TRIANGLES, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1, features);
+                bindIndices();
             }
             issued(p, 0);
             stream.ground(kind);
@@ -1454,47 +904,25 @@ final class DrawPipelines {
 
     /** The given commands at once with the quick program, if it applies. */
     boolean packets(int[] list, int n, Vector3d camera) {
-        var p = quick(camera);
-        if (p == null) return false;
+        var program = quick(camera);
+        if (program == null) return false;
         Target f = target(write);
         if (n == 0 || viewport[2] <= 0 || viewport[3] <= 0) return true;
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             if (!bounds(clipRect.get(0), f)) return true;
-            room(p, n * 20 + 16);
-            prepare(s, p, f, 4, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1);
+            room(program, n * 20 + 16);
+            prepare(stack, program, f, 4, null, OpenGlOnVulkan.ground.buffer(), 0, QUADS, 1);
             if (OpenGlOnVulkan.ground.greedy()) {
-                var k = p.variants.key;
-                var tk = new Key(
-                        p,
-                        k.color,
-                        k.depth,
-                        k.mode,
-                        k.face,
-                        k.front,
-                        k.compare,
-                        k.writeZ,
-                        k.mask,
-                        k.src,
-                        k.dst,
-                        k.offset,
-                        k.formats,
-                        k.strides,
-                        k.pulled,
-                        k.neutral,
-                        k.fields,
-                        k.grade | TILED | (OpenGlOnVulkan.ground.atlasMips() ? MIPS : 0) | fogBits(),
-                        k.behind);
-                Long known = pipelines.get(tk);
-                long tp = known == null ? build(s, tk, p) : known;
-                if (tp != gpu.lastPipeline) {
-                    stream.pipeline(tp);
-                    gpu.lastPipeline = tp;
+                long merged = pipeline(
+                        stack,
+                        program,
+                        program.variants.state.withFeatures(mergedQuadFeatures() | ShaderFeatures.currentLighting()));
+                if (merged != gpu.lastPipeline) {
+                    stream.pipeline(merged);
+                    gpu.lastPipeline = merged;
                 }
             }
-            if (!indexedBound) {
-                stream.index(indices.id);
-                indexedBound = true;
-            }
+            bindIndices();
             int at = gpu.reserve(n * 20, 16);
             gpu.slot
                     .arena
@@ -1506,7 +934,7 @@ final class DrawPipelines {
                     .put(list, 0, n * 5);
             gpu.slot.arena.mapped.clear();
             stream.terrain(at, n);
-            issued(p, n);
+            issued(program, n);
         }
         return true;
     }
@@ -1516,19 +944,16 @@ final class DrawPipelines {
      * @param at where an earlier call in this submission left the same list, or -1
      * @return where the list is now
      */
-    int packets(ShaderProgram p, long buffer, int[] list, int n, int at) {
+    int packets(ShaderProgram program, long buffer, int[] list, int n, int at) {
         Target f = target(write);
         if (n == 0 || viewport[2] <= 0 || viewport[3] <= 0) return at;
-        try (var s = MemoryStack.stackPush()) {
+        try (var stack = MemoryStack.stackPush()) {
             if (!bounds(clipRect.get(0), f)) return at;
             long sent = gpu.sent;
-            room(p, n * 20 + 16);
+            room(program, n * 20 + 16);
             if (sent != gpu.sent) at = -1;
-            prepare(s, p, f, 4, null, buffer, 0, QUADS, 1);
-            if (!indexedBound) {
-                stream.index(indices.id);
-                indexedBound = true;
-            }
+            prepare(stack, program, f, 4, null, buffer, 0, QUADS, 1);
+            bindIndices();
             if (at < 0) {
                 at = gpu.reserve(n * 20, 16);
                 gpu.slot
@@ -1542,7 +967,7 @@ final class DrawPipelines {
                 gpu.slot.arena.mapped.clear();
             }
             stream.terrain(at, n);
-            issued(p, n);
+            issued(program, n);
             return at;
         }
     }

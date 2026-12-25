@@ -744,14 +744,14 @@ public final class TerrainRenderer implements MeshPacket.Store {
     private int across, down;
 
     /** What the solid pass draws to, and with. The last one is 0 if boxes cannot be tested. */
-    void target(OpenGlOnVulkan.Target f, long pipeline, long whole, long hiddenPipe, long probe) {
+    void target(OpenGlOnVulkan.Target target, long pipeline, long whole, long hiddenPipe, long probe) {
         this.whole = whole;
         this.hiddenPipe = hiddenPipe;
-        colour = f.rgba == null ? 0 : f.rgba.target;
-        placed = f.rgba == null ? 0 : f.rgba.layout;
-        deep = f.z == null ? 0 : f.z.target;
-        across = f.rgba == null ? 0 : f.rgba.w;
-        down = f.rgba == null ? 0 : f.rgba.h;
+        colour = target.rgba == null ? 0 : target.rgba.target;
+        placed = target.rgba == null ? 0 : target.rgba.layout;
+        deep = target.z == null ? 0 : target.z.target;
+        across = target.rgba == null ? 0 : target.rgba.w;
+        down = target.rgba == null ? 0 : target.rgba.h;
         this.pipeline = pipeline;
         this.probe = probe;
     }
@@ -946,10 +946,10 @@ public final class TerrainRenderer implements MeshPacket.Store {
         System.arraycopy(tells, 0, dst, 0, needTells);
         askedLen[which] = needTells;
         askedWords[which] = wc;
-        try (var s = MemoryStack.stackPush()) {
-            var info = VkDescriptorBufferInfo.calloc(1, s);
+        try (var stack = MemoryStack.stackPush()) {
+            var info = VkDescriptorBufferInfo.calloc(1, stack);
             info.get(0).set(list.id, 0, VK_WHOLE_SIZE);
-            var set = VkWriteDescriptorSet.calloc(1, s);
+            var set = VkWriteDescriptorSet.calloc(1, stack);
             set.get(0)
                     .sType$Default()
                     .dstBinding(13)
@@ -961,7 +961,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, probe);
             vkCmdDrawIndexed(cmd, boxes * 18, 1, 0, 0, room * 10);
             vkCmdEndRendering(cmd);
-            var barrier = VkMemoryBarrier.calloc(1, s);
+            var barrier = VkMemoryBarrier.calloc(1, stack);
             barrier.get(0)
                     .sType$Default()
                     .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
@@ -974,16 +974,16 @@ public final class TerrainRenderer implements MeshPacket.Store {
                     barrier,
                     null,
                     null);
-            var again = VkRenderingInfo.calloc(s).sType$Default().layerCount(1);
+            var again = VkRenderingInfo.calloc(stack).sType$Default().layerCount(1);
             again.renderArea().extent().set(across, down);
-            var c = VkRenderingAttachmentInfo.calloc(1, s);
+            var c = VkRenderingAttachmentInfo.calloc(1, stack);
             c.get(0)
                     .sType$Default()
                     .imageView(colour)
                     .imageLayout(placed)
                     .loadOp(VK_ATTACHMENT_LOAD_OP_LOAD)
                     .storeOp(VK_ATTACHMENT_STORE_OP_STORE);
-            var d = VkRenderingAttachmentInfo.calloc(s)
+            var d = VkRenderingAttachmentInfo.calloc(stack)
                     .sType$Default()
                     .imageView(deep)
                     .imageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)

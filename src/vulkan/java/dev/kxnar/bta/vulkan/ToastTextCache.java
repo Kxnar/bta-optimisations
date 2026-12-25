@@ -41,29 +41,29 @@ public final class ToastTextCache {
         long epoch = TextWidthCache.generation();
         int white = Colors.allChatColors[15].value;
         for (int i = 0; i < SLOTS; i++) {
-            Entry e = entries[i];
-            if (e != null
-                    && e.mesh != null
-                    && e.renderer == current
-                    && e.font == face
-                    && e.epoch == epoch
-                    && e.white == white
-                    && e.constrained == constrained
-                    && e.x == x
-                    && e.y == y
-                    && e.maxWidth == maxWidth
-                    && e.argb == argb
-                    && e.text.contentEquals(chars)) {
+            Entry entry = entries[i];
+            if (entry != null
+                    && entry.mesh != null
+                    && entry.renderer == current
+                    && entry.font == face
+                    && entry.epoch == epoch
+                    && entry.white == white
+                    && entry.constrained == constrained
+                    && entry.x == x
+                    && entry.y == y
+                    && entry.maxWidth == maxWidth
+                    && entry.argb == argb
+                    && entry.text.contentEquals(chars)) {
                 hits++;
-                render(e.mesh);
+                render(entry.mesh);
                 return true;
             }
         }
         int idx = cursor++ & (SLOTS - 1);
-        Entry e = entries[idx];
-        if (e == null) entries[idx] = e = new Entry();
-        int vao = e.mesh == null ? OpenGlOnVulkan.genVertexArrays() : e.mesh.vao();
-        int vbo = e.mesh == null ? OpenGlOnVulkan.genBuffers() : e.mesh.vbo();
+        Entry entry = entries[idx];
+        if (entry == null) entries[idx] = entry = new Entry();
+        int vao = entry.mesh == null ? OpenGlOnVulkan.genVertexArrays() : entry.mesh.vao();
+        int vbo = entry.mesh == null ? OpenGlOnVulkan.genBuffers() : entry.mesh.vbo();
         current.startDrawingDeferred();
         if (constrained)
             current.renderWidthConstrained(chars, x, y, maxWidth)
@@ -71,19 +71,19 @@ public final class ToastTextCache {
                     .setColor(argb)
                     .call();
         else current.render(chars, x, y).setZ(0.0).setColor(argb).call();
-        e.mesh = current.record(vao, vbo);
-        e.renderer = current;
-        e.font = face;
-        e.epoch = epoch;
-        e.white = white;
-        e.x = x;
-        e.y = y;
-        e.maxWidth = maxWidth;
-        e.argb = argb;
-        e.constrained = constrained;
-        e.text = chars.toString();
+        entry.mesh = current.record(vao, vbo);
+        entry.renderer = current;
+        entry.font = face;
+        entry.epoch = epoch;
+        entry.white = white;
+        entry.x = x;
+        entry.y = y;
+        entry.maxWidth = maxWidth;
+        entry.argb = argb;
+        entry.constrained = constrained;
+        entry.text = chars.toString();
         misses++;
-        render(e.mesh);
+        render(entry.mesh);
         return true;
     }
 

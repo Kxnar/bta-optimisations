@@ -20,28 +20,28 @@ final class AngleCheck {
     // The angle fixture can sample the edge of this animated atlas tile.
     // Real loader startup takes a variable number of client ticks. Advance
     // the live texture through a complete wrap, then compare equal phases.
-    private static DynamicTextureCustom align(Minecraft mc) throws Exception {
-        var live = mc.textureManager.dynamicTextures.values().stream()
+    private static DynamicTextureCustom align(Minecraft minecraft) throws Exception {
+        var live = minecraft.textureManager.dynamicTextures.values().stream()
                 .filter(t -> "minecraft:block/portal_drift/magenta".equals(t.targetTexture.namespaceId.toString()))
                 .findFirst()
                 .orElseThrow();
         if (!(live instanceof DynamicTextureCustom sprite)) throw new AssertionError("unexpected animation");
         boolean advanced = false;
         for (int i = 0; i < 4096; i++) {
-            mc.textureManager.updateDynamicTexture(sprite);
+            minecraft.textureManager.updateDynamicTexture(sprite);
             if ((int) Scenario.field(sprite, "currentIndex") != 0) advanced = true;
             else if (advanced) return sprite;
         }
         throw new AssertionError("animation failed to wrap");
     }
 
-    static void run(Minecraft mc) throws Exception {
-        var w = mc.currentWorld;
-        int width = mc.gameWindow.getWidthPixels(), height = mc.gameWindow.getHeightPixels();
+    static void run(Minecraft minecraft) throws Exception {
+        var w = minecraft.currentWorld;
+        int width = minecraft.gameWindow.getWidthPixels(), height = minecraft.gameWindow.getHeightPixels();
         var pixels = BufferUtils.createByteBuffer(width * height * 4);
         var hash = MessageDigest.getInstance("SHA-256");
         var seen = new HashSet<String>();
-        var dirty = (List<?>) Scenario.field(mc.renderGlobal, "dirtyChunks");
+        var dirty = (List<?>) Scenario.field(minecraft.renderGlobal, "dirtyChunks");
         TilePos pos = new TilePos();
         for (int x = -5; x <= 21; x++)
             for (int z = -5; z <= 21; z++) {
@@ -66,19 +66,19 @@ final class AngleCheck {
                 for (int x = -4; x <= 20; x++) w.setBlockTypeNotify(pos.set(x, 96, -5), Blocks.GLASS);
             }
             int yaw = 45 * turn;
-            mc.thePlayer.moveTo(8.5, 93, 8.5, yaw, 12);
-            mc.thePlayer.yRotO = yaw;
-            mc.thePlayer.xRotO = 12;
+            minecraft.thePlayer.moveTo(8.5, 93, 8.5, yaw, 12);
+            minecraft.thePlayer.yRotO = yaw;
+            minecraft.thePlayer.xRotO = 12;
             while (w.updatingLighting())
                 if (System.nanoTime() > end) throw new AssertionError("angle lighting timeout");
             while (!dirty.isEmpty()) {
-                mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
+                minecraft.renderGlobal.updateDirtyChunks(minecraft.activeCamera);
                 if (System.nanoTime() > end) throw new AssertionError("angle mesh timeout");
             }
             // Include every frame of the rotating cull cycle, starting at the first
             // render after the turn, in addition to the last standalone image.
             for (int i = 0; i < 20; i++) {
-                Checks.settle(mc);
+                Checks.settle(minecraft);
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 hash.update(pixels);
             }
@@ -100,7 +100,7 @@ final class AngleCheck {
             ImageIO.write(image, "png", new File("angle-" + yaw + ".png"));
         }
 
-        var sprite = align(mc);
+        var sprite = align(minecraft);
         var animation = MessageDigest.getInstance("SHA-256");
         var pan = MessageDigest.getInstance("SHA-256");
         var varying = new HashSet<String>();
@@ -110,13 +110,13 @@ final class AngleCheck {
             int dx = i <= 24 ? i : 48 - i;
             int dz = i <= 12 ? i : i <= 36 ? 24 - i : i - 48;
             float angle = i == 48 ? 315 : (315 + i * 7.5f) % 360;
-            mc.thePlayer.moveTo(8.5 + dx / 16.0, 93, 8.5 + dz / 16.0, angle, 12);
-            mc.thePlayer.yRotO = angle;
-            mc.thePlayer.xRotO = 12;
-            mc.textureManager.updateDynamicTexture(sprite);
+            minecraft.thePlayer.moveTo(8.5 + dx / 16.0, 93, 8.5 + dz / 16.0, angle, 12);
+            minecraft.thePlayer.yRotO = angle;
+            minecraft.thePlayer.xRotO = 12;
+            minecraft.textureManager.updateDynamicTexture(sprite);
             for (int layer = 0; layer < sprite.targetTexture.parentAtlas.layerCount; layer++)
                 animation.update(sprite.getImageData(layer));
-            Checks.settle(mc);
+            Checks.settle(minecraft);
             GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
             if (Boolean.getBoolean("fixture.capturePan")) {
                 try (var stream = new FileOutputStream("pan-" + i + ".rgba")) {

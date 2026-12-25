@@ -28,8 +28,8 @@ final class SweepTrial {
         long visits;
         int count;
 
-        Witness(Minecraft mc) {
-            super(mc.currentWorld);
+        Witness(Minecraft minecraft) {
+            super(minecraft.currentWorld);
         }
 
         @Override
@@ -40,8 +40,8 @@ final class SweepTrial {
         }
     }
 
-    static void run(Minecraft mc, boolean timing) throws Exception {
-        var w = mc.currentWorld;
+    static void run(Minecraft minecraft, boolean timing) throws Exception {
+        var w = minecraft.currentWorld;
         List<Restore> saved = new ArrayList<>();
         var rng = new Random(1298723);
         int[] palette = {
@@ -53,7 +53,7 @@ final class SweepTrial {
             Blocks.GLASS.id(),
             Blocks.AIR.id()
         };
-        var item = new Witness(mc);
+        var item = new Witness(minecraft);
         var cart = new EntityMinecart(w, -8, 181.5, .8, 0);
         var boat = new EntityBoat(w, -8, 181.5, -.9);
         var home = w.getChunkFromChunkCoords(-1, 0).getSection(11);

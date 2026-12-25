@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.entity;
 
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.chunk.Chunk;
@@ -43,8 +44,7 @@ abstract class PathMixin {
         if (opt$last.getClass() != Chunk.class) return source.getBlockId(x, y, z);
         ChunkSection part = opt$last.getSection(y >> 4);
         if (part.getClass() != ChunkSection.class) return source.getBlockId(x, y, z);
-        int value = Blocks.getBlock(
-                        part.blocks == null ? 0 : part.blocks[(y & 15) << 8 | (z & 15) << 4 | (x & 15)] & 0x3fff)
+        int value = Blocks.getBlock(BlockCells.id(part.blocks, BlockCells.index(x, y, z)))
                 .id();
         if (opt$auditPath) {
             if (source.getBlockId(x, y, z) != value) throw new AssertionError("path cell mismatch");

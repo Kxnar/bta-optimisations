@@ -36,26 +36,29 @@ final class RenderRoute {
         height = y;
     }
 
-    static boolean advance(Minecraft mc, int frame, int quiet, long[] times) {
+    static boolean advance(Minecraft minecraft, int frame, int quiet, long[] times) {
         if (frame % 2048 == 1)
-            System.out.println("ROUTE position=" + mc.thePlayer.x + "," + mc.thePlayer.y + "," + mc.thePlayer.z
-                    + " recentres=" + recentres + " alive=" + mc.thePlayer.isAlive());
-        if (!mc.thePlayer.isAlive()) throw new AssertionError("route player died");
+            System.out.println("ROUTE position=" + minecraft.thePlayer.x + "," + minecraft.thePlayer.y + ","
+                    + minecraft.thePlayer.z + " recentres=" + recentres + " alive=" + minecraft.thePlayer.isAlive());
+        if (!minecraft.thePlayer.isAlive()) throw new AssertionError("route player died");
         // Pin the fixture to its requested column if a mob displaces the idle
         // player. Retain all entity ticks and report every correction.
         if ((first == 0 || frame - first < N || frame - first > 2 * N)
-                && (mc.thePlayer.x < 2 || mc.thePlayer.x >= 14 || mc.thePlayer.z < 2 || mc.thePlayer.z >= 14)) {
-            mc.thePlayer.moveTo(8.5, height, 8.5, 0, 20);
-            mc.renderGlobal.resortChunks(8, (int) height, 8);
+                && (minecraft.thePlayer.x < 2
+                        || minecraft.thePlayer.x >= 14
+                        || minecraft.thePlayer.z < 2
+                        || minecraft.thePlayer.z >= 14)) {
+            minecraft.thePlayer.moveTo(8.5, height, 8.5, 0, 20);
+            minecraft.renderGlobal.resortChunks(8, (int) height, 8);
             recentres++;
         }
         if (first == 0) {
             if (quiet < 180) return false;
-            DenseScene.check(mc);
+            DenseScene.check(minecraft);
             first = frame;
             window(1);
-            ticks = mc.ticksRan;
-            height = mc.thePlayer.y;
+            ticks = minecraft.ticksRan;
+            height = minecraft.thePlayer.y;
             if (TerrainTimers.ENABLED) TerrainTimers.start();
         }
         int i = frame - first;
@@ -67,17 +70,18 @@ final class RenderRoute {
             Arrays.sort(dt);
             System.out.println(
                     "RENDER_ROUTE " + (i == N ? "stationary" : "moving") + " n=" + N + " start=" + (start + 1)
-                            + " ticks=" + (mc.ticksRan - ticks) + " ns=" + (times[frame - 1] - times[start])
+                            + " ticks=" + (minecraft.ticksRan - ticks) + " ns=" + (times[frame - 1] - times[start])
                             + " p50=" + dt[N / 2] + " p95=" + dt[(95 * N + 99) / 100 - 1] + " p99="
                             + dt[(99 * N + 99) / 100 - 1] + " worst=" + dt[N - 1]);
-            ticks = mc.ticksRan;
+            ticks = minecraft.ticksRan;
         }
         if (i >= N && i < 2 * N) {
             // Repeat exactly the same positions and angles, including the
             // starting pose. Keep the rotation speed unchanged.
             int j = (i - N) % TURN;
             double angle = j * 2 * Math.PI / TURN;
-            mc.thePlayer.moveTo(8.5 + 5 * Math.sin(angle), height, 8.5 + 5 * Math.cos(angle), 360f * j / TURN, 20);
+            minecraft.thePlayer.moveTo(
+                    8.5 + 5 * Math.sin(angle), height, 8.5 + 5 * Math.cos(angle), 360f * j / TURN, 20);
         }
         if (i == 2 * N) {
             if (TerrainTimers.ENABLED) TerrainTimers.finish();

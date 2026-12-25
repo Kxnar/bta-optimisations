@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.RandomTickBands;
 import dev.kxnar.bta.world.StableTickArea;
@@ -115,7 +116,7 @@ abstract class TickMixin {
         if (((Object) this).getClass() != WorldClient.class
                 || this.findingSpawnPoint
                 || !(chunkProvider instanceof ChunkStreamer stream)
-                || !stream.owns()
+                || !stream.onGameThread()
                 || Blocks.shouldTick[0]) return;
         World self = (World) (Object) this;
         int randomTicks = self.getGameRuleValue(GameRules.RANDOM_TICK_SPEED);
@@ -127,8 +128,8 @@ abstract class TickMixin {
             long packed = it.nextLong();
             int cX = (int) packed;
             int cZ = (int) (packed >> 32);
-            TickSlicer.pause();
-            Chunk chunk = stream.loadless(cX, cZ);
+            TickSlicer.yieldPoint();
+            Chunk chunk = stream.findIfOwned(cX, cZ);
             if (chunk == null) continue;
             int chunkBlockX = cX << 4;
             int chunkBlockZ = cZ << 4;
@@ -203,7 +204,7 @@ abstract class TickMixin {
                         ChunkSection sec = chunk.getSection(y >> 4);
                         if (sec.getClass() == ChunkSection.class) {
                             short[] ids = sec.blocks;
-                            id = ids == null ? 0 : ids[(y & 15) << 8 | z << 4 | x] & 0x3fff;
+                            id = BlockCells.id(ids, (y & 15) << 8 | z << 4 | x);
                         } else {
                             id = chunk.getBlockID(x, y, z);
                         }

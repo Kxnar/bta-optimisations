@@ -16,8 +16,8 @@ import net.minecraft.core.world.pos.TilePos;
 final class PathTrial {
     private record Saved(ChunkSection part, short[] blocks, ChunkUnsignedByteArray metadata) {}
 
-    static void run(Minecraft mc, boolean timed) throws Exception {
-        var world = mc.currentWorld;
+    static void run(Minecraft minecraft, boolean timed) throws Exception {
+        var world = minecraft.currentWorld;
         var saved = new ArrayList<Saved>();
         var creeper = new MobCreeper(world);
         var drop = new EntityItem(world);

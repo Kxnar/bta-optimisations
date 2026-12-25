@@ -34,34 +34,34 @@ public final class QuitTrial {
         return phase >= 3 && phase <= 5;
     }
 
-    static int edits(Minecraft mc, boolean read) {
+    static int edits(Minecraft minecraft, boolean read) {
         int count = 0;
         for (int x = -4; x <= 4; x++)
             for (int z = -4; z <= 4; z++) {
                 var pos = new TilePos(x * 16 + 8, 208 + ((x + 3 * z) & 7), z * 16 + 8);
                 var marker = ((x ^ z) & 1) == 0 ? Blocks.BASALT : Blocks.STONE;
                 if (read) {
-                    if (mc.currentWorld.getBlockType(pos) != marker)
+                    if (minecraft.currentWorld.getBlockType(pos) != marker)
                         throw new AssertionError("lost quit edit " + count);
-                } else if (!mc.currentWorld.setBlockTypeNotify(pos, marker))
+                } else if (!minecraft.currentWorld.setBlockTypeNotify(pos, marker))
                     throw new AssertionError("quit edit " + count);
-                if (Boolean.getBoolean("fixture.cargo")) DenseScene.cargo(mc.currentWorld, pos, read);
+                if (Boolean.getBoolean("fixture.cargo")) DenseScene.cargo(minecraft.currentWorld, pos, read);
                 count++;
             }
         if (read && Boolean.getBoolean("fixture.cargo")) System.out.println("FIXTURE recovered signs=81 boats=81");
         return count;
     }
 
-    public static void open(Minecraft mc) throws Exception {
+    public static void open(Minecraft minecraft) throws Exception {
         if (!ENABLED || phase != 0) throw new AssertionError("unexpected quit test");
-        generator = (Thread) Scenario.field(mc.currentWorld.getChunkProvider(), "genThread");
-        loader = mc.currentWorld.getLevelStorage().getChunkLoader(mc.currentWorld.dimension);
-        if (edits(mc, false) != 81) throw new AssertionError("edit count");
+        generator = (Thread) Scenario.field(minecraft.currentWorld.getChunkProvider(), "genThread");
+        loader = minecraft.currentWorld.getLevelStorage().getChunkLoader(minecraft.currentWorld.dimension);
+        if (edits(minecraft, false) != 81) throw new AssertionError("edit count");
         GL41.glFinish();
         deadline = System.nanoTime() + 30_000_000_000L;
         phase = 1;
         opened = System.nanoTime();
-        mc.displayScreen(new ScreenPause());
+        minecraft.displayScreen(new ScreenPause());
     }
 
     public static void rendering(Object screen) {
@@ -81,12 +81,12 @@ public final class QuitTrial {
         // Count swaps inside the handler too, including any loading screen.
         if (phase == 3 || phase == 4) interveningSwaps++;
         if (phase == 3) return;
-        var mc = Minecraft.getMinecraft();
+        var minecraft = Minecraft.getMinecraft();
         try {
             if (System.nanoTime() > deadline) throw new AssertionError("quit transition timeout");
             if (phase == 2) {
                 phase = 3;
-                var pause = (ScreenPause) mc.currentScreen;
+                var pause = (ScreenPause) minecraft.currentScreen;
                 ButtonElement button = pause.buttons.stream()
                         .filter(b -> b.id == 1)
                         .findFirst()
@@ -98,14 +98,14 @@ public final class QuitTrial {
                 pause.mouseClicked(x, y, 0);
                 returned = System.nanoTime();
                 idleOnReturn = Scenario.writesIdle() && !loader.isSaving() && !generator.isAlive();
-                if (!(mc.currentScreen instanceof ScreenMainMenu) || mc.currentWorld != null)
+                if (!(minecraft.currentScreen instanceof ScreenMainMenu) || minecraft.currentWorld != null)
                     throw new AssertionError("save and quit did not reach menu");
                 phase = 4;
             } else if (phase == 5) {
                 phase = 6;
                 GL41.glFinish();
                 long title = System.nanoTime();
-                if (!(mc.currentScreen instanceof ScreenMainMenu) || mc.currentWorld != null)
+                if (!(minecraft.currentScreen instanceof ScreenMainMenu) || minecraft.currentWorld != null)
                     throw new AssertionError("wrong title frame");
                 if (Lifecycle.ENABLED) Lifecycle.verifyQuit();
                 boolean idle = Scenario.writesIdle() && !loader.isSaving() && !generator.isAlive();
@@ -117,32 +117,32 @@ public final class QuitTrial {
                     throw new AssertionError("background close");
                 if (Boolean.getBoolean("fixture.writeFault")) {
                     try {
-                        mc.startWorld("Trial");
+                        minecraft.startWorld("Trial");
                         throw new AssertionError("failed publication allowed reopen");
                     } catch (IllegalStateException failure) {
                         if (!"Final region write failed".equals(failure.getMessage())) throw failure;
                         System.out.println("FIXTURE failed write blocked reopen");
                     }
                     try {
-                        mc.getSaveFormat().deleteSave("Trial");
+                        minecraft.getSaveFormat().deleteSave("Trial");
                         throw new AssertionError("failed publication allowed deletion");
                     } catch (IllegalStateException failure) {
                         if (!"Final region write failed".equals(failure.getMessage())) throw failure;
                         System.out.println("FIXTURE failed write blocked deletion");
                     }
-                    mc.shutdown();
+                    minecraft.shutdown();
                     return;
                 }
                 if (Boolean.getBoolean("fixture.exitAtMenu")) {
                     System.out.println("FIXTURE shutdown from menu click_ns=" + clicked + " menu_ns=" + title);
-                    mc.shutdown();
+                    minecraft.shutdown();
                     return;
                 }
                 long start = System.nanoTime();
-                mc.playerController = new PlayerControllerSP(mc);
-                mc.startWorld("Trial");
-                mc.displayScreen(null);
-                int count = edits(mc, true);
+                minecraft.playerController = new PlayerControllerSP(minecraft);
+                minecraft.startWorld("Trial");
+                minecraft.displayScreen(null);
+                int count = edits(minecraft, true);
                 long end = System.nanoTime();
                 if (Lifecycle.ENABLED) {
                     try {
@@ -168,12 +168,12 @@ public final class QuitTrial {
                 System.out.println("QUIT open=" + (title - opened) + " click=" + (title - clicked) + " return="
                         + (returned - clicked) + " idleReturn=" + idleOnReturn + " idleTitle=" + idle + " reopen="
                         + (end - start) + " edits=" + count);
-                mc.shutdown();
+                minecraft.shutdown();
             }
         } catch (Throwable error) {
             phase = 6;
             error.printStackTrace();
-            mc.shutdown();
+            minecraft.shutdown();
         }
     }
 }

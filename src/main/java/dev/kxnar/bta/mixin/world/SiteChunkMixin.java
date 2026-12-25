@@ -95,6 +95,6 @@ abstract class SiteChunkMixin implements ChunkHooks {
     private void opt$gaps(int x, int z, CallbackInfo ci) {
         if (!(world instanceof WorkerWorld site)) return;
         ci.cancel();
-        site.gaps((Chunk) (Object) this, x, z);
+        site.heightChanged((Chunk) (Object) this, x, z);
     }
 }

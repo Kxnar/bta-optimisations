@@ -36,7 +36,7 @@ public final class RotatedModels {
 
     /** 0 = nothing visible, 1 = drawn, -1 = BTA has to draw this one. */
     public int draw(
-            SectionQuadBuilder m,
+            SectionQuadBuilder builder,
             BlockModelGeneric<?> source,
             TessellatorTerrainImpl out,
             WorldSource world,
@@ -54,19 +54,19 @@ public final class RotatedModels {
         RotatedModel model = turned.get(slot);
         if (model == null) model = bake(slot, rx, ry, rz, lock);
         if (model == NONE) return -1;
-        if (!RendererChoice.AUDIT) return m.model(source, model, world, pos, x, y, z, cull, out);
+        if (!RendererChoice.AUDIT) return builder.model(source, model, world, pos, x, y, z, cull, out);
 
         int from = out.data.getBuffer().position(), count = out.data.vertexCount;
-        int r = m.model(source, model, world, pos, x, y, z, cull, out);
+        int r = builder.model(source, model, world, pos, x, y, z, cull, out);
         if (r < 0) return r;
         byte[] mine = new byte[out.data.getBuffer().position() - from];
         out.data.getBuffer().get(from, mine).position(from);
         out.data.vertexCount = count;
-        m.checking = true;
+        builder.checking = true;
         try {
             owner.renderAttached(source, out, world, pos, rx, ry, rz, x, y, z, lock, cull, null);
         } finally {
-            m.checking = false;
+            builder.checking = false;
         }
         byte[] theirs = new byte[out.data.getBuffer().position() - from];
         out.data.getBuffer().get(from, theirs);

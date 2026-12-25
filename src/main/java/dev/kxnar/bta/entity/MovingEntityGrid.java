@@ -51,14 +51,14 @@ public final class MovingEntityGrid {
             return null;
         var grid = new MovingEntityGrid(entities);
         for (int i = 0; i < entities.size(); ++i) {
-            Entity e = entities.get(i);
-            if (!boats && e != null && !(e instanceof EntityItem)) {
+            Entity entity = entities.get(i);
+            if (!boats && entity != null && !(entity instanceof EntityItem)) {
                 grid.others[i >>> 6] |= 1L << i;
                 continue;
             }
-            if (e == null
-                    || e.getClass() != (boats ? EntityBoat.class : EntityItem.class)
-                    || !(e instanceof Member member)
+            if (entity == null
+                    || entity.getClass() != (boats ? EntityBoat.class : EntityItem.class)
+                    || !(entity instanceof Member member)
                     || !member.btaopt$attach(grid, i)) {
                 grid.drop();
                 return null;
@@ -86,7 +86,7 @@ public final class MovingEntityGrid {
 
     public void moving(int index) {
         // Include a moving object even when a nested callback examines a transient box.
-        if (TickSlicer.self() != owner) {
+        if (TickSlicer.logicalThread() != owner) {
             escaped = true;
             return;
         }
@@ -95,7 +95,7 @@ public final class MovingEntityGrid {
     }
 
     public void locate(int index, AABBd box) {
-        if (TickSlicer.self() != owner) {
+        if (TickSlicer.logicalThread() != owner) {
             escaped = true;
             return;
         }
@@ -122,7 +122,8 @@ public final class MovingEntityGrid {
     }
 
     public boolean query(List<Entity> entities, AABBd box, List<Entity> out, boolean itemsOnly, Entity exclude) {
-        if (escaped || source != entities || source.size() != masks.length || TickSlicer.self() != owner) return false;
+        if (escaped || source != entities || source.size() != masks.length || TickSlicer.logicalThread() != owner)
+            return false;
         int x = coverage(box.minX, box.maxX), y = coverage(box.minY, box.maxY), z = coverage(box.minZ, box.maxZ);
         int start = out.size();
         long mask = mask(x, y, z);
@@ -136,8 +137,8 @@ public final class MovingEntityGrid {
                 if (!itemsOnly) bits |= others[word];
                 candidates |= bits;
                 while (bits != 0) {
-                    Entity e = source.get((word << 6) + Long.numberOfTrailingZeros(bits));
-                    if (e != exclude && e.bb.intersectsAABB(box)) out.add(e);
+                    Entity entity = source.get((word << 6) + Long.numberOfTrailingZeros(bits));
+                    if (entity != exclude && entity.bb.intersectsAABB(box)) out.add(entity);
                     bits &= bits - 1;
                 }
             }
@@ -148,11 +149,12 @@ public final class MovingEntityGrid {
             }
         }
         if (AUDIT) {
-            for (Entity e : source) {
-                if (e != exclude
-                        && (!itemsOnly || e instanceof EntityItem)
-                        && e.bb.intersectsAABB(box)
-                        && (start == out.size() || out.get(start++) != e)) throw new AssertionError("item query order");
+            for (Entity entity : source) {
+                if (entity != exclude
+                        && (!itemsOnly || entity instanceof EntityItem)
+                        && entity.bb.intersectsAABB(box)
+                        && (start == out.size() || out.get(start++) != entity))
+                    throw new AssertionError("item query order");
             }
             if (start != out.size()) throw new AssertionError("extra item");
             if (itemsOnly && ++checks == 256) System.out.println("AUDIT exact item queries=256");

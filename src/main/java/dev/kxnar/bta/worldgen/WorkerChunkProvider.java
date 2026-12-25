@@ -1,6 +1,7 @@
 package dev.kxnar.bta.worldgen;
 
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.world.BlockCells;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -27,37 +28,37 @@ final class WorkerChunkProvider implements ChunkProvider {
         }
 
         @Override
-        public boolean setBlockIdDataRaw(ChunkTilePosc p, int id, int data) {
+        public boolean setBlockIdDataRaw(ChunkTilePosc pos, int id, int data) {
             return false;
         }
 
         @Override
-        public boolean setBlockIdData(ChunkTilePosc p, int id, int data) {
+        public boolean setBlockIdData(ChunkTilePosc pos, int id, int data) {
             return false;
         }
 
         @Override
-        public boolean setBlockId(ChunkTilePosc p, int id) {
+        public boolean setBlockId(ChunkTilePosc pos, int id) {
             return false;
         }
 
         @Override
-        public boolean setBlockData(ChunkTilePosc p, int data) {
+        public boolean setBlockData(ChunkTilePosc pos, int data) {
             return false;
         }
 
         @Override
-        public boolean setTileEntity(ChunkTilePosc p, TileEntity e) {
+        public boolean setTileEntity(ChunkTilePosc pos, TileEntity e) {
             return false;
         }
 
         @Override
-        public TileEntity getTileEntity(ChunkTilePosc p) {
+        public TileEntity getTileEntity(ChunkTilePosc pos) {
             return null;
         }
 
         @Override
-        public boolean addEntity(Entity e) {
+        public boolean addEntity(Entity entity) {
             return true;
         }
 
@@ -72,66 +73,69 @@ final class WorkerChunkProvider implements ChunkProvider {
 
     private WorkerWorld world;
     private Chunk nowhere;
-    private final Chunk[] near = new Chunk[9];
-    private int cx, cz;
-    private boolean open;
+    private final Chunk[] held = new Chunk[9];
+    private int centreX, centreZ;
+    private boolean decorating;
     private Thread owner;
-    private final List<Overlay> overlays = new ArrayList<>();
+    private final List<CopiedColumn> copies = new ArrayList<>();
 
     void bind(WorkerWorld world) {
         this.world = world;
         nowhere = new Nowhere(world);
     }
 
-    void enter(int x, int z, Chunk[] held) {
-        cx = x;
-        cz = z;
-        System.arraycopy(held, 0, near, 0, 9);
+    void decorationBegins(int x, int z, Chunk[] columns) {
+        centreX = x;
+        centreZ = z;
+        System.arraycopy(columns, 0, held, 0, 9);
         owner = Thread.currentThread();
-        open = true;
+        decorating = true;
     }
 
     /** Returns what was written beyond the held columns. */
-    List<DistantWrites> leave() {
-        open = false;
-        Arrays.fill(near, null);
-        if (overlays.isEmpty()) return List.of();
+    List<DistantWrites> decorationEnds() {
+        decorating = false;
+        Arrays.fill(held, null);
+        if (copies.isEmpty()) return List.of();
         var result = new ArrayList<DistantWrites>();
-        for (Overlay overlay : overlays) {
-            DistantWrites spill = overlay.spill();
-            if (spill != null) result.add(spill);
+        for (CopiedColumn copied : copies) {
+            DistantWrites writes = copied.changes();
+            if (writes != null) result.add(writes);
         }
-        overlays.clear();
+        copies.clear();
         return result;
     }
 
     /** Writes to it cannot be swallowed or redirected. */
-    boolean exclusive(Chunk chunk) {
+    boolean isWritable(Chunk chunk) {
         return chunk != nowhere;
     }
 
     Chunk held(int x, int z) {
-        int dx = x - cx + 1, dz = z - cz + 1;
-        return (dx | dz) < 0 || dx > 2 || dz > 2 || !open ? null : near[dz * 3 + dx];
+        int dx = x - centreX + 1, dz = z - centreZ + 1;
+        return (dx | dz) < 0 || dx > 2 || dz > 2 || !decorating ? null : held[dz * 3 + dx];
     }
 
     Chunk column(int x, int z) {
         Chunk chunk = held(x, z);
-        return chunk != null ? chunk : beyond(x, z);
+        return chunk != null ? chunk : copyOutside(x, z);
     }
 
-    private Chunk beyond(int x, int z) {
+    private Chunk copyOutside(int x, int z) {
         // Something that a feature created may still look here after its column went live.
-        if (!open || TickSlicer.self() != owner || Math.abs(x - cx) > REACH || Math.abs(z - cz) > REACH) return nowhere;
-        for (Overlay overlay : overlays) if (overlay.copy.pos.x == x && overlay.copy.pos.z == z) return overlay.copy;
-        Overlay overlay = new Overlay(world, world.pipeline.peek(world, x, z), x, z);
-        overlays.add(overlay);
-        return overlay.copy;
+        if (!decorating
+                || TickSlicer.logicalThread() != owner
+                || Math.abs(x - centreX) > REACH
+                || Math.abs(z - centreZ) > REACH) return nowhere;
+        for (CopiedColumn copied : copies) if (copied.copy.pos.x == x && copied.copy.pos.z == z) return copied.copy;
+        CopiedColumn copied = new CopiedColumn(world, world.pipeline.terrainAt(world, x, z), x, z);
+        copies.add(copied);
+        return copied.copy;
     }
 
     @Override
-    public boolean isChunkLoaded(ChunkPosc p) {
-        return held(p.x(), p.z()) != null;
+    public boolean isChunkLoaded(ChunkPosc pos) {
+        return held(pos.x(), pos.z()) != null;
     }
 
     @Override
@@ -140,8 +144,8 @@ final class WorkerChunkProvider implements ChunkProvider {
     }
 
     @Override
-    public Chunk provideChunk(ChunkPosc p, boolean priority) {
-        return column(p.x(), p.z());
+    public Chunk provideChunk(ChunkPosc pos, boolean priority) {
+        return column(pos.x(), pos.z());
     }
 
     @Override
@@ -150,20 +154,20 @@ final class WorkerChunkProvider implements ChunkProvider {
     }
 
     @Override
-    public Chunk prepareChunk(ChunkPosc p, boolean priority) {
-        return column(p.x(), p.z());
+    public Chunk prepareChunk(ChunkPosc pos, boolean priority) {
+        return column(pos.x(), pos.z());
     }
 
     @Override
-    public void regenerateChunk(ChunkPosc p) {
+    public void regenerateChunk(ChunkPosc pos) {
         throw new UnsupportedOperationException();
     }
 
     @Override
-    public void populate(ChunkPosc p) {}
+    public void populate(ChunkPosc pos) {}
 
     @Override
-    public void setCurrentChunkOver(ChunkPosc p) {}
+    public void setCurrentChunkOver(ChunkPosc pos) {}
 
     @Override
     public boolean saveChunks(boolean now, ProgressListener progress) {
@@ -189,12 +193,12 @@ final class WorkerChunkProvider implements ChunkProvider {
     public void unloadAllChunks() {}
 
     /** A writable copy of a column that somebody else owns. */
-    private static final class Overlay {
+    private static final class CopiedColumn {
         final Chunk copy;
-        private final short[][] ids = new short[16][];
-        private final byte[][] data = new byte[16][];
+        private final short[][] originalBlocks = new short[16][];
+        private final byte[][] originalData = new byte[16][];
 
-        Overlay(WorkerWorld world, Chunk base, int x, int z) {
+        CopiedColumn(WorkerWorld world, Chunk base, int x, int z) {
             copy = new Chunk(world, new ChunkPos(x, z));
             copy.isTerrainPopulated = true;
             copy.heightMap = base.heightMap.clone();
@@ -209,26 +213,27 @@ final class WorkerChunkProvider implements ChunkProvider {
                 to.biome = from.biome.clone();
                 if (light != null) to.lightData = light.clone();
                 if (blocks == null) continue;
-                ids[i] = blocks.clone();
-                to.blocks = ids[i].clone();
+                originalBlocks[i] = blocks.clone();
+                to.blocks = originalBlocks[i].clone();
                 if (meta != null && meta.data != null) {
-                    data[i] = meta.data.clone();
-                    to.data = new ChunkUnsignedByteArray(16, 16, 16, data[i].clone());
+                    originalData[i] = meta.data.clone();
+                    to.data = new ChunkUnsignedByteArray(16, 16, 16, originalData[i].clone());
                 }
             }
         }
 
-        DistantWrites spill() {
+        DistantWrites changes() {
             var cells = new IntArrayList();
             for (int i = 0; i < 16; i++) {
                 ChunkSection section = copy.getSection(i);
                 if (section.blocks == null) continue;
-                for (int k = 0; k < 4096; k++) {
-                    int id = section.blocks[k] & 0x3fff, old = ids[i] == null ? 0 : ids[i][k] & 0x3fff;
-                    int meta = section.data == null ? 0 : section.data.data[k] & 255,
-                            before = data[i] == null ? 0 : data[i][k] & 255;
+                for (int cell = 0; cell < 4096; cell++) {
+                    int id = section.blocks[cell] & BlockCells.ID_MASK,
+                            old = originalBlocks[i] == null ? 0 : originalBlocks[i][cell] & BlockCells.ID_MASK;
+                    int meta = section.data == null ? 0 : section.data.data[cell] & 255,
+                            before = originalData[i] == null ? 0 : originalData[i][cell] & 255;
                     if (id == old && meta == before) continue;
-                    cells.add(i << 12 | k);
+                    cells.add(i << 12 | cell);
                     cells.add(id << 8 | meta);
                 }
             }

@@ -24,9 +24,9 @@ public final class StartupCacheLoader {
     public static void begin(Path gameDir) {
         if (gameDir == null || Runtime.getRuntime().availableProcessors() < 2) return;
         pool = Executors.newSingleThreadExecutor(r -> {
-            var t = new Thread(null, r, "BTA cache preload", 0L, false);
-            t.setDaemon(true);
-            return t;
+            var thread = new Thread(null, r, "BTA cache preload", 0L, false);
+            thread.setDaemon(true);
+            return thread;
         });
         if (AtlasPixelCache.supported()) {
             atlasFuture = pool.submit(() -> new AtlasPixelCache(gameDir));
@@ -35,11 +35,11 @@ public final class StartupCacheLoader {
     }
 
     public static AtlasPixelCache takeAtlas() {
-        Future<AtlasPixelCache> f = atlasFuture;
+        Future<AtlasPixelCache> future = atlasFuture;
         atlasFuture = null;
-        if (f == null) return null;
+        if (future == null) return null;
         try {
-            return f.get();
+            return future.get();
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             return null;
@@ -49,13 +49,13 @@ public final class StartupCacheLoader {
     }
 
     public static void awaitColorBundle() {
-        Future<?> f = colorBundleFuture;
+        Future<?> future = colorBundleFuture;
         colorBundleFuture = null;
-        if (f == null) return;
+        if (future == null) return;
         boolean interrupted = false;
         while (true) {
             try {
-                f.get();
+                future.get();
                 if (interrupted) Thread.currentThread().interrupt();
                 return;
             } catch (InterruptedException ex) {

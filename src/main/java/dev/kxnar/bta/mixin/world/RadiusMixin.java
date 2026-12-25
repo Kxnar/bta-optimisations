@@ -37,9 +37,9 @@ abstract class RadiusMixin {
         if (positions == null) return;
         List<T> result = (List<T>) (List<?>) entityBuffer;
         result.clear();
-        for (var p : positions) {
-            if (p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1 || !world.isChunkLoaded(p.x, p.z)) continue;
-            world.getChunkFromChunkCoords(p.x, p.z).getEntitiesWithinRadius(type, x, y, z, radius, result);
+        for (var pos : positions) {
+            if (pos.x < x0 || pos.x > x1 || pos.z < z0 || pos.z > z1 || !world.isChunkLoaded(pos.x, pos.z)) continue;
+            world.getChunkFromChunkCoords(pos.x, pos.z).getEntitiesWithinRadius(type, x, y, z, radius, result);
         }
         cir.setReturnValue(result);
     }

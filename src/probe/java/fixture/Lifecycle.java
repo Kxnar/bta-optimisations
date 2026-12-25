@@ -43,12 +43,12 @@ public final class Lifecycle {
         begin = System.nanoTime();
     }
 
-    public static void entered(Minecraft mc) throws Exception {
-        loaded = (Map<?, ?>) Scenario.field(mc.currentWorld.getChunkProvider(), "loadedChunks");
-        renderers = (ChunkRenderer[]) Scenario.field(mc.renderGlobal, "chunkRenderers");
-        width = (int) Scenario.field(mc.renderGlobal, "xChunks");
-        height = (int) Scenario.field(mc.renderGlobal, "yChunks");
-        depth = (int) Scenario.field(mc.renderGlobal, "zChunks");
+    public static void entered(Minecraft minecraft) throws Exception {
+        loaded = (Map<?, ?>) Scenario.field(minecraft.currentWorld.getChunkProvider(), "loadedChunks");
+        renderers = (ChunkRenderer[]) Scenario.field(minecraft.renderGlobal, "chunkRenderers");
+        width = (int) Scenario.field(minecraft.renderGlobal, "xChunks");
+        height = (int) Scenario.field(minecraft.renderGlobal, "yChunks");
+        depth = (int) Scenario.field(minecraft.renderGlobal, "zChunks");
     }
 
     public static void swap() {
@@ -62,16 +62,16 @@ public final class Lifecycle {
             return;
         }
         if (loaded == null) return;
-        var mc = Minecraft.getMinecraft();
-        var p = mc.thePlayer;
+        var minecraft = Minecraft.getMinecraft();
+        var p = minecraft.thePlayer;
         int x = (int) Math.floor(p.x) >> 4, z = (int) Math.floor(p.z) >> 4;
         int count = 0;
         synchronized (loaded) {
             for (int i = x - 1; i <= x + 1; i++)
                 for (int j = z - 1; j <= z + 1; j++)
-                    if (loaded.get(probe.set(i, j)) instanceof Chunk c
-                            && c.world == mc.currentWorld
-                            && c.isAtLocation(i, j)) count++;
+                    if (loaded.get(probe.set(i, j)) instanceof Chunk chunk
+                            && chunk.world == minecraft.currentWorld
+                            && chunk.isAtLocation(i, j)) count++;
         }
         // Same periodic slot mapping as RenderGlobal.setDirty. Require the actual
         // origin and a completed build, including correctly empty sections.
@@ -86,12 +86,14 @@ public final class Lifecycle {
         frames++;
         if (count != 9) holes++;
         if (!terrain) empty++;
-        if (terrain && mc.currentScreen == null && p.isAlive() && count == 9) {
+        if (terrain && minecraft.currentScreen == null && p.isAlive() && count == 9) {
             if (first == 0) {
                 GL41.glFinish();
                 first = System.nanoTime() - begin;
             }
-            if (near == 0 && built == 9 && mc.currentWorld.getLightingEngine().pendingUpdates() == 0)
+            if (near == 0
+                    && built == 9
+                    && minecraft.currentWorld.getLightingEngine().pendingUpdates() == 0)
                 near = System.nanoTime() - begin;
         }
         terrain = false;

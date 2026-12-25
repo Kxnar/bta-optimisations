@@ -46,23 +46,23 @@ abstract class BandsMixin implements RandomTickBands {
     // A chunk is seeded only after the generator or region reader relinquishes the arrays.
     @Inject(method = "onLoad", at = @At("RETURN"), allow = 1)
     private void opt$initial(CallbackInfo ci) {
-        Chunk c = (Chunk) (Object) this;
+        Chunk chunk = (Chunk) (Object) this;
         if (opt$seeded) {
             opt$seeded = false;
-            if (c.getClass() == Chunk.class
-                    && c.world.getClass() == WorldClient.class
+            if (chunk.getClass() == Chunk.class
+                    && chunk.world.getClass() == WorldClient.class
                     && !Blocks.shouldTick[0]
                     && sections.length == 16) return;
         }
         opt$bands = -1L;
-        if (c.getClass() != Chunk.class
-                || c.world.getClass() != WorldClient.class
+        if (chunk.getClass() != Chunk.class
+                || chunk.world.getClass() != WorldClient.class
                 || Blocks.shouldTick[0]
                 || sections.length != 16) return;
         long present = 0;
         for (int i = 0; i < sections.length; i++) {
             var section = sections[i];
-            if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != c) return;
+            if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != chunk) return;
             present |= (long) RandomTickBands.flags(section.blocks, Blocks.shouldTick) << (i << 2);
         }
         opt$bands = present;

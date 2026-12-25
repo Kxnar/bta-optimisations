@@ -71,7 +71,7 @@ abstract class SlicesMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;updateEntities()V"),
             allow = 1)
     private void opt$entities(WorldClient world) {
-        if (TickSlicer.on() && !isMultiplayerWorld()) opt$later = true;
+        if (TickSlicer.enabled() && !isMultiplayerWorld()) opt$later = true;
         else world.updateEntities();
     }
 
@@ -115,30 +115,30 @@ abstract class SlicesMixin {
             LOGGER.error("Stack overflow while updating world entities! Closing world!", e);
             changeWorld(null);
             throw new RuntimeException(e);
-        } catch (Throwable t) {
-            LOGGER.error("Unhandled exception while updating world entities! Closing world!", t);
+        } catch (Throwable thrown) {
+            LOGGER.error("Unhandled exception while updating world entities! Closing world!", thrown);
             changeWorld(null);
-            throw t;
+            throw thrown;
         }
         TickSlicer.entitiesDone();
-        TickSlicer.tilesDone();
+        TickSlicer.blockEntitiesDone();
         try {
             currentWorld.tick();
         } catch (StackOverflowError e) {
             LOGGER.error("Stack overflow while updating world entities! Closing world!", e);
             changeWorld(null);
             throw new RuntimeException(e);
-        } catch (Throwable t) {
-            LOGGER.error("Unhandled exception while ticking world! Closing world!", t);
+        } catch (Throwable thrown) {
+            LOGGER.error("Unhandled exception while ticking world! Closing world!", thrown);
             changeWorld(null);
-            throw t;
+            throw thrown;
         }
         TickSlicer.clockDone();
-        TickSlicer.pause();
+        TickSlicer.yieldPoint();
         if (currentWorld != null)
             currentWorld.randomDisplayUpdates(
                     MathHelper.floor(thePlayer.x), MathHelper.floor(thePlayer.y), MathHelper.floor(thePlayer.z));
-        TickSlicer.pause();
+        TickSlicer.yieldPoint();
         particleEngine.tick();
     }
 
@@ -150,30 +150,30 @@ abstract class SlicesMixin {
             cancellable = true,
             allow = 1)
     private void opt$change(WorldClient world, String title, Player player, CallbackInfo ci) {
-        if (TickSlicer.away()) {
-            TickSlicer.errand(() -> changeWorld(world, title, player));
+        if (TickSlicer.onTickThread()) {
+            TickSlicer.runOnGameThread(() -> changeWorld(world, title, player));
             ci.cancel();
         } else TickSlicer.finish();
     }
 
     @Inject(method = "usePortal", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$portal(int dim, DyeColor colour, CallbackInfo ci) {
-        if (!TickSlicer.away()) return;
-        TickSlicer.errand(() -> usePortal(dim, colour));
+        if (!TickSlicer.onTickThread()) return;
+        TickSlicer.runOnGameThread(() -> usePortal(dim, colour));
         ci.cancel();
     }
 
     @Inject(method = "displayScreen", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$screen(Screen screen, CallbackInfo ci) {
-        if (!TickSlicer.away()) return;
-        TickSlicer.errand(() -> displayScreen(screen));
+        if (!TickSlicer.onTickThread()) return;
+        TickSlicer.runOnGameThread(() -> displayScreen(screen));
         ci.cancel();
     }
 
     @Inject(method = "respawn", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$respawn(boolean multiplayer, int dim, CallbackInfo ci) {
-        if (!TickSlicer.away()) return;
-        TickSlicer.errand(() -> respawn(multiplayer, dim));
+        if (!TickSlicer.onTickThread()) return;
+        TickSlicer.runOnGameThread(() -> respawn(multiplayer, dim));
         ci.cancel();
     }
 }

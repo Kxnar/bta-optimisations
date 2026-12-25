@@ -27,7 +27,7 @@ public final class MenuBackgroundPixels {
     private static final Map<CacheFile.SourceKey, byte[]> MEM =
             Collections.synchronizedMap(new LinkedHashMap<>(8, 0.75f, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<CacheFile.SourceKey, byte[]> e) {
+                protected boolean removeEldestEntry(Map.Entry<CacheFile.SourceKey, byte[]> entry) {
                     return size() > 8;
                 }
             });
@@ -61,20 +61,20 @@ public final class MenuBackgroundPixels {
     }
 
     public static void setCached(byte[] rgba, byte[] source) {
-        State s = STATE.get();
-        if (s != null) {
-            s.rgba = rgba;
-            s.source = source;
+        State state = STATE.get();
+        if (state != null) {
+            state.rgba = rgba;
+            state.source = source;
         }
     }
 
     public static void setDirect(ByteBuffer direct, byte[] source, CacheFile.SourceKey memKey, CacheFile cache) {
-        State s = STATE.get();
-        if (s != null) {
-            s.direct = direct;
-            s.source = source;
-            s.memKey = memKey;
-            s.cache = cache;
+        State state = STATE.get();
+        if (state != null) {
+            state.direct = direct;
+            state.source = source;
+            state.memKey = memKey;
+            state.cache = cache;
         } else {
             PngDecoder.freeRgba(direct);
         }
@@ -82,12 +82,12 @@ public final class MenuBackgroundPixels {
 
     public static boolean stage(BufferedImage image, ByteBuffer dst) {
         if (image != SENTINEL) return false;
-        State s = STATE.get();
-        if (s == null) return false;
-        if (s.direct != null) return true; // glTexImage2D will upload s.direct directly
-        if (s.rgba != null && s.rgba.length == BYTES) {
+        State state = STATE.get();
+        if (state == null) return false;
+        if (state.direct != null) return true; // glTexImage2D will upload s.direct directly
+        if (state.rgba != null && state.rgba.length == BYTES) {
             dst.clear();
-            dst.put(s.rgba, 0, BYTES);
+            dst.put(state.rgba, 0, BYTES);
             dst.flip();
             return true;
         }
@@ -104,15 +104,15 @@ public final class MenuBackgroundPixels {
             int format,
             int type,
             ByteBuffer fallbackBuffer) {
-        State s = STATE.get();
-        if (s != null && s.direct != null) {
-            ByteBuffer direct = s.direct;
-            byte[] source = s.source;
-            CacheFile.SourceKey memKey = s.memKey;
-            CacheFile cache = s.cache;
+        State state = STATE.get();
+        if (state != null && state.direct != null) {
+            ByteBuffer direct = state.direct;
+            byte[] source = state.source;
+            CacheFile.SourceKey memKey = state.memKey;
+            CacheFile cache = state.cache;
             direct.position(0).limit(BYTES);
             GL41.glTexImage2D(target, level, internalFormat, width, height, border, format, type, direct);
-            s.direct = null; // Until the upload succeeds exit() owns the native buffer.
+            state.direct = null; // Until the upload succeeds exit() owns the native buffer.
             if (AUDIT) {
                 try {
                     byte[] copy = new byte[BYTES];
@@ -142,16 +142,16 @@ public final class MenuBackgroundPixels {
             if (!queued) PngDecoder.freeRgba(direct);
             return;
         }
-        if (AUDIT && s != null && s.rgba != null && s.source != null) audit(s.source, s.rgba);
+        if (AUDIT && state != null && state.rgba != null && state.source != null) audit(state.source, state.rgba);
         GL41.glTexImage2D(target, level, internalFormat, width, height, border, format, type, fallbackBuffer);
     }
 
     public static void exit() {
-        State s = STATE.get();
+        State state = STATE.get();
         STATE.remove();
-        if (s != null && s.direct != null) {
-            PngDecoder.freeRgba(s.direct);
-            s.direct = null;
+        if (state != null && state.direct != null) {
+            PngDecoder.freeRgba(state.direct);
+            state.direct = null;
         }
     }
 

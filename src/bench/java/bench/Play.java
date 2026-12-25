@@ -102,9 +102,9 @@ public final class Play {
             started = true;
             System.out.println("BENCH display " + mc.gameWindow.getWidthPixels() + "x" + mc.gameWindow.getHeightPixels()
                     + " renderer=" + OpenGLHelper.renderer);
-            var t = new Thread(Play::run, "Player");
-            t.setDaemon(true);
-            t.start();
+            var thread = new Thread(Play::run, "Player");
+            thread.setDaemon(true);
+            thread.start();
         } else {
             if (mc.ticksRan < until || frames-- > 0) return;
             if (task != null) {
@@ -134,9 +134,9 @@ public final class Play {
             }
             System.out.println("BENCH complete");
             main(mc::shutdown);
-        } catch (Throwable t) {
-            t.printStackTrace();
-            System.out.println("BENCH failed " + t);
+        } catch (Throwable thrown) {
+            thrown.printStackTrace();
+            System.out.println("BENCH failed " + thrown);
             Runtime.getRuntime().halt(1);
         }
         over = true;
@@ -252,8 +252,8 @@ public final class Play {
 
     private static void press(String label) {
         String text = I18n.getInstance().translateKey(label);
-        for (Object o : mc.currentScreen.buttons)
-            if (o instanceof ButtonElement b && text.equals(b.displayString)) {
+        for (Object object : mc.currentScreen.buttons)
+            if (object instanceof ButtonElement b && text.equals(b.displayString)) {
                 cursor(b.xPosition + 20, b.yPosition + 8);
                 button(0, true);
                 button(0, false);
@@ -288,8 +288,8 @@ public final class Play {
     static String text(Object tag) {
         if (tag instanceof CompoundTag c) {
             var sorted = new TreeMap<String, String>();
-            for (var e : ((Map<?, ?>) c.getValue()).entrySet())
-                sorted.put(e.getKey().toString(), text(e.getValue()));
+            for (var entry : ((Map<?, ?>) c.getValue()).entrySet())
+                sorted.put(entry.getKey().toString(), text(entry.getValue()));
             return sorted.toString();
         }
         if (tag instanceof ListTag l) {

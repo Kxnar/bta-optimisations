@@ -67,23 +67,23 @@ final class TerrainCheck {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    static void population(Minecraft mc) throws Exception {
+    static void population(Minecraft minecraft) throws Exception {
         var trace = new TerrainCheck();
-        World w = mc.currentWorld;
-        var provider = w.getChunkProvider();
+        World world = minecraft.currentWorld;
+        var provider = world.getChunkProvider();
         int ox = -613, oz = 427;
         provider.setCurrentChunkOver(new ChunkPos(ox, oz));
         // TicksOnUnload is part of the saved payload. Begin both remote edits at the same time.
-        w.setWorldTime(75000L);
-        w.rand.setSeed(764895);
+        world.setWorldTime(75000L);
+        world.rand.setSeed(764895);
         try (var overlay = new PopulationShadow()) {
-            populate(trace, w, ox, oz);
+            populate(trace, world, ox, oz);
         }
         System.out.println("CHECK population-25 " + trace.finish());
     }
 
-    private static void populate(TerrainCheck trace, World w, int ox, int oz) throws Exception {
-        var provider = w.getChunkProvider();
+    private static void populate(TerrainCheck trace, World world, int ox, int oz) throws Exception {
+        var provider = world.getChunkProvider();
         var area = new ArrayList<Chunk>();
         for (int x = -2; x <= 2; x++)
             for (int z = -2; z <= 2; z++) {
@@ -104,14 +104,14 @@ final class TerrainCheck {
             }
         provider.tick();
         long deadline = System.nanoTime() + 20_000_000_000L;
-        while (w.updatingLighting()) if (System.nanoTime() > deadline) throw new AssertionError("lighting timeout");
-        if (w.getLightingEngine().pendingUpdates() != 0) throw new AssertionError("lighting remained");
+        while (world.updatingLighting()) if (System.nanoTime() > deadline) throw new AssertionError("lighting timeout");
+        if (world.getLightingEngine().pendingUpdates() != 0) throw new AssertionError("lighting remained");
         for (var c : area) trace.state(c);
-        trace.out.writeLong(w.rand.nextLong());
+        trace.out.writeLong(world.rand.nextLong());
     }
 
-    static void trial(Minecraft mc) throws Exception {
-        var gen = new ChunkGeneratorOverworld(mc.currentWorld);
+    static void trial(Minecraft minecraft) throws Exception {
+        var gen = new ChunkGeneratorOverworld(minecraft.currentWorld);
         var trace = new TerrainCheck();
         var samples = new Chunk[96];
         var axes = new int[192];
@@ -123,7 +123,7 @@ final class TerrainCheck {
             long start = System.nanoTime();
             for (int i = 0; i < samples.length; ++i) samples[i] = gen.generate(axes[2 * i], axes[2 * i + 1]);
             long dt = System.nanoTime() - start;
-            for (var c : samples) trace.state(c);
+            for (var chunk : samples) trace.state(chunk);
             String result = trace.finish();
             if (expected == null) expected = result;
             if (!expected.equals(result)) throw new AssertionError("terrain changed between passes");

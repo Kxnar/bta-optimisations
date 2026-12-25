@@ -106,8 +106,8 @@ final class SceneRecorder {
             }
             try {
                 encoder.encode(p);
-            } catch (Throwable e) {
-                failure = e;
+            } catch (Throwable thrown) {
+                failure = thrown;
             } finally {
                 p.reset();
                 synchronized (gate) {
@@ -414,7 +414,7 @@ final class SceneRecorder {
             cleared.free();
             area.free();
             written.free();
-            for (var b : buffers) b.free();
+            for (var buffer : buffers) buffer.free();
             for (var i : images) i.free();
         }
 

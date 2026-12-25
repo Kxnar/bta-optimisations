@@ -114,13 +114,14 @@ public final class OpenGlCallRewriter {
         int count = 0;
         for (MethodNode method : node.methods) {
             var code = method.instructions;
-            for (var op : code.toArray()) {
-                if (op instanceof FieldInsnNode field && field.owner.equals("org/lwjgl/opengl/GLCapabilities")) {
-                    code.insertBefore(op, new InsnNode(POP));
-                    code.set(op, new InsnNode(ICONST_0));
+            for (var instruction : code.toArray()) {
+                if (instruction instanceof FieldInsnNode field
+                        && field.owner.equals("org/lwjgl/opengl/GLCapabilities")) {
+                    code.insertBefore(instruction, new InsnNode(POP));
+                    code.set(instruction, new InsnNode(ICONST_0));
                     continue;
                 }
-                if (!(op instanceof MethodInsnNode call)) continue;
+                if (!(instruction instanceof MethodInsnNode call)) continue;
                 if (call.owner.equals("org/lwjgl/glfw/GLFW")) {
                     String target = switch (call.name) {
                         case "glfwCreateWindow" -> "createWindow";
@@ -136,18 +137,18 @@ public final class OpenGlCallRewriter {
                     }
                 } else if (call.owner.equals("net/minecraft/client/render/OpenGLHelper")
                         && call.name.equals("testCapabilities")) {
-                    code.set(op, new InsnNode(POP));
+                    code.set(instruction, new InsnNode(POP));
                 } else if (call.owner.equals("org/lwjgl/opengl/GL")) {
-                    if (call.desc.startsWith("(Z")) code.insertBefore(op, new InsnNode(POP));
-                    code.set(op, new InsnNode(ACONST_NULL));
+                    if (call.desc.startsWith("(Z")) code.insertBefore(instruction, new InsnNode(POP));
+                    code.set(instruction, new InsnNode(ACONST_NULL));
                 } else if (call.owner.equals("org/lwjgl/opengl/GLDebugMessageCallback")) {
-                    if (call.name.equals("create")) code.insertBefore(op, new InsnNode(POP));
-                    code.set(op, new InsnNode(call.name.equals("create") ? ACONST_NULL : POP));
+                    if (call.name.equals("create")) code.insertBefore(instruction, new InsnNode(POP));
+                    code.set(instruction, new InsnNode(call.name.equals("create") ? ACONST_NULL : POP));
                 } else if (call.name.equals("glDebugMessageCallback")) {
-                    code.insertBefore(op, new InsnNode(POP2));
-                    code.set(op, new InsnNode(POP));
+                    code.insertBefore(instruction, new InsnNode(POP2));
+                    code.set(instruction, new InsnNode(POP));
                 } else if (call.owner.startsWith("org/lwjgl/opengl/") && call.name.startsWith("gl")) {
-                    if (op.getOpcode() != INVOKESTATIC)
+                    if (instruction.getOpcode() != INVOKESTATIC)
                         throw new IllegalStateException("Unexpected graphics call " + call.name);
                     call.owner = DEVICE;
                     call.name = name(call.name);

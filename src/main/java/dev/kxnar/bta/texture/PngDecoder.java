@@ -36,10 +36,11 @@ public final class PngDecoder {
     private PngDecoder() {}
 
     public static boolean defaultPack() {
-        var mc = Minecraft.getMinecraft();
-        return mc != null
-                && mc.texturePackList != null
-                && mc.texturePackList.getHighestPriorityPack() == mc.texturePackList.getDefaultTexturePack();
+        var minecraft = Minecraft.getMinecraft();
+        return minecraft != null
+                && minecraft.texturePackList != null
+                && minecraft.texturePackList.getHighestPriorityPack()
+                        == minecraft.texturePackList.getDefaultTexturePack();
     }
 
     /** Restrict the native path to ordinary built-in textures. Preserve ImageIO error
@@ -52,10 +53,10 @@ public final class PngDecoder {
                 || beInt(png, 4) != 0x0d0a1a0a
                 || beInt(png, 8) != 13
                 || beInt(png, 12) != 0x49484452) return false;
-        int w = beInt(png, 16), h = beInt(png, 20);
-        if (w <= 0
-                || h <= 0
-                || (long) w * h > MAX_PIXELS
+        int width = beInt(png, 16), height = beInt(png, 20);
+        if (width <= 0
+                || height <= 0
+                || (long) width * height > MAX_PIXELS
                 || png[24] != 8
                 || (png[25] != 2 && png[25] != 6)
                 || (png[26] | png[27] | png[28]) != 0) return false;
@@ -85,8 +86,11 @@ public final class PngDecoder {
         return false;
     }
 
-    private static int beInt(byte[] b, int o) {
-        return ((b[o] & 255) << 24) | ((b[o + 1] & 255) << 16) | ((b[o + 2] & 255) << 8) | (b[o + 3] & 255);
+    private static int beInt(byte[] bytes, int o) {
+        return ((bytes[o] & 255) << 24)
+                | ((bytes[o + 1] & 255) << 16)
+                | ((bytes[o + 2] & 255) << 8)
+                | (bytes[o + 3] & 255);
     }
 
     private static ByteBuffer direct(int needed) {
@@ -110,13 +114,13 @@ public final class PngDecoder {
             IntBuffer pw = stack.mallocInt(1), ph = stack.mallocInt(1), pc = stack.mallocInt(1);
             ByteBuffer rgba = STBImage.stbi_load_from_memory(input, pw, ph, pc, 4);
             if (rgba == null) return null;
-            int w = pw.get(0), h = ph.get(0);
-            if (w != expectedW || h != expectedH) {
+            int width = pw.get(0), height = ph.get(0);
+            if (width != expectedW || height != expectedH) {
                 STBImage.stbi_image_free(rgba);
                 return null;
             }
-            wh[0] = w;
-            wh[1] = h;
+            wh[0] = width;
+            wh[1] = height;
             return rgba;
         } catch (RuntimeException | UnsatisfiedLinkError fallback) {
             return null;
@@ -141,9 +145,9 @@ public final class PngDecoder {
             ByteBuffer rgba = STBImage.stbi_load_from_memory(input, pw, ph, pc, 4);
             if (rgba == null) return null;
             try {
-                int w = pw.get(0), h = ph.get(0);
-                if (w != expectedW || h != expectedH) return null;
-                int count = w * h;
+                int width = pw.get(0), height = ph.get(0);
+                if (width != expectedW || height != expectedH) return null;
+                int count = width * height;
                 int[] argb = new int[count];
                 // STB outputs bytes [R, G, B, A]; reading BIG_ENDIAN int gives 0xRRGGBBAA -> rotateRight(8) =
                 // 0xAARRGGBB.
@@ -152,12 +156,12 @@ public final class PngDecoder {
                 if (AUDIT) {
                     var ref = ImageIO.read(new ByteArrayInputStream(png));
                     if (ref == null
-                            || ref.getWidth() != w
-                            || ref.getHeight() != h
-                            || !Arrays.equals(argb, ref.getRGB(0, 0, w, h, null, 0, w)))
-                        throw new AssertionError("PngFast pixel mismatch " + w + "x" + h);
+                            || ref.getWidth() != width
+                            || ref.getHeight() != height
+                            || !Arrays.equals(argb, ref.getRGB(0, 0, width, height, null, 0, width)))
+                        throw new AssertionError("PngFast pixel mismatch " + width + "x" + height);
                 }
-                return new Image(w, h, argb);
+                return new Image(width, height, argb);
             } finally {
                 STBImage.stbi_image_free(rgba);
             }

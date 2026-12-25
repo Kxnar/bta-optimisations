@@ -73,11 +73,11 @@ public final class FrameStats {
 
     static void presented(long time) {
         if (active != 0 && sampled != 0) {
-            Window w = windows[active];
+            Window window = windows[active];
             long ns = time - sampled;
-            w.input += ns;
-            if (w.n < w.ages.length) w.ages[w.n++] = ns;
-            w.samples++;
+            window.input += ns;
+            if (window.n < window.ages.length) window.ages[window.n++] = ns;
+            window.samples++;
             sampled = 0;
         }
     }
@@ -140,7 +140,7 @@ public final class FrameStats {
             if (active != 0) {
                 sampled = nextInput;
                 start = System.nanoTime();
-                meshBase = MeshScheduler.waited();
+                meshBase = MeshScheduler.editNanos();
                 Arrays.fill(frame, 0);
                 waitBase = gpu.waitNs;
                 acquireBase = gpu.acquireNs;
@@ -151,10 +151,10 @@ public final class FrameStats {
         if (active == 0) return;
         long now = System.nanoTime();
         if (last >= 0) {
-            var w = windows[active];
-            w.cpu[last] += now - begin;
+            var window = windows[active];
+            window.cpu[last] += now - begin;
             frame[last] += now - begin;
-            w.draws[last] += OpenGlOnVulkan.draws - drawBase;
+            window.draws[last] += OpenGlOnVulkan.draws - drawBase;
         }
         var slot = gpu.slot;
         FrameStats log = slot.stats;
@@ -176,26 +176,26 @@ public final class FrameStats {
 
     static void finish() {
         if (active == 0) return;
-        var w = windows[active];
-        w.frames++;
-        w.slow.add(start, MeshScheduler.waited() - meshBase);
-        w.wait += gpu.waitNs - waitBase;
-        w.acquire += gpu.acquireNs - acquireBase;
-        w.submit += gpu.submitNs - submitBase;
-        w.present += gpu.presentNs - presentBase;
+        var window = windows[active];
+        window.frames++;
+        window.slow.add(start, MeshScheduler.editNanos() - meshBase);
+        window.wait += gpu.waitNs - waitBase;
+        window.acquire += gpu.acquireNs - acquireBase;
+        window.submit += gpu.submitNs - submitBase;
+        window.present += gpu.presentNs - presentBase;
         active = 0;
     }
 
-    void resolve(MemoryStack s, long pool, long duration) {
+    void resolve(MemoryStack stack, long pool, long duration) {
         if (count == 0) return;
-        var ticks = s.mallocLong(count);
+        var ticks = stack.mallocLong(count);
         check(vkGetQueryPoolResults(gpu.dev, pool, 2, count, ticks, 8, VK_QUERY_RESULT_64_BIT));
-        var w = windows[bucket];
-        w.device += duration;
+        var window = windows[bucket];
+        window.device += duration;
         for (int i = 1; i < count; i++) {
             int phase = stamps[i - 1];
             if (phase >= 0)
-                w.gpuNs[phase] +=
+                window.gpuNs[phase] +=
                         Math.round((double) gpu.nsPerTick * ((ticks.get(i) - ticks.get(i - 1)) & gpu.timeMask));
         }
         count = 0;
@@ -203,20 +203,24 @@ public final class FrameStats {
 
     static void report() {
         for (int i = 1; i <= 2; i++) {
-            var w = windows[i];
-            if (w.frames == 0) continue;
-            System.out.println("FRAME_WINDOW phase=" + i + " frames=" + w.frames + " gpu_ns=" + w.device + " wait_ns="
-                    + w.wait + " acquire_ns=" + w.acquire + " submit_ns=" + w.submit + " present_ns="
-                    + w.present + " indirect_entries=" + w.primitives + " fonts=" + w.fonts);
-            if (w.n > 0) {
-                Arrays.sort(w.ages, 0, w.n);
-                System.out.println("FRAME_LATENCY phase=" + i + " samples=" + w.samples + " input_present_ns=" + w.input
-                        + " p99_ns=" + (w.samples == w.n ? w.ages[(w.n * 99 + 99) / 100 - 1] : -1));
+            var window = windows[i];
+            if (window.frames == 0) continue;
+            System.out.println("FRAME_WINDOW phase=" + i + " frames=" + window.frames + " gpu_ns=" + window.device
+                    + " wait_ns="
+                    + window.wait + " acquire_ns=" + window.acquire + " submit_ns=" + window.submit + " present_ns="
+                    + window.present + " indirect_entries=" + window.primitives + " fonts=" + window.fonts);
+            if (window.n > 0) {
+                Arrays.sort(window.ages, 0, window.n);
+                System.out.println("FRAME_LATENCY phase=" + i + " samples=" + window.samples + " input_present_ns="
+                        + window.input + " p99_ns="
+                        + (window.samples == window.n ? window.ages[(window.n * 99 + 99) / 100 - 1] : -1));
             }
-            System.out.println("FRAME_SLOW phase=" + i + " count=" + w.slow.count + " mesh_wait_ns=" + w.slow.waitMesh);
+            System.out.println(
+                    "FRAME_SLOW phase=" + i + " count=" + window.slow.count + " mesh_wait_ns=" + window.slow.waitMesh);
             for (int j = 0; j < NAMES.length; j++)
-                System.out.println("FRAME_PASS phase=" + i + " stage=" + NAMES[j] + " draws=" + w.draws[j] + " cpu_ns="
-                        + w.cpu[j] + " gpu_ns=" + w.gpuNs[j] + " slow_ns=" + w.slow.total[j]);
+                System.out.println(
+                        "FRAME_PASS phase=" + i + " stage=" + NAMES[j] + " draws=" + window.draws[j] + " cpu_ns="
+                                + window.cpu[j] + " gpu_ns=" + window.gpuNs[j] + " slow_ns=" + window.slow.total[j]);
         }
     }
 }

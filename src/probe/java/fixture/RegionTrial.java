@@ -43,10 +43,10 @@ final class RegionTrial {
     }
 
     @SuppressWarnings("unchecked")
-    static void run(Minecraft mc) throws Exception {
+    static void run(Minecraft minecraft) throws Exception {
         var root = Path.of("region-replay");
         var keys = positions(root);
-        World w = mc.currentWorld;
+        World w = minecraft.currentWorld;
         var loader = new ChunkLoaderRegion(root.toFile()) {
             @Override
             public Chunk loadChunk(World world, int x, int z) throws IOException {
@@ -55,7 +55,7 @@ final class RegionTrial {
                 return loaded;
             }
         };
-        var local = new ChunkProviderThreadedClient(mc.currentWorld, loader, new ChunkGeneratorOverworld(w));
+        var local = new ChunkProviderThreadedClient(minecraft.currentWorld, loader, new ChunkGeneratorOverworld(w));
         var worker = (ChunkProviderThreaded.ChunkGenThread) Scenario.field(local, "genThread");
         var pending = (Map<ChunkPos, Chunk>) Scenario.field(local, "preparedUndecoratedChunks");
         var queue = (List<?>) Scenario.field(worker, "chunkQueueSet");
@@ -79,9 +79,9 @@ final class RegionTrial {
                 var trace = new TerrainCheck();
                 synchronized (pending) {
                     for (var pos : keys) {
-                        var c = pending.get(pos);
-                        if (c == null || !c.isAtLocation(pos)) throw new AssertionError("unknown chunk");
-                        trace.state(c);
+                        var chunk = pending.get(pos);
+                        if (chunk == null || !chunk.isAtLocation(pos)) throw new AssertionError("unknown chunk");
+                        trace.state(chunk);
                     }
                     pending.clear();
                 }

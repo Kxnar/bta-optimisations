@@ -28,7 +28,7 @@ public final class TextWidthCache {
     }
 
     public double measure(FontRenderer renderer, Font font, CharSequence text) {
-        if (TickSlicer.self() != owner
+        if (TickSlicer.logicalThread() != owner
                 || renderer.getClass() != FontRendererDefault.class
                 || !(text instanceof String key)
                 || key.length() < 4

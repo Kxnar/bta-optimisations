@@ -58,16 +58,16 @@ public final class StreamAudit {
 
     // The frame publisher above audits live insertions. Staging is a
     // separate path and must leave every sampled field bit-identical.
-    public static void stage(Chunk c, boolean start) throws Exception {
-        if (world == null || c.world != world || Thread.currentThread() != owner) return;
+    public static void stage(Chunk chunk, boolean start) throws Exception {
+        if (world == null || chunk.world != world || Thread.currentThread() != owner) return;
         if (start) {
             if (staging != null || depth != 0) throw new AssertionError("nested staging");
-            staging = c;
-            sample("stage", c);
+            staging = chunk;
+            sample("stage", chunk);
         } else {
-            if (staging != c) throw new AssertionError("wrong staged column");
+            if (staging != chunk) throw new AssertionError("wrong staged column");
             String previous = rows.get(rows.size() - 1);
-            sample("staged", c);
+            sample("staged", chunk);
             String now = rows.get(rows.size() - 1);
             if (!previous.substring(previous.indexOf(',')).equals(now.substring(now.indexOf(','))))
                 throw new AssertionError("staging changed live simulation " + previous + " / " + now);
@@ -91,8 +91,8 @@ public final class StreamAudit {
         if (w == world && Thread.currentThread() == owner) joins++;
     }
 
-    public static void tick(Minecraft mc) throws Exception {
-        if (world == null || mc.currentWorld != world) return;
+    public static void tick(Minecraft minecraft) throws Exception {
+        if (world == null || minecraft.currentWorld != world) return;
         if (depth != 0 || Thread.currentThread() != owner) throw new AssertionError("nested tick during publication");
         ++ticks;
         sample("tick", null);
@@ -107,12 +107,12 @@ public final class StreamAudit {
         int count = 0, populated = 0;
         synchronized (loaded) {
             for (Object entry : loaded.values()) {
-                var c = (Chunk) entry;
+                var chunk = (Chunk) entry;
                 ++count;
-                if (c.isTerrainPopulated) ++populated;
-                data.writeInt(c.pos.x);
-                data.writeInt(c.pos.z);
-                data.writeBoolean(c.isTerrainPopulated);
+                if (chunk.isTerrainPopulated) ++populated;
+                data.writeInt(chunk.pos.x);
+                data.writeInt(chunk.pos.z);
+                data.writeBoolean(chunk.isTerrainPopulated);
             }
         }
         String columns = HexFormat.of().formatHex(digest.digest());
@@ -134,18 +134,19 @@ public final class StreamAudit {
         return new State(count, populated, pending, random);
     }
 
-    public static void begin(Chunk c) throws Exception {
-        if (world == null || c.world != world || Thread.currentThread() != owner || depth++ != 0) return;
+    public static void begin(Chunk chunk) throws Exception {
+        if (world == null || chunk.world != world || Thread.currentThread() != owner || depth++ != 0) return;
         // Count only the actual frame hook, excluding synchronous gameplay loads
         // and recursive neighbor requests made inside the same adoption.
         if (StackWalker.getInstance()
-                .walk(s -> s.anyMatch(f -> f.getMethodName().equals("btaopt$publish")))) before = sample("before", c);
+                .walk(s -> s.anyMatch(f -> f.getMethodName().equals("btaopt$publish"))))
+            before = sample("before", chunk);
     }
 
-    public static void end(Chunk c) throws Exception {
-        if (world == null || c.world != world || Thread.currentThread() != owner || --depth != 0 || before == null)
+    public static void end(Chunk chunk) throws Exception {
+        if (world == null || chunk.world != world || Thread.currentThread() != owner || --depth != 0 || before == null)
             return;
-        State after = sample("after", c);
+        State after = sample("after", chunk);
         calls++;
         if (before.count != after.count) changes++;
         if (before.populated != after.populated) populations++;

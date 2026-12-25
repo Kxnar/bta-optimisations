@@ -5,6 +5,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.mesh.CompiledModelView;
 import dev.kxnar.bta.mesh.CubeModels;
 import dev.kxnar.bta.mesh.SectionQuadBuilder;
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
 import net.minecraft.client.render.tessellator.TessellatorGeneral;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
@@ -38,12 +39,12 @@ abstract class BuriedMixin {
 
     @WrapMethod(method = "cullSide")
     private boolean opt$cullSide(WorldSource world, TilePosc pos, Direction dir, Operation<Boolean> original) {
-        SectionQuadBuilder m = SectionQuadBuilder.current();
-        if (m != null) {
+        SectionQuadBuilder builder = SectionQuadBuilder.current();
+        if (builder != null) {
             Block<?> b = ((BlockModelGeneric<?>) (Object) this).block;
             int selfId = b != null && b.getClass() == Block.class ? b.id() : -1;
             if (!forceCullSelf || selfId >= 0) {
-                int r = m.cullSide(world, pos, dir, forceCullSelf, selfId);
+                int r = builder.cullSide(world, pos, dir, forceCullSelf, selfId);
                 if (r >= 0) {
                     boolean res = r != 0;
                     if (opt$checkHidden) {
@@ -63,30 +64,30 @@ abstract class BuriedMixin {
     // adjacent samples are the exact same opaque block in this section.
     @Unique
     private static boolean opt$buried(
-            BlockModelGeneric<?> source, StaticBlockModel model, WorldSource world, TilePosc p) {
+            BlockModelGeneric<?> source, StaticBlockModel model, WorldSource world, TilePosc pos) {
         if (source.getClass() != BlockModelGeneric.class
                 || model.getClass() != StaticBlockModelMojang.class
                 || world.getClass() != ChunkCache.class
-                || p.getClass() != TilePos.class) return false;
-        int x = p.x() & 15, y = p.y() & 15, z = p.z() & 15;
+                || pos.getClass() != TilePos.class) return false;
+        int x = pos.x() & 15, y = pos.y() & 15, z = pos.z() & 15;
         if (x == 0
                 || x == 15
                 || y == 0
                 || y == 15
                 || z == 0
                 || z == 15
-                || p.y() < 0
-                || p.y() + 1 >= world.getHeightBlocks()) return false;
+                || pos.y() < 0
+                || pos.y() + 1 >= world.getHeightBlocks()) return false;
         ChunkCache cache = (ChunkCache) world;
-        if (!cache.isChunkLoaded(p)) return false;
-        Chunk chunk = cache.getChunk(p);
+        if (!cache.isChunkLoaded(pos)) return false;
+        Chunk chunk = cache.getChunk(pos);
         if (chunk.getClass() != Chunk.class) return false;
-        ChunkSection section = chunk.getSection(p.y() >> 4);
+        ChunkSection section = chunk.getSection(pos.y() >> 4);
         if (section.getClass() != ChunkSection.class || section.blocks == null || section.blocks.length != 4096)
             return false;
         short[] ids = section.blocks;
         int i = (y << 8) | (z << 4) | x;
-        int current = ids[i] & 0x3fff;
+        int current = ids[i] & BlockCells.ID_MASK;
         if (current == 0) return false;
         Block<?> block = source.block;
         if (block.getClass() != Block.class
@@ -99,17 +100,17 @@ abstract class BuriedMixin {
                                 | (ids[i + 16] ^ current)
                                 | (ids[i - 256] ^ current)
                                 | (ids[i + 256] ^ current))
-                        & 0x3fff)
+                        & BlockCells.ID_MASK)
                 == 0;
         if (same) return source.forceCullSelf || CubeModels.opaque(block);
         CubeModels.Cache c = CubeModels.cache();
         c.ready(CubeModels.epoch());
-        return c.isOpaque(ids[i - 1] & 0x3fff)
-                && c.isOpaque(ids[i + 1] & 0x3fff)
-                && c.isOpaque(ids[i - 16] & 0x3fff)
-                && c.isOpaque(ids[i + 16] & 0x3fff)
-                && c.isOpaque(ids[i - 256] & 0x3fff)
-                && c.isOpaque(ids[i + 256] & 0x3fff);
+        return c.isOpaque(ids[i - 1] & BlockCells.ID_MASK)
+                && c.isOpaque(ids[i + 1] & BlockCells.ID_MASK)
+                && c.isOpaque(ids[i - 16] & BlockCells.ID_MASK)
+                && c.isOpaque(ids[i + 16] & BlockCells.ID_MASK)
+                && c.isOpaque(ids[i - 256] & BlockCells.ID_MASK)
+                && c.isOpaque(ids[i + 256] & BlockCells.ID_MASK);
     }
 
     @Redirect(

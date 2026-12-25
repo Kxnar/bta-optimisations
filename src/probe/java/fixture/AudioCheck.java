@@ -48,7 +48,7 @@ final class AudioCheck {
         throw new AssertionError("audio worker exited");
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         var system = SoundEngine.getSoundSystem();
         if (system == null || !"null".equals(System.getenv("ALSOFT_DRIVERS")))
             throw new AssertionError("isolated mixer required");
@@ -87,7 +87,7 @@ final class AudioCheck {
         if (entries.size() < 4) throw new AssertionError("missing effect fixtures");
         var trace = new Checks();
         var selected = new ArrayList<>(entries.values()).subList(0, 4);
-        var engine = mc.sndManager;
+        var engine = minecraft.sndManager;
         boolean muted = (Boolean) Scenario.field(engine, "muted");
         List<String> ids = new ArrayList<>();
         try {

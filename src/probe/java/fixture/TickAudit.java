@@ -33,10 +33,10 @@ public final class TickAudit {
         }
     }
 
-    static void verify(Minecraft mc) throws Exception {
+    static void verify(Minecraft minecraft) throws Exception {
         var digest = MessageDigest.getInstance("SHA-256");
-        var world = mc.currentWorld;
-        var player = mc.thePlayer;
+        var world = minecraft.currentWorld;
+        var player = minecraft.thePlayer;
         double x = player.x;
         Field seed = World.class.getDeclaredField("updateLCG");
         seed.setAccessible(true);

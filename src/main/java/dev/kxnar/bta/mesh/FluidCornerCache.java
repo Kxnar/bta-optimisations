@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.BlockLogicFluid;
 import net.minecraft.core.block.Blocks;
@@ -68,8 +69,9 @@ public final class FluidCornerCache {
         for (int row = 0; row < 3; row++)
             for (int col = 0; col < 3; col++) {
                 int offset = (row << 4) + col;
-                if ((below.blocks[start + offset] & 0x3fff) != id
-                        || above.blocks != null && (above.blocks[upper + offset] & 0x3fff) != 0) return false;
+                if ((below.blocks[start + offset] & BlockCells.ID_MASK) != id
+                        || above.blocks != null && (above.blocks[upper + offset] & BlockCells.ID_MASK) != 0)
+                    return false;
                 weights[row * 3 + col] = CONTRIBUTION[
                         metadata == null ? 0 : metadata.get((x & 15) + col - 1, y & 15, (z & 15) + row - 1) & 15];
             }

@@ -2,6 +2,7 @@ package dev.kxnar.bta.mesh;
 
 import static dev.kxnar.bta.mesh.PaddedSection.*;
 
+import dev.kxnar.bta.world.BlockCells;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -37,7 +38,7 @@ public final class CubeModels {
     }
 
     public static void invalidate() {
-        MeshScheduler.halt();
+        MeshScheduler.stopAll();
         epoch++;
     }
 
@@ -85,22 +86,22 @@ public final class CubeModels {
             return previous == null ? face : previous;
         }
 
-        final byte[] kind = new byte[16384];
-        final Shape[] shapes = new Shape[16384];
-        final BlockModel<?>[] models = new BlockModel<?>[16384];
-        final byte[] layer = new byte[16384];
-        final byte[] cullable = new byte[16384];
+        final byte[] kind = new byte[BlockCells.ID_COUNT];
+        final Shape[] shapes = new Shape[BlockCells.ID_COUNT];
+        final BlockModel<?>[] models = new BlockModel<?>[BlockCells.ID_COUNT];
+        final byte[] layer = new byte[BlockCells.ID_COUNT];
+        final byte[] cullable = new byte[BlockCells.ID_COUNT];
         /** TILE, HOLLOW and FOREIGN. */
-        final byte[] flags = new byte[16384];
+        final byte[] flags = new byte[BlockCells.ID_COUNT];
 
         static final byte TILE = 1, HOLLOW = 2, FOREIGN = 4;
         /** What the block does to the light of the faces around it. */
-        final byte[] traits = new byte[16384];
+        final byte[] traits = new byte[BlockCells.ID_COUNT];
 
         static final byte SOLID = 1, OPAQUE = 2, INTERIOR = 4, DARK = 8, LEAFY = 16, MYSTERY = 32;
         boolean mysteries;
         /** Blocks with the same positive number are one body of fluid. WALL covers the sides and the bottom of any fluid. */
-        final byte[] fluid = new byte[16384];
+        final byte[] fluid = new byte[BlockCells.ID_COUNT];
 
         static final byte WALL = -1;
         private final ArrayList<Object> fluids = new ArrayList<>();
@@ -232,9 +233,9 @@ public final class CubeModels {
     }
 
     /** Blocks and models from other mods may keep state of their own, so they stay on the game thread. */
-    private static boolean known(Object o) {
-        if (o == null) return false;
-        String name = o.getClass().getName();
+    private static boolean known(Object object) {
+        if (object == null) return false;
+        String name = object.getClass().getName();
         return name.startsWith("net.minecraft.") || name.startsWith("org.useless.dragonfly.");
     }
 

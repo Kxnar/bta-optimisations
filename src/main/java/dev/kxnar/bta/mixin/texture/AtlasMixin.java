@@ -129,21 +129,22 @@ abstract class AtlasMixin {
     }
 
     @Redirect(method = "init", at = @At(value = "INVOKE", target = "Ljava/awt/Graphics2D;dispose()V"), allow = 1)
-    private void opt$endLayer(Graphics2D g) {
+    private void opt$endLayer(Graphics2D graphics) {
         opt$atlasPixels = null;
         opt$fastRgb = null;
-        g.dispose();
+        graphics.dispose();
     }
 
     @Redirect(
             method = "init",
             at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;getRGB(IIII[III)[I"),
             allow = 1)
-    private int[] opt$readSub(BufferedImage image, int sx, int sy, int w, int h, int[] dst, int off, int scansize) {
+    private int[] opt$readSub(
+            BufferedImage image, int sx, int sy, int width, int height, int[] dst, int off, int scansize) {
         if (sx == 0
                 && sy == 0
                 && off == 0
-                && scansize == w
+                && scansize == width
                 && image.getClass() == BufferedImage.class
                 && image.getType() == BufferedImage.TYPE_INT_ARGB) {
             var raster = image.getRaster();
@@ -155,17 +156,17 @@ abstract class AtlasMixin {
                     && raster.getSampleModelTranslateY() == 0) {
                 int stride = sp.getScanlineStride();
                 int[] src = db.getData();
-                if (stride == w && src.length >= w * h) {
-                    System.arraycopy(src, 0, dst, 0, w * h);
+                if (stride == width && src.length >= width * height) {
+                    System.arraycopy(src, 0, dst, 0, width * height);
                     return dst;
                 }
-                if (stride >= w && src.length >= (h - 1) * stride + w) {
-                    for (int y = 0; y < h; y++) System.arraycopy(src, y * stride, dst, y * w, w);
+                if (stride >= width && src.length >= (height - 1) * stride + width) {
+                    for (int y = 0; y < height; y++) System.arraycopy(src, y * stride, dst, y * width, width);
                     return dst;
                 }
             }
         }
-        return image.getRGB(sx, sy, w, h, dst, off, scansize);
+        return image.getRGB(sx, sy, width, height, dst, off, scansize);
     }
 
     // For opaque/cutout icons (all alpha 0 or 255), SRC_OVER onto blank TYPE_INT_ARGB is
@@ -175,9 +176,10 @@ abstract class AtlasMixin {
             method = "init",
             at = @At(value = "INVOKE", target = "Ljava/awt/image/BufferedImage;setRGB(IIII[III)V"),
             allow = 1)
-    private void opt$stageSub(BufferedImage sub, int sx, int sy, int w, int h, int[] rgb, int off, int scansize) {
-        if (opt$atlasPixels != null && sx == 0 && sy == 0 && off == 0 && scansize == w) {
-            int n = w * h;
+    private void opt$stageSub(
+            BufferedImage sub, int sx, int sy, int width, int height, int[] rgb, int off, int scansize) {
+        if (opt$atlasPixels != null && sx == 0 && sy == 0 && off == 0 && scansize == width) {
+            int n = width * height;
             boolean exactDirect = true;
             for (int i = 0; i < n; i++) {
                 int a = rgb[i] & 0xFF000000;
@@ -188,13 +190,13 @@ abstract class AtlasMixin {
             }
             if (exactDirect) {
                 opt$fastRgb = rgb;
-                opt$fastW = w;
-                opt$fastH = h;
+                opt$fastW = width;
+                opt$fastH = height;
                 return;
             }
         }
         opt$fastRgb = null;
-        sub.setRGB(sx, sy, w, h, rgb, off, scansize);
+        sub.setRGB(sx, sy, width, height, rgb, off, scansize);
     }
 
     @Redirect(
@@ -205,7 +207,7 @@ abstract class AtlasMixin {
                             target =
                                     "Ljava/awt/Graphics2D;drawImage(Ljava/awt/Image;IILjava/awt/image/ImageObserver;)Z"),
             allow = 1)
-    private boolean opt$blitSub(Graphics2D g, Image img, int x, int y, ImageObserver obs) {
+    private boolean opt$blitSub(Graphics2D graphics, Image img, int x, int y, ImageObserver obs) {
         int[] src = opt$fastRgb;
         int[] dst = opt$atlasPixels;
         if (src != null
@@ -215,11 +217,11 @@ abstract class AtlasMixin {
                 && x + opt$fastW <= opt$atlasWidth
                 && y + opt$fastH <= opt$atlasHeight) {
             opt$fastRgb = null;
-            int w = opt$fastW, h = opt$fastH, aw = opt$atlasWidth;
-            for (int row = 0; row < h; row++) {
-                int sOff = row * w;
+            int width = opt$fastW, height = opt$fastH, aw = opt$atlasWidth;
+            for (int row = 0; row < height; row++) {
+                int sOff = row * width;
                 int dOff = (y + row) * aw + x;
-                for (int col = 0; col < w; col++) {
+                for (int col = 0; col < width; col++) {
                     int px = src[sOff + col];
                     if ((px >>> 24) != 0) dst[dOff + col] = px;
                 }
@@ -228,7 +230,7 @@ abstract class AtlasMixin {
         }
         if (src != null && img instanceof BufferedImage sub) sub.setRGB(0, 0, opt$fastW, opt$fastH, src, 0, opt$fastW);
         opt$fastRgb = null;
-        return g.drawImage(img, x, y, obs);
+        return graphics.drawImage(img, x, y, obs);
     }
 
     @Redirect(

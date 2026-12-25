@@ -59,7 +59,7 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
 
     public boolean offer(E value) {
         changed();
-        if (value instanceof Chunk c) places.merge(key(c.pos.x, c.pos.z), 1, Integer::sum);
+        if (value instanceof Chunk chunk) places.merge(key(chunk.pos.x, chunk.pos.z), 1, Integer::sum);
         entries.add(value);
         counts.merge(value, 1, Integer::sum);
         return true;
@@ -69,7 +69,7 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
         changed();
         written();
         E entry = entries.poll();
-        if (entry instanceof Chunk c) writing = key(c.pos.x, c.pos.z);
+        if (entry instanceof Chunk chunk) writing = key(chunk.pos.x, chunk.pos.z);
         if (entry != null) counts.compute(entry, (k, count) -> count == 1 ? null : count - 1);
         return entry;
     }
@@ -114,9 +114,9 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
         for (E queued : entries) {
             if (!paired.hasNext()) break;
             if (paired.next() != world) continue;
-            Chunk c = (Chunk) queued;
-            if (build) positions.put(key(c.pos.x, c.pos.z), c);
-            if (c.pos.x == x && c.pos.z == z) {
+            Chunk chunk = (Chunk) queued;
+            if (build) positions.put(key(chunk.pos.x, chunk.pos.z), chunk);
+            if (chunk.pos.x == x && chunk.pos.z == z) {
                 if (!build) return true;
                 match = true;
             }

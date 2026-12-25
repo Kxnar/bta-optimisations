@@ -47,11 +47,11 @@ final class TerrainViews {
         ImageIO.write(frame, "png", new File(name + ".png"));
     }
 
-    static void run(Minecraft mc) throws Exception {
-        var w = mc.currentWorld;
-        var dirty = (List<?>) Scenario.field(mc.renderGlobal, "dirtyChunks");
+    static void run(Minecraft minecraft) throws Exception {
+        var w = minecraft.currentWorld;
+        var dirty = (List<?>) Scenario.field(minecraft.renderGlobal, "dirtyChunks");
         var pos = new TilePos();
-        int width = mc.gameWindow.getWidthPixels(), height = mc.gameWindow.getHeightPixels();
+        int width = minecraft.gameWindow.getWidthPixels(), height = minecraft.gameWindow.getHeightPixels();
         var pixels = BufferUtils.createByteBuffer(width * height * 4);
         var hash = MessageDigest.getInstance("SHA-256");
         var original = GameSettings.FOV.value;
@@ -78,19 +78,19 @@ final class TerrainViews {
                 int yaw = pass == 5 ? 180 : pass == 1 ? 45 : 0;
                 double x = pass == 1 ? 12.5 : 4.5, z = pass == 5 ? 12.5 : 4.5;
                 int pitch = pass == 3 ? 78 : 22;
-                mc.thePlayer.moveTo(x, 118, z, yaw, pitch);
-                mc.thePlayer.yRotO = yaw;
-                mc.thePlayer.xRotO = pitch;
-                mc.renderGlobal.resortChunks((int) Math.floor(x), 118, (int) Math.floor(z));
+                minecraft.thePlayer.moveTo(x, 118, z, yaw, pitch);
+                minecraft.thePlayer.yRotO = yaw;
+                minecraft.thePlayer.xRotO = pitch;
+                minecraft.renderGlobal.resortChunks((int) Math.floor(x), 118, (int) Math.floor(z));
                 while (w.updatingLighting()) if (System.nanoTime() > deadline) throw new AssertionError("pad light");
                 int attempts = 0;
                 while (!dirty.isEmpty()) {
-                    mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
+                    minecraft.renderGlobal.updateDirtyChunks(minecraft.activeCamera);
                     if (++attempts > 4096 || System.nanoTime() > deadline)
                         throw new AssertionError("pad build " + pass + " left=" + dirty.size());
                 }
                 for (int frame = 0; frame < 17; frame++) {
-                    Checks.settle(mc);
+                    Checks.settle(minecraft);
                     GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                     hash.update(pixels);
                     if (frame == 0 || frame == 16) {
@@ -100,22 +100,23 @@ final class TerrainViews {
                     }
                 }
                 if (pass == 4) {
-                    var renderer = mc.renderer;
+                    var renderer = minecraft.renderer;
                     var screen = new ScreenPhotoMode();
-                    int tick = mc.thePlayer.tickCount;
-                    System.out.println("FIXTURE photo input tick=" + tick + " body=" + mc.thePlayer.yBodyRot + " walk="
-                            + mc.thePlayer.walkAnimPos + " speed=" + mc.thePlayer.walkAnimSpeed);
+                    int tick = minecraft.thePlayer.tickCount;
+                    System.out.println(
+                            "FIXTURE photo input tick=" + tick + " body=" + minecraft.thePlayer.yBodyRot + " walk="
+                                    + minecraft.thePlayer.walkAnimPos + " speed=" + minecraft.thePlayer.walkAnimSpeed);
                     try {
-                        mc.displayScreen(screen);
-                        if (!(mc.renderer instanceof PhotoModeRenderer photo))
+                        minecraft.displayScreen(screen);
+                        if (!(minecraft.renderer instanceof PhotoModeRenderer photo))
                             throw new AssertionError("photo renderer");
                         int effects = Boolean.getBoolean("fixture.allEffects") ? PhotoModeRenderer.shaders.length : 2;
                         for (int effect = 0; effect < effects; effect++) {
                             if (effect != 0) photo.next();
                             // MobRenderer.getLimbPitch uses tickCount + partialTick.
                             // No simulation runs inside this render-only fixture.
-                            mc.thePlayer.tickCount = 64 + effect * 23;
-                            Checks.settle(mc);
+                            minecraft.thePlayer.tickCount = 64 + effect * 23;
+                            Checks.settle(minecraft);
                             GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                             hash.update(pixels);
                             save(pixels, width, height, "photo-" + effect);
@@ -123,10 +124,10 @@ final class TerrainViews {
                                     + HexFormat.of().formatHex(hash.digest()));
                         }
                     } finally {
-                        mc.thePlayer.tickCount = tick;
-                        mc.displayScreen(null);
+                        minecraft.thePlayer.tickCount = tick;
+                        minecraft.displayScreen(null);
                     }
-                    if (mc.renderer != renderer) throw new AssertionError("photo restore");
+                    if (minecraft.renderer != renderer) throw new AssertionError("photo restore");
                 }
             }
             if (Boolean.getBoolean("fixture.allEffects")) {
@@ -134,16 +135,16 @@ final class TerrainViews {
                 // use WorldRenderer.tick, independent of the world clock.
                 var timer = WorldRenderer.class.getDeclaredField("tick");
                 timer.setAccessible(true);
-                int saved = timer.getInt(mc.worldRenderer);
+                int saved = timer.getInt(minecraft.worldRenderer);
                 // RenderGlobal integrates wind independently of precipitation.
                 // Use identical non-zero displacement at both interpolation endpoints.
                 String[] cloud = {"lastCloudOffsetX", "cloudOffsetX", "lastCloudOffsetZ", "cloudOffsetZ"};
                 float[] sample = {53.25f, 54.5f, -15.5f, -16.75f}, prior = new float[4];
                 var fields = new Field[4];
                 for (int i = 0; i < 4; i++) {
-                    fields[i] = mc.renderGlobal.getClass().getDeclaredField(cloud[i]);
+                    fields[i] = minecraft.renderGlobal.getClass().getDeclaredField(cloud[i]);
                     fields[i].setAccessible(true);
-                    prior[i] = fields[i].getFloat(mc.renderGlobal);
+                    prior[i] = fields[i].getFloat(minecraft.renderGlobal);
                 }
                 System.out.println(
                         "FIXTURE wind prior=" + Arrays.toString(prior) + " sample=" + Arrays.toString(sample));
@@ -159,14 +160,14 @@ final class TerrainViews {
                         Weathers.OVERWORLD_SNOW,
                         Weathers.OVERWORLD_FOG);
                 try {
-                    mc.thePlayer.moveTo(4.5, 118, 4.5, 0, -12);
-                    mc.thePlayer.yRotO = 0;
-                    mc.thePlayer.xRotO = -12;
-                    timer.setInt(mc.worldRenderer, 137);
-                    for (int i = 0; i < 4; i++) fields[i].setFloat(mc.renderGlobal, sample[i]);
+                    minecraft.thePlayer.moveTo(4.5, 118, 4.5, 0, -12);
+                    minecraft.thePlayer.yRotO = 0;
+                    minecraft.thePlayer.xRotO = -12;
+                    timer.setInt(minecraft.worldRenderer, 137);
+                    for (int i = 0; i < 4; i++) fields[i].setFloat(minecraft.renderGlobal, sample[i]);
                     for (int i = 0; i < variants.size(); i++) {
                         wm.overrideWeather(variants.get(i), next, 1200L, 1, 1);
-                        Checks.settle(mc);
+                        Checks.settle(minecraft);
                         GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                         save(pixels, width, height, "weather-view-" + i);
                         hash.update(pixels);
@@ -175,11 +176,11 @@ final class TerrainViews {
                     }
                     if (Boolean.getBoolean("fixture.hudTrial")) {
                         wm.overrideWeather(variants.get(0), next, 1200L, 1, 1);
-                        hud(mc, width, height, pixels);
+                        hud(minecraft, width, height, pixels);
                     }
                 } finally {
-                    for (int i = 0; i < 4; i++) fields[i].setFloat(mc.renderGlobal, prior[i]);
-                    timer.setInt(mc.worldRenderer, saved);
+                    for (int i = 0; i < 4; i++) fields[i].setFloat(minecraft.renderGlobal, prior[i]);
+                    timer.setInt(minecraft.worldRenderer, saved);
                     wm.overrideWeather(previous, next, duration, strength, power);
                     wm.overrideWeather(current, next, duration, strength, power);
                 }
@@ -189,29 +190,29 @@ final class TerrainViews {
         }
     }
 
-    private static void hud(Minecraft mc, int width, int height, ByteBuffer pixels) throws Exception {
+    private static void hud(Minecraft minecraft, int width, int height, ByteBuffer pixels) throws Exception {
         var oldFont = GameSettings.FONT.value;
         var oldFps = GameSettings.FPS_IN_OVERLAY.value;
         var oldVignette = GameSettings.VIGNETTE.value;
-        var oldDebug = mc.lingDebugFPS;
-        var world = mc.currentWorld;
+        var oldDebug = minecraft.lingDebugFPS;
+        var world = minecraft.currentWorld;
         var hash = MessageDigest.getInstance("SHA-256");
         try {
             GameSettings.FPS_IN_OVERLAY.value = true;
             GameSettings.VIGNETTE.value = false;
-            mc.thePlayer.moveTo(4.5, 114, 4.5, 0, 0);
-            mc.thePlayer.yRotO = mc.thePlayer.xRotO = 0;
+            minecraft.thePlayer.moveTo(4.5, 114, 4.5, 0, 0);
+            minecraft.thePlayer.yRotO = minecraft.thePlayer.xRotO = 0;
             for (int i = 1; i <= 7; i++) DenseScene.sign(world, i, 114, 9, false);
             var sign = (TileEntitySign) world.getTileEntity(new TilePos(4, 114, 9));
             while (world.updatingLighting()) {}
-            for (int i = 0; i < 24; i++) Checks.settle(mc);
+            for (int i = 0; i < 24; i++) Checks.settle(minecraft);
             String original = null;
             for (int i = 0; i < 7; i++) {
-                mc.lingDebugFPS = i == 2 ? "83 fps" : "431 fps";
+                minecraft.lingDebugFPS = i == 2 ? "83 fps" : "431 fps";
                 GameSettings.FONT.value = i == 3 ? Fonts.MONOSPACE : oldFont;
                 sign.signText[0] = i == 4 ? "edited" : "Row 4/9";
                 sign.lineBeingEdited = i == 5 ? 0 : -1;
-                Checks.settle(mc);
+                Checks.settle(minecraft);
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 save(pixels, width, height, "hud-live-" + i);
                 hash.update(pixels);
@@ -225,25 +226,25 @@ final class TerrainViews {
             // the same glyphs as three independent submissions.
             String separate = null;
             for (int i = 0; i < 2; i++) {
-                Checks.settle(mc);
-                mc.worldRenderer.setupScaledResolution();
+                Checks.settle(minecraft);
+                minecraft.worldRenderer.setupScaledResolution();
                 GLRenderer.disableState(State.DEPTH_TEST);
-                mc.hudIngame.drawRect(0, 0, 220, 50, 0xff000000);
-                if (i == 1) mc.font.startDrawingDeferred();
+                minecraft.hudIngame.drawRect(0, 0, 220, 50, 0xff000000);
+                if (i == 1) minecraft.font.startDrawingDeferred();
                 GameSettings.FONT.value = Fonts.DEFAULT;
-                mc.font.render("first", 5, 14).call();
+                minecraft.font.render("first", 5, 14).call();
                 GameSettings.FONT.value = Fonts.UNICODE;
-                mc.font.render("water", 50, 14).call();
+                minecraft.font.render("water", 50, 14).call();
                 GameSettings.FONT.value = Fonts.DEFAULT;
-                mc.font.render("last", 110, 14).call();
+                minecraft.font.render("last", 110, 14).call();
                 if (i == 1) {
-                    var font = (FontRendererDefault) mc.font;
+                    var font = (FontRendererDefault) minecraft.font;
                     var ranges = (List<?>) Scenario.field(font.getTessellator(), "renderRanges");
                     if (ranges.size() != 6
                             || !ranges.get(2).equals(5)
                             || !ranges.get(4).equals(5))
                         throw new AssertionError("missing mixed texture ranges " + ranges);
-                    mc.font.draw(0);
+                    minecraft.font.draw(0);
                 }
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 save(pixels, width, height, "font-pages-" + i);
@@ -261,7 +262,7 @@ final class TerrainViews {
             boolean debug = GameSettings.SHOW_DEBUG_SCREEN.value;
             try {
                 GameSettings.SHOW_DEBUG_SCREEN.value = true;
-                Checks.settle(mc);
+                Checks.settle(minecraft);
                 GameSettings.SHOW_DEBUG_SCREEN.value = false;
                 key.bind(
                         new InputDevice() {
@@ -287,7 +288,7 @@ final class TerrainViews {
                         },
                         1);
                 if (!key.isPressed()) throw new AssertionError("atlas test binding");
-                Checks.settle(mc);
+                Checks.settle(minecraft);
                 GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
                 save(pixels, width, height, "hud-atlas");
                 // Fluid, clock, animated pack and instrument cells can have
@@ -298,7 +299,7 @@ final class TerrainViews {
                 String previous = System.getProperty("btaopt.audit.stockHud");
                 try {
                     System.setProperty("btaopt.audit.stockHud", "true");
-                    Checks.settle(mc);
+                    Checks.settle(minecraft);
                 } finally {
                     if (previous == null) System.clearProperty("btaopt.audit.stockHud");
                     else System.setProperty("btaopt.audit.stockHud", previous);
@@ -316,7 +317,7 @@ final class TerrainViews {
             GameSettings.FONT.value = oldFont;
             GameSettings.FPS_IN_OVERLAY.value = oldFps;
             GameSettings.VIGNETTE.value = oldVignette;
-            mc.lingDebugFPS = oldDebug;
+            minecraft.lingDebugFPS = oldDebug;
         }
     }
 }

@@ -2,457 +2,390 @@ package dev.kxnar.bta.pacing;
 
 import dev.kxnar.bta.world.ChunkStreamer;
 import java.util.concurrent.locks.LockSupport;
-import net.minecraft.client.entity.player.PlayerLocal;
-import net.minecraft.core.entity.Entity;
 import net.minecraft.core.util.debug.Debug;
 
 /**
- * BTA does a whole tick within one frame, which then takes several times as long
- * as the others. Here only the start of a tick does, up to where the player has
- * moved. The rest is done a little at a time between the frames that follow.
+ * Cuts the long part of a tick into slices with frames in between, so that no frame waits for a whole tick.
  *
- * It is the same code in the same order: it runs on a thread of its own, but only
- * while the game thread stands still, and may stop between two entities, chunks or
- * the like. Whatever a tick still owes is done before the next one starts, and
- * before the world is saved or left. If there are few frames there are few stops.
+ * A tick runs on a thread of its own, but never at the same time as the game thread. The two take turns:
+ * the game thread hands over its turn in {@link #runSlice} and sleeps, and the tick gives it back at the next
+ * {@link #yieldPoint} once its time is up. To the rest of the game, both are the game thread, see
+ * {@link #logicalThread}. BTA's code calls {@link #yieldPoint} from the places listed in PausesMixin.
+ *
+ * {@link TickBacklog} decides when ticks begin, and {@link LateTickView} what to show of the world while one
+ * is under way.
  */
 public final class TickSlicer {
     private TickSlicer() {}
 
     /** An entity knows which tick last moved it. */
-    public interface Moved {
-        int btaopt$moved();
+    public interface TickStamped {
+        int btaopt$lastTick();
 
-        void btaopt$moved(int tick);
+        void btaopt$lastTick(int tick);
     }
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.slices");
-    /** How far into a tick its work should be done. */
-    private static final double DONE = Double.parseDouble(System.getProperty("btaopt.slices.done", "0.85"));
+
+    // ---- How long a slice may take, in nanoseconds.
+
+    /** How far into its 50 ms a tick should be done. */
+    private static final double TARGET_PROGRESS = Double.parseDouble(System.getProperty("btaopt.slices.done", "0.85"));
     /** Less than this is not worth waking the other thread for. */
-    private static final long LEAST = 150_000;
+    private static final long MIN_SLICE_NANOS = 150_000;
     /**
-     * A slice takes no longer than this, or than half of a frame if frames are long. With a fixed limit a
-     * long tick would not end before the next one is due when there are few frames.
+     * The first slice takes at least this, and later ones no more than the next line says, or than half of
+     * a frame if frames are long. With a fixed limit a long tick would not end before the next one is due
+     * when there are few frames.
      */
-    private static final long FIRST_SLICE = 2_000_000, MAX_SLICE = 2_500_000, TAIL_SLICE = 3_000_000;
-    /** While another tick waits, and for each that does. */
-    private static final long NEXT_SLICE = 2_500_000,
-            LATE_SLICE = 500_000,
-            MOST_SLICE = 4_000_000,
-            CATCH_SLICE = 6_000_000;
+    private static final long FIRST_SLICE_NANOS = 2_000_000;
 
-    private static final int GAME = 0, TICK = 1;
-    private static Thread game, other;
+    private static final long MAX_SLICE_NANOS = 2_500_000;
+    /** For the last frame before the next tick is due. */
+    private static final long LAST_SLICE_NANOS = 3_000_000;
+
+    /** While another tick waits for this one, with a bit more for each that does. */
+    private static final long OVERDUE_SLICE_NANOS = 2_500_000;
+
+    private static final long EXTRA_PER_OVERDUE_TICK_NANOS = 500_000;
+    private static final long MAX_OVERDUE_SLICE_NANOS = 4_000_000;
+    /** The limit if ticks cannot keep up otherwise. */
+    private static final long CATCH_UP_SLICE_NANOS = 6_000_000;
+
+    /** Until the tick is done. Still far from an overflow when the current time is added. */
+    private static final long NO_LIMIT = Long.MAX_VALUE / 2;
+
+    /** Frames that take longer than this say nothing about the usual ones. */
+    private static final long LONG_FRAME_NANOS = 16_000_000;
+    /** Ticks that take longer than this say nothing about the usual ones. */
+    private static final long LONG_TICK_NANOS = 20_000_000;
+
+    // ---- The two threads.
+
+    private static final int GAME_THREAD = 0, TICK_THREAD = 1;
+    private static Thread gameThread, tickThread;
+    /** Whose turn it is. Writing it publishes everything below, which belongs to whoever has the turn. */
     private static volatile int turn;
-    // Everything below belongs to whoever has the turn.
-    private static Runnable rest, errand;
-    private static Throwable failure, refused;
-    private static long until;
-    private static boolean running, fresh, free;
-    private static int tick;
-    private static Object player;
-    private static long last, pace = 16_000_000, spent, expected;
-    private static long ticks, pieces, longest;
+
+    /** The tick that is under way, or null. */
+    private static Runnable currentTick;
+    /** Something that the tick wants the game thread to do for it. */
+    private static Runnable gameThreadTask;
+    /** What the tick, or a task it asked for, has thrown. */
+    private static Throwable tickFailure, taskFailure;
+
+    /** When the tick has to give the turn back. */
+    private static long sliceEnd;
+
+    private static boolean sliceRunning;
+    /** The tick has begun in this frame. */
+    private static boolean firstSlice;
+    /** This slice goes on until the tick is done. */
+    private static boolean finishing;
+    /** The tick gave its turn back because a column it needs is missing. */
+    private static boolean waitingForChunk;
+
+    private static int tickNumber;
+    private static long tickStart;
+    /** The player who must have moved before the tick may stop for the first time, or null. */
+    private static Object tickingPlayer;
+
+    private static boolean playerMoved;
+    /** Parts of the tick that are not done yet. */
+    static boolean entitiesPending, blockEntitiesPending, clockPending, particlesPending;
+    /** {@link ChunkStreamer#noDemand} as the tick left it. */
+    private static boolean tickNoDemand;
+
+    // ---- Measured, for the budget.
+
+    /** How long a tick lasts by the clock. */
+    private static long tickLength = 50_000_000;
+
+    private static long lastFrame, averageFrameNanos = LONG_FRAME_NANOS;
+    private static long spentThisTick, expectedTickNanos;
+
+    // ---- For the statistics.
+
+    private static long tickCount, sliceCount, longestSlice, chunkWaits;
     /** Nanoseconds in all slices, and in the first ones of each tick. */
-    public static long total, starts;
+    private static long totalNanos, firstSlicesNanos;
 
-    /** What a tick has not come to yet. */
-    private static boolean entities, tiles, clock, particles;
-
-    public static boolean on() {
+    public static boolean enabled() {
         return !OFF;
     }
 
     /** The current thread, or the game thread if that has lent its turn to this one. */
-    public static Thread self() {
-        var t = Thread.currentThread();
-        return t == other ? game : t;
+    public static Thread logicalThread() {
+        var current = Thread.currentThread();
+        return current == tickThread ? gameThread : current;
     }
 
     /** Whether this is a tick on its own thread. It cannot use the window or OpenGL. */
-    public static boolean away() {
-        return other != null && Thread.currentThread() == other;
+    public static boolean onTickThread() {
+        return tickThread != null && Thread.currentThread() == tickThread;
     }
 
     // ---- The game thread.
 
-    /** Begins the rest of a tick. It goes on at least until this player has moved. */
-    public static void begin(Runnable work, Object first) {
+    /** Begins the rest of a tick. The first slice goes on at least until this player has moved. */
+    public static void begin(Runnable tickBody, Object player) {
         finish();
-        if (other == null) {
-            game = Thread.currentThread();
-            other = new Thread(null, TickSlicer::run, "BTA tick", 16 << 20, false);
-            other.setDaemon(true);
-            other.start();
-        }
-        if (first instanceof Entity e) {
-            baseX = e.x;
-            baseY = e.y;
-            baseZ = e.z;
-            strideX = e.x - e.xo;
-            strideY = e.y - e.yo;
-            strideZ = e.z - e.zo;
-        }
-        tick++;
-        ticks++;
-        begun = System.nanoTime();
-        rest = work;
-        quiet = false;
-        player = first;
-        free = first == null;
-        entities = tiles = clock = particles = true;
-        spent = 0;
-        fresh = true;
-        long firstBudget = budget(0);
-        lend(LoadingScreenHold.down() ? firstBudget : Math.min(firstBudget, Math.max(FIRST_SLICE, pace / 2)));
+        if (tickThread == null) startTickThread();
+        LateTickView.tickBegins(player);
+        tickNumber++;
+        tickCount++;
+        tickStart = System.nanoTime();
+        currentTick = tickBody;
+        tickNoDemand = false;
+        tickingPlayer = player;
+        playerMoved = player == null;
+        entitiesPending = blockEntitiesPending = clockPending = particlesPending = true;
+        spentThisTick = 0;
+        firstSlice = true;
+        long budget = sliceBudget(0);
+        if (!LoadingScreenHold.down()) budget = Math.min(budget, Math.max(FIRST_SLICE_NANOS, averageFrameNanos / 2));
+        runSlice(budget);
     }
 
-    private static long begun;
-    /** Between two frames: every part of a tick that has not ended began after this time. */
-    public static long idleSince() {
-        return rest != null ? begun : System.nanoTime();
+    private static void startTickThread() {
+        gameThread = Thread.currentThread();
+        tickThread = new Thread(null, TickSlicer::tickThreadLoop, "BTA tick", 16 << 20, false);
+        tickThread.setDaemon(true);
+        tickThread.start();
     }
 
-    /** Between two frames. */
+    /** Between two frames: goes on with the tick. */
     public static void slice(float partialTicks, float ticksPerSecond) {
         long now = System.nanoTime();
-        pace += (Math.min(now - last, 16_000_000) - pace) / 8;
-        last = now;
-        length = (long) (1e9 / ticksPerSecond);
-        if (rest != null && !fresh) lend(budget(partialTicks));
-        fresh = false;
+        averageFrameNanos += (Math.min(now - lastFrame, LONG_FRAME_NANOS) - averageFrameNanos) / 8;
+        lastFrame = now;
+        tickLength = (long) (1e9 / ticksPerSecond);
+        if (currentTick != null && !firstSlice) runSlice(sliceBudget(partialTicks));
+        firstSlice = false;
     }
 
-    private static long length = 50_000_000;
-
-    /** Ticks whose time has come, but which have not begun. The original does no more than ten at once either. */
-    private static int owed;
-
-    private static long held;
-    /** New ones in the last frame, and when nothing was owed last. */
-    private static int before;
-
-    private static long since;
-    /** After this long it is not one long frame that the world has to make up for: the machine is too slow. */
-    private static final long CATCH_UP = 1_500_000_000;
-
-    /**
-     * How many ticks to begin in this frame, of which {@code due} are new. After a long frame the
-     * original does all that it missed in the next one, which then takes long as well. This
-     * begins one per frame, and none before the last one is done, unless the world stays behind.
-     * None begin either while the player's surroundings are not {@code ready}.
-     */
-    public static int due(int due, boolean ours, boolean ready) {
-        if (OFF || !ours) {
-            due += owed;
-            owed = before = 0;
-            return Math.min(due, 10);
+    /** How long the next slice may take. {@code progress} is how much of the time until the next tick has passed. */
+    private static long sliceBudget(float progress) {
+        int overdue = TickBacklog.overdueTicks();
+        if (overdue > 0) {
+            if (LoadingScreenHold.down()) return LAST_SLICE_NANOS * (1 + overdue);
+            if (TickBacklog.tooSlow()) return Math.min(CATCH_UP_SLICE_NANOS, LAST_SLICE_NANOS * (1 + overdue));
+            return Math.max(
+                    Math.min(MAX_OVERDUE_SLICE_NANOS, OVERDUE_SLICE_NANOS + EXTRA_PER_OVERDUE_TICK_NANOS * overdue),
+                    Math.min(CATCH_UP_SLICE_NANOS, averageFrameNanos / 2));
         }
-        owed = Math.min(owed + due, 10);
-        int usual = Math.min(due, before);
-        before = due;
-        if (owed == 0) {
-            since = System.nanoTime();
-            return 0;
-        }
-        boolean slow = System.nanoTime() - since > CATCH_UP;
-        // The clock drops what it owes beyond ten, so by then a tick begins in any case and waits for what it needs.
-        if (rest != null && (starved || owed < (slow ? 4 : 10)) || !ready && owed < 10) {
-            held++;
-            return 0;
-        }
-        // If there are several in every frame then there have to be.
-        int now = Math.max(Math.max(1, usual), slow ? owed - 3 : 0);
-        owed -= now;
-        return now;
+        double framesLeft = (TARGET_PROGRESS - progress) * tickLength / Math.max(averageFrameNanos, 500_000);
+        if (framesLeft <= 1) return LAST_SLICE_NANOS;
+        // More to do than last time: do not leave it all to the end.
+        long workLeft = Math.max(expectedTickNanos - spentThisTick, expectedTickNanos / 4);
+        return Math.min(Math.max(MAX_SLICE_NANOS, averageFrameNanos / 2), Math.max(MIN_SLICE_NANOS, (long)
+                (workLeft / framesLeft)));
+    }
+
+    /** Runs whatever is left of the last tick. */
+    public static void finish() {
+        if (currentTick != null && !sliceRunning) runSlice(NO_LIMIT);
     }
 
     /** Whether the last tick has not ended yet. */
-    public static boolean busy() {
-        return rest != null;
+    public static boolean tickUnfinished() {
+        return currentTick != null;
     }
 
-    /** Whether the world is behind the clock. Nothing moves on until it has caught up. */
-    public static boolean behind() {
-        return owed > 0 || rest != null && !free;
+    /** Whether the tick under way has yet to move the player. */
+    static boolean playerStillToMove() {
+        return currentTick != null && !playerMoved;
     }
 
-    // ---- Where the player is while the world is behind the clock. A tick that comes late moves the
-    // player to where the clock says they are, so until then the camera goes on as in the last one.
-    // Standing still and then leaping there is what looks like a stutter, however short the frames are.
-
-    /** Where the player was before the tick that has begun, and how far the one before had moved them. */
-    private static double baseX, baseY, baseZ, strideX, strideY, strideZ;
-
-    private static double aheadX, aheadY, aheadZ;
-    private static float over;
-    /** Ticks to go on for at most. With collisions, blocks as well, or the camera could look into a wall. */
-    private static final double FLYING = 3, WALKING = 0.22;
-
-    /** When the game last read the clock that {@code part} is from, which was before the ticks of this frame. */
-    public static long read;
-
-    private static final RefreshBeat BEAT = new RefreshBeat();
-
-    /**
-     * After the ticks of a frame, right before it is drawn. {@code part} is how far the clock was into
-     * a tick when the frame began. Ticks take a different time in every frame, so this counts it in.
-     * With {@code vsync} it is the time of the refresh that will show this frame.
-     * Returns how far to show the world between two ticks, at most 1.
-     */
-    public static float settle(Entity self, float part, boolean vsync) {
-        over = 0;
-        aheadX = aheadY = aheadZ = 0;
-        if (OFF || self == null) return part;
-        boolean moving = rest != null && !free;
-        long now = System.nanoTime();
-        if (vsync) now = BEAT.time(now);
-        // Without the patch of the clock nobody knows when it was read.
-        double passed = read == 0 ? 0 : Math.max(-1, Math.min(1, (now - read) / (double) length));
-        double at = Math.max(0, (moving ? owed + 1 : owed) + part + passed);
-        if (at <= 1) return (float) at;
-        if (!moving) {
-            baseX = self.x;
-            baseY = self.y;
-            baseZ = self.z;
-            strideX = self.x - self.xo;
-            strideY = self.y - self.yo;
-            strideZ = self.z - self.zo;
-        }
-        double way = Math.max(Math.abs(strideX), Math.max(Math.abs(strideY), Math.abs(strideZ)));
-        double far = Math.min(FLYING, at - 1);
-        // Somebody who goes this far in a tick has been put there.
-        if (way > 30) far = 0;
-        else if (!self.hasNoPhysics() && way * far > WALKING) far = WALKING / way;
-        over = (float) far;
-        aheadX = baseX + strideX * far - self.x;
-        aheadY = baseY + strideY * far - self.y;
-        aheadZ = baseZ + strideZ * far - self.z;
-        return 1;
+    static boolean waitingForChunk() {
+        return waitingForChunk;
     }
 
-    /** What to add to the place of the player and of a camera on them. */
-    public static double aheadX() {
-        return aheadX;
+    static long tickLength() {
+        return tickLength;
     }
 
-    public static double aheadY() {
-        return aheadY;
+    /** Between two frames: every part of a tick that has not ended began after this time. */
+    public static long idleSince() {
+        return currentTick != null ? tickStart : System.nanoTime();
     }
 
-    public static double aheadZ() {
-        return aheadZ;
-    }
-    /** For how a walking player's head and hand move. */
-    public static float sway(float part) {
-        return part + Math.min(over, 0.5f);
-    }
-
-    private static long budget(float done) {
-        // The next tick is waiting for this one.
-        if (owed > 0) {
-            if (LoadingScreenHold.down()) return TAIL_SLICE * (1 + owed);
-            if (System.nanoTime() - since > CATCH_UP) return Math.min(CATCH_SLICE, TAIL_SLICE * (1 + owed));
-            return Math.max(Math.min(MOST_SLICE, NEXT_SLICE + LATE_SLICE * owed), Math.min(CATCH_SLICE, pace / 2));
-        }
-        double frames = (DONE - done) * length / Math.max(pace, 500_000);
-        if (frames <= 1) return TAIL_SLICE;
-        // More to do than last time: do not leave it all to the end.
-        long left = Math.max(expected - spent, expected / 4);
-        return Math.min(Math.max(MAX_SLICE, pace / 2), Math.max(LEAST, (long) (left / frames)));
-    }
-
-    /** Whatever the last tick still owes. */
-    public static void finish() {
-        if (rest != null && !running) lend(FOREVER);
-    }
-
-    private static final long FOREVER = Long.MAX_VALUE / 2;
-    private static boolean hasty, starved;
-
-    /** Whether a tick may let frames pass while it waits for something that other threads prepare. */
-    public static boolean patient() {
-        return away() && !hasty;
-    }
-
-    /**
-     * Lets the game draw a frame in the middle of a tick, which cannot go on before a column is
-     * finished. Unlike {@link #pause} this may be anywhere in it, so the game thread must not use
-     * what World keeps for collisions.
-     */
-    public static void starve() {
-        starved = true;
-        starves++;
-        back();
-        wait(TICK);
-        starved = false;
-    }
-
-    private static long starves;
-
-    /** {@link ChunkStreamer#noDemand} of the tick. */
-    private static boolean quiet;
-
-    private static void lend(long budget) {
+    /** Hands the turn to the tick, and does what it asks for, until it gives the turn back for good. */
+    private static void runSlice(long budget) {
         long start = System.nanoTime();
-        until = start + budget;
-        hasty = budget == FOREVER;
-        running = true;
+        sliceEnd = start + budget;
+        finishing = budget == NO_LIMIT;
+        sliceRunning = true;
         // What the frame does without must not be missing in a tick.
-        boolean calm = ChunkStreamer.noDemand;
-        ChunkStreamer.noDemand = quiet;
+        boolean frameNoDemand = ChunkStreamer.noDemand;
+        ChunkStreamer.noDemand = tickNoDemand;
         Debug.push("slice");
-        var frame = Debug.currentProfiler;
-        clocks(true, frame);
+        var frameProfile = Debug.currentProfiler;
+        enterTickProfile(frameProfile);
         try {
             for (; ; ) {
-                turn = TICK;
-                LockSupport.unpark(other);
-                while (turn != GAME) LockSupport.park(TickSlicer.class);
-                var task = errand;
+                turn = TICK_THREAD;
+                LockSupport.unpark(tickThread);
+                awaitTurn(GAME_THREAD);
+                var task = gameThreadTask;
                 if (task == null) break;
-                errand = null;
+                gameThreadTask = null;
                 try {
                     task.run();
-                } catch (Throwable t) {
-                    refused = t;
+                } catch (Throwable thrown) {
+                    taskFailure = thrown;
                 }
             }
         } finally {
-            running = false;
-            quiet = ChunkStreamer.noDemand;
-            ChunkStreamer.noDemand = calm;
-            clocks(false, frame);
+            sliceRunning = false;
+            tickNoDemand = ChunkStreamer.noDemand;
+            ChunkStreamer.noDemand = frameNoDemand;
+            leaveTickProfile(frameProfile);
             Debug.pop();
         }
         long took = System.nanoTime() - start;
-        spent += took;
-        total += took;
-        if (fresh) starts += took;
-        pieces++;
-        longest = Math.max(longest, took);
-        if (rest != null) return;
-        entities = tiles = clock = particles = false;
-        player = null;
-        long clamped = Math.min(spent, 20_000_000L);
-        expected += (clamped - expected) / (clamped > expected ? 4 : 8);
-        var t = failure;
-        failure = null;
-        if (t != null) TickSlicer.<RuntimeException>raise(t);
+        spentThisTick += took;
+        totalNanos += took;
+        if (firstSlice) firstSlicesNanos += took;
+        sliceCount++;
+        longestSlice = Math.max(longestSlice, took);
+        if (currentTick == null) tickEnded();
     }
 
-    // BTA's profiler has one stack, which each frame starts afresh. A tick that
-    // has stopped keeps its part, with all clocks in it standing still.
-    private static Debug.Profiler ground, section;
+    private static void tickEnded() {
+        entitiesPending = blockEntitiesPending = clockPending = particlesPending = false;
+        tickingPlayer = null;
+        long spent = Math.min(spentThisTick, LONG_TICK_NANOS);
+        // Adapts faster to more work than to less.
+        expectedTickNanos += (spent - expectedTickNanos) / (spent > expectedTickNanos ? 4 : 8);
+        var thrown = tickFailure;
+        tickFailure = null;
+        if (thrown != null) TickSlicer.<RuntimeException>rethrow(thrown);
+    }
 
-    private static void clocks(boolean go, Debug.Profiler frame) {
-        if (section == null) ground = section = frame;
+    // ---- BTA's profiler has one stack, which each frame starts afresh. A tick that has stopped keeps its part of
+    // the stack, with all clocks in it standing still.
+
+    /** Where the tick is in its part of the stack, and what that part stands on. Null between ticks. */
+    private static Debug.Profiler tickProfile, tickProfileBase;
+
+    private static void enterTickProfile(Debug.Profiler frameProfile) {
+        if (tickProfile == null) tickProfileBase = tickProfile = frameProfile;
         long now = System.nanoTime();
-        if (!go) section = Debug.currentProfiler;
-        for (var p = section; p != null && p != ground; p = p.parent) {
-            if (!go) p.time += now - p.startTime;
-            p.startTime = now;
-        }
-        Debug.currentProfiler = go ? section : frame;
-        if (!go && rest == null) section = null;
+        for (var part = tickProfile; part != null && part != tickProfileBase; part = part.parent) part.startTime = now;
+        Debug.currentProfiler = tickProfile;
     }
 
+    private static void leaveTickProfile(Debug.Profiler frameProfile) {
+        long now = System.nanoTime();
+        tickProfile = Debug.currentProfiler;
+        for (var part = tickProfile; part != null && part != tickProfileBase; part = part.parent) {
+            part.time += now - part.startTime;
+            part.startTime = now;
+        }
+        Debug.currentProfiler = frameProfile;
+        if (currentTick == null) tickProfile = null;
+    }
+
+    /** Throws a checked exception as well, as the game would have without slices. */
     @SuppressWarnings("unchecked")
-    private static <T extends Throwable> void raise(Throwable t) throws T {
-        throw (T) t;
+    private static <T extends Throwable> void rethrow(Throwable thrown) throws T {
+        throw (T) thrown;
     }
 
     // ---- The tick.
 
-    private static void run() {
+    private static void tickThreadLoop() {
         for (; ; ) {
-            wait(TICK);
+            awaitTurn(TICK_THREAD);
             try {
-                rest.run();
-            } catch (Throwable t) {
-                failure = t;
+                currentTick.run();
+            } catch (Throwable thrown) {
+                tickFailure = thrown;
             }
-            rest = null;
-            back();
+            currentTick = null;
+            giveTurnBack();
         }
     }
 
-    private static void back() {
-        turn = GAME;
-        LockSupport.unpark(game);
+    private static void giveTurnBack() {
+        turn = GAME_THREAD;
+        LockSupport.unpark(gameThread);
     }
 
-    private static void wait(int whose) {
-        while (turn != whose) LockSupport.park(TickSlicer.class);
+    private static void awaitTurn(int thread) {
+        while (turn != thread) LockSupport.park(TickSlicer.class);
     }
 
     /** A tick may stop here. Nothing it holds may come from a pool, and no lock. */
-    public static void pause() {
-        if (System.nanoTime() < until || Thread.currentThread() != other) return;
-        if (!free) {
-            if (entities && ((Moved) player).btaopt$moved() != tick) return;
-            free = true;
+    public static void yieldPoint() {
+        if (System.nanoTime() < sliceEnd || Thread.currentThread() != tickThread) return;
+        if (!playerMoved) {
+            if (entitiesPending && ((TickStamped) tickingPlayer).btaopt$lastTick() != tickNumber) return;
+            playerMoved = true;
         }
-        back();
-        wait(TICK);
+        giveTurnBack();
+        awaitTurn(TICK_THREAD);
+    }
+
+    /** Whether a tick may let frames pass while it waits for something that other threads prepare. */
+    public static boolean mayWaitAcrossFrames() {
+        return onTickThread() && !finishing;
+    }
+
+    /**
+     * Lets the game draw a frame in the middle of a tick, which cannot go on before a column is
+     * finished. Unlike {@link #yieldPoint} this may be anywhere in it, so the game thread must not use
+     * what World keeps for collisions.
+     */
+    public static void waitOneFrame() {
+        waitingForChunk = true;
+        chunkWaits++;
+        giveTurnBack();
+        awaitTurn(TICK_THREAD);
+        waitingForChunk = false;
     }
 
     /** Has the game thread do something that a tick must not do itself, and waits for it. */
-    public static void errand(Runnable task) {
-        errand = task;
-        back();
-        wait(TICK);
-        var t = refused;
-        refused = null;
-        if (t != null) TickSlicer.<RuntimeException>raise(t);
+    public static void runOnGameThread(Runnable task) {
+        gameThreadTask = task;
+        giveTurnBack();
+        awaitTurn(TICK_THREAD);
+        var thrown = taskFailure;
+        taskFailure = null;
+        if (thrown != null) TickSlicer.<RuntimeException>rethrow(thrown);
     }
 
-    public static int tick() {
-        return tick;
+    /** For {@link TickStamped}. */
+    public static int tickNumber() {
+        return tickNumber;
     }
+
+    // What the tick has got to. Without slices these are called on the game thread, and nothing is ever pending.
 
     public static void entitiesDone() {
-        if (away()) entities = false;
+        if (onTickThread()) entitiesPending = false;
     }
 
-    public static void tilesDone() {
-        if (away()) tiles = false;
+    public static void blockEntitiesDone() {
+        if (onTickThread()) blockEntitiesPending = false;
     }
 
     public static void clockDone() {
-        if (away()) clock = false;
+        if (onTickThread()) clockPending = false;
     }
 
-    // ---- How far between two ticks to show things. What has yet to move goes on
-    // as it did in the last tick, or it would stand still for a frame or two and
-    // then jump. That is seldom far off, and this tick begins where that one ended.
+    // ---- Statistics.
 
-    public static float entity(Object entity, float part) {
-        // Beyond the last tick, part is 1. The player has to stay in front of the camera.
-        if (entities && ((Moved) entity).btaopt$moved() != tick) return 1 + Math.min(part, 0.3f);
-        return over == 0 ? part : 1 + (entity instanceof PlayerLocal ? over : Math.min(over, 0.3f));
-    }
-
-    public static float tile(float part) {
-        return tiles ? 1 + Math.min(part, 0.3f) : part + Math.min(over, 0.3f);
-    }
-
-    public static float particle(float part) {
-        return particles ? 1 + part : part + Math.min(over, 1);
-    }
-    /** For what shows the age of a particle together with the place of something else. */
-    public static boolean late() {
-        return particles && !away();
-    }
-    /** The sun and all that depends on it. */
-    public static float clock(float part) {
-        return clock && part > 0 && !away() ? 1 : part;
+    /** Nanoseconds in all slices so far. */
+    public static long totalNanos() {
+        return totalNanos;
     }
 
     public static String stats() {
-        return "SLICES ticks=" + ticks + " pieces=" + pieces + " first_us=" + starts / 1000 / Math.max(ticks, 1)
-                + " expected_us=" + expected / 1000 + " longest_us=" + longest / 1000 + " held=" + held + " starved="
-                + starves;
+        return "SLICES ticks=" + tickCount + " pieces=" + sliceCount + " first_us="
+                + firstSlicesNanos / 1000 / Math.max(tickCount, 1) + " expected_us=" + expectedTickNanos / 1000
+                + " longest_us=" + longestSlice / 1000 + " held=" + TickBacklog.heldBackCount() + " starved="
+                + chunkWaits;
     }
 }

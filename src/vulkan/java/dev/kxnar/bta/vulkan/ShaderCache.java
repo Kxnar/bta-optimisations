@@ -21,7 +21,7 @@ final class ShaderCache {
     private static final int LIMIT = 256 << 10;
     static int hits, misses;
 
-    static long module(MemoryStack s, String source, int kind, String name) {
+    static long module(MemoryStack stack, String source, int kind, String name) {
         var dir = StartupCacheLoader.gameDirOrNull();
         var page = dir == null || Boolean.getBoolean("btaopt.disable.shaderCache")
                 ? null
@@ -34,8 +34,8 @@ final class ShaderCache {
                         FORMAT + kind + "/" + name,
                         source.getBytes(StandardCharsets.UTF_8));
         byte[] cached = page == null ? null : page.read();
-        var out = s.mallocLong(1);
-        var info = VkShaderModuleCreateInfo.calloc(s).sType$Default();
+        var out = stack.mallocLong(1);
+        var info = VkShaderModuleCreateInfo.calloc(stack).sType$Default();
         if (cached != null && cached.length >= 20 && cached.length % 4 == 0) {
             ByteBuffer code = MemoryUtil.memAlloc(cached.length);
             try {

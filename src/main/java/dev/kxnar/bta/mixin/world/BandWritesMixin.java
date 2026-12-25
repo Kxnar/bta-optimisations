@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.world;
 
+import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.RandomTickBands;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.Chunk;
@@ -26,8 +27,9 @@ abstract class BandWritesMixin {
     // Mark before mutation. Exceptions and removals can only leave redundant checks.
     @Inject(method = "setBlockId", at = @At("HEAD"), allow = 1)
     private void opt$place(ChunkSectionTilePosc cell, int id, CallbackInfo ci) {
-        if (!(chunk instanceof RandomTickBands mask) || mask.btaopt$bands() == -1L || !Blocks.shouldTick[id & 0x3fff])
-            return;
+        if (!(chunk instanceof RandomTickBands mask)
+                || mask.btaopt$bands() == -1L
+                || !Blocks.shouldTick[id & BlockCells.ID_MASK]) return;
         if (cell == null || cell.getClass() != ChunkSectionTilePos.class) mask.btaopt$include(15L << (yPosition * 4));
         else mask.btaopt$include(1L << (yPosition * 4 + (cell.y() >> 2)));
     }

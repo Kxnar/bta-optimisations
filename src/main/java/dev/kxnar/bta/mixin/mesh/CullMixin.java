@@ -39,7 +39,7 @@ abstract class CullMixin {
                                         "Lnet/minecraft/client/render/tessellator/TessellatorTerrainImpl$TerrainVertexConfig;enable(II)V"))
         private void opt$view(float t, CallbackInfo ci) {
             VisibleSections.MAIN.look(Minecraft.getMinecraft().currentWorld, renderPos.x, renderPos.y, renderPos.z);
-            MeshScheduler.reveal();
+            MeshScheduler.updateVisibility();
         }
     }
 }

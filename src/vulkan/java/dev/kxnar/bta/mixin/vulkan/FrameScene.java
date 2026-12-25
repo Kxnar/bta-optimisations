@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin.vulkan;
 
-import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.pacing.LateTickView;
 import dev.kxnar.bta.vulkan.ActorRecorder;
 import dev.kxnar.bta.vulkan.FrameStats;
 import dev.kxnar.bta.vulkan.FrameSubmitter;
@@ -46,12 +46,12 @@ abstract class FrameScene implements GameFrame.Hooks {
     public boolean zooming;
 
     @Shadow
-    private float getFOVModifier(float t, boolean view) {
+    private float getFOVModifier(float partialTick, boolean view) {
         throw new AssertionError();
     }
 
     @Shadow
-    private float getZoomedFOV(float fov, float t) {
+    private float getZoomedFOV(float fov, float partialTick) {
         throw new AssertionError();
     }
 
@@ -66,12 +66,12 @@ abstract class FrameScene implements GameFrame.Hooks {
     private float zoomProgress;
 
     @Shadow
-    private Matrix4f hurtCameraEffect(Matrix4f view, float t) {
+    private Matrix4f hurtCameraEffect(Matrix4f view, float partialTick) {
         throw new AssertionError();
     }
 
     @Shadow
-    private Matrix4f setupViewBobbing(Matrix4f view, float t, boolean hand) {
+    private Matrix4f setupViewBobbing(Matrix4f view, float partialTick, boolean hand) {
         throw new AssertionError();
     }
 
@@ -81,28 +81,28 @@ abstract class FrameScene implements GameFrame.Hooks {
     @Unique
     private GameFrame opt$frame;
 
-    public float frameFov(float t) {
-        float fov = getFOVModifier(t, true);
-        return zooming ? getZoomedFOV(fov, t) : fov;
+    public float frameFov(float partialTick) {
+        float fov = getFOVModifier(partialTick, true);
+        return zooming ? getZoomedFOV(fov, partialTick) : fov;
     }
 
-    public void frameWeather(Minecraft mc, float t) {
-        opt$weather.draw(mc, tick, t, random);
+    public void frameWeather(Minecraft minecraft, float partialTick) {
+        opt$weather.draw(minecraft, tick, partialTick, random);
     }
 
-    public float handFov(float t) {
-        float fov = getFOVModifier(t, false);
-        if (zooming) return getZoomedFOV(fov, t);
+    public float handFov(float partialTick) {
+        float fov = getFOVModifier(partialTick, false);
+        if (zooming) return getZoomedFOV(fov, partialTick);
         zoomProgress = 0;
         return fov;
     }
 
-    public void hurt(Matrix4f view, float t) {
-        hurtCameraEffect(view, t);
+    public void hurt(Matrix4f view, float partialTick) {
+        hurtCameraEffect(view, partialTick);
     }
 
-    public void bob(Matrix4f view, float t, boolean hand) {
-        setupViewBobbing(view, t, hand);
+    public void bob(Matrix4f view, float partialTick, boolean hand) {
+        setupViewBobbing(view, partialTick, hand);
     }
 
     @Unique
@@ -112,9 +112,9 @@ abstract class FrameScene implements GameFrame.Hooks {
     }
 
     @Inject(method = "renderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$world(float t, long end, CallbackInfo ci) {
+    private void opt$world(float partialTick, long end, CallbackInfo ci) {
         if (opt$scene().busy()) return;
-        opt$scene().world(t, end);
+        opt$scene().world(partialTick, end);
         ci.cancel();
     }
 
@@ -129,13 +129,13 @@ abstract class FrameScene implements GameFrame.Hooks {
                                 shift = At.Shift.AFTER),
                 allow = 1)
         private void opt$submit(CallbackInfo ci) {
-            Minecraft mc = (Minecraft) (Object) this;
-            if (mc.currentWorld != null
-                    && mc.currentScreen == null
-                    && !mc.skipRenderWorld
+            Minecraft minecraft = (Minecraft) (Object) this;
+            if (minecraft.currentWorld != null
+                    && minecraft.currentScreen == null
+                    && !minecraft.skipRenderWorld
                     && !GameSettings.ENABLE_VSYNC.value
                     && GameSettings.CUSTOM_FPS_LIMIT.value == 0
-                    && FrameSubmitter.useful(mc)) OpenGlOnVulkan.submitFrame();
+                    && FrameSubmitter.useful(minecraft)) OpenGlOnVulkan.submitFrame();
         }
     }
 
@@ -290,57 +290,59 @@ abstract class FrameScene implements GameFrame.Hooks {
         @Shadow
         public List<TileEntity> renderableTileEntities;
 
-        public void frameActors(Minecraft mc, ICamera eye, float t) {
+        public void frameActors(Minecraft minecraft, ICamera eye, float partialTick) {
             if (noEntityRenderFrames > 0) {
                 noEntityRenderFrames--;
                 return;
             }
             var entities = EntityRendererDispatcher.instance;
             var tiles = TileEntityRenderDispatcher.instance;
-            tiles.cacheActiveRenderInfo(eye, t);
-            entities.cacheActiveRenderInfo(eye, t);
+            tiles.cacheActiveRenderInfo(eye, partialTick);
+            entities.cacheActiveRenderInfo(eye, partialTick);
             renderedEntities = culledEntities = 0;
-            double x = eye.getX(t), y = eye.getY(t), z = eye.getZ(t);
+            double x = eye.getX(partialTick), y = eye.getY(partialTick), z = eye.getZ(partialTick);
             TileEntityRenderDispatcher.renderPosX = EntityRendererDispatcher.renderPosX = x;
             TileEntityRenderDispatcher.renderPosY = EntityRendererDispatcher.renderPosY = y;
             TileEntityRenderDispatcher.renderPosZ = EntityRendererDispatcher.renderPosZ = z;
             var actors = world.getLoadedEntityList();
             totalEntities = actors.size();
             var mesh = GLRenderer.getTessellator();
-            var point = eye.getPosition(t);
+            var point = eye.getPosition(partialTick);
             var frustum = eye.getFrustum();
-            var vehicle = mc.thePlayer.vehicle;
+            var vehicle = minecraft.thePlayer.vehicle;
             float distScale = GameSettings.ENTITY_RENDER_DISTANCE.value;
             int maxY = world.getHeightBlocks() - 1;
-            var hiddenCam = mc.activeCamera instanceof EntityCamera c && !c.showPlayer() ? c.mob : null;
+            var hiddenCam =
+                    minecraft.activeCamera instanceof EntityCamera camera && !camera.showPlayer() ? camera.mob : null;
             for (int i = 0; i < world.weatherEffects.size(); i++) {
-                var e = world.weatherEffects.get(i);
+                var entity = world.weatherEffects.get(i);
                 renderedEntities++;
-                if ((e.shouldRender(point, 1.0) && frustum.isVisible(e.bb, t)) || vehicle == e)
-                    ActorRecorder.actor(entities, mesh, e, t);
+                if ((entity.shouldRender(point, 1.0) && frustum.isVisible(entity.bb, partialTick)) || vehicle == entity)
+                    ActorRecorder.actor(entities, mesh, entity, partialTick);
             }
             // Test and emit in place. A renderer is allowed to mutate entities
             // later in this list. The camera's own vehicle always draws.
             for (int i = 0; i < actors.size(); i++) {
-                var e = actors.get(i);
-                if (e == hiddenCam) continue;
+                var entity = actors.get(i);
+                if (entity == hiddenCam) continue;
                 EntityRenderer model = null;
-                if (vehicle != e) {
-                    if (!e.shouldRender(point, distScale)) continue;
-                    if (!e.ignoreFrustumCheck) {
-                        model = entities.getRenderer(e);
-                        if (!frustum.isVisible(model.entityViewBox(e), t)) continue;
+                if (vehicle != entity) {
+                    if (!entity.shouldRender(point, distScale)) continue;
+                    if (!entity.ignoreFrustumCheck) {
+                        model = entities.getRenderer(entity);
+                        if (!frustum.isVisible(model.entityViewBox(entity), partialTick)) continue;
                     }
                 }
-                int row = Math.max(0, Math.min(MathHelper.floor(e.y), maxY));
-                if (vehicle != e && !world.isBlockLoaded(MathHelper.floor(e.x), row, MathHelper.floor(e.z))) continue;
+                int row = Math.max(0, Math.min(MathHelper.floor(entity.y), maxY));
+                if (vehicle != entity
+                        && !world.isBlockLoaded(MathHelper.floor(entity.x), row, MathHelper.floor(entity.z))) continue;
                 renderedEntities++;
-                ActorRecorder.actor(model != null ? model : entities.getRenderer(e), mesh, e, t);
+                ActorRecorder.actor(model != null ? model : entities.getRenderer(entity), mesh, entity, partialTick);
             }
             FrameStats.mark(FrameStats.TILES);
             double vx = tiles.viewLerpPosX, vy = tiles.viewLerpPosY, vz = tiles.viewLerpPosZ;
             double maxDist = 4096.0 * distScale;
-            float tileT = TickSlicer.tile(t);
+            float tileT = LateTickView.blockEntity(partialTick);
             for (int i = 0, n = renderableTileEntities.size(); i < n; i++) {
                 var tile = renderableTileEntities.get(i);
                 if (tile.getDistanceFrom(vx, vy, vz) <= maxDist)
@@ -359,12 +361,12 @@ abstract class FrameScene implements GameFrame.Hooks {
         @Final
         private TessellatorParticleShader shaderParticleTessellator;
 
-        public void frameParticles(ICamera eye, float t, boolean lit) {
+        public void frameParticles(ICamera eye, float partialTick, boolean lit) {
             var layer = particles[lit ? 1 : 0];
             if (lit) {
                 if (layer.isEmpty()) return;
-                double x = eye.getX(t), y = eye.getY(t), z = eye.getZ(t);
-                for (int i = 0; i < layer.size(); i++) layer.get(i).renderLit(t, x, y, z);
+                double x = eye.getX(partialTick), y = eye.getY(partialTick), z = eye.getZ(partialTick);
+                for (int i = 0; i < layer.size(); i++) layer.get(i).renderLit(partialTick, x, y, z);
                 return;
             }
             GLRenderer.pushFrame();
@@ -377,9 +379,9 @@ abstract class FrameScene implements GameFrame.Hooks {
             GLRenderer.enableState(State.DEPTH_TEST);
             GLRenderer.setDepthFunc(CompareFunc.LESS);
             var mesh = shaderParticleTessellator;
-            mesh.setupParticleValues(eye, t);
+            mesh.setupParticleValues(eye, partialTick);
             if (!layer.isEmpty()) {
-                double x = eye.getX(t), y = eye.getY(t), z = eye.getZ(t);
+                double x = eye.getX(partialTick), y = eye.getY(partialTick), z = eye.getZ(partialTick);
                 double radius = GameSettings.PARTICLE_RENDER_DISTANCE.value * 16.0;
                 mesh.setTranslation(-x, -y, -z);
                 mesh.startDrawingParticles();
@@ -387,7 +389,7 @@ abstract class FrameScene implements GameFrame.Hooks {
                     var p = layer.get(i);
                     double dx = p.x - x, dy = p.y - y, dz = p.z - z;
                     if (dx * dx + dy * dy + dz * dz > radius * radius) continue;
-                    p.render(mesh, TickSlicer.particle(t));
+                    p.render(mesh, LateTickView.particle(partialTick));
                 }
                 mesh.drawParticles();
             }

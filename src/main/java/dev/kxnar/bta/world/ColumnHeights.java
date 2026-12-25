@@ -20,7 +20,7 @@ public final class ColumnHeights {
                         y = (y & ~15) - 1;
                         continue;
                     }
-                    int id = cells == null ? 0 : cells[((y & 15) << 8) | column] & 0x3fff;
+                    int id = BlockCells.id(cells, ((y & 15) << 8) | column);
                     if (opacity[id] != 0) break;
                     y--;
                 }
@@ -38,12 +38,12 @@ public final class ColumnHeights {
                 for (int y = 255; y > 0; --y) {
                     ChunkSection section = sections[y >> 4];
                     int index = ((y & 15) << 8) | column;
-                    int id = section.blocks == null ? 0 : section.blocks[index] & 0x3fff;
+                    int id = BlockCells.id(section.blocks, index);
                     level -= opacity[id];
                     // Dark cells retain their previous bytes, including block light.
                     if (level <= 0) break;
-                    if (section.lightData == null) section.lightData = ChunkMemoryPool.page(true);
-                    else if (SharedLightPages.unchanged(section, LightLayer.Sky, level)) continue;
+                    if (section.lightData == null) section.lightData = ChunkMemoryPool.takePage(true);
+                    else if (SharedLightPages.alreadyHas(section, LightLayer.Sky, level)) continue;
                     section.lightData[index] = LightIndexHelper.setSkyLight(section.lightData[index], level);
                 }
             }
