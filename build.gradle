@@ -181,7 +181,7 @@ test {
 }
 
 tasks.register('runGame', JavaExec) {
-    description = 'Starts the game with the mod, in run/. Settings: --args, or -Dbtaopt.NAME=VALUE in jvmArgs.'
+    description = 'Starts the game with the mod, in run/. Settings: -Dbtaopt.NAME=VALUE.'
     dependsOn jar
     File game = file('run')
     File modJar = jar.archiveFile.get().asFile
@@ -190,7 +190,7 @@ tasks.register('runGame', JavaExec) {
     args '--gameDir', game.path, '--username', 'Developer'
     workingDir = game
     jvmArgs '-Xmx2g'
-    systemProperties System.properties.findAll { it.key.toString().startsWith('btaopt.') }
+    systemProperties System.properties.findAll { it.key.toString().startsWith('btaopt.') || it.key.toString().startsWith('mixin.') }
     File resources = new File(instance, 'minecraft/resources')
     doFirst {
         new File(game, 'mods').mkdirs()

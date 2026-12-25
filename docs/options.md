@@ -55,21 +55,18 @@ Use `-Dbtaopt.<key>=<value>` as a JVM argument or add `<key>=<value>` to the set
 |---|---|
 | `caves=fast` | Skip sections behind solid ground before the GPU tests them. Single-pixel gaps between blocks can show sky instead of a cave. |
 | `colours=fast` | Apply colour correction and gamma in fewer passes. Colour values can differ from BTA by one or two levels out of 255. |
-| `greedy=true` | Merge neighbouring faces with the same light. Some pixels at block edges differ from BTA. |
 | `disable.occlusion=true` | With `caves=fast`, draw sections behind walls. |
 | `disable.probes=true` | Skip GPU visibility tests. |
 | `disable.ground=true` | Use BTA's terrain shader in Vulkan. |
-| `disable.neutralPost=true` | Use BTA's general post-processing shaders in Vulkan. |
 | `disable.curve=true` | With `colours=fast`, apply gamma in a separate pass. |
 | `disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. Already the default in single player with tick slicing. |
 | `disable.recorder=true` | Record Vulkan commands on the game thread. |
 | `disable.shaderCache=true` | Recompile Vulkan shaders at startup. |
 | `disable.recipes=true` | Do not remember Vulkan pipelines between sessions. |
 | `disable.sharedLight=true` | Allocate a separate light page per section. |
-| `columnBytes=66000` | Initial GPU terrain allocation in bytes per visible column. |
 | `disable.apart=true` | Disable the large-buffer allocation workaround for AMD integrated GPUs. |
 
-`caves=fast`, `colours=fast` and `greedy=true` trade exact rendering for speed and are off by default. See the [measured gains](performance.md#24-december-2026).
+`caves=fast` and `colours=fast` trade exact rendering for speed and are off by default. See the [measured gains](performance.md#24-december-2026).
 
 </details>
 
@@ -91,9 +88,10 @@ Use `-Dbtaopt.<key>=<value>` as a JVM argument or add `<key>=<value>` to the set
 
 | Property | Effect |
 |---|---|
-| `disable.NAME=true` | Disable a patch by name, e.g. `disable.FontInitMixin=true`. Dependent patches are disabled together. |
+| `disable.NAME=true` | Disable a patch by name, e.g. `disable.RandomTicksMixin=true`. Dependent patches are disabled together. |
 | `trace=true` | Log skipped patches at startup and chunk pipeline state once per second. |
-| `audit=true` | Cross-check results against BTA at runtime. Significant overhead. |
+| `audit=true` | Cross-check results against BTA at runtime, and print at exit how often each was compared. Significant overhead. |
+| `pairs=true` | Allows `tools/bench.py --pairs` to draw a picture without the shortcuts of the terrain renderer. |
 | `vkProfile=true` | Measure GPU and Vulkan submission times. |
 
 </details>

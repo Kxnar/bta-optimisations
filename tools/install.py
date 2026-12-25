@@ -32,9 +32,9 @@ def create(game, destination):
         folder = stage / 'minecraft/mods'
         folder.mkdir()
         shutil.copyfile(game.mod, folder/game.mod.name)
-        java = shutil.which('java') if os.name == 'nt' else '/usr/lib/jvm/java-17-openjdk/bin/java'
+        java = shutil.which('java')
         if not java:
-            raise FileNotFoundError('Java 17 must be on PATH')
+            raise FileNotFoundError('Java must be on PATH')
         (stage/'instance.cfg').write_text(
             '[General]\nInstanceType=OneSix\nname=BTA Optimisations\n'
             'OverrideMemory=true\nMinMemAlloc=512\nMaxMemAlloc=2048\n'

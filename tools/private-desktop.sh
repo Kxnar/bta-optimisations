@@ -19,7 +19,7 @@ sway=$!
 trap 'kill "$sway" 2>/dev/null || true; wait "$sway" || true; rm -r -- "$runtime"' EXIT
 
 for _ in {1..150}; do
-    if [[ $(wc -l <"$runtime/ready" 2>/dev/null) == 2 ]]; then
+    if [[ -f $runtime/ready && $(wc -l <"$runtime/ready") == 2 ]]; then
         set -a
         # shellcheck disable=SC1091
         . "$runtime/ready"

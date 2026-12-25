@@ -39,7 +39,7 @@ Everything is in `src/main/java/dev/kxnar/bta`. Start with the class in bold.
 | `mesh` | **`MeshScheduler`** decides which sections need a new mesh, and `SectionMesher` builds one. |
 | `vulkan` | **`VulkanRenderer`** has the parts of the renderer. `OpenGlOnVulkan` takes the game's OpenGL calls, and `TerrainRenderer` draws the blocks. |
 | `pacing` | **`TickSlicer`** spreads a tick over several frames, so that frames come evenly. |
-| `entity`, `texture`, `audio`, `ui` | Small independent improvements. |
+| `entity`, `texture`, `audio` | Small independent improvements. |
 | `cache` | `CacheFile` keeps results between sessions. |
 | `mixin` | The patches, in folders with the same names as above. |
 
@@ -65,7 +65,7 @@ This adds a call at the end of `ParticleEngine.tick`.
 - **Names.** Private things that we add to a class of BTA begin with `opt$`. Methods for the rest of the mod begin with `btaopt$` and are in an interface, for example `ChunkHooks`. To use one, cast the object to the interface.
 - **The list** of all patches is `btaopt.mixins.json`. Those for Vulkan are in `PatchGroups` instead, as they only apply if Vulkan is used.
 - **`-Dbtaopt.disable.ParticleListMixin=true`** switches one off, which is the fastest way to find out which patch causes a problem.
-- **To see BTA's classes after our changes**, start the game with `-Dmixin.debug.export=true` and look into `run/.mixin.out`.
+- **To see BTA's classes after our changes**, run `./gradlew runGame -Dmixin.debug.export=true` and look into `run/.mixin.out`.
 
 Two patches cannot be written as mixins and change the instructions directly: `OpenGlCallRewriter` sends OpenGL calls to our Vulkan renderer, and `StaticFieldRewriter` gives each worker its own copy of BTA's static fields.
 

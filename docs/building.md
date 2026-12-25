@@ -16,6 +16,7 @@ The mod is then in `build/libs`. Gradle downloads itself and all libraries the f
 |---|---|
 | `./gradlew build` | Compile, check the format, run the unit tests, make the JAR |
 | `./gradlew test --tests '*PerlinNoise*'` | Run the tests of one class |
+| `./gradlew testGame` | Let the game play by itself for about three minutes and [compare it with BTA](../CONTRIBUTING.md#checks) |
 | `./gradlew runGame` | Play with the mod. The world and settings are in `run/`. |
 | `./gradlew runGame --debug-jvm` | The same, but wait for a debugger on port 5005 |
 | `./gradlew runGame -Dbtaopt.renderer=opengl` | The same, with a [setting](options.md) |

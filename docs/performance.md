@@ -103,15 +103,17 @@ In one of the baseline flights, the view had not finished loading. On an idle ma
 
 ## Measuring
 
-[Build the mod](building.md), then run the benchmark from the repository root. Each invocation tests both clients once in disposable game directories.
+[Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.
 
 ```sh
 python3 tools/bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk
 ```
 
-- **Linux** — [bench.py](../tools/bench.py) calls a local headless Sway wrapper at `/home/kenar/.local/bin/agent-gui`. The wrapper is not bundled.
-- **Windows** — Use `python` in PowerShell. [winbench.py](../tools/winbench.py) uses a private Win32 desktop, which can affect frame pacing. Check the renderer and presentation mode in the log.
-- **Laptops** — Let the machine cool to the same temperature between runs. Forcing the GPU to its highest clock reduced CPU throughput on the 5700U.
+Compare two versions of the mod by keeping a copy of the older JAR. A single pair says little, so repeat it a few times and alternate.
+
+- **Linux.** The game runs on a hidden desktop if [Sway](https://swaywm.org) is installed ([private-desktop.sh](../tools/private-desktop.sh)), and otherwise in a window behind the others.
+- **Windows.** Use `python` in PowerShell. [winbench.py](../tools/winbench.py) puts the game on a private desktop, which can affect frame pacing. Check the renderer and presentation mode in the log.
+- **Laptops.** Let the machine cool to the same temperature before each run. Forcing the GPU to its highest clock reduced CPU throughput on the 5700U.
 
 | Output | Meaning |
 |---|---|
@@ -147,8 +149,10 @@ python3 tools/bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk
 | `--legacy` | Load HalpLibe, Legacy UI and Mod Menu. |
 | `--option name=value` | Override a game option. |
 | `--reopen 3` | Reopen the save three times and compare blocks, entities and block entities across 121 columns. |
+| `--pairs 8` | Take eight pictures twice, with and without the shortcuts of the Vulkan renderer, and compare them. |
+| `--tour` | Take pictures of the menus. |
 | `--hurry` | Quit while terrain is still loading. |
-| `--parts`, `--stacks`, `--heap-use` | Report frame timing breakdowns, stacks for frames over 8 ms and heap usage. |
+| `--parts`, `--stacks`, `--heap-use` | Report how long each part of a frame took, stacks for frames over 8 ms and heap usage. |
 | `--shared` | Allow several runs at once. Use for correctness checks, not measurements. |
 
 </details>
