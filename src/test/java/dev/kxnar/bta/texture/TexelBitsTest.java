@@ -29,6 +29,39 @@ class TexelBitsTest {
     }
 
     @Test
+    void replacesManyAtOnce() {
+        int width = 100, height = 5;
+        var random = new Random(4);
+        var bits = new TexelBits(width, height);
+        var expected = new boolean[width][height];
+        for (int run = 0; run < 2000; run++) {
+            int y = random.nextInt(height), from = random.nextInt(width);
+            int to = Math.min(width, bits.endOfWord(from, y));
+            long word = 0;
+            for (int x = from; x < to; x++) {
+                expected[x][y] = random.nextInt(3) == 0;
+                if (expected[x][y]) word |= 1L << bits.number(x, y);
+            }
+            bits.replace(from, to, y, word);
+        }
+        for (int x = 0; x < width; x++)
+            for (int y = 0; y < height; y++) assertEquals(expected[x][y], bits.get(x, y), x + " " + y);
+    }
+
+    @Test
+    void noticesOthers() {
+        var bits = new TexelBits(100, 2);
+        var expected = new TexelBits(100, 2);
+        assertFalse(bits.hasOthersThan(expected, 0, 0));
+        bits.set(70, 0, true);
+        assertTrue(bits.hasOthersThan(expected, 64, 0), "the same word");
+        assertFalse(bits.hasOthersThan(expected, 0, 0), "another word");
+        expected.set(70, 0, true);
+        expected.set(71, 0, true);
+        assertFalse(bits.hasOthersThan(expected, 64, 0), "more than there is does not matter");
+    }
+
+    @Test
     void searchesAreas() {
         int width = 200, height = 20;
         var random = new Random(3);

@@ -101,6 +101,28 @@ A second comparison later that day used a newer baseline. All columns show befor
 
 In one of the baseline flights, the view had not finished loading. On an idle machine the two builds performed alike.
 
+**Readable code** — After the whole mod was rewritten to be easier to read, it is as fast as before and loads faster. Each number is the mean of five runs, at 24 chunks, 1080p and maximum gamma. The baseline is the build just before, with the same second command buffer and furnaces.
+
+| Metric | Before | After |
+|---|---:|---:|
+| Stationary FPS | 413 | 409 |
+| Flight FPS | 332 | 330 |
+| Flight, lowest 1% | 129 | 124 |
+| While a new world loads | 180 | 190 |
+| While a new world loads, lowest 1% | 35 | 64 |
+| Time to full view | 9.4 s | 8.1 s |
+
+Runs of the same build differ by up to 5%, so only the loading times are a real difference.
+
+**Second command buffer** — The game thread no longer waits for the commands of the world before it goes on with the colour passes and the interface. Without it, the same version ran at 370 instead of 414 FPS stationary, and at 283 instead of 330 FPS in flight.
+
+**Furnaces** — Furnaces and blast furnaces no longer go through every recipe of the game in each tick. These are the fastest of 600 ticks. All of them ended with the same contents as in stock BTA.
+
+| Machines | Stock | After |
+|---|---:|---:|
+| 60 furnaces | 0.26 ms | 0.04 ms |
+| 60 blast furnaces | 0.49 ms | 0.09 ms |
+
 ## Measuring
 
 [Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.

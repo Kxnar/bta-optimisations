@@ -5,6 +5,7 @@ import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import dev.kxnar.bta.mesh.VisibleSections;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
+import java.util.BitSet;
 
 /** What one submission draws of the terrain: lists of draws, boxes to test, and space for the GPU's answers. */
 final class TerrainCommands {
@@ -19,11 +20,15 @@ final class TerrainCommands {
 
     final OcclusionTests tests = new OcclusionTests();
 
-    // The buffer has the lists in the order hidden, water, solid, cutout. After them come the answers and the boxes.
+    // The buffer begins with the lists hidden, water, solid and cutout. Behind them is space for another list, which
+    // the
+    // GPU makes of those hidden sections that show after all. Then come the start and length of that list, the answers,
+    // and the boxes. The shader for the boxes relies on this order.
 
-    static final int HIDDEN_START = 0;
-    /** Where the other lists start, in draws. */
-    int waterStart, solidStart, cutoutStart;
+    /** Where each list starts, in draws. The hidden sections are at 0. */
+    int waterStart, solidStart, cutoutStart, shownStart;
+
+    private static final int SHOWN_LIST_WORDS = 2;
     /** Where the rest starts, in ints. */
     private int answersStart;
 
@@ -49,7 +54,7 @@ final class TerrainCommands {
     }
 
     /** The GPU is done with the last submission that had these. Takes over what it has found out. */
-    void finish(boolean[] wasSeen) {
+    void finish(BitSet wasSeen) {
         if (tests.count > 0) tests.readAnswers(ints, answersStart, wasSeen);
         clear();
         freeOutgrown();
@@ -79,7 +84,8 @@ final class TerrainCommands {
         waterStart = hidden.count;
         solidStart = waterStart + water.count;
         cutoutStart = solidStart + solid.count;
-        answersStart = (cutoutStart + cutout.count) * DrawList.WORDS;
+        shownStart = cutoutStart + cutout.count;
+        answersStart = (shownStart + hidden.count) * DrawList.WORDS + SHOWN_LIST_WORDS;
         boxesStart = answersStart + OcclusionTests.ANSWER_WORDS;
         makeRoom(boxesStart + tests.count * OcclusionTests.WORDS);
 
@@ -87,8 +93,18 @@ final class TerrainCommands {
         for (var list : new DrawList[] {hidden, water, solid, cutout}) {
             ints.put(list.words, 0, list.count * DrawList.WORDS);
         }
+        // Without a count, the GPU goes through all of this space. A draw of nothing but zeros does nothing.
+        if (gpu.canCountDraws) ints.position(ints.position() + hidden.count * DrawList.WORDS);
+        else ints.put(new int[hidden.count * DrawList.WORDS]);
+        int shownCount = 0;
+        ints.put(shownStart * DrawList.WORDS).put(shownCount);
         ints.put(new int[OcclusionTests.ANSWER_WORDS]);
         ints.put(tests.boxes, 0, tests.count * OcclusionTests.WORDS);
+    }
+
+    /** Where the number of draws from {@link #shownStart} on is, in bytes. */
+    long shownCountOffset() {
+        return (answersStart - 1L) * Integer.BYTES;
     }
 
     private void makeRoom(int needed) {

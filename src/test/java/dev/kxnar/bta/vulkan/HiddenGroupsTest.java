@@ -15,14 +15,24 @@ class HiddenGroupsTest {
 
     private final HiddenGroups groups = new HiddenGroups();
 
+    private boolean add(int slot, int x, int y, int z, boolean mayStartGroup) {
+        var group = groups.at(x, y, z, mayStartGroup);
+        if (group == null) return false;
+        group.add(slot, 100 + slot, 200 + slot);
+        group.include(x, y, z, FULL);
+        return true;
+    }
+
     @Test
     void eightNeighboursShareOneBox() {
         for (int i = 0; i < 8; i++) {
-            assertTrue(groups.add(i, X + (i & 1) * 16, Y + (i >> 1 & 1) * 16, Z + (i >> 2) * 16, FULL, i == 0));
+            assertTrue(add(i, X + (i & 1) * 16, Y + (i >> 1 & 1) * 16, Z + (i >> 2) * 16, i == 0));
         }
         assertEquals(1, groups.count());
         var group = groups.get(0);
         assertEquals(8, group.count);
+        assertEquals(107, group.quads[7]);
+        assertEquals(207, group.instances[7]);
         assertEquals(X, group.lowX);
         assertEquals(X + 32, group.highX);
         assertEquals(Y + 32, group.highY);
@@ -33,19 +43,19 @@ class HiddenGroupsTest {
 
     @Test
     void theNextSectionNeedsAnotherGroup() {
-        assertTrue(groups.add(0, X, Y, Z, FULL, true));
-        assertFalse(groups.add(1, X + 32, Y, Z, FULL, false));
-        assertTrue(groups.add(1, X + 32, Y, Z, FULL, true));
+        assertTrue(add(0, X, Y, Z, true));
+        assertFalse(add(1, X + 32, Y, Z, false));
+        assertTrue(add(1, X + 32, Y, Z, true));
         assertEquals(2, groups.count());
     }
 
     @Test
     void startsAgain() {
-        assertTrue(groups.add(0, X, Y, Z, FULL, true));
+        assertTrue(add(0, X, Y, Z, true));
         groups.clear();
         assertEquals(0, groups.count());
-        assertFalse(groups.add(0, X, Y, Z, FULL, false));
-        assertTrue(groups.add(5, X, Y, Z, FULL, true));
+        assertFalse(add(0, X, Y, Z, false));
+        assertTrue(add(5, X, Y, Z, true));
         assertEquals(1, groups.get(0).count);
         assertEquals(5, groups.get(0).slots[0]);
     }

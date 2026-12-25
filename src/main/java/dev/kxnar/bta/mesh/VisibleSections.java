@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mesh;
 
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePos;
@@ -28,6 +28,7 @@ public final class VisibleSections {
     // ---- The meshes.
 
     public SectionTable table = new SectionTable(0);
+    public WaterTable waterTable = new WaterTable(0);
     /** By slot: the meshes without their data, or null. */
     public MeshPacket[] solid = new MeshPacket[0], water = new MeshPacket[0];
     /** By slot: where the renderer has put them, in units of 16 bytes. */
@@ -35,7 +36,7 @@ public final class VisibleSections {
     /** By slot: whether it shows a section. */
     private boolean[] isKnown = new boolean[0];
     /** Slots with geometry outside their section. The search does not know about that, so they are added at the end. */
-    private final IntOpenHashSet reachingOut = new IntOpenHashSet();
+    private final IntArrayList reachingOut = new IntArrayList();
 
     private MeshPacket.Store store;
     private int packets;
@@ -88,6 +89,7 @@ public final class VisibleSections {
         this.sizeZ = sizeZ;
         int slots = sizeX * sizeY * sizeZ;
         table = new SectionTable(slots);
+        waterTable = new WaterTable(slots);
         solid = new MeshPacket[slots];
         water = new MeshPacket[slots];
         solidAddress = new int[slots];
@@ -124,7 +126,7 @@ public final class VisibleSections {
         if (!isKnown[slot]) return;
         solid[slot] = discard(solid[slot], solidAddress[slot]);
         water[slot] = discard(water[slot], waterAddress[slot]);
-        reachingOut.remove(slot);
+        reachingOut.rem(slot);
         search.describe(slot, SectionOpenings.ALL, false, false);
         isKnown[slot] = false;
         isOutdated = true;
@@ -149,6 +151,7 @@ public final class VisibleSections {
         if (mesh.translucent != null) {
             waterAddress[slot] = keep(slot, mesh.translucent);
             water[slot] = mesh.translucent.description();
+            waterTable.set(slot, x, y, z, waterAddress[slot], water[slot]);
         }
         search.describe(slot, mesh.openings, mesh.solid != null, mesh.translucent != null);
         isKnown[slot] = true;
@@ -159,7 +162,7 @@ public final class VisibleSections {
         int address = store == null ? 0 : store.put(packet);
         packet.release();
         packets++;
-        if (!MeshBounds.areWithinSection(packet.bounds)) reachingOut.add(slot);
+        if (!MeshBounds.areWithinSection(packet.bounds) && !reachingOut.contains(slot)) reachingOut.add(slot);
         return address;
     }
 
@@ -270,8 +273,8 @@ public final class VisibleSections {
     }
 
     private void addReachingOut() {
-        for (var slots = reachingOut.iterator(); slots.hasNext(); ) {
-            int slot = slots.nextInt();
+        for (int i = 0; i < reachingOut.size(); i++) {
+            int slot = reachingOut.getInt(i);
             int x = table.x(slot), y = table.y(slot), z = table.z(slot);
             boolean isListed = search.isInside(x >> 4, z >> 4) && search.hasSeen(x >> 4, y >> 4, z >> 4);
             if (isListed) continue;

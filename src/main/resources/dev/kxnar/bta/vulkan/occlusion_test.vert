@@ -6,7 +6,7 @@
 
 layout(location = 0) flat out uint boxNumber;
 layout(location = 1) flat out uint answers;
-layout(location = 2) flat out uvec2 draws;  // where the first one is turned on, and how many there are
+layout(location = 2) flat out uvec2 draws;  // where the first one is, and how many there are
 
 void main() {
     uint quad = uint(gl_VertexIndex) >> 2, corner = uint(gl_VertexIndex) & 3u;

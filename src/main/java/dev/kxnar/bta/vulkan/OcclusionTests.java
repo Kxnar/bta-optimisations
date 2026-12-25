@@ -3,10 +3,11 @@ package dev.kxnar.bta.vulkan;
 import dev.kxnar.bta.mesh.MeshBounds;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.nio.IntBuffer;
+import java.util.BitSet;
 
 /**
  * Boxes around sections, for the GPU to compare with what has been drawn so far. Where a pixel of a box shows, the
- * shader turns on the draws that belong to it. It also leaves an answer for the CPU, which reads it once the frame is
+ * shader has the draws that belong to it take place. It also leaves an answer for the CPU, which reads it once the frame is
  * done. See occlusion_test.vert and occlusion_test.frag.
  */
 final class OcclusionTests {
@@ -18,6 +19,12 @@ final class OcclusionTests {
     static final int WORDS = 6;
     /** Ints before the boxes, with one bit for each box that has a visible pixel. The shader has the same number. */
     static final int ANSWER_WORDS = (MAX_BOXES + 31) / 32;
+
+    /**
+     * Added to a number of draws that are in their list already, but without instances. A visible box gives them one. All
+     * others are copied to {@link TerrainCommands#shownStart}. The shader has the same number.
+     */
+    static final int TURN_ON = 1 << 31;
 
     final int[] boxes = new int[MAX_BOXES * WORDS];
     int count;
@@ -60,7 +67,7 @@ final class OcclusionTests {
 
     /**
      * @param firstDraw in the list of all draws of {@link TerrainCommands}
-     * @param draws how many to turn on. Can be 0, if only the answer matters.
+     * @param draws how many of them belong to this box. Can be 0, if only the answer matters. See {@link #TURN_ON}.
      */
     void add(int lowX, int lowY, int lowZ, int highX, int highY, int highZ, int firstDraw, int draws) {
         int box = count++ * WORDS;
@@ -74,7 +81,7 @@ final class OcclusionTests {
         int sides =
                 facingSide(eyeX, lowX, highX) | facingSide(eyeY, lowY, highY) << 2 | facingSide(eyeZ, lowZ, highZ) << 4;
         boxes[box + 3] = size | sides << 24;
-        boxes[box + 4] = DrawList.visibilityIndex(firstDraw);
+        boxes[box + 4] = firstDraw * DrawList.WORDS;
         boxes[box + 5] = draws;
     }
 
@@ -101,14 +108,14 @@ final class OcclusionTests {
      * @param from in ints
      * @param wasSeen by mesh. Changes for those that were tested.
      */
-    void readAnswers(IntBuffer buffer, int from, boolean[] wasSeen) {
+    void readAnswers(IntBuffer buffer, int from, BitSet wasSeen) {
         // One copy, as each read of this memory can take as long as hundreds of other instructions.
         var bits = new int[(count + 31) / 32];
         buffer.get(from, bits);
         for (int i = 0; i < meshes.size(); i++) {
             // Each int has the bits of 32 boxes. Box 70 is bit 6 of the third one, as 70 = 2 * 32 + 6.
             int box = boxOfMesh.getInt(i);
-            wasSeen[meshes.getInt(i)] = (bits[box / 32] >>> box % 32 & 1) != 0;
+            wasSeen.set(meshes.getInt(i), (bits[box / 32] >>> box % 32 & 1) != 0);
         }
     }
 }

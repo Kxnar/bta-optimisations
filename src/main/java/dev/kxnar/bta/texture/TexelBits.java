@@ -23,19 +23,60 @@ public final class TexelBits {
         return copy;
     }
 
+    private void allocate() {
+        words = new long[width * height + 63 >> 6]; // divided by 64 and rounded up
+    }
+
     public boolean get(int x, int y) {
-        int i = y * width + x;
+        int i = number(x, y);
         return words != null && (words[i >> 6] >>> i & 1) != 0;
     }
 
     public void set(int x, int y, boolean on) {
         if (words == null) {
             if (!on) return;
-            words = new long[width * height + 63 >> 6]; // divided by 64 and rounded up
+            allocate();
         }
-        int i = y * width + x;
+        int i = number(x, y);
         if (on) words[i >> 6] |= 1L << i;
         else words[i >> 6] &= ~(1L << i);
+    }
+
+    // ---- Many at once: a word is one of the longs, with the bits of 64 texels.
+
+    /** The number of a texel's bit. */
+    public int number(int x, int y) {
+        return y * width + x;
+    }
+
+    /** The x of the first texel in the next word, which can be beyond the end of the row. */
+    public int endOfWord(int x, int y) {
+        // (i | 63) + 1 is the next multiple of 64: 70 | 63 = 127, and 127 + 1 = 128.
+        return (number(x, y) | 63) + 1 - y * width;
+    }
+
+    /**
+     * Replaces the bits of neighbours that share a word, and leaves the others in there as they are.
+     *
+     * @param to the x behind the last one
+     * @param bits as they are in the word, with 0 for all other texels
+     */
+    public void replace(int from, int to, int y, long bits) {
+        if (words == null) {
+            if (bits == 0) return;
+            allocate();
+        }
+        // -1L has all bits set. Shifted right by 64 - n, it keeps the lowest n of them.
+        long replaced = -1L >>> 64 - (to - from) << number(from, y);
+        int word = number(from, y) >> 6;
+        words[word] = words[word] & ~replaced | bits;
+    }
+
+    /** Whether any bit in the word of this texel is set here, but not in the other picture of the same size. */
+    public boolean hasOthersThan(TexelBits other, int x, int y) {
+        if (words == null) return false;
+        int word = number(x, y) >> 6;
+        return other.words == null ? words[word] != 0 : (words[word] & ~other.words[word]) != 0;
     }
 
     /** Sets all bits of an area. */
@@ -61,7 +102,7 @@ public final class TexelBits {
         int left = first(u0, width), right = end(u1, width), bottom = end(v1, height);
         for (int y = first(v0, height); y < bottom; y++) {
             int end = y * width + right;
-            // Up to 64 texels at once. (i | 63) + 1 is the next multiple of 64: 70 | 63 = 127, and 127 + 1 = 128.
+            // Up to 64 texels at once, see endOfWord.
             for (int i = y * width + left; i < end; i = (i | 63) + 1) {
                 long rest = words[i >> 6] >>> i; // bit 0 is texel i now
                 if (end - i < 64) rest &= (1L << end - i) - 1; // keeps only the lowest end - i bits

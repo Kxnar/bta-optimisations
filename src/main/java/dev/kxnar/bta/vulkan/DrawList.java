@@ -54,9 +54,4 @@ final class DrawList {
         words = Arrays.copyOf(other.words, other.words.length);
         for (int draw = 0; draw < count; draw++) setVisible(draw, true);
     }
-
-    /** Where the int that {@link #setVisible} changes is, from the start of the list. */
-    static int visibilityIndex(int draw) {
-        return draw * WORDS + INSTANCE_COUNT;
-    }
 }
