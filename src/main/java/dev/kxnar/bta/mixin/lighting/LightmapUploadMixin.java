@@ -34,12 +34,12 @@ abstract class LightmapUploadMixin {
             allow = 1)
     private void opt$upload(
             int target, int level, int x, int y, int width, int height, int format, int type, ByteBuffer pixels) {
-        boolean usual = target == GL41.GL_TEXTURE_2D
+        boolean isWholeLightmap = target == GL41.GL_TEXTURE_2D
                 && (level | x | y) == 0
                 && format == GL41.GL_RGBA
                 && type == GL41.GL_UNSIGNED_BYTE
                 && pixels.remaining() == width * height * 4;
-        if (usual) TextureUploads.uploadLightmap(lightmapTexture, width, height, pixels);
+        if (isWholeLightmap) TextureUploads.uploadLightmap(lightmapTexture, width, height, pixels);
         else GL41.glTexSubImage2D(target, level, x, y, width, height, format, type, pixels);
     }
 }

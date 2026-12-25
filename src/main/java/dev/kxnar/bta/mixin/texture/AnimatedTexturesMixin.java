@@ -73,7 +73,7 @@ abstract class AnimatedTexturesMixin implements AnimationScheduler.Sliced {
             at = @At(value = "INVOKE", target = "Ljava/util/Map;values()Ljava/util/Collection;"),
             allow = 1)
     private Collection<DynamicTexture> opt$choose(Map<?, DynamicTexture> textures, boolean isPaused) {
-        if (opt$slicing) return opt$animations.due(Minecraft.getMinecraft().timer.partialTicks);
+        if (opt$slicing) return opt$animations.takeDue(Minecraft.getMinecraft().timer.partialTicks);
         if (Minecraft.getMinecraft().currentWorld == null) {
             // Nothing calls btaopt$slice at the title screen.
             opt$animations.clear();
@@ -119,8 +119,8 @@ abstract class AnimatedTexturesMixin implements AnimationScheduler.Sliced {
         if (GameSettings.MIPMAP_LEVELS.value <= 0 || !atlas.hasMipmaps()) return;
 
         Texture texture = atlas.layerTextureMap.get(layer);
-        boolean usual = texture != null && texture.getClass() == Texture.class;
-        int highest = TextureUploads.highestLevel(usual ? texture.id() : 0);
+        boolean isPlainTexture = texture != null && texture.getClass() == Texture.class;
+        int highest = TextureUploads.highestLevel(isPlainTexture ? texture.id() : 0);
         // As in BTA, a smaller picture has every second pixel of the one before.
         for (int level = 1; level <= highest; level++) {
             int step = 1 << level;

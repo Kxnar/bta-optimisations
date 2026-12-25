@@ -20,7 +20,7 @@ import org.lwjgl.vulkan.VkRenderingInfo;
 final class RenderPasses {
     private RenderPasses() {}
 
-    /** Goes with the bits of glClear: no pixel keeps its colour, but the new one is still to come. */
+    /** Used like the bits of glClear, none of which is 1. No pixel keeps its colour, but the new one is still to come. */
     static final int DISCARD_COLOR = 1;
 
     private static boolean isOpen;
@@ -101,10 +101,10 @@ final class RenderPasses {
     static float[] clearColor(RenderTarget target) {
         float[] rgba = {clearRed, clearGreen, clearBlue, clearAlpha};
         if (RenderTargets.isGraded(target)) {
-            for (int i = 0; i < 3; i++) rgba[i] = ColourGrade.map(i, clearRed, clearGreen, clearBlue);
+            for (int i = 0; i < 3; i++) rgba[i] = ColourGrade.apply(i, clearRed, clearGreen, clearBlue);
         }
         if (GammaCurve.appliesTo(target)) {
-            for (int i = 0; i < 3; i++) rgba[i] = GammaCurve.map(rgba[i]);
+            for (int i = 0; i < 3; i++) rgba[i] = GammaCurve.apply(rgba[i]);
         }
         return rgba;
     }

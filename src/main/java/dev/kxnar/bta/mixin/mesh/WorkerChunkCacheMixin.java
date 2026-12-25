@@ -49,22 +49,27 @@ abstract class WorkerChunkCacheMixin {
         return value;
     }
 
+    /** Where this block column is in the climate of its column of chunks, which goes along z first. */
+    @Unique
+    private static int opt$cellOf(TilePosc pos) {
+        return (pos.x() & 15) * 16 + (pos.z() & 15);
+    }
+
     @WrapMethod(method = "getBlockTemperature")
     private double opt$temperature(TilePosc pos, Operation<Double> original) {
-        if (Worker.current() != null)
-            return opt$climate(getChunk(pos).temperature[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        if (Worker.current() != null) return opt$climate(getChunk(pos).temperature[opt$cellOf(pos)]);
         return original.call(pos);
     }
 
     @WrapMethod(method = "getBlockHumidity")
     private double opt$humidity(TilePosc pos, Operation<Double> original) {
-        if (Worker.current() != null) return opt$climate(getChunk(pos).humidity[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        if (Worker.current() != null) return opt$climate(getChunk(pos).humidity[opt$cellOf(pos)]);
         return original.call(pos);
     }
 
     @WrapMethod(method = "getBlockVariety")
     private double opt$variety(TilePosc pos, Operation<Double> original) {
-        if (Worker.current() != null) return opt$climate(getChunk(pos).variety[(pos.x() & 15) * 16 + (pos.z() & 15)]);
+        if (Worker.current() != null) return opt$climate(getChunk(pos).variety[opt$cellOf(pos)]);
         return original.call(pos);
     }
 

@@ -13,7 +13,7 @@ final class ShaderBindings {
     static final int BLOCKS = 1;
 
     static final int TEXTURES = 4;
-    static final int MOST_TEXTURES = 8;
+    static final int MAX_TEXTURES = 8;
     /** A buffer that the vertex shader reads by itself, such as packets of terrain. */
     static final int VERTEX_STORAGE = 12;
     /** Lists of draws that {@link OcclusionTests} turn on and off. */

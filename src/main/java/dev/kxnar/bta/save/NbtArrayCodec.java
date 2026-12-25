@@ -13,11 +13,10 @@ import java.nio.DoubleBuffer;
 import java.nio.ShortBuffer;
 
 /**
- * Reads and writes the arrays of a chunk in one piece. BTA's tags do so number by number.
+ * Reads and writes the arrays of a chunk in one piece. BTA's tags do it number by number.
  *
- * <p>Only for tags that belong to the chunk that this thread is loading or saving: {@link #read} and
- * {@link #write} say which stream that is, and {@code NbtArrayMixin} asks {@link #decode} and
- * {@link #encode} for every array.
+ * <p>It only does that for tags that go through {@link #read} and {@link #write}. While these run, {@code NbtArrayMixin}
+ * calls {@link #decode} and {@link #encode} for every array. Each thread has its own.
  */
 public final class NbtArrayCodec {
     private static final int BUFFER = 8192;
@@ -27,10 +26,10 @@ public final class NbtArrayCodec {
     private final ByteBuffer buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
     private final ShortBuffer shorts = buffer.asShortBuffer();
     private final DoubleBuffer doubles = buffer.asDoubleBuffer();
-    /** The stream of the chunk. */
+    /** What {@link #read} or {@link #write} is working on, or null. */
     private Object stream;
-    /** While an array is in the buffer. */
-    private boolean busy;
+    /** Whether an array is in the buffer. */
+    private boolean isBusy;
 
     private static NbtArrayCodec ofThisThread() {
         NbtArrayCodec codec = codecs.get();
@@ -65,22 +64,22 @@ public final class NbtArrayCodec {
         }
     }
 
-    /** Whether this has read the array. If not, the tag has to do so itself. */
+    /** Reads the array of this tag. Returns false and reads nothing if BTA has to do it. */
     public static boolean decode(Object tag, DataInput input) throws IOException {
         var codec = codecs.get();
-        if (codec == null || codec.stream != input || codec.busy) return false;
+        if (codec == null || codec.stream != input || codec.isBusy) return false;
         return codec.readArray(tag, input);
     }
 
-    /** Whether this has written the array. */
+    /** Writes the array of this tag. Returns false and writes nothing if BTA has to do it. */
     public static boolean encode(Object tag, DataOutput output) throws IOException {
         var codec = codecs.get();
-        if (codec == null || codec.stream != output || codec.busy) return false;
+        if (codec == null || codec.stream != output || codec.isBusy) return false;
         return codec.writeArray(tag, output);
     }
 
     boolean readArray(Object tag, DataInput input) throws IOException {
-        busy = true;
+        isBusy = true;
         try {
             if (tag.getClass() == ShortArrayTag.class) {
                 var values = new short[input.readInt()];
@@ -105,7 +104,7 @@ public final class NbtArrayCodec {
             } else return false;
             return true;
         } finally {
-            busy = false;
+            isBusy = false;
         }
     }
 
@@ -116,7 +115,7 @@ public final class NbtArrayCodec {
     }
 
     boolean writeArray(Object tag, DataOutput output) throws IOException {
-        busy = true;
+        isBusy = true;
         try {
             if (tag.getClass() == ShortArrayTag.class) {
                 short[] values = ((ShortArrayTag) tag).getValue();
@@ -133,7 +132,7 @@ public final class NbtArrayCodec {
             } else return false;
             return true;
         } finally {
-            busy = false;
+            isBusy = false;
         }
     }
 }

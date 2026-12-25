@@ -24,10 +24,10 @@ class DrawListTest {
 
     @Test
     void splitsWhatIsTooMuchForOneDraw() {
-        list.add(0, DrawCalls.MOST_QUADS + 5, 1, true);
+        list.add(0, DrawCalls.MAX_QUADS + 5, 1, true);
         assertEquals(2, list.count);
         assertEquals(5 * DrawCalls.VERTICES_PER_FACE, draw(1)[0]);
-        assertEquals(DrawCalls.MOST_QUADS * 4, draw(1)[3]);
+        assertEquals(DrawCalls.MAX_QUADS * 4, draw(1)[3]);
     }
 
     @Test
@@ -36,7 +36,7 @@ class DrawListTest {
         var copy = new DrawList();
         copy.copyAll(list);
         assertEquals(3000, copy.count);
-        assertEquals(1, copy.words[DrawList.visibilityOf(2999)]);
-        assertEquals(0, list.words[DrawList.visibilityOf(2999)]);
+        assertEquals(1, copy.words[DrawList.visibilityIndex(2999)]);
+        assertEquals(0, list.words[DrawList.visibilityIndex(2999)]);
     }
 }

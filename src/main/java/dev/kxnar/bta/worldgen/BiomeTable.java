@@ -7,16 +7,16 @@ import net.minecraft.core.world.biome.data.BiomeRange;
 import net.minecraft.core.world.biome.data.BiomeRangeMap;
 
 /**
- * Fills BTA's table of the biome for each climate: 50 steps each of temperature, humidity, altitude and variety.
- * BTA compares each of the 6.25 million places with all ranges of all biomes, and the last that fits wins. This
- * goes through the ranges instead, and writes each into the part of the table that it covers.
+ * Fills BTA's table of which biome belongs to which climate. It has 50 steps each of temperature, humidity, altitude and
+ * variety. BTA compares each of the 6.25 million entries with all ranges of all biomes, and the last one that fits wins.
+ * This goes through the ranges and writes each into the part of the table that it covers.
  */
 public final class BiomeTable {
     private BiomeTable() {}
 
     private static final byte NONE = -1;
 
-    /** Returns false if BTA has to do it, because a biome is unusual or there is a climate without any. */
+    /** Returns false if BTA has to do it, because a biome has an unusual id or some climate has no biome. */
     public static boolean fill(BiomeRangeMap ranges, int steps, byte[] table) {
         Arrays.fill(table, NONE);
         for (Biome biome : ranges.allBiomes()) {
@@ -45,7 +45,7 @@ public final class BiomeTable {
                 }
     }
 
-    /** The first step that is not below the limit, which itself belongs to the higher range. */
+    /** The first step that is at or above the limit. */
     private static int firstStep(double limit, int steps) {
         int step = 0;
         while (step < steps && (double) step / steps < limit) step++;

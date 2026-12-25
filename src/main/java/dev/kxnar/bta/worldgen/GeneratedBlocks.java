@@ -9,10 +9,10 @@ public interface GeneratedBlocks {
         return (GeneratedBlocks) result;
     }
 
-    /** By section. Null for one that is all air. */
+    /** By section, and null for a section of air. The index in a section is {@link dev.kxnar.bta.world.BlockCells}'s. */
     short[][] btaopt$blocks();
 
-    /** How many blocks each section has that are not air. BTA drops the sections without any. */
+    /** How many cells of each section are not air. BTA drops the sections with 0. */
     int[] btaopt$counts();
 
     default void btaopt$set(short[][] blocks, int[] counts) {

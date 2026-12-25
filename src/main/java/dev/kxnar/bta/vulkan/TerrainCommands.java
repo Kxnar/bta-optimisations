@@ -8,7 +8,7 @@ import java.nio.IntBuffer;
 
 /** What one submission draws of the terrain: lists of draws, boxes to test, and space for the GPU's answers. */
 final class TerrainCommands {
-    private static final int FIRST_INTS = 1 << 17;
+    private static final int MIN_INTS = 1 << 17;
 
     /** Quads without holes, and quads that may have some. */
     final DrawList solid = new DrawList(), cutout = new DrawList();
@@ -19,10 +19,15 @@ final class TerrainCommands {
 
     final OcclusionTests tests = new OcclusionTests();
 
-    // Where all this is in the buffer: draws for the lists, and ints for the rest. The hidden draws come first.
-    int waterAt, solidAt, cutoutAt;
-    private int answersAt;
-    int boxesAt;
+    // The buffer has the lists in the order hidden, water, solid, cutout. After them come the answers and the boxes.
+
+    static final int HIDDEN_START = 0;
+    /** Where the other lists start, in draws. */
+    int waterStart, solidStart, cutoutStart;
+    /** Where the rest starts, in ints. */
+    private int answersStart;
+
+    int boxesStart;
 
     private GpuBuffer buffer;
     private IntBuffer ints = IntBuffer.allocate(0);
@@ -45,7 +50,7 @@ final class TerrainCommands {
 
     /** The GPU is done with the last submission that had these. Takes over what it has found out. */
     void finish(boolean[] wasSeen) {
-        if (tests.count > 0) tests.readAnswers(ints, answersAt, wasSeen);
+        if (tests.count > 0) tests.readAnswers(ints, answersStart, wasSeen);
         clear();
         freeOutgrown();
     }
@@ -71,12 +76,12 @@ final class TerrainCommands {
 
     /** Copies everything to where the GPU can read it. Only once between two calls of {@link #finish}. */
     void upload() {
-        waterAt = hidden.count;
-        solidAt = waterAt + water.count;
-        cutoutAt = solidAt + solid.count;
-        answersAt = (cutoutAt + cutout.count) * DrawList.WORDS;
-        boxesAt = answersAt + OcclusionTests.ANSWER_WORDS;
-        makeRoom(boxesAt + tests.count * OcclusionTests.WORDS);
+        waterStart = hidden.count;
+        solidStart = waterStart + water.count;
+        cutoutStart = solidStart + solid.count;
+        answersStart = (cutoutStart + cutout.count) * DrawList.WORDS;
+        boxesStart = answersStart + OcclusionTests.ANSWER_WORDS;
+        makeRoom(boxesStart + tests.count * OcclusionTests.WORDS);
 
         ints.clear();
         for (var list : new DrawList[] {hidden, water, solid, cutout}) {
@@ -89,7 +94,7 @@ final class TerrainCommands {
     private void makeRoom(int needed) {
         if (needed <= ints.capacity()) return;
         outgrown = buffer;
-        buffer = gpu.memory.createForDraws(Math.max(FIRST_INTS, needed * 2) * Integer.BYTES);
+        buffer = gpu.memory.createForDraws(Math.max(MIN_INTS, needed * 2) * Integer.BYTES);
         ints = buffer.mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
     }
 }

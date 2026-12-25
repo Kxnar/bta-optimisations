@@ -31,8 +31,8 @@ final class TerrainShaders {
     private static final String VERTEX = "95276fb48a46e0a6217b20b396f77a1291dd4685dc7a9ef452da642709cb5849",
             FRAGMENT = "060f16b14daa23bc4b0aefe7fdd2cd61ca2d814cca75e0a29f342ea74927f4eb";
 
-    /** Of the uniform block in terrain.glsl. */
-    private static final int UNIFORM_BYTES = 64 + 9 * 16 + TerrainRegions.COUNT * 16;
+    /** Of the uniform block in terrain.glsl: a matrix, nine vectors, and one vector per region. */
+    private static final int UNIFORM_BYTES = 64 + 9 * 16 + TerrainRegions.MAX_REGIONS * 16;
 
     /** SHA-256 of a shader, no matter which line breaks it has. */
     static String digest(String source) {
@@ -87,13 +87,14 @@ final class TerrainShaders {
         Matrix4fc projection = GLRenderer.projectionM4f(), model = GLRenderer.modelM4f();
         if (!isOrdinaryPerspective(projection)) return false;
 
-        // Light depends on the angle between a side and the light. Instead of all sides, this turns the lights back.
-        var turn = GLRenderer.globalGetNormalTransformMatrix()
+        // Light depends on the angle between a face and the lamp. BTA's shader rotates every face to find it. Rotating
+        // the two lamps the other way gives the same angle, as long as the matrix does nothing but rotate.
+        var rotation = GLRenderer.globalGetNormalTransformMatrix()
                 .mul(model, new Matrix4f())
                 .get3x3(new Matrix3f());
-        var turnBack = turn.transpose(new Matrix3f());
-        boolean onlyTurns = turnBack.mul(turn, new Matrix3f()).equals(new Matrix3f(), 1e-4f);
-        if (!onlyTurns) return false;
+        var inverse = rotation.transpose(new Matrix3f());
+        boolean onlyRotates = inverse.mul(rotation, new Matrix3f()).equals(new Matrix3f(), 1e-4f);
+        if (!onlyRotates) return false;
 
         double blockX = Math.floor(camera.x), blockY = Math.floor(camera.y), blockZ = Math.floor(camera.z);
         var matrix = new Matrix4d(projection)
@@ -123,11 +124,11 @@ final class TerrainShaders {
         } else {
             uniforms.floats(1, 1, 1, 1).floats(0, 0, 0, 0);
         }
-        direction(uniforms, light.position, turnBack);
-        direction(uniforms, GLRenderer.globalGetLight1().position, turnBack);
+        lightDirection(uniforms, light.position, inverse);
+        lightDirection(uniforms, GLRenderer.globalGetLight1().position, inverse);
         uniforms.floats(GLRenderer.getAlphaTest(), 0, 0, 0);
 
-        for (int region = 0; region < TerrainRegions.COUNT; region++) {
+        for (int region = 0; region < TerrainRegions.MAX_REGIONS; region++) {
             double x = regions.x(region) - blockX, z = regions.z(region) - blockZ;
             uniforms.floats((float) x, (float) -blockY, (float) z, 0);
         }
@@ -158,20 +159,20 @@ final class TerrainShaders {
         uniforms.floats((float) scaleX, (float) scaleY, (float) startX, (float) startY);
     }
 
-    private static void direction(UniformWriter uniforms, Vector4fc light, Matrix3f turnBack) {
-        var direction = turnBack.transform(new Vector3f(light.x(), light.y(), light.z()));
+    private static void lightDirection(UniformWriter uniforms, Vector4fc light, Matrix3f inverse) {
+        var direction = inverse.transform(new Vector3f(light.x(), light.y(), light.z()));
         uniforms.floats(direction.x, direction.y, direction.z, 0);
     }
 
     /** What the pipeline has to know of the game's current state. See {@link ShaderFeatures}. */
     static int currentFeatures(BlockAtlas atlas) {
         int fog = ShaderFeatures.fog(GLRenderer.getFogState().fogMode.ordinal());
-        return atlas.meshesAreRight() ? fog | ShaderFeatures.QUAD_FLAGS : fog;
+        return atlas.meshesAreUpToDate() ? fog | ShaderFeatures.QUAD_FLAGS : fog;
     }
 
     /** Whether nothing but the block texture decides which pixels are there. */
     static boolean alphaComesFromTexture(BlockAtlas atlas) {
-        if (!atlas.meshesAreRight()) return false;
+        if (!atlas.meshesAreUpToDate()) return false;
         var lightmap = GammaCurve.texture(OpenGlState.currentProgram(), "lighttex");
         if (lightmap == null || lightmap.opacity == null || !lightmap.opacity.isSolid) return false;
         // Next to a hole, blurring can leave as little as a quarter at the corner of an opaque quad.

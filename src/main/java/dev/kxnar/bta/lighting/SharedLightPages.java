@@ -8,15 +8,14 @@ import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.ChunkSection;
 
 /**
- * Two light arrays that sections share: one for open sky and one for darkness.
+ * Two light arrays that many sections share: one for open sky and one for darkness. Most sections are air above the ground
+ * or solid rock below it, with the same light everywhere, so this saves 4 KB for each.
  *
- * Most of the 16 sections of a column are either air above ground or solid rock below it, and all
- * 4096 bytes of their light are the same. They use one of these arrays instead of their own. Whoever
- * wants to write to the light of a section has to call {@link #unshare} first. A section without a light
- * array is something else, and saved differently, so that is left as it is.
+ * <p>Call {@link #unshare} before writing to the light of a section. A section whose light array is null is saved
+ * differently in BTA, so null must stay null.
  */
 public final class SharedLightPages {
-    /** Sections have this when the mixin that calls {@link #unshare} before each write is in place. */
+    /** Sections implement this if the mixin that calls {@link #unshare} before each write has been applied. */
     public interface Writable {}
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.sharedLight");
@@ -42,7 +41,7 @@ public final class SharedLightPages {
         return page == SUNLIT || page == DARK;
     }
 
-    /** Lets every section of this column that can do so use a shared array. */
+    /** Replaces the light arrays of a column by shared ones where they are equal. */
     public static void share(Chunk chunk) {
         if (OFF
                 || !(chunk.world.getLightingEngine() instanceof LiveLightingEngine)
@@ -61,8 +60,8 @@ public final class SharedLightPages {
     }
 
     /**
-     * Call before setting one block's light. Returns true if the shared array already has that light
-     * and nothing needs to be written. Otherwise the section has an array of its own afterwards.
+     * Call this before setting the light of a block. If it returns true, the shared array already has that light and there
+     * is nothing to write. Otherwise the section has its own array afterwards.
      */
     public static boolean alreadyHas(ChunkSection section, LightLayer layer, int level) {
         byte[] page = section.lightData;
@@ -73,7 +72,7 @@ public final class SharedLightPages {
         return false;
     }
 
-    /** Gives a section an array of its own that can be written to. */
+    /** Gives a section its own array if it uses a shared one. */
     public static void unshare(ChunkSection section) {
         if (isShared(section.lightData)) {
             section.lightData = ChunkMemoryPool.copyPage(section.lightData);

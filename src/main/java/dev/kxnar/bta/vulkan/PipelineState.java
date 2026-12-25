@@ -49,15 +49,20 @@ public record PipelineState(
 
     static final int NO_DEPTH_TEST = -1;
     static final int NO_BLENDING = -1;
+    /** Larger than all {@link #blendFactors}, so it can share a field with them. */
     static final int LOGIC_OPERATION = 1 << 24;
+
     static final int ALL_CHANNELS = 0b1111;
-    /** Bit of a stride for attributes that advance once per instance. */
+    /** The highest bit of a stride's byte, for attributes that advance once per instance. Strides are all smaller. */
     static final int PER_INSTANCE = 128;
 
-    /** Where a separate factor for alpha begins. OpenGL's factors are all smaller than this. */
     private static final int ALPHA_SHIFT = 10;
 
-    /** Puts the blend factors for colour and alpha into one number. It is the one for colour if both are the same. */
+    /**
+     * Puts OpenGL's blend factors for colour and alpha, which are all below 2^10, into one number. If both are the same,
+     * it is that factor. Otherwise the one for colour is in bits 0-9, and the one for alpha plus 1 above them. The 1
+     * tells an alpha of GL_ZERO from none at all: GL_ONE for colour and GL_ZERO for alpha give 1 | 1 << 10 = 1025.
+     */
     static int blendFactors(int color, int alpha) {
         return color == alpha ? color : color | (alpha + 1) << ALPHA_SHIFT;
     }
@@ -67,7 +72,8 @@ public record PipelineState(
     }
 
     static int colorFactor(int factors) {
-        return factors & (1 << ALPHA_SHIFT) - 1;
+        int lowestTenBits = (1 << ALPHA_SHIFT) - 1;
+        return factors & lowestTenBits;
     }
 
     static int alphaFactor(int factors) {
@@ -83,8 +89,8 @@ public record PipelineState(
         return packed;
     }
 
-    /** The byte that belongs to one shader location. */
-    static int at(long packed, int location) {
+    /** Takes the byte of one shader location out of {@link #perLocation}. */
+    static int byteOf(long packed, int location) {
         return (int) (packed >>> (location * 8)) & 255;
     }
 

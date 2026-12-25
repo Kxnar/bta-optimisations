@@ -6,8 +6,8 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 
 /**
- * The entries of a RenderList. BTA only adds entries, removes them and asks how many there are. In an ordinary list it
- * has to search for an entry to remove it, and there are thousands. No entry can be in the list twice.
+ * The entries of a RenderList. BTA removes entries from the middle all the time, which takes a search through thousands
+ * of them in an ordinary list. An entry must not be added twice.
  */
 public final class DrawEntries<E> extends AbstractList<E> {
     private final Set<E> entries = new LinkedHashSet<>();

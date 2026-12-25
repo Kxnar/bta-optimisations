@@ -1,9 +1,15 @@
 package dev.kxnar.bta.texture;
 
-/** One bit for each texel of a picture. All are clear at first, and take no memory until one is set. */
+/**
+ * One bit for each texel (pixel) of a picture. At first all are 0, and they take no memory until one is set.
+ *
+ * <p>The bits are in an array of longs, row by row: bit number {@code i = y * width + x} is in {@code words[i >> 6]}, because
+ * {@code i >> 6} is {@code i / 64}. Within that long it is bit {@code i % 64}. Nobody has to compute that, because Java only
+ * uses the lowest six bits of a number to shift by, so {@code 1L << i} is the same as {@code 1L << i % 64}.
+ */
 public final class TexelBits {
     private final int width, height;
-    /** Row by row, or null while all are clear. */
+    /** Null while all bits are 0. */
     private long[] words;
 
     public TexelBits(int width, int height) {
@@ -25,7 +31,7 @@ public final class TexelBits {
     public void set(int x, int y, boolean on) {
         if (words == null) {
             if (!on) return;
-            words = new long[width * height + 63 >> 6];
+            words = new long[width * height + 63 >> 6]; // divided by 64 and rounded up
         }
         int i = y * width + x;
         if (on) words[i >> 6] |= 1L << i;
@@ -44,9 +50,10 @@ public final class TexelBits {
     }
 
     /**
-     * Whether any texel of this part is set.
-     * @param u0,v0,u1,v1 the corners as texture coordinates. Those of icons are on the border between two texels,
-     *     except for rounding.
+     * Whether any texel in this rectangle is set.
+     *
+     * @param u0,v0,u1,v1 the corners as texture coordinates, from 0 to 1. Those of icons lie between two texels, except for
+     *     a rounding error
      */
     public boolean anyIn(float u0, float v0, float u1, float v1) {
         if (words == null) return false;
@@ -54,10 +61,10 @@ public final class TexelBits {
         int left = first(u0, width), right = end(u1, width), bottom = end(v1, height);
         for (int y = first(v0, height); y < bottom; y++) {
             int end = y * width + right;
-            // A word at a time.
+            // Up to 64 texels at once. (i | 63) + 1 is the next multiple of 64: 70 | 63 = 127, and 127 + 1 = 128.
             for (int i = y * width + left; i < end; i = (i | 63) + 1) {
-                long rest = words[i >> 6] >>> i;
-                if (end - i < 64) rest &= (1L << end - i) - 1;
+                long rest = words[i >> 6] >>> i; // bit 0 is texel i now
+                if (end - i < 64) rest &= (1L << end - i) - 1; // keeps only the lowest end - i bits
                 if (rest != 0) return true;
             }
         }
@@ -66,11 +73,11 @@ public final class TexelBits {
 
     private static final float ROUNDING = .01f;
 
-    private static int first(float at, int size) {
-        return (int) (at * size + ROUNDING);
+    private static int first(float coordinate, int size) {
+        return (int) (coordinate * size + ROUNDING);
     }
 
-    private static int end(float at, int size) {
-        return Math.min(size, (int) Math.ceil(at * size - ROUNDING));
+    private static int end(float coordinate, int size) {
+        return Math.min(size, (int) Math.ceil(coordinate * size - ROUNDING));
     }
 }

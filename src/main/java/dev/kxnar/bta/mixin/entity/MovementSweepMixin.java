@@ -42,15 +42,16 @@ abstract class MovementSweepMixin {
 
     @Shadow
     public abstract List<Entity> getCollidableEntitiesWithinAABB(AABBdc aabb);
-    /** The shape of each block that never changes it, or null, by the number of the block. */
-    @Unique
-    private static final BlockLogic[] opt$known = new BlockLogic[BlockCells.ID_COUNT];
-
+    /** By block id: the box of each block that never changes it, or null. */
     @Unique
     private static final AABBd[] opt$bounds = new AABBd[BlockCells.ID_COUNT];
 
+    /** By block id: the logic whose box is in {@link #opt$bounds}. Blocks can get another one. */
     @Unique
-    private final TilePos opt$cell = new TilePos();
+    private static final BlockLogic[] opt$measured = new BlockLogic[BlockCells.ID_COUNT];
+
+    @Unique
+    private final TilePos opt$position = new TilePos();
 
     @Unique
     private boolean opt$comparing;
@@ -58,9 +59,9 @@ abstract class MovementSweepMixin {
     @Unique
     private static AABBd opt$bounds(int id, Block<?> block) {
         var logic = block.getLogic();
-        if (opt$known[id] != logic) {
+        if (opt$measured[id] != logic) {
             opt$bounds[id] = ((PlainCollisionShape) logic).btaopt$plain();
-            opt$known[id] = logic;
+            opt$measured[id] = logic;
         }
         return opt$bounds[id];
     }
@@ -88,13 +89,15 @@ abstract class MovementSweepMixin {
             }
         int minY = Math.max(0, MathHelper.floor(box.minY()) - 1);
         int maxY = Math.min(Math.min(256, world.getHeightBlocks()) - 1, MathHelper.floor(box.maxY() + 1.0));
+        // BTA, too, returns the same list every time.
         var found = collidingBoundingBoxes;
         found.clear();
-        var at = opt$cell;
+        var position = opt$position;
         for (int x = minX; x <= maxX; x++)
             for (int z = minZ; z <= maxZ; z++) {
                 Chunk column = provider.peek(x >> 4, z >> 4);
                 for (int y = minY; y <= maxY; ) {
+                    // y | 15 sets the lowest four bits, which gives the top of the section that y is in: 35 | 15 = 47.
                     int end = Math.min(maxY, y | 15);
                     var section = column.getSection(y >> 4);
                     short[] blocks = section.blocks;
@@ -114,10 +117,10 @@ abstract class MovementSweepMixin {
                                         || box.minZ() >= bounds.maxZ + z
                                         || box.maxY() <= bounds.minY + y
                                         || box.minY() >= bounds.maxY + y)) continue;
-                        at.set(x, y, z);
+                        position.set(x, y, z);
                         int meta = section.data == null ? 0 : section.data.get(x & 15, y & 15, z & 15);
-                        if (block.collidesWithEntity(entity, world, at) && entity.collidesWithBlock(block, meta))
-                            block.getCollisionAABBs(world, at, box, found);
+                        if (block.collidesWithEntity(entity, world, position) && entity.collidesWithBlock(block, meta))
+                            block.getCollisionAABBs(world, position, box, found);
                     }
                 }
             }
@@ -127,10 +130,10 @@ abstract class MovementSweepMixin {
                 if (solid != null && solid.intersectsAABB((AABBd) box)) found.add(solid);
             }
         if (Audit.ON) {
-            var mine = new ArrayList<>(found);
+            var ours = new ArrayList<>(found);
             opt$comparing = true;
             try {
-                Audit.check("boxes around moving entities", mine.equals(world.getCubes(entity, box)));
+                Audit.check("boxes around moving entities", ours.equals(world.getCubes(entity, box)));
             } finally {
                 opt$comparing = false;
             }

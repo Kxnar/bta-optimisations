@@ -32,7 +32,7 @@ abstract class DefaultPackMixin {
             }
             cir.setReturnValue(false);
         } catch (Exception ignored) {
-            // Fall through to stock error handling.
+            // BTA's code runs into it as well, and handles it.
         }
     }
 }

@@ -46,7 +46,9 @@ abstract class BlockAccessMixin implements WorldSource {
     /** The column to read this block from, or null if BTA has to do it. */
     @Unique
     private Chunk opt$chunkAt(int x, int y, int z) {
-        if (((Object) this).getClass() != WorldClient.class || (y & ~255) != 0) return null;
+        // The heights 0 to 255 fit into the lowest eight bits. All others, also negative ones, have a bit above them.
+        boolean isOutside = (y & ~255) != 0;
+        if (((Object) this).getClass() != WorldClient.class || isOutside) return null;
         if (x < -32000000 || x > 32000000 || z < -32000000 || z > 32000000) return null;
         Chunk chunk = getChunkFromChunkCoords(x >> 4, z >> 4);
         return chunk.getClass() == Chunk.class ? chunk : null;

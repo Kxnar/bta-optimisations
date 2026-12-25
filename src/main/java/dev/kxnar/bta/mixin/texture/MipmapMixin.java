@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class MipmapMixin {
     @Inject(method = "generateMipmaps", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$generate(ByteBuffer buffer, BufferedImage image, int levels, boolean smooth, CallbackInfo ci) {
-        boolean usual = ((Object) this).getClass() == Texture.class && !Texture.debugMipmap;
-        if (usual && MipmapGenerator.generate(buffer, image, levels, smooth)) ci.cancel();
+        boolean isPlainTexture = ((Object) this).getClass() == Texture.class && !Texture.debugMipmap;
+        if (isPlainTexture && MipmapGenerator.generate(buffer, image, levels, smooth)) ci.cancel();
     }
 }

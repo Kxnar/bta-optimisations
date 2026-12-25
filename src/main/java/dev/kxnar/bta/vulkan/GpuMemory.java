@@ -24,12 +24,12 @@ final class GpuMemory {
 
     /**
      * Without "resizable BAR", the game can only reach 256 MB of the memory of a graphics card, and drivers need some
-     * of that.
+     * of that. So buffers that are both {@link #MAPPED} and {@link #LOCAL} do not come from a smaller heap than this.
      */
-    private static final long LEAST_MAPPED = 1L << 30;
+    private static final long MIN_HEAP_FOR_BOTH = 1L << 30;
 
-    private static final boolean MAY_BE_APART = !Boolean.getBoolean("btaopt.disable.apart");
-    private static final int LEAST_APART = 32 * MEGABYTE;
+    private static final boolean MAY_EXPORT = !Boolean.getBoolean("btaopt.disable.apart");
+    private static final int MIN_EXPORTED_BYTES = 32 * MEGABYTE;
 
     private static final int ANY_USE = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
             | VK_BUFFER_USAGE_TRANSFER_DST_BIT
@@ -79,16 +79,16 @@ final class GpuMemory {
     }
 
     private GpuBuffer create(int length, int wanted, int needed) {
-        // Mesa puts memory that no other process can see under one lock with all of the queue. The kernel holds it
-        // while it clears what a new buffer gets, and submissions wait for that. Memory that could be exported has a
-        // lock of its own.
-        boolean apart = MAY_BE_APART && gpu.isRadv && !gpu.isDiscrete && length >= LEAST_APART;
+        // With Mesa, all memory that no other process can see shares one lock with the queue. The kernel holds that
+        // lock while it clears the memory of a new buffer, and submissions have to wait. Memory that could be exported
+        // to another process has a lock of its own. Nothing here ever exports it.
+        boolean isExportable = MAY_EXPORT && gpu.isRadv && !gpu.isDiscrete && length >= MIN_EXPORTED_BYTES;
         try (var stack = MemoryStack.stackPush()) {
             var info = VkBufferCreateInfo.calloc(stack)
                     .sType$Default()
                     .size(length)
                     .usage(ANY_USE);
-            if (apart) {
+            if (isExportable) {
                 var external = VkExternalMemoryBufferCreateInfo.calloc(stack)
                         .sType$Default()
                         .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
@@ -101,7 +101,7 @@ final class GpuMemory {
             var requirements = VkMemoryRequirements.malloc(stack);
             vkGetBufferMemoryRequirements(gpu.device, id, requirements);
             int type = findType(requirements.memoryTypeBits(), wanted, needed);
-            long memory = allocate(stack, requirements.size(), type, apart);
+            long memory = allocate(stack, requirements.size(), type, isExportable);
             check(vkBindBufferMemory(gpu.device, id, memory, 0));
             boolean isMapped = (wanted & properties[type] & MAPPED) == MAPPED;
             return new GpuBuffer(id, length, memory, isMapped ? map(stack, memory, length) : null);
@@ -124,11 +124,11 @@ final class GpuMemory {
 
     // ---- Both.
 
-    /** @param allowed one bit for each type of memory */
+    /** @param allowed bit n says whether the memory may have type n */
     private int findType(int allowed, int wanted, int needed) {
         boolean isBoth = wanted == (MAPPED | LOCAL);
         int best = findType(allowed, wanted);
-        if (best >= 0 && !(isBoth && heapSizes[best] < LEAST_MAPPED)) return best;
+        if (best >= 0 && !(isBoth && heapSizes[best] < MIN_HEAP_FOR_BOTH)) return best;
         int other = findType(allowed, needed);
         need(other >= 0, "the GPU has no suitable memory");
         return other;
@@ -141,12 +141,12 @@ final class GpuMemory {
         return -1;
     }
 
-    private long allocate(MemoryStack stack, long size, int type, boolean apart) {
+    private long allocate(MemoryStack stack, long size, int type, boolean isExportable) {
         var info = VkMemoryAllocateInfo.calloc(stack)
                 .sType$Default()
                 .allocationSize(size)
                 .memoryTypeIndex(type);
-        if (apart) {
+        if (isExportable) {
             var export = VkExportMemoryAllocateInfo.calloc(stack)
                     .sType$Default()
                     .handleTypes(VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);

@@ -18,13 +18,13 @@ import java.util.List;
  */
 public final class PipelineHistory {
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.recipes");
-    /** The least recently needed ones are forgotten beyond this. */
-    public static final int MOST = 192;
+    /** Beyond this, the ones that were not needed for the longest time are forgotten. */
+    public static final int MAX_RECIPES = 192;
 
-    /** Size of one entry on disk. */
-    public static final int BYTES = 68;
+    /** Size of a recipe on disk. */
+    public static final int BYTES_PER_RECIPE = 68;
 
-    /** Bits of an entry on disk. */
+    /** The bits of a recipe's last int on disk. */
     private static final int DEPTH_WRITE = 1, DEPTH_BIAS = 2, PULLS_VERTICES = 4, ONLY_BACKGROUND = 8;
 
     /** A pipeline of the program whose sources have this identity. */
@@ -36,28 +36,27 @@ public final class PipelineHistory {
 
     private PipelineHistory() {}
 
-    private static final LinkedHashSet<Recipe> known = new LinkedHashSet<>();
+    private static final LinkedHashSet<Recipe> recipes = new LinkedHashSet<>();
     private static CacheFile file;
-    private static boolean open;
+    private static boolean isOpen;
 
     private static void open() {
-        if (open) return;
-        open = true;
+        if (isOpen) return;
+        isOpen = true;
         if (OFF) return;
-        // A state may only be possible with what this device has.
+        // Another device may not be able to make the same pipelines.
         String device = gpu.name + "/" + gpu.canReadTarget + gpu.hasDepthBounds + gpu.fragmentsCanStore
                 + gpu.hasLogicOperations;
         file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-3", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
-        if (page != null) known.addAll(read(page));
+        if (page != null) recipes.addAll(read(page));
     }
 
     /** All that programs with this identity were drawn with. */
     static List<Recipe> of(long identity) {
         open();
-        var found = new ArrayList<Recipe>();
-        if (identity != 0) for (var r : known) if (r.shader == identity) found.add(r);
-        return found;
+        if (identity == 0) return List.of();
+        return recipes.stream().filter(recipe -> recipe.shader == identity).toList();
     }
 
     /** This one was needed in the middle of a frame. */
@@ -65,34 +64,35 @@ public final class PipelineHistory {
         if (key.shader().identity == 0) return;
         open();
         if (file == null) return;
-        var r = Recipe.of(key);
-        known.remove(r);
-        known.add(r);
-        while (known.size() > MOST) known.remove(known.iterator().next());
-        file.writeAsync(write(known));
+        // Removing it first puts it at the end, away from those that are forgotten.
+        var recipe = Recipe.of(key);
+        recipes.remove(recipe);
+        recipes.add(recipe);
+        while (recipes.size() > MAX_RECIPES) recipes.remove(recipes.iterator().next());
+        file.writeAsync(write(recipes));
     }
 
     public static byte[] write(Collection<Recipe> all) {
-        var out = ByteBuffer.allocate(all.size() * BYTES);
+        var out = ByteBuffer.allocate(all.size() * BYTES_PER_RECIPE);
         for (var recipe : all) {
-            var s = recipe.state;
-            int flags = (s.depthWrite() ? DEPTH_WRITE : 0)
-                    | (s.depthBias() ? DEPTH_BIAS : 0)
-                    | (s.pullsVertices() ? PULLS_VERTICES : 0)
-                    | (s.onlyBackground() ? ONLY_BACKGROUND : 0);
+            var state = recipe.state;
+            int flags = (state.depthWrite() ? DEPTH_WRITE : 0)
+                    | (state.depthBias() ? DEPTH_BIAS : 0)
+                    | (state.pullsVertices() ? PULLS_VERTICES : 0)
+                    | (state.onlyBackground() ? ONLY_BACKGROUND : 0);
             out.putLong(recipe.shader)
-                    .putInt(s.colorFormat())
-                    .putInt(s.depthFormat())
-                    .putInt(s.topology())
-                    .putInt(s.cullFace())
-                    .putInt(s.frontFace())
-                    .putInt(s.depthCompare())
-                    .putInt(s.colorMask())
-                    .putInt(s.blendSource())
-                    .putInt(s.blendDestination())
-                    .putInt(s.features())
-                    .putLong(s.vertexFormats())
-                    .putLong(s.vertexStrides())
+                    .putInt(state.colorFormat())
+                    .putInt(state.depthFormat())
+                    .putInt(state.topology())
+                    .putInt(state.cullFace())
+                    .putInt(state.frontFace())
+                    .putInt(state.depthCompare())
+                    .putInt(state.colorMask())
+                    .putInt(state.blendSource())
+                    .putInt(state.blendDestination())
+                    .putInt(state.features())
+                    .putLong(state.vertexFormats())
+                    .putLong(state.vertexStrides())
                     .putInt(flags);
         }
         return out.array();
@@ -100,7 +100,7 @@ public final class PipelineHistory {
 
     public static List<Recipe> read(byte[] page) {
         var all = new ArrayList<Recipe>();
-        if (page.length % BYTES != 0) return all;
+        if (page.length % BYTES_PER_RECIPE != 0) return all;
         for (var in = ByteBuffer.wrap(page); in.hasRemaining(); ) {
             long shader = in.getLong();
             int colorFormat = in.getInt(), depthFormat = in.getInt();

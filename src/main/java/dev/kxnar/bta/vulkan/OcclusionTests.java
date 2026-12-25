@@ -10,16 +10,16 @@ import java.nio.IntBuffer;
  * done. See occlusion_test.vert and occlusion_test.frag.
  */
 final class OcclusionTests {
-    /** With 12 vertices each, the numbers of all vertices fit into 16 bits. */
-    static final int MOST = 5461;
-    /** From three sides, as nobody can see more of a box. */
-    static final int INDICES = 3 * DrawCalls.VERTICES_PER_FACE;
-    /** Ints per box: three floats with its lowest corner, size and sides, and its draws. The shader has the same. */
+    /** Each has 12 vertices, and the numbers of those have to fit into the 16 bits of an index. */
+    static final int MAX_BOXES = 5461;
+    /** Nobody can see more than three sides of a box. */
+    static final int INDICES_PER_BOX = 3 * DrawCalls.VERTICES_PER_FACE;
+    /** Ints per box. See {@link #add} for what they are. The shader has the same number. */
     static final int WORDS = 6;
-    /** Ints before the boxes, with one bit for each box that has a visible pixel. The shader has the same. */
-    static final int ANSWER_WORDS = (MOST + 31) / 32;
+    /** Ints before the boxes, with one bit for each box that has a visible pixel. The shader has the same number. */
+    static final int ANSWER_WORDS = (MAX_BOXES + 31) / 32;
 
-    final int[] boxes = new int[MOST * WORDS];
+    final int[] boxes = new int[MAX_BOXES * WORDS];
     int count;
 
     /** What the answers are about: meshes, see {@link TerrainPlanner}, and next to each the number of its box. */
@@ -49,7 +49,7 @@ final class OcclusionTests {
     }
 
     boolean isFull() {
-        return count == MOST;
+        return count == MAX_BOXES;
     }
 
     /** The next box to be added also tells whether this mesh is visible. */
@@ -63,15 +63,19 @@ final class OcclusionTests {
      * @param draws how many to turn on. Can be 0, if only the answer matters.
      */
     void add(int lowX, int lowY, int lowZ, int highX, int highY, int highZ, int firstDraw, int draws) {
-        int at = count++ * WORDS;
-        boxes[at] = Float.floatToRawIntBits(lowX - originX);
-        boxes[at + 1] = Float.floatToRawIntBits(lowY - originY);
-        boxes[at + 2] = Float.floatToRawIntBits(lowZ - originZ);
+        int box = count++ * WORDS;
+        boxes[box] = Float.floatToRawIntBits(lowX - originX);
+        boxes[box + 1] = Float.floatToRawIntBits(lowY - originY);
+        boxes[box + 2] = Float.floatToRawIntBits(lowZ - originZ);
+        // Bits 0-7, 8-15 and 16-23 are the size in blocks along x, y and z. MeshBounds stay within 100 blocks of the
+        // corner of a section, so even two neighbours together are no longer than 216, which fits into a byte.
+        // Bits 24-25, 26-27 and 28-29 are which side faces the eye along x, y and z, as facingSide returns it.
         int size = highX - lowX | highY - lowY << 8 | highZ - lowZ << 16;
-        int sides = side(eyeX, lowX, highX) | side(eyeY, lowY, highY) << 2 | side(eyeZ, lowZ, highZ) << 4;
-        boxes[at + 3] = size | sides << 24;
-        boxes[at + 4] = DrawList.visibilityOf(firstDraw);
-        boxes[at + 5] = draws;
+        int sides =
+                facingSide(eyeX, lowX, highX) | facingSide(eyeY, lowY, highY) << 2 | facingSide(eyeZ, lowZ, highZ) << 4;
+        boxes[box + 3] = size | sides << 24;
+        boxes[box + 4] = DrawList.visibilityIndex(firstDraw);
+        boxes[box + 5] = draws;
     }
 
     /** @param x,y,z the corner of the section that the bounds belong to */
@@ -88,7 +92,7 @@ final class OcclusionTests {
     }
 
     /** Which of two opposite sides faces the eye: 1 for the lower one, 2 for the higher one, 0 if it is between them. */
-    private static int side(double eye, int low, int high) {
+    private static int facingSide(double eye, int low, int high) {
         return eye < low ? 1 : eye > high ? 2 : 0;
     }
 
@@ -102,6 +106,7 @@ final class OcclusionTests {
         var bits = new int[(count + 31) / 32];
         buffer.get(from, bits);
         for (int i = 0; i < meshes.size(); i++) {
+            // Each int has the bits of 32 boxes. Box 70 is bit 6 of the third one, as 70 = 2 * 32 + 6.
             int box = boxOfMesh.getInt(i);
             wasSeen[meshes.getInt(i)] = (bits[box / 32] >>> box % 32 & 1) != 0;
         }

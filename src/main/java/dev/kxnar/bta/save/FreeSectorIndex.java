@@ -4,9 +4,8 @@ import java.util.ArrayList;
 import java.util.BitSet;
 
 /**
- * The sectors of a region file, true for those that are free. BTA searches it for the first free sector
- * from the start for every chunk that it writes, which a bit set answers much faster. It only ever adds and
- * sets sectors.
+ * The sectors of a region file, with true for those that are free. BTA looks for the first free one for every chunk that it
+ * writes, and a bit set finds it much faster than a list. Only works as long as BTA only adds and sets sectors.
  */
 public final class FreeSectorIndex extends ArrayList<Boolean> {
     private final BitSet free;

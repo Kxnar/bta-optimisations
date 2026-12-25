@@ -20,7 +20,7 @@ abstract class ChunkWritesMixin {
 
     @Inject(method = "setBlockData(Lnet/minecraft/core/world/pos/ChunkTilePosc;I)Z", at = @At("HEAD"))
     private void bench$dataChanges(ChunkTilePosc pos, int data, CallbackInfoReturnable<Boolean> cir) {
-        Reopen.write((Chunk) (Object) this, pos.x(), pos.y(), pos.z(), -1, data);
+        Reopen.write((Chunk) (Object) this, pos.x(), pos.y(), pos.z(), Reopen.SAME_BLOCK, data);
     }
 
     @Inject(method = "onLoad", at = @At("HEAD"))

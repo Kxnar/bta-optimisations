@@ -8,8 +8,8 @@ final class PatchGroups {
     private PatchGroups() {}
 
     /**
-     * The chunk pipeline (setting "world"). It is all or nothing, and without it none of our patches for
-     * {@link #isWorldCode} apply either.
+     * The chunk pipeline (setting "world"). If one of these cannot apply, none of them do, and neither does any other patch
+     * of {@link #isWorldCode}.
      */
     static final Set<String> WORLD = Set.of(
             "ChunkProviderMixin",
@@ -25,7 +25,7 @@ final class PatchGroups {
             "BackgroundSaveMixin$LeaveButton",
             "WorldOpenMixin$Session");
 
-    /** The mesh builder (setting "meshes"), in the same way. */
+    /** The mesh builder (setting "meshes"). The same rule applies, with {@link #isMeshCode}. */
     static final Set<String> MESHES = Set.of("SectionGridMixin", "VisibleSectionsMixin", "StaticFieldsMixin$Meshes");
 
     /** Smaller groups. If one of these cannot apply, the others in its group are left out as well. */
@@ -74,7 +74,7 @@ final class PatchGroups {
     /** Measures the parts of a frame, for the option vkProfile. */
     static final List<String> VULKAN_PROFILE = List.of("FrameTimesMixin", "FrameTimesMixin$Name");
 
-    /** Looks like part of a world, but belongs to building meshes. */
+    /** Is in a package of the world, but only used to build meshes. */
     private static final String CHUNK_CACHE = "net/minecraft/core/world/chunk/ChunkCache";
 
     /** BTA's classes that our chunk pipeline replaces, calls from several threads, or reads directly. */
@@ -87,7 +87,7 @@ final class PatchGroups {
                         || className.startsWith("net/minecraft/client/world/chunk/"));
     }
 
-    /** The same for our mesh builder. */
+    /** BTA's classes that our mesh builder replaces, calls from several threads, or reads directly. */
     static boolean isMeshCode(String className) {
         return className.startsWith(CHUNK_CACHE)
                 || className.startsWith("net/minecraft/client/render/terrain/")

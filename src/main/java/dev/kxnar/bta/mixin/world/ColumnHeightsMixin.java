@@ -46,11 +46,12 @@ abstract class ColumnHeightsMixin {
         isModified = true;
     }
 
-    /** As in BTA the highest block of the world does not count. */
+    /** As in BTA the highest block of the world does not count. {@code column} is z * 16 + x, see {@link BlockCells#index}. */
     @Unique
     private int opt$heightOf(int column) {
         for (int y = 254; y >= 0; y--) {
             short[] blocks = sections[y >> 4].blocks;
+            // Clearing the lowest four bits goes to the bottom of this section, and the loop continues below it.
             if (blocks == null) y &= ~15;
             else if (Blocks.lightBlock[blocks[(y & 15) << 8 | column] & BlockCells.ID_MASK] != 0) return y + 1;
         }

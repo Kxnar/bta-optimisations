@@ -3,54 +3,53 @@ package dev.kxnar.bta.mesh;
 import java.util.Arrays;
 
 /**
- * Finds the sections that can be seen, the nearest ones first.
+ * Finds the sections that can be seen, nearest first.
  *
- * <p>A line of sight begins in the section with the camera and goes on from section to section. It never turns back: if
- * it has gone to the east, it does not go to the west any more. So the search starts at the camera and takes only steps
- * that lead away from it. It can enter a section through the side that faces the camera along each axis, and leave through
- * the opposite one, provided that {@link SectionOpenings} connects the two.
+ * <p>This is a flood fill from the camera's section. A line of sight never turns back, so the fill only steps away from
+ * the camera. It enters a section through a side facing the camera and leaves through another side, if
+ * {@link SectionOpenings} connects the two.
  *
- * <p>There are thousands of sections in view and this runs in every frame. So the search takes whole columns: a number
- * has one bit for each of the column's layers, and one operation answers a question for all of them. Columns are visited
- * by their distance from the camera, so that all ways into a column are known when its turn comes. Within a column, a line
- * of sight only goes up from the layer of the camera, or only down.
- *
- * <p>Layer 0 is the open space below the world, layer 1 the lowest section, and the last one the open space above.
+ * <p><b>The bits.</b> Thousands of sections are in view in every frame, so the search handles a whole column at once. An
+ * int called "layers" has one bit per section of a column. Bit 0 is the open space below the world, bit 1 the lowest
+ * section, and the last bit the open space above. {@code a & b} then answers "which sections are in both" for up to 18
+ * sections in one instruction. Columns are visited in order of distance, so every way into a column is known by the time
+ * its turn comes.
  */
 final class SectionSearch {
-    /** Sides have the numbers of BTA's. */
+    /** BTA's numbers for the sides. */
     private static final int WEST = 0, EAST = 1, BOTTOM = 2, TOP = 3, NORTH = 4, SOUTH = 5, SIDES = 6;
 
-    private final int sizeX, sizeY, sizeZ, layers;
+    private final int sizeX, sizeY, sizeZ, layerCount;
     private final FrustumColumns frustum;
 
     /**
-     * What is known about the sections in a column. For each pair of sides, which sections one can see through from the
-     * first to the second. Behind those, which sections have anything to draw, solid quads, and water. One bit for each
-     * section in every number.
+     * {@link #NUMBERS_PER_COLUMN} numbers per column, each with one bit per section. Here bit 0 is the lowest section, so
+     * shift left by one to get layers.
+     *
+     * <ul>
+     *   <li>{@code from * SIDES + to}: sections you can see through from one side to the other
+     *   <li>{@link #ANYTHING}, {@link #SOLID}, {@link #WATER}: sections with something of that kind to draw
+     * </ul>
      */
     private final char[] contents;
 
     private static final int ANYTHING = SIDES * SIDES, SOLID = ANYTHING + 1, WATER = ANYTHING + 2;
-    /** Numbers per column. */
-    private static final int NUMBERS = 40;
+    private static final int NUMBERS_PER_COLUMN = 40;
 
-    /** For each column of the grid, by z and then x, the slot of its lowest section, and where its {@link #contents} are. */
-    private final int[] lowestSlots, contentsAt;
+    /** By z and then x of the grid: the slot of the column's lowest section, and where its {@link #contents} start. */
+    private final int[] lowestSlots, contentsStarts;
 
-    /** For each column three sets of layers: entered from the west or east, entered from the north or south, and seen. */
-    private final int[] reached;
+    /** Three sets of layers per column. */
+    private final int[] layerSets;
 
-    private static final int THROUGH_X = 0, THROUGH_Z = 1, SEEN = 2, SETS = 3;
+    private static final int ENTERED_ALONG_X = 0, ENTERED_ALONG_Z = 1, SEEN = 2, SETS_PER_COLUMN = 3;
     private int firstX, firstZ;
 
-    /** The results. Sections with both solid quads and water are in both lists. */
+    /** The results. A section with both solid quads and water is in both lists. */
     final SlotList all = new SlotList(), solid = new SlotList(), water = new SlotList();
 
-    // The search at hand.
-
-    /** Layers that let everything through, whatever they contain. */
-    private int open;
+    /** Layers you can see through whatever they contain. */
+    private int alwaysOpenLayers;
 
     private int cameraLayer;
 
@@ -60,18 +59,18 @@ final class SectionSearch {
         this.sizeX = sizeX;
         this.sizeY = sizeY;
         this.sizeZ = sizeZ;
-        layers = sizeY + 2;
-        frustum = new FrustumColumns(sizeX, sizeZ, layers);
+        layerCount = sizeY + 2;
+        frustum = new FrustumColumns(sizeX, sizeZ, layerCount);
         int columns = sizeX * sizeZ;
-        contents = new char[columns * NUMBERS];
+        contents = new char[columns * NUMBERS_PER_COLUMN];
         for (int slot = 0; slot < columns * sizeY; slot++) describe(slot, SectionOpenings.ALL, false, false);
         lowestSlots = new int[columns];
-        contentsAt = new int[columns];
-        reached = new int[columns * SETS];
+        contentsStarts = new int[columns];
+        layerSets = new int[columns * SETS_PER_COLUMN];
         for (var list : new SlotList[] {all, solid, water}) list.setCapacity(columns * sizeY);
     }
 
-    /** Which columns of the world the grid covers. Each of them has a fixed place in it, whatever the camera does. */
+    /** Sets which columns of the world the grid covers. Each has a fixed place in it, see {@link SectionGrid}. */
     void place(int firstX, int firstZ) {
         this.firstX = firstX;
         this.firstZ = firstZ;
@@ -79,55 +78,58 @@ final class SectionSearch {
             for (int x = 0; x < sizeX; x++) {
                 int gridX = Math.floorMod(firstX + x, sizeX), gridZ = Math.floorMod(firstZ + z, sizeZ);
                 lowestSlots[z * sizeX + x] = gridZ * sizeY * sizeX + gridX;
-                contentsAt[z * sizeX + x] = (gridZ * sizeX + gridX) * NUMBERS;
+                contentsStarts[z * sizeX + x] = (gridZ * sizeX + gridX) * NUMBERS_PER_COLUMN;
             }
         }
     }
 
-    /** Takes note of a new mesh. */
+    /** Must be called for each new mesh. */
     void describe(int slot, long openings, boolean hasSolid, boolean hasWater) {
+        // Slots count x first, then y, then z.
         int row = slot / sizeX, column = row / sizeY * sizeX + slot % sizeX;
-        int at = column * NUMBERS, bit = 1 << row % sizeY;
-        for (int pair = 0; pair < SIDES * SIDES; pair++) set(at + pair, bit, (openings >>> pair & 1) != 0);
-        set(at + ANYTHING, bit, hasSolid || hasWater);
-        set(at + SOLID, bit, hasSolid);
-        set(at + WATER, bit, hasWater);
+        int contentsStart = column * NUMBERS_PER_COLUMN, bit = 1 << row % sizeY;
+        for (int pair = 0; pair < SIDES * SIDES; pair++) {
+            boolean isConnected = (openings >>> pair & 1) != 0;
+            set(contentsStart + pair, bit, isConnected);
+        }
+        set(contentsStart + ANYTHING, bit, hasSolid || hasWater);
+        set(contentsStart + SOLID, bit, hasSolid);
+        set(contentsStart + WATER, bit, hasWater);
     }
 
-    private void set(int at, int bit, boolean on) {
-        contents[at] = (char) (on ? contents[at] | bit : contents[at] & ~bit);
+    private void set(int index, int bit, boolean on) {
+        contents[index] = (char) (on ? contents[index] | bit : contents[index] & ~bit);
     }
 
     FrustumColumns frustum() {
         return frustum;
     }
 
-    /** Whether these are the coordinates of a column in the grid. */
     boolean isInside(int columnX, int columnZ) {
         return columnX >= firstX && columnX < firstX + sizeX && columnZ >= firstZ && columnZ < firstZ + sizeZ;
     }
 
     private void begin() {
         all.count = solid.count = water.count = 0;
-        Arrays.fill(reached, 0);
+        Arrays.fill(layerSets, 0);
     }
 
     // ---- From the camera outwards.
 
     /**
-     * Looks from a section inside the grid. {@link #frustum} has to be up to date.
+     * {@link #frustum} has to be up to date.
      *
-     * @param cameraX,cameraY,cameraZ the section with the camera
-     * @param wallsHide whether to go only where {@link SectionOpenings} connects sides. The nearest come first either
-     *     way.
+     * @param cameraX,cameraY,cameraZ the section with the camera, which must be inside the grid
+     * @param wallsHide false to look through walls. The nearest sections come first either way.
      */
     void findFrom(int cameraX, int cameraY, int cameraZ, boolean wallsHide) {
         begin();
-        cameraLayer = Math.max(0, Math.min(layers - 1, cameraY + 1));
-        // BTA draws no faces towards the outside of the world. From above the roof of the Nether one looks through it
-        // into the caves.
-        boolean outside = cameraLayer == 0 || cameraLayer == layers - 1;
-        open = wallsHide && !outside ? 1 | 1 << layers - 1 : -1;
+        cameraLayer = Math.max(0, Math.min(layerCount - 1, cameraY + 1));
+        // BTA draws no faces towards the outside of the world, so from above the Nether you see through its roof into
+        // the caves.
+        boolean isOutsideWorld = cameraLayer == 0 || cameraLayer == layerCount - 1;
+        int openSpace = 1 | 1 << layerCount - 1, everyLayer = -1;
+        alwaysOpenLayers = wallsHide && !isOutsideWorld ? openSpace : everyLayer;
         int x = cameraX - firstX, z = cameraZ - firstZ;
         int furthestX = Math.max(x, sizeX - 1 - x), furthestZ = Math.max(z, sizeZ - 1 - z);
         for (int distance = 0; distance <= furthestX + furthestZ; distance++) {
@@ -141,78 +143,155 @@ final class SectionSearch {
         }
     }
 
-    /** @param dx,dz how far this column of the grid is from that of the camera */
+    /** @param dx,dz the way from the camera's column to this one */
     private void visit(int x, int z, int dx, int dz) {
         if (x < 0 || x >= sizeX || z < 0 || z >= sizeZ) return;
-        int column = z * sizeX + x, sets = column * SETS;
-        int throughX = reached[sets + THROUGH_X], throughZ = reached[sets + THROUGH_Z];
-        int camera = dx == 0 && dz == 0 ? 1 << cameraLayer : 0;
-        if ((throughX | throughZ | camera) == 0) return;
+        int column = z * sizeX + x, setsStart = column * SETS_PER_COLUMN;
+        int enteredAlongX = layerSets[setsStart + ENTERED_ALONG_X],
+                enteredAlongZ = layerSets[setsStart + ENTERED_ALONG_Z];
+        int cameraBit = dx == 0 && dz == 0 ? 1 << cameraLayer : 0;
+        if ((enteredAlongX | enteredAlongZ | cameraBit) == 0) return;
         int inside = frustum.layersInside(column);
-        throughX &= inside;
-        throughZ &= inside;
-        if ((throughX | throughZ | camera) == 0) return;
+        enteredAlongX &= inside;
+        enteredAlongZ &= inside;
+        if ((enteredAlongX | enteredAlongZ | cameraBit) == 0) return;
 
-        // Lines of sight that go to the east come in from the west.
-        int at = contentsAt[column];
-        int sideX = dx > 0 ? WEST : EAST, sideZ = dz > 0 ? NORTH : SOUTH;
+        // A line of sight going east comes in through the west side.
+        int contentsStart = contentsStarts[column];
+        int entranceX = dx > 0 ? WEST : EAST, entranceZ = dz > 0 ? NORTH : SOUTH;
 
-        // Where they turn up or down. Those layers count as entered from the bottom or from the top.
-        int up = passing(at, sideX, TOP, throughX) | passing(at, sideZ, TOP, throughZ) | camera;
-        int down = passing(at, sideX, BOTTOM, throughX) | passing(at, sideZ, BOTTOM, throughZ) | camera;
-        int cameraAndAbove = -1 << cameraLayer, cameraAndBelow = (2 << cameraLayer) - 1;
-        up = (up & cameraAndAbove) << 1 & inside;
-        down = (down & cameraAndBelow) >>> 1 & inside;
-        up = spreadUp(up, passing(at, BOTTOM, TOP, inside) << 1 & inside);
-        down = spreadDown(down, passing(at, TOP, BOTTOM, inside) >>> 1 & inside);
+        // Lines of sight can also climb or sink within the column. First find the layers that they leave upwards, and
+        // shift by one bit to get the layers above, which they enter from below. From there, keep climbing. The same
+        // downwards.
+        int enteredFromBelow = canPass(contentsStart, entranceX, TOP, enteredAlongX)
+                | canPass(contentsStart, entranceZ, TOP, enteredAlongZ)
+                | cameraBit;
+        int enteredFromAbove = canPass(contentsStart, entranceX, BOTTOM, enteredAlongX)
+                | canPass(contentsStart, entranceZ, BOTTOM, enteredAlongZ)
+                | cameraBit;
+        // For camera layer 2: ...11111100 and 00000111.
+        int cameraLayerAndAbove = -1 << cameraLayer, cameraLayerAndBelow = (2 << cameraLayer) - 1;
+        enteredFromBelow = (enteredFromBelow & cameraLayerAndAbove) << 1 & inside;
+        enteredFromAbove = (enteredFromAbove & cameraLayerAndBelow) >>> 1 & inside;
+        enteredFromBelow = spreadUp(enteredFromBelow, canPass(contentsStart, BOTTOM, TOP, inside) << 1 & inside);
+        enteredFromAbove = spreadDown(enteredFromAbove, canPass(contentsStart, TOP, BOTTOM, inside) >>> 1 & inside);
 
-        int seen = throughX | throughZ | up | down | camera;
-        reached[sets + SEEN] = seen;
+        int seen = enteredAlongX | enteredAlongZ | enteredFromBelow | enteredFromAbove | cameraBit;
+        layerSets[setsStart + SEEN] = seen;
 
-        // Nothing hides what is next to the camera's own section.
-        int nextX = SETS, nextZ = SETS * sizeX;
+        // Nothing hides the sections next to the camera's own, so cameraBit is always added.
+        int nextX = SETS_PER_COLUMN, nextZ = SETS_PER_COLUMN * sizeX;
         if (dx <= 0 && x > 0) {
-            reached[sets - nextX + THROUGH_X] = leaving(at, WEST, sideX, sideZ, throughX, throughZ, up, down) | camera;
+            layerSets[setsStart - nextX + ENTERED_ALONG_X] = leaving(
+                            contentsStart,
+                            WEST,
+                            entranceX,
+                            entranceZ,
+                            enteredAlongX,
+                            enteredAlongZ,
+                            enteredFromBelow,
+                            enteredFromAbove)
+                    | cameraBit;
         }
         if (dx >= 0 && x < sizeX - 1) {
-            reached[sets + nextX + THROUGH_X] = leaving(at, EAST, sideX, sideZ, throughX, throughZ, up, down) | camera;
+            layerSets[setsStart + nextX + ENTERED_ALONG_X] = leaving(
+                            contentsStart,
+                            EAST,
+                            entranceX,
+                            entranceZ,
+                            enteredAlongX,
+                            enteredAlongZ,
+                            enteredFromBelow,
+                            enteredFromAbove)
+                    | cameraBit;
         }
         if (dz <= 0 && z > 0) {
-            reached[sets - nextZ + THROUGH_Z] = leaving(at, NORTH, sideX, sideZ, throughX, throughZ, up, down) | camera;
+            layerSets[setsStart - nextZ + ENTERED_ALONG_Z] = leaving(
+                            contentsStart,
+                            NORTH,
+                            entranceX,
+                            entranceZ,
+                            enteredAlongX,
+                            enteredAlongZ,
+                            enteredFromBelow,
+                            enteredFromAbove)
+                    | cameraBit;
         }
         if (dz >= 0 && z < sizeZ - 1) {
-            reached[sets + nextZ + THROUGH_Z] = leaving(at, SOUTH, sideX, sideZ, throughX, throughZ, up, down) | camera;
+            layerSets[setsStart + nextZ + ENTERED_ALONG_Z] = leaving(
+                            contentsStart,
+                            SOUTH,
+                            entranceX,
+                            entranceZ,
+                            enteredAlongX,
+                            enteredAlongZ,
+                            enteredFromBelow,
+                            enteredFromAbove)
+                    | cameraBit;
         }
         addToLists(column, seen);
     }
 
-    /** Those of some layers that let one see from one side to another. */
-    private int passing(int at, int from, int to, int entered) {
-        int connected = contents[at + from * SIDES + to] << 1;
-        return entered & (connected | open);
+    /** The layers out of {@code entered} that you can see through from one side to another. */
+    private int canPass(int contentsStart, int from, int to, int entered) {
+        int connected = contents[contentsStart + from * SIDES + to] << 1;
+        return entered & (connected | alwaysOpenLayers);
     }
 
-    /** The layers that one can leave through a side, however one has come in. */
-    private int leaving(int at, int side, int sideX, int sideZ, int throughX, int throughZ, int up, int down) {
-        return passing(at, sideX, side, throughX)
-                | passing(at, sideZ, side, throughZ)
-                | passing(at, BOTTOM, side, up)
-                | passing(at, TOP, side, down);
+    /** The layers that a line of sight can leave through this side, whichever way it came in. */
+    private int leaving(
+            int contentsStart,
+            int side,
+            int entranceX,
+            int entranceZ,
+            int enteredAlongX,
+            int enteredAlongZ,
+            int enteredFromBelow,
+            int enteredFromAbove) {
+        return canPass(contentsStart, entranceX, side, enteredAlongX)
+                | canPass(contentsStart, entranceZ, side, enteredAlongZ)
+                | canPass(contentsStart, BOTTOM, side, enteredFromBelow)
+                | canPass(contentsStart, TOP, side, enteredFromAbove);
     }
 
     /**
-     * Goes on upwards from some layers for as long as each one lets through.
+     * Climbs from the layers in {@code from} until something blocks the way.
      *
-     * @param next layers that can be reached from the one below them
+     * <p>WHAT THE FUCK IS THIS, you ask, and so do I every time. It is a loop without a loop. Adding 1 to 0111 gives
+     * 1000: the carry runs through all the ones and stops at the first zero. Here the ones are layers that let you
+     * through, so the carry climbs for us. XOR shows which bits it flipped on the way.
+     *
+     * <pre>
+     *   from          00001   we are in layer 0
+     *   next          01110   layers 1 to 3 can be entered from the layer below them
+     *   entered       00010   from << 1 & next, the first step
+     *   next+entered  10000   the carry ran through layers 1 to 3
+     *   ^ next        11110   the bits that changed
+     *   & next        01110   without the one it stopped at
+     *   | from        01111
+     * </pre>
+     *
+     * {@code | entered} is needed if two climbs meet in one row of ones: a bit added to a carry flips back to what it was.
+     *
+     * @param next layers that can be entered from the layer below them
      */
     private static int spreadUp(int from, int next) {
-        // Adding a bit to a row of ones carries it to the end of the row, and changes all ones on the way.
         int entered = from << 1 & next;
         int carried = next + entered ^ next;
         return from | (carried | entered) & next;
     }
 
-    /** The same downwards. Nothing carries that way, so this takes steps of 1, 2, 4, 8 and 16 layers. */
+    /**
+     * The same downwards. A carry only runs upwards, so this doubles the distance in each step instead.
+     *
+     * <pre>
+     *   from 1000, next 0111
+     *   step 1: from = 1000 | 0100 = 1100. next = 0111 & 0011 = 0011, the layers you can enter from two above.
+     *   step 2: from = 1100 | 0011 = 1111
+     * </pre>
+     *
+     * @param next layers that can be entered from the layer above them
+     */
     private static int spreadDown(int from, int next) {
         for (int step = 1; step <= 16; step *= 2) {
             from |= from >>> step & next;
@@ -221,14 +300,13 @@ final class SectionSearch {
         return from;
     }
 
-    // ---- Without an order, for views that do not start at one point, or start outside of the grid.
-
+    /** Everything in the picture, in no order. For views without a single eye point, or with one outside the grid. */
     void findAll() {
         begin();
         cameraLayer = 0;
         for (int column = 0; column < lowestSlots.length; column++) {
             int inside = frustum.layersInside(column);
-            reached[column * SETS + SEEN] = inside;
+            layerSets[column * SETS_PER_COLUMN + SEEN] = inside;
             addToLists(column, inside);
         }
     }
@@ -236,14 +314,18 @@ final class SectionSearch {
     // ---- Results.
 
     private void addToLists(int column, int layersSeen) {
-        int sections = layersSeen >>> 1, at = contentsAt[column];
-        if ((sections & contents[at + ANYTHING]) == 0) return;
-        add(all, column, sections & contents[at + ANYTHING]);
-        add(solid, column, sections & contents[at + SOLID]);
-        add(water, column, sections & contents[at + WATER]);
+        // Layer 1 is section 0.
+        int sections = layersSeen >>> 1, contentsStart = contentsStarts[column];
+        if ((sections & contents[contentsStart + ANYTHING]) == 0) return;
+        add(all, column, sections & contents[contentsStart + ANYTHING]);
+        add(solid, column, sections & contents[contentsStart + SOLID]);
+        add(water, column, sections & contents[contentsStart + WATER]);
     }
 
-    /** From the camera's section upwards, and then from the one below it downwards. */
+    /**
+     * Adds one slot per bit, from the camera's section upwards and then from the one below it downwards.
+     * {@code rest & rest - 1} clears the lowest bit that is set.
+     */
     private void add(SlotList to, int column, int sections) {
         int lowest = lowestSlots[column], upper = -1 << Math.max(0, cameraLayer - 1);
         for (int rest = sections & upper; rest != 0; rest &= rest - 1) {
@@ -256,9 +338,9 @@ final class SectionSearch {
         }
     }
 
-    /** Whether a section was found, or would have been if there was anything in it. In sections, inside the grid. */
+    /** Whether this section can be seen, even if it is empty. It must be inside the grid. */
     boolean hasSeen(int columnX, int sectionY, int columnZ) {
         int column = (columnZ - firstZ) * sizeX + columnX - firstX;
-        return (reached[column * SETS + SEEN] >>> sectionY + 1 & 1) != 0;
+        return (layerSets[column * SETS_PER_COLUMN + SEEN] >>> sectionY + 1 & 1) != 0;
     }
 }

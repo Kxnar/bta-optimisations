@@ -107,10 +107,10 @@ final class PipelineBuilder {
             ShaderFeatures.gammaMode(features),
             state.blendSource(),
             state.blendDestination(),
-            has(features, ShaderFeatures.SKIP_INVISIBLE),
-            has(features, ShaderFeatures.NO_HOLES),
-            has(features, ShaderFeatures.QUAD_FLAGS),
-            has(features, ShaderFeatures.ALPHA_FROM_TEXTURE),
+            switchFor(features, ShaderFeatures.SKIP_INVISIBLE),
+            switchFor(features, ShaderFeatures.NO_HOLES),
+            switchFor(features, ShaderFeatures.QUAD_FLAGS),
+            switchFor(features, ShaderFeatures.ALPHA_FROM_TEXTURE),
             ShaderFeatures.fogMode(features)
         };
         var entries = VkSpecializationMapEntry.calloc(constants.length, stack);
@@ -123,32 +123,35 @@ final class PipelineBuilder {
         return VkSpecializationInfo.calloc(stack).pMapEntries(entries).pData(data);
     }
 
-    private static int has(int features, int feature) {
+    private static int switchFor(int features, int feature) {
         return (features & feature) != 0 ? VK_TRUE : VK_FALSE;
     }
 
     private static VkPipelineVertexInputStateCreateInfo vertexInput(MemoryStack stack, PipelineKey key) {
         var program = key.shader();
         var state = key.state();
-        int used = state.pullsVertices() ? 0 : program.vertexLocations;
-        int count = Integer.bitCount(used);
+        int usedLocations = state.pullsVertices() ? 0 : program.vertexLocations;
+        int count = Integer.bitCount(usedLocations);
         var attributes = VkVertexInputAttributeDescription.calloc(count, stack);
         var buffers = VkVertexInputBindingDescription.calloc(count, stack);
         // Each attribute has a buffer binding of its own, which is often the same buffer at another offset.
         for (int location = 0; location < LOCATIONS; location++) {
-            if ((used & 1 << location) == 0) continue;
-            int stride = PipelineState.at(state.vertexStrides(), location);
-            boolean perInstance = (stride & PipelineState.PER_INSTANCE) != 0;
+            if ((usedLocations & 1 << location) == 0) continue;
+            int stride = PipelineState.byteOf(state.vertexStrides(), location);
+            boolean isPerInstance = (stride & PipelineState.PER_INSTANCE) != 0;
             buffers.get()
                     .binding(location)
                     .stride(stride & ~PipelineState.PER_INSTANCE)
-                    .inputRate(perInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
-            boolean integers = program.readsTerrainVertices && location == TERRAIN_INTEGERS;
+                    .inputRate(isPerInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX);
+            boolean isPacked = program.readsTerrainVertices && location == TERRAIN_INTEGERS;
             attributes
                     .get()
                     .location(location)
                     .binding(location)
-                    .format(integers ? VK_FORMAT_R32G32B32A32_UINT : PipelineState.at(state.vertexFormats(), location));
+                    .format(
+                            isPacked
+                                    ? VK_FORMAT_R32G32B32A32_UINT
+                                    : PipelineState.byteOf(state.vertexFormats(), location));
         }
         buffers.flip();
         attributes.flip();
@@ -238,11 +241,11 @@ final class PipelineBuilder {
         if (!attribute.enabled) return VK_FORMAT_R32G32B32A32_SFLOAT;
         int width = attribute.width;
         boolean normalized = attribute.normalized;
-        // Three small components have poor support, so the fourth is read as well.
-        int even = width == 3 ? 4 : width;
+        // Few GPUs can read three small components, so this reads the byte or short behind them as a fourth.
+        int paddedWidth = width == 3 ? 4 : width;
         return switch (attribute.type) {
             case GL_FLOAT ->
-                pick(
+                forWidth(
                         width,
                         VK_FORMAT_R32_SFLOAT,
                         VK_FORMAT_R32G32_SFLOAT,
@@ -250,26 +253,46 @@ final class PipelineBuilder {
                         VK_FORMAT_R32G32B32A32_SFLOAT);
             case GL_BYTE ->
                 normalized
-                        ? pick(even, VK_FORMAT_R8_SNORM, VK_FORMAT_R8G8_SNORM, 0, VK_FORMAT_R8G8B8A8_SNORM)
-                        : pick(even, VK_FORMAT_R8_SSCALED, VK_FORMAT_R8G8_SSCALED, 0, VK_FORMAT_R8G8B8A8_SSCALED);
+                        ? forWidth(paddedWidth, VK_FORMAT_R8_SNORM, VK_FORMAT_R8G8_SNORM, 0, VK_FORMAT_R8G8B8A8_SNORM)
+                        : forWidth(
+                                paddedWidth,
+                                VK_FORMAT_R8_SSCALED,
+                                VK_FORMAT_R8G8_SSCALED,
+                                0,
+                                VK_FORMAT_R8G8B8A8_SSCALED);
             case GL_UNSIGNED_BYTE ->
                 normalized
-                        ? pick(even, VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, 0, VK_FORMAT_R8G8B8A8_UNORM)
-                        : pick(even, VK_FORMAT_R8_USCALED, VK_FORMAT_R8G8_USCALED, 0, VK_FORMAT_R8G8B8A8_USCALED);
+                        ? forWidth(paddedWidth, VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8_UNORM, 0, VK_FORMAT_R8G8B8A8_UNORM)
+                        : forWidth(
+                                paddedWidth,
+                                VK_FORMAT_R8_USCALED,
+                                VK_FORMAT_R8G8_USCALED,
+                                0,
+                                VK_FORMAT_R8G8B8A8_USCALED);
             case GL_SHORT ->
                 normalized
-                        ? pick(even, VK_FORMAT_R16_SNORM, VK_FORMAT_R16G16_SNORM, 0, VK_FORMAT_R16G16B16A16_SNORM)
-                        : pick(
-                                even,
+                        ? forWidth(
+                                paddedWidth,
+                                VK_FORMAT_R16_SNORM,
+                                VK_FORMAT_R16G16_SNORM,
+                                0,
+                                VK_FORMAT_R16G16B16A16_SNORM)
+                        : forWidth(
+                                paddedWidth,
                                 VK_FORMAT_R16_SSCALED,
                                 VK_FORMAT_R16G16_SSCALED,
                                 0,
                                 VK_FORMAT_R16G16B16A16_SSCALED);
             case GL_UNSIGNED_SHORT ->
                 normalized
-                        ? pick(even, VK_FORMAT_R16_UNORM, VK_FORMAT_R16G16_UNORM, 0, VK_FORMAT_R16G16B16A16_UNORM)
-                        : pick(
-                                even,
+                        ? forWidth(
+                                paddedWidth,
+                                VK_FORMAT_R16_UNORM,
+                                VK_FORMAT_R16G16_UNORM,
+                                0,
+                                VK_FORMAT_R16G16B16A16_UNORM)
+                        : forWidth(
+                                paddedWidth,
                                 VK_FORMAT_R16_USCALED,
                                 VK_FORMAT_R16G16_USCALED,
                                 0,
@@ -278,7 +301,8 @@ final class PipelineBuilder {
         };
     }
 
-    private static int pick(int width, int one, int two, int three, int four) {
+    /** Picks the format for 1, 2, 3 or 4 components. */
+    private static int forWidth(int width, int one, int two, int three, int four) {
         return switch (width) {
             case 1 -> one;
             case 2 -> two;

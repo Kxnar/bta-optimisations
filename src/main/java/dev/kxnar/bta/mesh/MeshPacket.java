@@ -7,16 +7,13 @@ import java.nio.ByteBuffer;
  * thread only has to copy it.
  */
 public final class MeshPacket {
-    /**
-     * Quads that never have holes and those that might are apart, and each half is sorted by {@link QuadFacing}. So there
-     * are this many runs of quads.
-     */
+    /** Quads are sorted into runs: first those without holes by {@link QuadFacing}, then those that may have some. */
     static final int RUNS = 2 * QuadFacing.COUNT;
 
-    /** What an address counts, in bytes. */
+    /** Sizes and addresses are in units of this many bytes. */
     private static final int UNIT = 16;
 
-    /** For Vulkan what {@link MeshPacketEncoder} makes, otherwise BTA's vertices. Null in a mere description. */
+    /** From {@link MeshPacketEncoder} for Vulkan, and otherwise BTA's vertices. Null in a {@link #description}. */
     private ByteBuffer data;
 
     private final int size;
@@ -25,7 +22,7 @@ public final class MeshPacket {
     final int[] starts;
     /** See {@link MeshBounds}. */
     public final long bounds;
-    /** Whether it is the surface of a lake: all quads are level, at the same height and next to each other. */
+    /** Whether all quads are level, at the same height and do not overlap, as on the surface of a lake. */
     public final boolean flat;
 
     MeshPacket(ByteBuffer data, int size, int quads, int[] starts, long bounds, boolean flat) {
@@ -37,28 +34,26 @@ public final class MeshPacket {
         this.flat = flat;
     }
 
-    /** Everything but the data. */
+    /** The same without the data. */
     MeshPacket description() {
         return new MeshPacket(null, size, quads, starts, bounds, flat);
     }
 
-    /** How much space it takes, in units of 16 bytes. */
     public int units() {
         return (size + UNIT - 1) / UNIT;
     }
 
-    /** From the first byte to the last. */
     public ByteBuffer data() {
         return data.slice(0, size).order(data.order());
     }
 
-    /** Has to be called once nobody needs the data any more. */
+    /** Must be called once the data is no longer needed. */
     public void release() {
         if (data != null) MeshPacketPool.give(data);
         data = null;
     }
 
-    /** A renderer that keeps meshes in a memory of its own. */
+    /** A renderer's own memory for meshes. */
     public interface Store {
         /** Copies a mesh. Returns its address in units of 16 bytes. */
         int put(MeshPacket packet);

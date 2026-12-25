@@ -36,7 +36,7 @@ WORTH_SHOWING = [VULKAN_START, VULKAN_WINDOW, TERRAIN_MISSING, COMPARED, 'Sectio
 
 # Our terrain shader rounds positions in another way than BTA's, which shows at the edges of a few blocks. So these
 # shares of the pixels in a picture may differ at all, and by 8 out of 255 or more.
-MOST_DIFFERING, MOST_VISIBLE = 0.02, 0.001
+MAX_DIFFERING, MAX_VISIBLE = 0.02, 0.001
 
 
 def parser():
@@ -277,7 +277,7 @@ def check_log(client, log, text, status, args):
         if len(pairs) != args.pairs:
             fail('Pictures are missing')
         for differing, visible, pixels in (map(int, pair) for pair in pairs):
-            if differing > MOST_DIFFERING*pixels or visible > MOST_VISIBLE*pixels:
+            if differing > MAX_DIFFERING*pixels or visible > MAX_VISIBLE*pixels:
                 fail('The pictures of a pair differ')
 
 

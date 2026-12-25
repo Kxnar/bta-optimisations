@@ -8,14 +8,12 @@ import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
 /**
- * The meshes of all sections around the player, and which of them the camera can see.
+ * The meshes of all sections around the player, and which of them the camera can see. Sections are identified by their
+ * slot, see {@link SectionGrid#sections}.
  *
- * <p>A section is known by its slot, which is its index in the array of BTA's renderer. A slot shows another section once
- * the player has moved on.
- *
- * <p>Two faces that meet can leave out a pixel between them. BTA then shows what is behind it, even if that is a cave to
- * which no line of sight leads. So unless caves=fast is set, all sections in the picture count as visible, and the search
- * only puts them in order: whatever hides a part of another section comes before it.
+ * <p>Why sections behind walls count as visible: rounding can leave a pixel uncovered where two faces meet, and BTA then
+ * shows whatever is behind it, even a closed cave. To match that, all sections in the picture are drawn, and the search
+ * only sorts them so that a section comes before those it hides. The option caves=fast leaves out the caves.
  *
  * <p>Only one thread at a time may use this. The renderer borrows it for its own thread with {@link #lend}.
  */
@@ -29,15 +27,14 @@ public final class VisibleSections {
 
     // ---- The meshes.
 
-    /** What it takes to draw the solid quads. */
     public SectionTable table = new SectionTable(0);
-    /** Descriptions of the packets by slot, without their data, or null. */
+    /** By slot: the meshes without their data, or null. */
     public MeshPacket[] solid = new MeshPacket[0], water = new MeshPacket[0];
-    /** Where the renderer has put the packets. */
+    /** By slot: where the renderer has put them, in units of 16 bytes. */
     public int[] solidAddress = new int[0], waterAddress = new int[0];
-    /** Whether something is known about a slot. */
+    /** By slot: whether it shows a section. */
     private boolean[] isKnown = new boolean[0];
-    /** Slots with geometry outside of their section, which the search does not account for. */
+    /** Slots with geometry outside their section. The search does not know about that, so they are added at the end. */
     private final IntOpenHashSet reachingOut = new IntOpenHashSet();
 
     private MeshPacket.Store store;
@@ -45,18 +42,18 @@ public final class VisibleSections {
 
     // ---- What the camera sees.
 
-    /** Sections with anything to draw, and those of them with solid quads and with water. The nearest are first. */
+    /** The nearest first, if {@link #isOrdered}. The other two lists are parts of the first. */
     public SlotList visible, visibleSolid, visibleWater;
     /** Where the camera was at the last {@link #update}. */
     public double eyeX, eyeY, eyeZ;
-    /** Whether all lines of sight meet in the camera, so that nobody sees the back of a face. */
+    /** Whether all lines of sight start at one point. If not, the camera could see the backs of faces. */
     public boolean hasOneEye;
-    /** Whether no section comes before one that hides a part of it. */
+    /** Whether each section comes before those it hides. */
     public boolean isOrdered;
-    /** Changes with any of these. */
+    /** Goes up whenever any of the above changes. */
     public long version;
 
-    /** Whether to leave out what no line of sight leads to. */
+    /** Whether to leave out sections behind walls. */
     boolean wallsHide = CAVES_ARE_HIDDEN;
 
     private SectionSearch search = new SectionSearch(0, 0, 0);
@@ -71,7 +68,7 @@ public final class VisibleSections {
         setLists();
     }
 
-    /** @param store whoever draws the meshes, or null to only keep track of them */
+    /** @param store where to put the meshes, or null to only keep track of them */
     public void setStore(MeshPacket.Store store) {
         this.store = store;
     }
@@ -108,7 +105,7 @@ public final class VisibleSections {
         visibleWater = search.water;
     }
 
-    /** The grid now covers the columns of chunks from here on. */
+    /** @param firstX,firstZ the lowest column of chunks in the grid */
     void place(int firstX, int firstZ) {
         takeBack();
         this.firstX = firstX;
@@ -117,12 +114,11 @@ public final class VisibleSections {
         isOutdated = true;
     }
 
-    /** Forgets all sections of a column. */
     void clearColumn(int lowestSlot) {
         for (int y = 0; y < sizeY; y++) clear(lowestSlot + y * sizeX);
     }
 
-    /** Forgets a section. Until it gets a new mesh, one can see through it. */
+    /** Forgets a section. Until it gets a new mesh, it counts as transparent. */
     void clear(int slot) {
         takeBack();
         if (!isKnown[slot]) return;
@@ -141,7 +137,7 @@ public final class VisibleSections {
         return null;
     }
 
-    /** Gives a slot the mesh of the section at x y z, in blocks. */
+    /** @param x,y,z the corner of the section in blocks */
     void show(int slot, int x, int y, int z, SectionMesh mesh) {
         clear(slot);
         table.setPosition(slot, x, y, z);
@@ -167,16 +163,15 @@ public final class VisibleSections {
         return address;
     }
 
-    /** How many meshes there are, for the debug screen. */
     public int packets() {
         return packets;
     }
 
-    // ---- Another thread can have all this until the end of the frame.
+    // ---- Lending it to another thread for the rest of a frame.
 
     private Runnable borrower;
 
-    /** @param waitForIt returns once the other thread is done */
+    /** @param waitForIt has to return once the other thread is done */
     public void lend(Runnable waitForIt) {
         borrower = waitForIt;
     }
@@ -204,13 +199,13 @@ public final class VisibleSections {
 
     // ---- Finding what the camera sees.
 
-    /** Updates everything for BTA's current matrices, which are relative to this camera. */
+    /** Updates the visible sections for BTA's current matrices, which are relative to this position. */
     public void updateForGame(World world, double x, double y, double z) {
         var view = GLRenderer.viewM4f().mul(GLRenderer.modelM4f(), new Matrix4f());
         update(GLRenderer.projectionM4f(), view, x, y, z, isBuried(world, x, y, z));
     }
 
-    /** Whether the camera is so close to a solid block that it might look out of it. No wall hides anything then. */
+    /** Whether the camera is inside a solid block or almost. It can then see through walls. */
     public static boolean isBuried(World world, double x, double y, double z) {
         double reach = 0.1;
         var block = new TilePos();
@@ -236,8 +231,8 @@ public final class VisibleSections {
     public void update(Matrix4f projection, Matrix4f view, double x, double y, double z, boolean isBuried) {
         if (solid.length == 0) return;
         projection.mul(view, clip);
-        boolean sameView = x == lastX && y == lastY && z == lastZ && clip.equals(lastClip);
-        if (sameView && !isOutdated && isBuried == lastBuried && wallsHide == lastWallsHide) return;
+        boolean isSameView = x == lastX && y == lastY && z == lastZ && clip.equals(lastClip);
+        if (isSameView && !isOutdated && isBuried == lastBuried && wallsHide == lastWallsHide) return;
         isOutdated = false;
         lastClip.set(clip);
         lastX = x;
@@ -257,10 +252,10 @@ public final class VisibleSections {
         } else {
             search.findAll();
         }
-        addThoseReachingOut();
+        addReachingOut();
     }
 
-    /** With a perspective, all lines of sight meet in one point. BTA's camera is not always at x y z. */
+    /** Finds the point where all lines of sight start. It is not always BTA's camera position, as with view bobbing. */
     private void findEye(Matrix4f projection, Matrix4f view, double x, double y, double z) {
         hasOneEye = projection.m33() == 0
                 && projection.m23() != 0
@@ -274,7 +269,7 @@ public final class VisibleSections {
         eyeZ = z + eye.z;
     }
 
-    private void addThoseReachingOut() {
+    private void addReachingOut() {
         for (var slots = reachingOut.iterator(); slots.hasNext(); ) {
             int slot = slots.nextInt();
             int x = table.x(slot), y = table.y(slot), z = table.z(slot);

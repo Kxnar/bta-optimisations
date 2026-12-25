@@ -1,31 +1,30 @@
 package dev.kxnar.bta.mesh;
 
 /**
- * Which faces of a section one can see each other through. A line of sight that enters through one face can only leave
- * through another if a way of transparent blocks connects the two, however winding.
+ * Finds out which faces of a section are connected by transparent blocks. If two are not, you cannot see through the
+ * section from one to the other.
  *
- * <p>The result has six bits for each of the six faces, in the order -X +X -Y +Y -Z +Z: bit {@code 6 * a + b} says that
- * face a is connected to face b.
+ * <p>The result is a 6 x 6 table in one long. Bit {@code 6 * a + b} says that faces a and b are connected, with the faces
+ * in the order -X +X -Y +Y -Z +Z.
  */
 public final class SectionOpenings {
     private SectionOpenings() {}
 
-    /** Every face is connected to every other. */
-    public static final long ALL = (1L << 36) - 1;
+    public static final long ALL = (1L << 6 * 6) - 1;
 
     private static final int WEST = 1, EAST = 2, DOWN = 4, UP = 8, NORTH = 16, SOUTH = 32;
-    /** With fewer solid blocks than this, no wall can separate two faces. */
+    /** It takes at least this many solid blocks to separate two faces. */
     private static final int SMALLEST_WALL = 16 * 16;
 
     /**
-     * Finds connected openings by filling them, a row of 16 blocks at a time. A row along X is an int with a bit for
-     * each block, and its index is y << 4 | z. Each thread has its own.
+     * A flood fill that handles 16 blocks at once: a row along X is an int with one bit per block, bit 0 at the west end.
+     * Rows are numbered {@code y << 4 | z}, so the row above is 16 further and the row to the south is 1 further.
      */
     static final class Search {
-        /** The transparent blocks. {@link #run} removes them. */
+        /** The transparent blocks of each row. {@link #run} uses them up. */
         final int[] clear = new int[256];
 
-        /** Blocks still to be filled from: the index of the row in the upper half, and their bits in the lower. */
+        /** Where to continue: {@code row << 16 | blocks}. */
         private final int[] waiting = new int[4096];
 
         private int waitingCount;
@@ -53,8 +52,9 @@ public final class SectionOpenings {
                 clear[row] &= ~blocks;
 
                 int y = row >> 4, z = row & 15;
-                if ((blocks & 1) != 0) faces |= WEST;
-                if ((blocks & 1 << 15) != 0) faces |= EAST;
+                boolean isAtWestEnd = (blocks & 1) != 0, isAtEastEnd = (blocks & 1 << 15) != 0;
+                if (isAtWestEnd) faces |= WEST;
+                if (isAtEastEnd) faces |= EAST;
                 if (y == 0) faces |= DOWN;
                 else wait(row - 16, blocks);
                 if (y == 15) faces |= UP;
@@ -71,7 +71,10 @@ public final class SectionOpenings {
             if ((clear[row] & blocks) != 0) waiting[waitingCount++] = row << 16 | blocks;
         }
 
-        /** Adds everything in the row that can be reached from these blocks without leaving it. */
+        /**
+         * Spreads to both sides within the row until solid blocks stop it. {@code blocks << 1 | blocks >>> 1} are the
+         * neighbours of all blocks at once.
+         */
         private static int widen(int blocks, int clear) {
             int before;
             do {
@@ -81,6 +84,7 @@ public final class SectionOpenings {
             return blocks;
         }
 
+        /** Every face in the set is connected to all of the set, so each of their rows in the table is the set itself. */
         private static long connectAll(int faces) {
             long result = 0;
             for (int face = 0; face < 6; face++) if ((faces >> face & 1) != 0) result |= (long) faces << 6 * face;

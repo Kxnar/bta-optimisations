@@ -87,6 +87,7 @@ abstract class RegionHeaderMixin {
             require = 3,
             allow = 3)
     private void opt$write(RandomAccessFile file, int value) throws IOException {
+        // Four bytes, the highest first. 0x01020304 is written as 1, 2, 3, 4.
         opt$word[0] = (byte) (value >>> 24);
         opt$word[1] = (byte) (value >>> 16);
         opt$word[2] = (byte) (value >>> 8);
@@ -100,6 +101,7 @@ abstract class RegionHeaderMixin {
             allow = 1)
     private int opt$length(RandomAccessFile file) throws IOException {
         file.readFully(opt$word);
+        // The other way round. A byte from 128 on is negative in Java, and & 255 makes it 128 to 255 again.
         return (opt$word[0] << 24) | ((opt$word[1] & 255) << 16) | ((opt$word[2] & 255) << 8) | (opt$word[3] & 255);
     }
 }

@@ -26,10 +26,11 @@ import net.minecraft.core.world.pos.TilePosc;
 import net.minecraft.core.world.save.LevelStorage;
 
 /**
- * The world that BTA's own generators see while they run on a worker. It is a real World with its own noise, biomes,
- * random numbers and list of ticks, but all it has are the nine columns that the worker holds at the moment. Seed,
- * settings and save folder are those of the world that is played. Nothing in here can reach the loaded columns, entities,
- * listeners or light updates of that one.
+ * The world that BTA's own generators see while they run on a worker. Only that worker may use it.
+ *
+ * <p>It has the seed and settings of the world that is played, but its own noise, random numbers and list of ticks. All
+ * that exists in it are the nine columns that the worker has reserved. So nothing that a generator does can reach the
+ * columns, entities or light of the world that is played.
  */
 public final class WorkerWorld extends World {
     final World parent;
@@ -50,7 +51,7 @@ public final class WorkerWorld extends World {
     }
 
     public static WorkerWorld open(ChunkPipeline pipeline) {
-        // The constructor uses BTA's registries, which were only ever meant for one thread.
+        // The constructor of World uses BTA's registries, and those are not safe for several threads.
         synchronized (WorkerWorld.class) {
             return new WorkerWorld(pipeline, pipeline.world);
         }
@@ -68,10 +69,10 @@ public final class WorkerWorld extends World {
 
     // ---- Making columns.
 
-    /** The column that gets its terrain now. It is not among those that the worker holds. */
+    /** The column that is getting its terrain, which is not one of the nine. */
     private Chunk columnInProgress;
 
-    /** The same steps as in ChunkProviderThreaded.loadChunk for a column that was never saved. */
+    /** Does the same as ChunkProviderThreaded.loadChunk for a column that is not in the save. */
     Chunk generate(int x, int z) {
         chunks.decorationEnds();
         Chunk chunk;
@@ -84,12 +85,12 @@ public final class WorkerWorld extends World {
         return chunk;
     }
 
-    /** From here on the biomes of this column are known, and the generator may ask for them. */
+    /** To be called once the biomes of this column are known, because the generator looks them up from now on. */
     public void beginTerrain(Chunk chunk) {
         columnInProgress = chunk;
     }
 
-    /** The same as ChunkProviderThreaded.decorate, for the middle one of nine columns. */
+    /** Does the same as ChunkProviderThreaded.decorate. The chunk is the middle one of the nine that are held. */
     void decorate(Chunk chunk, Chunk[] held) {
         unlitLava.decorationBegins(
                 chunk.pos.x, chunk.pos.z, held, getWorldType().hasCeiling());
@@ -125,16 +126,21 @@ public final class WorkerWorld extends World {
         weather.doChunkLoadEffect(this, chunk);
     }
 
-    // ---- Block ticks. While BTA decorates, scheduledUpdatesAreImmediate, and a scheduled tick runs on the spot.
+    // ---- Block ticks. While BTA decorates, scheduledUpdatesAreImmediate is true, and a scheduled tick runs on the
+    // spot.
 
     /**
-     * Blocks that could fall and have been found to stand on something, as {@link #key}. BTA has them in a set of
-     * objects, and there are a lot of them wherever there is sand or gravel.
+     * Sand, gravel and the like that turned out to stand on something, as {@link #key}. BTA has a set of objects for this,
+     * which is slow in a desert.
      */
     private final LongOpenHashSet standing = new LongOpenHashSet(256);
 
+    /**
+     * A block and its position in one long. From the top: 16 bits of x, 16 of z, 8 of y and 14 of the id. The upper bits of
+     * x and z are cut off, which does no harm: two blocks with the same key are 65536 blocks apart, and the nine columns
+     * are only 48 wide.
+     */
     private static long key(int x, int y, int z, int id) {
-        // Decoration stays within three columns, so the lower bits of x and z are enough.
         return (long) (x & 0xffff) << 38
                 | (long) (z & 0xffff) << 22
                 | (long) (y & 0xff) << 14
@@ -142,8 +148,8 @@ public final class WorkerWorld extends World {
     }
 
     /**
-     * BTA forgets a tick whose surroundings are not loaded. For a worker that means not generated yet, for example
-     * under the far side of a lake of lava. So the tick is kept until the columns around it are in the world.
+     * BTA forgets a tick if the columns around it are not loaded. Here they often are not, only because the worker does not
+     * hold them. So the tick is kept until they are all in the world.
      */
     @Override
     public void scheduleBlockUpdate(TilePosc pos, Block<?> block, long delay) {
@@ -153,7 +159,7 @@ public final class WorkerWorld extends World {
             int x = pos.x(), y = pos.y(), z = pos.z();
             long key = key(x, y, z, id);
             if (loaded && standing.contains(key)) {
-                // As in BTA, the second tick of the same block does not run at once.
+                // BTA only runs the first tick of a block at once.
                 keepTick(pos, block, delay);
                 return;
             }
@@ -173,8 +179,8 @@ public final class WorkerWorld extends World {
     }
 
     /**
-     * Whether placing this block does nothing because it would fall but cannot. BTA would find that out by
-     * scheduling a tick that runs at once.
+     * Whether this block could fall but stands on something. Then the caller does not have to tell it that it was placed:
+     * all that would do is to schedule a tick that finds out the same.
      */
     boolean staysUp(Chunk chunk, int x, int y, int z, int id) {
         if (!scheduledUpdatesAreImmediate || !BlockTraits.FALLS[id] || y <= 0 || canFallTo(chunk, x, y - 1, z))
@@ -188,7 +194,10 @@ public final class WorkerWorld extends World {
         return blocks == null || BlockTraits.LETS_FALL[blocks[BlockCells.index(x, y, z)] & BlockCells.ID_MASK];
     }
 
-    /** Takes the ticks that were kept. There are four numbers for each: x, y, z, and delay << 14 | id. */
+    /** The largest delay that fits above the block id in an int. */
+    private static final long MAX_DELAY = (1L << 32 - BlockCells.ID_BITS) - 1;
+
+    /** Removes and returns the ticks that were kept, in the format of {@link Column#scheduledTicks}. Null if none. */
     int[] takeTicks() {
         tileEntityList.clear();
         entities.clear();
@@ -202,15 +211,15 @@ public final class WorkerWorld extends World {
             packed[count++] = tick.tilePos.x;
             packed[count++] = tick.tilePos.y;
             packed[count++] = tick.tilePos.z;
-            int delay = (int) Math.min(0x3ffffL, Math.max(0L, tick.delay));
-            packed[count++] = delay << 14 | tick.block.id() & BlockCells.ID_MASK;
+            int delay = (int) Math.min(MAX_DELAY, Math.max(0L, tick.delay));
+            packed[count++] = delay << BlockCells.ID_BITS | tick.block.id() & BlockCells.ID_MASK;
         }
         ticks.clear();
         hooks.btaopt$tickSet().clear();
         return packed;
     }
 
-    // BTA shares one static set between all worlds for the next two.
+    // The original of these two uses a static set, which several workers would write to at once.
 
     @Override
     public void notifyBlocksOfNeighborChanges(TilePosc[] positions, Block<?> block) {
@@ -224,8 +233,7 @@ public final class WorkerWorld extends World {
         for (TilePosc pos : positions) NeighborUpdates.diamondD1(done, this, pos, block);
     }
 
-    // ---- Light. A column is lit once when all its neighbours have been decorated. Until then only lava needs to
-    // know which light updates there would have been.
+    // ---- Light. It is computed later, all at once. Until then UnlitLava only has to know which updates BTA would do.
 
     private final UnlitLava unlitLava = new UnlitLava();
 
@@ -247,7 +255,7 @@ public final class WorkerWorld extends World {
                     Math.max(a.z, b.z));
     }
 
-    /** Mushrooms ask for it before they are placed. */
+    /** Mushrooms look at the light before they are placed. */
     @Override
     public int getSavedLightValue(LightLayer layer, TilePosc pos) {
         int value = super.getSavedLightValue(layer, pos);
@@ -256,13 +264,13 @@ public final class WorkerWorld extends World {
                 : value;
     }
 
-    /** The highest block of a block column is a different one now. */
+    /** To be called when the height map of a chunk has changed at this position within the chunk. */
     public void heightChanged(Chunk chunk, int x, int z) {
         if (unlitLava.enabled())
             unlitLava.heightChanged(chunk.pos.x * 16 + x, chunk.pos.z * 16 + z, chunk.heightMap[z << 4 | x]);
     }
 
-    /** Before a block is swapped for another opaque one without BTA's own code. */
+    /** To be called before a block is replaced directly in the array instead of through BTA's code. */
     void beforePlainChange(Chunk chunk, int x, int y, int z) {
         if (unlitLava.enabled()) unlitLava.blockChanged(x, y, z, chunk.heightMap[(z & 15) << 4 | x & 15]);
     }
@@ -272,10 +280,13 @@ public final class WorkerWorld extends World {
         return false;
     }
 
-    // ---- Reading blocks, straight from the arrays. Placing trees, grass and ore does little else.
+    // ---- Reading blocks, straight from the arrays because decorators spend most of their time on it.
+
+    private static final int WORLD_EDGE = 32_000_000;
 
     private static boolean outside(int x, int y, int z) {
-        return (y & ~255) != 0 || x < -32000000 || z < -32000000 || x > 32000000 || z > 32000000;
+        boolean isAboveOrBelow = (y & ~255) != 0; // some bit other than the lowest eight, so not 0 to 255
+        return isAboveOrBelow || x < -WORLD_EDGE || z < -WORLD_EDGE || x > WORLD_EDGE || z > WORLD_EDGE;
     }
 
     private int id(int x, int y, int z) {
@@ -332,6 +343,7 @@ public final class WorkerWorld extends World {
         Chunk chunk = columnInProgress;
         if (chunk == null || chunk.pos.x != x >> 4 || chunk.pos.z != z >> 4) chunk = chunks.held(x >> 4, z >> 4);
         if (chunk != null && (y & ~255) == 0) {
+            // A section has biomes for its lower and upper half. y & 8 is 0 or 8, and that << 5 is 0 or 256.
             int id = chunk.getSection(y >> 4).biome[(y & 8) << 5 | (z & 15) << 4 | x & 15];
             var biome = id < 0 ? null : Registries.BIOMES.getItemByNumericId(id);
             if (biome != null) return biome;
@@ -351,7 +363,7 @@ public final class WorkerWorld extends World {
         return !outside(pos.x(), pos.y(), pos.z()) && chunks.held(pos.x() >> 4, pos.z() >> 4) != null;
     }
 
-    /** The held columns are a square, so two of its corners say all. */
+    /** The held columns are a square, so if it contains two opposite corners, it contains everything in between. */
     @Override
     public boolean areBlocksLoaded(TilePosc a, TilePosc b) {
         return chunks.held(Math.min(a.x(), b.x()) >> 4, Math.min(a.z(), b.z()) >> 4) != null
@@ -365,12 +377,12 @@ public final class WorkerWorld extends World {
                 && chunks.held(x + distance >> 4, z + distance >> 4) != null;
     }
 
-    /** As far as BTA wants the surroundings of a scheduled tick to be loaded. */
+    /** Whether BTA would run a scheduled tick here. It wants everything up to 8 blocks away to be loaded. */
     private boolean isLoadedAround(int x, int z) {
         return chunks.held(x - 8 >> 4, z - 8 >> 4) != null && chunks.held(x + 8 >> 4, z + 8 >> 4) != null;
     }
 
-    // ---- What must not get out of here.
+    // ---- What would do more in a world that is played.
 
     @Override
     public boolean entityJoinedWorld(Entity entity) {

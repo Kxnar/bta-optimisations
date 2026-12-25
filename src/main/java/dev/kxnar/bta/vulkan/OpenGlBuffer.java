@@ -21,7 +21,7 @@ final class OpenGlBuffer {
     /** What the game has put into it, or null if only {@link #storage} has it. */
     ByteBuffer contents;
 
-    private boolean fromPool;
+    private boolean isFromPool;
 
     /** Vertices for GL_STATIC_DRAW, which wait here until a draw tells how long one of them is. */
     boolean awaitsLayout;
@@ -29,12 +29,15 @@ final class OpenGlBuffer {
     int storedStride;
 
     /** Where the last upload went, and what it was. Draws of one submission share it. */
-    private int uploadedAt, uploadedFrom, uploadedLength, uploadedStride;
+    private int uploadOffset, uploadedFrom, uploadedLength, uploadedStride;
 
     private long uploadedIn = NEVER;
     private static final long NEVER = -1;
 
-    /** Vulkan can only fetch vertices at multiples of four bytes. */
+    /**
+     * Rounds up to a multiple of four bytes, as Vulkan can only fetch vertices from there. Adding 3 gets past the next
+     * multiple unless it is one already, and {@code & ~3} clears the two lowest bits: 17 + 3 = 20, 16 + 3 = 19 gives 16.
+     */
     static int align(int stride) {
         return stride + 3 & ~3;
     }
@@ -51,18 +54,18 @@ final class OpenGlBuffer {
     void usePooledMemory(int bytes) {
         dropContents();
         contents = pool.take(bytes);
-        fromPool = true;
+        isFromPool = true;
     }
 
     /** Leaves the memory to whoever has a reference to it now. */
     void keepFromPool() {
-        fromPool = false;
+        isFromPool = false;
     }
 
     private void dropContents() {
-        if (fromPool && contents != null) pool.give(contents);
+        if (isFromPool && contents != null) pool.give(contents);
         contents = null;
-        fromPool = false;
+        isFromPool = false;
         changed();
     }
 
@@ -83,15 +86,15 @@ final class OpenGlBuffer {
         if (uploadedIn == submissions.number()
                 && uploadedStride == stride
                 && uploadedFrom == from
-                && uploadedLength == length) return uploadedAt;
+                && uploadedLength == length) return uploadOffset;
         int aligned = align(stride);
         if (stride == aligned) {
-            uploadedAt = submissions.reserve(length, stride == 0 ? gpu.uniformAlignment : 16);
-            submissions.data().put(uploadedAt, contents, from, length);
+            uploadOffset = submissions.reserve(length, stride == 0 ? gpu.uniformAlignment : 16);
+            submissions.data().put(uploadOffset, contents, from, length);
         } else {
             need(length % stride == 0, "partial vertex " + stride + "/" + length);
-            uploadedAt = submissions.reserve(length / stride * aligned, 16);
-            for (int source = from, to = uploadedAt; source < from + length; source += stride, to += aligned) {
+            uploadOffset = submissions.reserve(length / stride * aligned, 16);
+            for (int source = from, to = uploadOffset; source < from + length; source += stride, to += aligned) {
                 copyVertex(source, to, stride);
             }
         }
@@ -99,7 +102,7 @@ final class OpenGlBuffer {
         uploadedStride = stride;
         uploadedFrom = from;
         uploadedLength = length;
-        return uploadedAt;
+        return uploadOffset;
     }
 
     private void copyVertex(int from, int to, int stride) {
@@ -107,6 +110,7 @@ final class OpenGlBuffer {
         int i = 0;
         for (; i + Long.BYTES <= stride; i += Long.BYTES) out.putLong(to + i, contents.getLong(from + i));
         for (; i < stride; i++) out.put(to + i, contents.get(from + i));
+        // The loop has put the bone at 23 as well. Nothing reads it there, and this only overwrites its end.
         if (stride == ENTITY_STRIDE) out.putInt(to + ENTITY_BONE_ALIGNED, contents.getInt(from + ENTITY_BONE));
     }
 

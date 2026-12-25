@@ -4,14 +4,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The background threads for everything that can leave the game thread.
+ * The background threads that all of the mod's parallel work runs on. All methods may be called from any thread.
  *
- * The pool has no queue. Whoever has work is a {@link Source}, keeps its own jobs, and is asked for
- * the best one whenever a worker is free. So a job that is no longer needed never has to be taken out
- * of a queue, and the nearest chunk is always next even if the player has moved.
+ * <p>The pool has no queue. Each {@link Source} keeps its own jobs, and whenever a worker is free it asks the sources for
+ * their best one. So the chunk nearest to the player is always next, even if the player has moved since it was asked for.
  *
- * {@link WorkerLimit} decides how many of the workers may run at the moment. Those above the limit are
- * the reserve and only wake up for urgent jobs.
+ * <p>{@link WorkerLimit} decides how many workers may run. Those above the limit are the reserve, which only wakes up for
+ * urgent jobs.
  */
 public final class WorkerPool {
     public interface Source {
@@ -23,23 +22,25 @@ public final class WorkerPool {
     public static final int URGENT = 0;
 
     public static final int NORMAL = 1;
-    /** Saves and other work that nobody looks at. */
+    /** Saves and other work that nobody is waiting for. */
     public static final int IDLE = 2;
 
-    /** How many threads there are. A quarter of the processors is left to the game. */
     public static final int SIZE = size();
 
-    /** A worker that has nothing to do looks again after this time even if nobody woke it. */
+    private static final int MAX_SIZE = 64;
     private static final long LONGEST_SLEEP_MILLIS = 250;
 
     private static final CopyOnWriteArrayList<Source> SOURCES = new CopyOnWriteArrayList<>();
-    /** The same as an array, for the workers. */
+    /** A copy of {@link #SOURCES}, because going through an array does not allocate an iterator. */
     private static volatile Source[] sources = new Source[0];
 
     private static final Worker[] WORKERS = new Worker[SIZE];
     private static boolean started;
 
-    /** These only count up. A worker that finds one unchanged knows that it has not missed a call to wake up. */
+    /**
+     * These only count up. A worker reads them, looks for a job, and only goes to sleep if they still have the same
+     * value. Otherwise a job added in between would lie there with everybody asleep.
+     */
     private static final AtomicInteger JOBS_ADDED = new AtomicInteger(), URGENT_JOBS_ADDED = new AtomicInteger();
 
     private static final Object IDLE_LOCK = new Object(), RESERVE_LOCK = new Object();
@@ -48,26 +49,25 @@ public final class WorkerPool {
     private WorkerPool() {}
 
     private static int size() {
-        int cpus = Runtime.getRuntime().availableProcessors();
-        int fallback = Math.max(1, cpus - Math.max(1, cpus / 4));
-        return Math.max(1, Math.min(64, Integer.getInteger("btaopt.workers", fallback)));
+        int processors = Runtime.getRuntime().availableProcessors();
+        int leftForTheGame = Math.max(1, processors / 4);
+        int size = Integer.getInteger("btaopt.workers", processors - leftForTheGame);
+        return Math.max(1, Math.min(MAX_SIZE, size));
     }
 
-    // ---- For those who have work.
-
-    /** From now on, ask this source for jobs after all others. */
+    /** Adds a source that workers ask after all others. The first source starts the threads. */
     public static void join(Source source) {
         join(source, SOURCES.size());
     }
 
-    /** From now on, ask this source for jobs before all others. */
+    /** Adds a source that workers ask before all others. */
     public static void joinFirst(Source source) {
         join(source, 0);
     }
 
-    private static synchronized void join(Source source, int at) {
+    private static synchronized void join(Source source, int index) {
         if (!SOURCES.contains(source)) {
-            SOURCES.add(at, source);
+            SOURCES.add(index, source);
             sources = SOURCES.toArray(new Source[0]);
         }
         if (!started) {
@@ -93,7 +93,7 @@ public final class WorkerPool {
             }
     }
 
-    /** The same for {@link #URGENT} jobs, which the reserve helps with. */
+    /** Call after making {@link #URGENT} jobs available. Also wakes the reserve. */
     public static void wakeForUrgentJob() {
         URGENT_JOBS_ADDED.incrementAndGet();
         wake();
@@ -106,21 +106,19 @@ public final class WorkerPool {
         }
     }
 
-    /** When the job that has been running for the longest began, or now. */
+    /** The {@link System#nanoTime} at which the longest running job began, or now if there is none. */
     public static long oldestJobStart() {
         long now = System.nanoTime(), oldest = now;
         for (Worker worker : WORKERS) {
             long start = worker == null ? 0 : worker.jobStart;
+            // Not start < oldest: nanoTime may overflow, and then only the difference is right.
             if (start != 0 && start - oldest < 0) oldest = start;
         }
         return oldest;
     }
 
-    // ---- What a worker does.
-
     static void run(Worker worker) {
-        for (; ; ) {
-            // Read before looking for work, so that a job added after that is noticed before going to sleep.
+        while (true) {
             int jobsSeen = JOBS_ADDED.get(), urgentJobsSeen = URGENT_JOBS_ADDED.get();
             boolean inReserve = worker.index >= WorkerLimit.current();
             if (runOneJob(worker, inReserve ? URGENT : IDLE)) continue;
@@ -129,7 +127,7 @@ public final class WorkerPool {
         }
     }
 
-    /** Runs the most important job there is, up to this kind. */
+    /** Runs the most important job there is. Returns false if there is none up to this kind. */
     private static boolean runOneJob(Worker worker, int lastKind) {
         Source[] current = sources;
         for (int kind = URGENT; kind <= lastKind; kind++)
@@ -138,7 +136,7 @@ public final class WorkerPool {
                 try {
                     if (source.work(worker, kind)) return true;
                 } catch (Throwable failure) {
-                    // Sources report their own failures. Nothing may end a worker.
+                    // Sources handle their own failures. This one slipped through, but it must not end the worker.
                     System.getLogger("BTA Optimisations")
                             .log(System.Logger.Level.ERROR, "Background job failed", failure);
                     return true;
@@ -155,7 +153,7 @@ public final class WorkerPool {
             try {
                 if (JOBS_ADDED.get() == jobsSeen) IDLE_LOCK.wait(LONGEST_SLEEP_MILLIS);
             } catch (InterruptedException ignored) {
-                // Look for work again.
+                // Nothing interrupts a worker, and looking for a job again does no harm.
             } finally {
                 idleWorkers--;
             }
@@ -168,7 +166,7 @@ public final class WorkerPool {
                 if (worker.index >= WorkerLimit.current() && URGENT_JOBS_ADDED.get() == urgentJobsSeen)
                     RESERVE_LOCK.wait(LONGEST_SLEEP_MILLIS);
             } catch (InterruptedException ignored) {
-                // Look for work again.
+                // Nothing interrupts a worker, and looking for a job again does no harm.
             }
         }
     }

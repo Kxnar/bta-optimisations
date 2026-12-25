@@ -14,15 +14,13 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * All columns of a {@link ChunkPipeline}, how far each has come, and which job is next.
+ * All columns of a {@link ChunkPipeline}, how far each has come, and which job is next. Hold the lock of the pipeline to
+ * use it, except for {@link #noneFinished}.
  *
- * Each column counts how many of its neighbours have reached a stage, so that nobody has to look
- * around to see whether a job can start. {@link #setStage} keeps those counts and the lists right.
- *
- * Nothing here takes a lock. Callers hold the one of the pipeline.
+ * <p>Each column counts how many of its neighbours have reached a stage, so that nobody has to look around to see whether a
+ * job can start. {@link #setStage} updates those counts and moves the column to the right list.
  */
 final class ColumnGraph {
-    /** A picked job and its column. */
     record Pick(Column column, ColumnJob job) {}
 
     private final SaveBacklog saves;
@@ -32,22 +30,20 @@ final class ColumnGraph {
     /** Columns with terrain but without light. */
     private final ArrayList<Column> inProgress = new ArrayList<>();
     /**
-     * Columns without terrain, nearest last once {@link #emptySorted}. Most of a new view is in
-     * here, and going through all of it for each job kept the lock from everybody else.
-     * Entries that got their terrain or were dropped stay until they come up.
+     * Columns without terrain. If {@link #isEmptySorted}, the most urgent one is last. After a teleport nearly all columns
+     * are in here, so searching all of it for each job would keep the lock from everybody else for too long.
+     *
+     * <p>Columns that got their terrain or were dropped stay in this list until somebody comes across them.
      */
     private final ArrayList<Column> empty = new ArrayList<>();
 
-    private boolean emptySorted;
-    /** Without the entries of {@link #empty} that are out of date. */
+    private boolean isEmptySorted;
+    /** How many entries of {@link #empty} really are empty columns. */
     private int emptyCount;
 
-    /** Columns with light. Some may have lost it since, see {@link Column#inFinishedList}. */
+    /** Columns that wait for the game thread, and some that waited but then lost their light again. */
     private final ArrayList<Column> finished = new ArrayList<>();
-    /**
-     * Nothing in {@link #finished} is wanted. Read without the lock: until this changes the game thread
-     * need not ask for it.
-     */
+    /** Whether nothing in {@link #finished} is wanted. */
     private volatile boolean noneFinished;
 
     /** Writes to columns that are not in the graph. */
@@ -57,6 +53,10 @@ final class ColumnGraph {
         this.saves = saves;
     }
 
+    /**
+     * Both coordinates in one long, x in the upper 32 bits and z in the lower. The mask is there because a negative int
+     * becomes a long whose upper bits are all 1, and those would overwrite x.
+     */
     static long key(int x, int z) {
         return (long) x << 32 | z & 0xffffffffL;
     }
@@ -87,12 +87,12 @@ final class ColumnGraph {
 
     void setArea(LoadArea area) {
         this.area = area;
-        emptySorted = noneFinished = false;
+        isEmptySorted = noneFinished = false;
     }
 
     // ---- Adding and removing columns.
 
-    /** The column at this place, which is added if it is missing. */
+    /** Returns the column at this place, and adds it if it is missing. */
     Column ensure(int x, int z) {
         long key = key(x, z);
         Column column = columns.get(key);
@@ -100,12 +100,12 @@ final class ColumnGraph {
         column = new Column(x, z);
         for (int dz = -1; dz <= 1; dz++)
             for (int dx = -1; dx <= 1; dx++) {
-                if ((dx | dz) == 0) continue;
+                if (dx == 0 && dz == 0) continue;
                 Column neighbour = columns.get(key(x + dx, z + dz));
                 if (neighbour == null) continue;
                 int i = (dz + 1) * 3 + dx + 1;
                 column.neighbours[i] = neighbour;
-                neighbour.neighbours[8 - i] = column;
+                neighbour.neighbours[8 - i] = column; // 8 - i is the opposite direction
                 if (neighbour.stage >= TERRAIN) column.neighboursWithTerrain++;
                 if (neighbour.stage >= DECORATED) column.neighboursDecorated++;
                 if (neighbour.neighboursDecorated == 9) column.neighboursFinal++;
@@ -136,7 +136,7 @@ final class ColumnGraph {
         empty.clear();
         emptyCount = 0;
         finished.clear();
-        // The next call of ChunkPipeline.follow starts over.
+        // So that the next ChunkPipeline.follow sees a change and adds the columns again.
         area = LoadArea.NOTHING;
     }
 
@@ -185,15 +185,16 @@ final class ColumnGraph {
     private static void countDecorated(Column column, int change) {
         for (Column neighbour : column.neighbours) {
             if (neighbour == null) continue;
-            boolean finalBefore = neighbour.neighboursDecorated == 9;
+            boolean wasFinal = neighbour.neighboursDecorated == 9;
             neighbour.neighboursDecorated += change;
-            boolean finalNow = neighbour.neighboursDecorated == 9;
-            if (finalBefore == finalNow) continue;
-            for (Column second : neighbour.neighbours) if (second != null) second.neighboursFinal += finalNow ? 1 : -1;
+            boolean isFinal = neighbour.neighboursDecorated == 9;
+            if (wasFinal == isFinal) continue;
+            for (Column twoAway : neighbour.neighbours)
+                if (twoAway != null) twoAway.neighboursFinal += isFinal ? 1 : -1;
         }
     }
 
-    /** What was written near a finished column makes its light wrong. */
+    /** To be called when blocks in this column have changed, because that makes the light of its neighbours wrong. */
     void undoLightAround(Column column) {
         for (Column neighbour : column.neighbours)
             if (neighbour != null && neighbour.stage == LIT) setStage(neighbour, DECORATED);
@@ -206,7 +207,7 @@ final class ColumnGraph {
             column.listIndex = IN_EMPTY_LIST;
             empty.add(column);
             emptyCount++;
-            emptySorted = false;
+            isEmptySorted = false;
             return;
         }
         if (column.listIndex >= 0) return;
@@ -221,6 +222,7 @@ final class ColumnGraph {
             emptyCount--;
         }
         if (column.listIndex < 0) return;
+        // The last one takes its place. That is faster than moving all that come after it.
         Column last = inProgress.remove(inProgress.size() - 1);
         if (last != column) {
             inProgress.set(column.listIndex, last);
@@ -231,7 +233,7 @@ final class ColumnGraph {
 
     // ---- What to do next.
 
-    /** What this column needs next if nothing else holds it, or null. */
+    /** What this column needs next, or null if it has to wait. */
     private static ColumnJob nextJob(Column column) {
         if (column.busy || column.stage >= LIT) return null;
         if (column.stage == EMPTY) return ColumnJob.MAKE_TERRAIN;
@@ -240,7 +242,7 @@ final class ColumnGraph {
         return column.neighboursFinal == 9 ? ColumnJob.SOLVE_LIGHT : null;
     }
 
-    /** Whether the columns around this one allow the job. */
+    /** Whether no other job or save is using what this job needs. */
     private boolean mayStart(Column column, ColumnJob job) {
         return switch (job) {
             case DECORATE -> neighboursWritable(column) && saves.isSaved(column.neighbours);
@@ -262,7 +264,7 @@ final class ColumnGraph {
         return true;
     }
 
-    /** The job that brings the nearest unfinished column closer to being finished, or null. */
+    /** The most urgent job that can start now, or null. */
     Pick pickNearest() {
         Column best = null;
         ColumnJob bestJob = null;
@@ -282,10 +284,10 @@ final class ColumnGraph {
         return best == null ? null : new Pick(best, bestJob);
     }
 
-    /** The nearest column that nobody has begun with. */
+    /** The most urgent column that has no terrain and that nobody is working on, or null. */
     private Column nearestEmpty() {
-        if (!emptySorted) {
-            emptySorted = true;
+        if (!isEmptySorted) {
+            isEmptySorted = true;
             empty.removeIf(column -> column.listIndex != IN_EMPTY_LIST || column.dropped);
             for (Column column : empty) column.priority = area.score(column.x, column.z, ChunkPipeline.TERRAIN_RING);
             empty.sort((a, b) -> Long.compare(b.priority, a.priority));
@@ -302,24 +304,26 @@ final class ColumnGraph {
         return null;
     }
 
-    /** A job that this column depends on, the nearest first, or null. */
+    /** A job that helps to finish this column, or null. Tries the column itself, and then ring after ring around it. */
     Pick pickFor(Column target) {
         for (int ring = 0; ring <= ChunkPipeline.TERRAIN_RING; ring++)
-            for (int dz = -ring; dz <= ring; dz++)
-                // Whole rows at the top and bottom of the ring, and only both ends of the others.
-                for (int dx = -ring; dx <= ring; dx += Math.abs(dz) == ring || ring == 0 ? 1 : 2 * ring) {
+            for (int dz = -ring; dz <= ring; dz++) {
+                boolean isWholeRow = ring == 0 || Math.abs(dz) == ring;
+                int step = isWholeRow ? 1 : 2 * ring; // the other rows only have both ends in this ring
+                for (int dx = -ring; dx <= ring; dx += step) {
                     Column column = get(target.x + dx, target.z + dz);
                     if (column == null) continue;
                     ColumnJob job = nextJob(column);
                     if (job == null || ring > job.ring || !mayStart(column, job)) continue;
                     return new Pick(column, job);
                 }
+            }
         return null;
     }
 
     // ---- Finished columns.
 
-    /** Whether {@link #takeNearestFinished} would return nothing. The only thing here that needs no lock. */
+    /** Whether {@link #takeNearestFinished} would return nothing. Needs no lock. */
     boolean noneFinished() {
         return noneFinished;
     }
@@ -333,8 +337,8 @@ final class ColumnGraph {
             Column column = finished.get(i);
             if (column.stage != LIT) {
                 column.inFinishedList = false;
-                // The last one takes its place, and that may be the best so far.
                 removeFinished(i);
+                // That moved the last one to i, which may have been the best one so far.
                 if (bestIndex == finished.size()) bestIndex = i;
                 continue;
             }
@@ -355,6 +359,7 @@ final class ColumnGraph {
         return best;
     }
 
+    /** Moves the last one to this index. */
     private void removeFinished(int index) {
         Column last = finished.remove(finished.size() - 1);
         if (index < finished.size()) finished.set(index, last);
@@ -366,7 +371,7 @@ final class ColumnGraph {
         setStage(column, LIVE);
     }
 
-    /** Takes columns off the list that are not finished any more. */
+    /** Removes columns from the list that are not finished any more. */
     void tidyFinished() {
         finished.removeIf(column -> {
             if (column.stage == LIT) return false;

@@ -4,14 +4,15 @@ import java.util.Arrays;
 
 /** Draws of quads from one buffer, in the form in which the GPU reads them: as VkDrawIndexedIndirectCommand. */
 final class DrawList {
-    /** Ints per draw: the number of indices, the number of instances, the first index, the first vertex and instance. */
+    /** Ints per draw, and which one is which. */
     static final int WORDS = 5;
 
+    private static final int INDEX_COUNT = 0, INSTANCE_COUNT = 1, FIRST_INDEX = 2, FIRST_VERTEX = 3, FIRST_INSTANCE = 4;
+
     static final int BYTES = WORDS * Integer.BYTES;
-    private static final int INSTANCES = 1, INSTANCE = 4;
 
     int[] words = new int[WORDS * 1024];
-    /** The number of draws. */
+    /** In draws. */
     int count;
 
     void clear() {
@@ -24,38 +25,38 @@ final class DrawList {
      */
     void add(int firstQuad, int quads, int instance, boolean visible) {
         while (quads > 0) {
-            int part = Math.min(quads, DrawCalls.MOST_QUADS);
-            int at = count * WORDS;
-            if (at == words.length) words = Arrays.copyOf(words, at * 2);
-            words[at] = part * DrawCalls.VERTICES_PER_FACE;
-            words[at + INSTANCES] = visible ? 1 : 0;
-            words[at + 2] = 0;
-            words[at + 3] = firstQuad * 4;
-            words[at + INSTANCE] = instance;
+            int quadsInDraw = Math.min(quads, DrawCalls.MAX_QUADS);
+            int draw = count * WORDS;
+            if (draw == words.length) words = Arrays.copyOf(words, draw * 2);
+            words[draw + INDEX_COUNT] = quadsInDraw * DrawCalls.VERTICES_PER_FACE;
+            words[draw + INSTANCE_COUNT] = visible ? 1 : 0;
+            words[draw + FIRST_INDEX] = 0;
+            words[draw + FIRST_VERTEX] = firstQuad * 4;
+            words[draw + FIRST_INSTANCE] = instance;
             count++;
-            firstQuad += part;
-            quads -= part;
+            firstQuad += quadsInDraw;
+            quads -= quadsInDraw;
         }
     }
 
     int instance(int draw) {
-        return words[draw * WORDS + INSTANCE];
+        return words[draw * WORDS + FIRST_INSTANCE];
     }
 
     /** Whether the GPU should draw this. With no instances, a draw stays in the list and does nothing. */
     void setVisible(int draw, boolean visible) {
-        words[draw * WORDS + INSTANCES] = visible ? 1 : 0;
+        words[draw * WORDS + INSTANCE_COUNT] = visible ? 1 : 0;
     }
 
-    /** The same draws as in another list, and all of them are visible. */
+    /** Copies the draws of another list, and makes all of them visible. */
     void copyAll(DrawList other) {
         count = other.count;
         words = Arrays.copyOf(other.words, other.words.length);
         for (int draw = 0; draw < count; draw++) setVisible(draw, true);
     }
 
-    /** Where the number of instances of a draw is, in ints from the start of the list. */
-    static int visibilityOf(int draw) {
-        return draw * WORDS + INSTANCES;
+    /** Where the int that {@link #setVisible} changes is, from the start of the list. */
+    static int visibilityIndex(int draw) {
+        return draw * WORDS + INSTANCE_COUNT;
     }
 }

@@ -4,20 +4,23 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.lang.management.ManagementFactory;
 
-/** How much processor time one thread has needed. Always ask from the same thread. */
+/** Measures how much processor time a single thread needs. Only that one thread may ever call it. */
 public final class ThreadCpuTime {
     private static RandomAccessFile file;
-    private static boolean tried;
+    private static boolean hasTriedToOpen;
     private static final byte[] line = new byte[64];
 
     private ThreadCpuTime() {}
 
-    /** Nanoseconds the calling thread has run, and on Linux also those it was ready to run but had no processor. */
+    /**
+     * Nanoseconds that the calling thread has run. On Linux this includes the time it was ready to run but had to wait for
+     * a processor.
+     */
     public static long used() {
         try {
-            if (!tried) {
-                tried = true;
-                // This link points to the thread that opens it.
+            if (!hasTriedToOpen) {
+                hasTriedToOpen = true;
+                // The link leads to whichever thread opens it, and stays there.
                 file = new RandomAccessFile("/proc/thread-self/schedstat", "r");
             }
             if (file != null) {
@@ -31,15 +34,15 @@ public final class ThreadCpuTime {
         return threads.isCurrentThreadCpuTimeSupported() ? threads.getCurrentThreadCpuTime() : 0;
     }
 
-    /** The sum of the first two numbers. */
+    /** Reads a line of schedstat, which is "nanosRunning nanosWaiting slices", and adds up the first two numbers. */
     public static long parse(byte[] text, int length) {
-        long sum = 0, value = 0;
-        for (int i = 0, n = 0; i < length && n < 2; i++) {
-            if (text[i] >= '0' && text[i] <= '9') value = value * 10 + text[i] - '0';
+        long sum = 0, number = 0;
+        for (int i = 0, numbersRead = 0; i < length && numbersRead < 2; i++) {
+            if (text[i] >= '0' && text[i] <= '9') number = number * 10 + text[i] - '0';
             else {
-                sum += value;
-                value = 0;
-                n++;
+                sum += number;
+                number = 0;
+                numbersRead++;
             }
         }
         return sum;

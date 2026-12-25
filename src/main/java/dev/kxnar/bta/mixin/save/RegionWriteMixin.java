@@ -19,12 +19,20 @@ abstract class RegionWriteMixin {
     @Shadow
     private RandomAccessFile dataFile;
 
-    /** Larger chunks are rare, and written by BTA. */
+    /** Four bytes with the length, and one with the kind of compression. */
     @Unique
-    private static final int opt$LARGEST = 32768 - 5;
+    private static final int opt$PREFIX_BYTES = 5;
 
     @Unique
-    private static final ThreadLocal<byte[]> opt$region = ThreadLocal.withInitial(() -> new byte[opt$LARGEST + 5]);
+    private static final int opt$ZLIB = 2;
+
+    /** Larger chunks are rare, and written by BTA. */
+    @Unique
+    private static final int opt$MAX_SIZE = 32768 - opt$PREFIX_BYTES;
+
+    @Unique
+    private static final ThreadLocal<byte[]> opt$buffer =
+            ThreadLocal.withInitial(() -> new byte[opt$PREFIX_BYTES + opt$MAX_SIZE]);
 
     /** After BTA has found a place in the file and moved there. */
     @Inject(
@@ -33,18 +41,18 @@ abstract class RegionWriteMixin {
             cancellable = true,
             allow = 1)
     private void opt$payload(int sector, byte[] data, int size, CallbackInfo ci) throws IOException {
-        if (size < 0 || size > opt$LARGEST || size > data.length || dataFile.getClass() != RandomAccessFile.class)
+        if (size < 0 || size > opt$MAX_SIZE || size > data.length || dataFile.getClass() != RandomAccessFile.class)
             return;
-        byte[] bytes = opt$region.get();
+        byte[] bytes = opt$buffer.get();
+        // The length counts the byte after it as well. It fits into two bytes, so the higher two are 0.
         int length = size + 1;
-        // Four bytes with the length, and one that says it is compressed with zlib.
         bytes[0] = 0;
         bytes[1] = 0;
         bytes[2] = (byte) (length >>> 8);
         bytes[3] = (byte) length;
-        bytes[4] = 2;
-        System.arraycopy(data, 0, bytes, 5, size);
-        dataFile.write(bytes, 0, size + 5);
+        bytes[4] = opt$ZLIB;
+        System.arraycopy(data, 0, bytes, opt$PREFIX_BYTES, size);
+        dataFile.write(bytes, 0, opt$PREFIX_BYTES + size);
         ci.cancel();
     }
 }

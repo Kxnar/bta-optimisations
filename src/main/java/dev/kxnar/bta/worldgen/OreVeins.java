@@ -14,12 +14,13 @@ import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
 
 /**
- * Places veins of ore, dirt and gravel like BTA's WorldFeatureOre. The random numbers and the order of writes are
- * BTA's. A vein is a row of balls along a line. This writes most blocks straight into the array of their section,
- * because veins are the larger part of all decoration. Each {@link WorkerWorld} has one of these.
+ * Places veins of ore, dirt and gravel exactly like BTA's WorldFeatureOre. A vein is a row of balls along a line.
+ *
+ * <p>Veins take up most of the time for decoration, so this writes blocks straight into the array of their section where
+ * that is allowed. Each {@link WorkerWorld} has one of these.
  */
 public final class OreVeins {
-    /** What BTA replaces if a vein does not say what it becomes in which stone. */
+    /** A vein without variants replaces these. */
     private static final int STONE = Blocks.STONE.id(),
             NETHERRACK = Blocks.COBBLE_NETHERRACK.id(),
             BASALT = Blocks.BASALT.id(),
@@ -29,7 +30,7 @@ public final class OreVeins {
     private final WorkerWorld world;
     /** See {@link ChunkPipeline#oreVariants}. Kept here as well, so that workers do not wait for each other. */
     private final Map<Int2IntArrayMap, short[]> variantTables = new IdentityHashMap<>();
-    /** Squared distances from the centre of a ball along z. */
+    /** Scratch of {@link #placeBall}: the squared distance from the centre along z, by z. */
     private double[] squaresZ = new double[32];
 
     OreVeins(WorkerWorld world) {
@@ -49,7 +50,7 @@ public final class OreVeins {
         double toZ = (float) z - MathHelper.cos(angle) * (float) length / 8.0f;
         double fromY = y + random.nextInt(3) + 2, toY = y - random.nextInt(3) + 2;
 
-        // BTA places as many veins above the ground as in it.
+        // Many veins are up in the air, where they do nothing but use up random numbers.
         int reach = (int) Math.ceil(length * 0.1875 + 0.5);
         int lowest = (int) Math.min(fromY, toY) - length / 16 - 2,
                 highest = (int) Math.max(fromY, toY) + length / 16 + 2;
@@ -73,16 +74,15 @@ public final class OreVeins {
     private boolean isAir(int x, int z, int reach, int lowest, int highest) {
         for (int chunkZ = z - reach >> 4; chunkZ <= z + reach >> 4; chunkZ++)
             for (int chunkX = x - reach >> 4; chunkX <= x + reach >> 4; chunkX++) {
-                // Anything further away gets a copy when a vein touches it.
                 Chunk chunk = world.chunks.held(chunkX, chunkZ);
-                if (chunk == null) return false;
+                if (chunk == null) return false; // unknown
                 for (int i = Math.max(0, lowest >> 4); i <= Math.min(15, highest >> 4); i++)
                     if (chunk.getSection(i).blocks != null) return false;
             }
         return true;
     }
 
-    private void placeBall(double centreX, double centreY, double centreZ, double radius, int ore, short[] table) {
+    private void placeBall(double centreX, double centreY, double centreZ, double radius, int ore, short[] variants) {
         int lowX = MathHelper.floor(centreX - radius), highX = MathHelper.floor(centreX + radius);
         int lowY = MathHelper.floor(centreY - radius), highY = MathHelper.floor(centreY + radius);
         int lowZ = MathHelper.floor(centreZ - radius), highZ = MathHelper.floor(centreZ + radius);
@@ -98,7 +98,7 @@ public final class OreVeins {
             for (int y = lowY; y <= highY; y++) {
                 double dy = ((double) y + 0.5 - centreY) / radius, squareXY = dx * dx + dy * dy;
                 if (squareXY >= 1.0 || (y & ~255) != 0) continue;
-                // One block after the other along z, so most of them are in the same section.
+                // Most of the blocks along z are in the same section, so keep it.
                 Chunk chunk = null;
                 ChunkSection section = null;
                 int chunkZ = 0;
@@ -109,24 +109,24 @@ public final class OreVeins {
                         chunk = world.chunks.column(x >> 4, chunkZ);
                         section = chunk.getSection(y >> 4);
                     }
-                    if (section.blocks != null) replace(chunk, section, x, y, z, ore, table);
+                    if (section.blocks != null) replace(chunk, section, x, y, z, ore, variants);
                 }
             }
         }
     }
 
-    private void replace(Chunk chunk, ChunkSection section, int x, int y, int z, int ore, short[] table) {
+    private void replace(Chunk chunk, ChunkSection section, int x, int y, int z, int ore, short[] variants) {
         int cell = BlockCells.index(x, y, z), id = section.blocks[cell] & BlockCells.ID_MASK;
         if (id == 0) return;
-        if (table != null) {
-            ore = table[id];
+        if (variants != null) {
+            ore = variants[id];
             if (ore < 0) return;
         } else if (id != STONE && id != NETHERRACK && id != BASALT && id != LIMESTONE && id != GRANITE) return;
         if (!BlockTraits.IS_SWAPPABLE[id] || !BlockTraits.IS_SWAPPABLE[ore] || !world.chunks.isWritable(chunk)) {
             world.setBlockType(new TilePos(x, y, z), Blocks.blocksList[ore]);
             return;
         }
-        // The rest is what setBlockType does for such blocks.
+        // What setBlockType would do for a swappable block.
         world.beforePlainChange(chunk, x, y, z);
         section.blocks[cell] = (short) ore;
         if (section.data != null) section.data.data[cell] = 0;

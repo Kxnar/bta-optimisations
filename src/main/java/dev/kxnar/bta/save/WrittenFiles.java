@@ -11,8 +11,8 @@ import java.util.Set;
 import net.minecraft.core.world.save.LevelStorage;
 
 /**
- * The files that the last save of a world has written. As the last of the {@link BackgroundWrites} it has the
- * system put them, and the folders that they are in, on the disk.
+ * Remembers which files the last save of a world has written. At the end it tells the system to really put them on the disk
+ * (fsync), and the folders that they are in as well, because otherwise a power failure could undo the renaming.
  */
 public final class WrittenFiles implements BackgroundWrites.Write {
     private final LevelStorage storage;
@@ -39,7 +39,7 @@ public final class WrittenFiles implements BackgroundWrites.Write {
         files.add(world.toPath().resolve("region").resolve(name));
     }
 
-    /** Tries every file, also after a failure. */
+    /** Goes on after a failure, and throws it at the end. */
     @Override
     public void run() throws IOException {
         storage.checkSessionLock();

@@ -8,15 +8,14 @@ import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
 /**
- * Lets BTA's block, feature and model code run on several threads at once.
+ * Changes the bytecode of BTA's block, feature and model code so that several threads can run it at once.
  *
- * That code keeps some state in static fields, or in fields of objects that exist only once. This
- * replaces every access to one of these fields with a call of a method in
- * {@link dev.kxnar.bta.threads.PerThreadState}, which has a copy for each worker. The game thread keeps
- * using the original.
+ * <p>That code keeps scratch values in static fields, or in fields of objects that exist only once. This replaces every
+ * access to one of these fields with a call of a method in {@link dev.kxnar.bta.threads.PerThreadState}, which has a copy
+ * for each worker.
  *
- * The classes to rewrite are listed in {@code StaticFieldsMixin}. To see what a class looks like
- * afterwards, start the game with {@code -Dmixin.debug.export=true}.
+ * <p>{@code StaticFieldsMixin} lists the classes to rewrite. To see the result, start the game with
+ * {@code -Dmixin.debug.export=true}.
  */
 final class StaticFieldRewriter {
     private static final String REPLACEMENTS = "dev/kxnar/bta/threads/PerThreadState";
@@ -25,11 +24,11 @@ final class StaticFieldRewriter {
     private static final String DRAGONFLY_MODEL = "org/useless/dragonfly/models/block/mojang/StaticBlockModelMojang";
 
     /**
-     * Fields with an object that is never replaced. The read stays, and its result goes through the
-     * method named here, which returns either that or the object of this worker.
+     * Fields with an object that is never replaced, and the method for each. The instruction that reads the field stays, and
+     * the method is called with the object. It returns either that or the one of this worker.
      */
     private static final Map<String, String> OBJECTS = new HashMap<>();
-    /** Fields with a number or flag. Reads and writes become calls of the two methods with this name. */
+    /** Fields with a number or a boolean. Reads and writes become calls of the two methods with this name. */
     private static final Map<String, String> VALUES = new HashMap<>();
 
     static {
@@ -88,7 +87,7 @@ final class StaticFieldRewriter {
     }
 
     private static String objectMethod(FieldInsnNode field) {
-        // Several models inherit these two. What the instruction names as the owner depends on the compiler.
+        // Several models inherit these two fields, and the instruction can name any of these classes as the owner.
         if (field.name.equals("renderBlocks") && field.desc.equals("L" + MODEL + "RenderBlocks;"))
             return "renderBlocks";
         if (field.name.equals("queryPos") && field.owner.startsWith(MODEL + "generic/BlockModelGenericPortal"))
@@ -98,7 +97,7 @@ final class StaticFieldRewriter {
 
     private static MethodInsnNode accessor(String name, FieldInsnNode field, boolean read) {
         boolean isStatic = field.getOpcode() == Opcodes.GETSTATIC || field.getOpcode() == Opcodes.PUTSTATIC;
-        // The object that has the field is on the stack, so it becomes the first argument.
+        // For a field of an object, that object is on the stack, so the method has to take it as its first argument.
         String owner = isStatic ? "" : "Ljava/lang/Object;";
         return call(name, read ? "(" + owner + ")" + field.desc : "(" + owner + field.desc + ")V");
     }

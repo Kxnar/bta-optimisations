@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mesh;
 
-import static dev.kxnar.bta.mesh.SectionCells.Y;
-import static dev.kxnar.bta.mesh.SectionCells.Z;
+import static dev.kxnar.bta.mesh.SectionCells.NEXT_Y;
+import static dev.kxnar.bta.mesh.SectionCells.NEXT_Z;
 
 import java.util.ArrayList;
 import net.minecraft.client.render.texture.stitcher.IconCoordinate;
@@ -16,8 +16,8 @@ import org.useless.dragonfly.data.block.mojang.CompiledBlockModelMojangData.C_El
 import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 
 /**
- * A block model made of boxes, turned in one of the ways that BTA turns it. This is the part of {@code
- * StaticBlockModelMojang.renderAttached} that does not depend on the blocks around it, so it is done only once.
+ * A block model made of boxes, turned in one of the ways that BTA can turn it. This has everything that {@code
+ * StaticBlockModelMojang.renderAttached} works out again for each block although it never changes.
  */
 public final class RotatedModel {
     /** Whether the model wants smooth lighting. */
@@ -30,14 +30,14 @@ public final class RotatedModel {
         this.quads = quads;
     }
 
-    /** Null if there is something in it that only BTA's own code can draw. */
+    /** Returns null if only BTA's own code can draw this model. */
     static RotatedModel of(StaticBlockModelMojang model, Turn turn) {
         var data = ((BoxModel) model).btaopt$data();
         var quads = new ArrayList<Quad>();
         for (var box : data.elements) {
             for (int face = 0; face < box.faces; face++) {
                 var texture = box.textures[face];
-                // Another class can have other coordinates each time.
+                // Another mod's class may return other coordinates each time.
                 if (texture == null || texture.getClass() != IconCoordinate.class) return null;
                 quads.add(new Quad(model, box, face, turn));
             }
@@ -52,7 +52,7 @@ public final class RotatedModel {
      * @param keepsTexture whether the textures stay the way they are ("uvlock")
      */
     record Turn(int x, int y, int z, boolean keepsTexture) {
-        // The constants are BTA's, to get exactly its numbers.
+        // BTA has pi / 2 as a float for one and as a double for the other. Rounding shows, so keep it that way.
 
         Direction apply(Direction direction) {
             return direction.rotateX(x).rotateY(y).rotateZ(z);
@@ -85,32 +85,32 @@ public final class RotatedModel {
 
     /** One side of a box. */
     static final class Quad {
-        /** An opaque block in this direction hides it. Null if nothing does. */
+        /** An opaque block in this direction hides the quad. Null if none can. */
         final Direction hiddenFrom;
-        /** The step to that block in {@link SectionCells}. */
+        /** The step to that neighbour in {@link SectionCells}. */
         final int hiddenStep;
-        /** What to ask the {@code BlockColor} of the block for, or a negative number to leave out the colour. */
+        /** Which colour of the block's {@code BlockColor} to use. Negative for none. */
         final int tint;
 
         // ---- For QuadLighting.
 
         final boolean isShaded;
-        /** It then gets its light from the cells in front of the block, and otherwise from inside the block. */
+        /** If so, it is lit by the cells in front of the block, and otherwise by those level with the block. */
         final boolean isOnSurface;
-        /** Glowing parts have at least this light from torches, and this brightness, whatever is around them. */
+        /** The least block light, from 0 to 15, and the least brightness, from 0 to 1. Above 0 for parts that glow. */
         final int leastLight;
 
         final float leastBrightness;
-        /** Steps to the cells around the face, once in front of the block and once level with it. */
+        /** Steps to the nine cells around the face, in front of the block and level with it. */
         final int[] inFront, level;
         /** How far the face is inside the block, and where its edges are between those of the block. */
         final float depth, top, bottom, left, right;
 
         // ---- For the vertices.
 
-        /** x, y and z of the four corners within the block. */
+        /** Four times x, y and z within the block. */
         final double[] corners = new double[12];
-        /** u and v of the four corners as the bits of floats. */
+        /** Four times u and v, as the bits of floats. */
         final int[] textureBits = new int[8];
         /** One byte each. */
         final int normalX, normalY, normalZ;
@@ -170,7 +170,8 @@ public final class RotatedModel {
             }
             var boxTurn = box.sourceElement.rotation;
             boolean isUpright = boxTurn == null || boxTurn.angle % 90.0f == 0.0f;
-            isOnSurface = depth <= 0.0625f && isUpright;
+            float onePixel = 0.0625f;
+            isOnSurface = depth <= onePixel && isUpright;
             isShaded = box.shade;
             leastLight = box.lightEmission;
             leastBrightness = (float) box.lightEmission / 15.0f;
@@ -205,12 +206,15 @@ public final class RotatedModel {
 
         /** BTA never looks further than one cell. */
         private static int step(int x, int y, int z) {
-            return MathHelper.clamp(x, -1, 1) + MathHelper.clamp(y, -1, 1) * Y + MathHelper.clamp(z, -1, 1) * Z;
+            return MathHelper.clamp(x, -1, 1)
+                    + MathHelper.clamp(y, -1, 1) * NEXT_Y
+                    + MathHelper.clamp(z, -1, 1) * NEXT_Z;
         }
 
         private static int[] cellsAround(Direction direction, int distance, Vector3f up, Vector3f left) {
-            // How far each cell is up and to the left, in the order of the constants above.
-            int[] ups = {0, 1, -1, 0, 0, 1, 1, -1, -1}, lefts = {0, 0, 0, 1, -1, 1, -1, 1, -1};
+            // In the order CENTRE, TOP, BOTTOM, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT.
+            int[] ups = {0, 1, -1, 0, 0, 1, 1, -1, -1};
+            int[] lefts = {0, 0, 0, 1, -1, 1, -1, 1, -1};
             int[] cells = new int[9];
             for (int i = 0; i < cells.length; i++) {
                 cells[i] = step(

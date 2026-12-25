@@ -16,11 +16,10 @@ import net.minecraft.core.world.save.LevelStorage;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 
 /**
- * One chunk of a world that is being closed, as the bytes that belong in its region file.
+ * The bytes of one chunk of a world that is being closed, on their way to its region file.
  *
- * <p>BTA's save thread writes the chunk into this stream instead of into the file ({@code BackgroundSaveMixin}
- * sees to that). Once it has, the chunk itself is not needed any more: two threads compress the bytes, and
- * {@link BackgroundWrites} puts them in the file.
+ * <p>{@code BackgroundSaveMixin} has BTA's save thread write the chunk into this stream instead of the file. After that
+ * nobody needs the chunk any more. Two threads compress the bytes, and {@link BackgroundWrites} puts them in the file.
  */
 public final class ChunkSnapshot extends OutputStream implements BackgroundWrites.Write {
     /** A region file, which can write a chunk that is compressed already. */
@@ -28,12 +27,12 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
         void btaopt$write(int x, int z, byte[] compressed);
     }
 
-    /** A chunk with more than this goes directly to its file. */
-    private static final int LARGEST = 256 * 1024;
+    /** Larger chunks go directly to their file. */
+    private static final int MAX_LENGTH = 256 * 1024;
 
     private static final ThreadPoolExecutor COMPRESSORS = HelperThread.createPool("BTA chunk compression", 2);
 
-    private static final ThreadLocal<byte[]> BUFFER = ThreadLocal.withInitial(() -> new byte[LARGEST]);
+    private static final ThreadLocal<byte[]> BUFFER = ThreadLocal.withInitial(() -> new byte[MAX_LENGTH]);
     /** The one that this thread is filling. */
     private static final ThreadLocal<ChunkSnapshot> FILLING = new ThreadLocal<>();
     /** The one that this thread is putting in a file. */
@@ -50,10 +49,10 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
     private byte[] content;
 
     private CompletableFuture<byte[]> compressed;
-    /** Set if the chunk was too large, so that everything goes to the file at once. */
-    private DataOutputStream direct;
+    /** The file itself if the chunk is too large, or else null. */
+    private DataOutputStream file;
 
-    private boolean closed, complete, inFile;
+    private boolean isClosed, isComplete, isInFile;
 
     ChunkSnapshot(LevelStorage storage, int x, int z) {
         this.storage = storage;
@@ -77,7 +76,7 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
 
     /** Whether BTA got to the end of saving the chunk. It logs exceptions and goes on. */
     boolean isComplete() {
-        return complete;
+        return isComplete;
     }
 
     void open(File directory, int x, int z) {
@@ -88,56 +87,56 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
 
     @Override
     public void write(int b) throws IOException {
-        if (direct == null && count == LARGEST) switchToFile();
-        if (direct != null) direct.write(b);
+        if (file == null && count == MAX_LENGTH) switchToFile();
+        if (file != null) file.write(b);
         else buffer[count++] = (byte) b;
     }
 
     @Override
     public void write(byte[] bytes, int offset, int length) throws IOException {
         if (length <= 0) return;
-        if (direct == null && length > LARGEST - count) switchToFile();
-        if (direct != null) direct.write(bytes, offset, length);
+        if (file == null && length > MAX_LENGTH - count) switchToFile();
+        if (file != null) file.write(bytes, offset, length);
         else {
             System.arraycopy(bytes, offset, buffer, count, length);
             count += length;
         }
     }
 
-    /** Too large to keep. The chunks before it have to be written first. */
     private void switchToFile() throws IOException {
+        // The chunks before this one have to be in their files first.
         WorldCloser.await();
         storage.checkSessionLock();
-        direct = RegionFileCache.getChunkOutputStream(directory, x, z);
-        if (count > 0) direct.write(buffer, 0, count);
+        file = RegionFileCache.getChunkOutputStream(directory, x, z);
+        if (count > 0) file.write(buffer, 0, count);
         buffer = null;
         count = 0;
     }
 
     @Override
     public void close() throws IOException {
-        if (direct != null) putInFile(direct::close);
-        else if (!closed) {
+        if (file != null) putInFile(file::close);
+        else if (!isClosed) {
             content = Arrays.copyOf(buffer, count);
             buffer = null;
         }
-        closed = true;
+        isClosed = true;
     }
 
     /** BTA has written the whole chunk, and would now add the difference in size to that of the world. */
     void finish(LevelData level) {
-        if (!closed || complete) throw new IllegalStateException("The chunk is not written yet");
+        if (!isClosed || isComplete) throw new IllegalStateException("The chunk is not written yet");
         this.level = level;
-        if (direct != null) addToSizeOfWorld();
+        if (file != null) addToSizeOfWorld();
         else {
             try {
                 compressed = CompletableFuture.supplyAsync(this::compress, COMPRESSORS);
             } catch (RejectedExecutionException shuttingDown) {
-                // Whoever writes it compresses it too.
+                // Then run() compresses it.
             }
             WorldCloser.WRITES.submit(this);
         }
-        complete = true;
+        isComplete = true;
     }
 
     private byte[] compress() {
@@ -158,6 +157,7 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
         storage.checkSessionLock();
         synchronized (RegionFileCache.class) {
             var region = (Region) RegionFileCache.loadRegionFileFromCoords(directory, x, z);
+            // A file has 32x32 chunks, and the lowest five bits say where in it a chunk is.
             putInFile(() -> region.btaopt$write(x & 31, z & 31, bytes));
             addToSizeOfWorld();
         }
@@ -174,16 +174,16 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
         } finally {
             WRITING.remove();
         }
-        if (!inFile) throw new IOException("Could not write the chunk at " + x + ", " + z + " of " + directory);
+        if (!isInFile) throw new IOException("Could not write the chunk at " + x + ", " + z + " of " + directory);
     }
 
     /**
-     * A region file has set the time of a chunk, the last thing it does. It catches exceptions and ignores
-     * a chunk that is too large, so this is the only sign that all went well.
+     * To be called when a region file has set the time of a chunk. That is the last thing it does, and the only sign that all
+     * went well: it catches its own exceptions, and silently ignores a chunk that is too large.
      */
     public static void wroteTimestamp(int x, int z) {
         var chunk = WRITING.get();
-        if (chunk != null && (chunk.x & 31) == x && (chunk.z & 31) == z) chunk.inFile = true;
+        if (chunk != null && (chunk.x & 31) == x && (chunk.z & 31) == z) chunk.isInFile = true;
     }
 
     private void addToSizeOfWorld() {

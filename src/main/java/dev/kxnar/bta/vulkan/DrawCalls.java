@@ -14,10 +14,11 @@ import org.lwjgl.vulkan.VkRect2D;
 
 /** Draws with the current settings and objects of OpenGL. */
 final class DrawCalls {
-    /** Most quads that one draw can have, because the numbers of their vertices have sixteen bits. */
-    static final int MOST_QUADS = 1 << 14;
+    /** Quads have four vertices, and the numbers of those have to fit into the 16 bits of an index. */
+    static final int MAX_QUADS = 1 << 14;
 
     static final int VERTICES_PER_FACE = 6;
+    private static final int RED_GREEN_BLUE = 0b111;
 
     final BoundState bound = new BoundState();
     /** Two triangles for every four vertices. */
@@ -26,12 +27,12 @@ final class DrawCalls {
     long count;
 
     void open() {
-        quadIndices = gpu.memory.createForDraws(MOST_QUADS * VERTICES_PER_FACE * Short.BYTES);
+        quadIndices = gpu.memory.createForDraws(MAX_QUADS * VERTICES_PER_FACE * Short.BYTES);
         gpu.whenClosed(quadIndices::free);
-        for (int quad = 0, at = 0; quad < MOST_QUADS; quad++) {
+        for (int quad = 0, offset = 0; quad < MAX_QUADS; quad++) {
             for (int corner : new int[] {0, 1, 2, 0, 2, 3}) {
-                quadIndices.mapped.putShort(at, (short) (quad * 4 + corner));
-                at += Short.BYTES;
+                quadIndices.mapped.putShort(offset, (short) (quad * 4 + corner));
+                offset += Short.BYTES;
             }
         }
     }
@@ -44,21 +45,21 @@ final class DrawCalls {
         if (viewport[2] <= 0 || viewport[3] <= 0) return;
         var array = vertexArrays.get(vertexArray);
         int locations = program.vertexLocations;
-        int step = vertices;
+        int verticesPerDraw = vertices;
         if (mode == GL_TRIANGLES && instances == 1 && blending && GammaCurve.appliesTo(target)) {
-            step = GammaCurve.step(program, array, first, vertices);
+            verticesPerDraw = GammaCurve.verticesPerDraw(program, array, first, vertices);
         }
         try (var stack = MemoryStack.stackPush()) {
             var area = VkRect2D.calloc(stack);
             if (!RenderPasses.findArea(target, area)) return;
-            for (int from = first; from < first + vertices; from += step) {
+            for (int from = first; from < first + vertices; from += verticesPerDraw) {
                 array.storeStaticVertices(locations);
                 startDraw(program, array.uploadSize(locations));
-                int features = colourFeatures(program, target, array, from, step, instances);
+                int features = colourFeatures(program, target, array, from, verticesPerDraw, instances);
                 var state = state(target, mode, array.formats(locations), array.strides(locations), false, features);
                 prepare(stack, program, target, area, state, 0);
                 bound.vertices(array, locations);
-                recorder.draw(from, step, instances);
+                recorder.draw(from, verticesPerDraw, instances);
                 count++;
             }
         }
@@ -80,11 +81,11 @@ final class DrawCalls {
             var state = quadState(program, target, features);
             prepare(stack, program, target, area, state, buffer);
             bound.quadIndices(quadIndices.id);
-            int at = submissions.reserve(bytes, 16);
+            int offset = submissions.reserve(bytes, 16);
             for (int i = 0; i < bytes / Integer.BYTES; i++) {
-                submissions.data().putInt(at + i * Integer.BYTES, list[i]);
+                submissions.data().putInt(offset + i * Integer.BYTES, list[i]);
             }
-            recorder.drawList(submissions.uploads().id, at, draws);
+            recorder.drawList(submissions.uploads().id, offset, draws);
             count++;
         }
     }
@@ -99,7 +100,7 @@ final class DrawCalls {
     /**
      * Has to come before anything is uploaded for a draw. If there is not enough space for all of it, a new
      * submission begins, which knows nothing of what has been bound before.
-     * @param bytes for vertices and lists. This adds the uniforms.
+     * @param bytes for vertices and lists. This adds the uniforms, and what can get lost to alignment.
      */
     void startDraw(ShaderProgram program, int bytes) {
         bytes += program.uniformBytes + 4 * gpu.uniformAlignment + 256;
@@ -111,13 +112,14 @@ final class DrawCalls {
     }
 
     PipelineState quadState(ShaderProgram program, RenderTarget target, int features) {
-        int all = MOST_QUADS * VERTICES_PER_FACE;
-        return state(target, GL_TRIANGLES, 0, 0, true, features | colourFeatures(program, target, null, 0, all, 1));
+        int maxVertices = MAX_QUADS * VERTICES_PER_FACE;
+        int allFeatures = features | colourFeatures(program, target, null, 0, maxVertices, 1);
+        return state(target, GL_TRIANGLES, 0, 0, true, allFeatures);
     }
 
     private static PipelineState state(
             RenderTarget target, int mode, long formats, long strides, boolean pullsVertices, int features) {
-        boolean tested = depthTest && target.depth != null;
+        boolean testsDepth = depthTest && target.depth != null;
         int source = PipelineState.NO_BLENDING, destination = PipelineState.NO_BLENDING;
         if (usesLogicOperation()) source = PipelineState.LOGIC_OPERATION + logicFunction - GL_CLEAR;
         else if (blending) {
@@ -132,8 +134,8 @@ final class DrawCalls {
                 topology(mode),
                 culling ? culledFace : 0,
                 target.isWindow() ? opposite : frontFace,
-                tested ? depthFunction - GL_NEVER : PipelineState.NO_DEPTH_TEST,
-                tested && depthWrite,
+                testsDepth ? depthFunction - GL_NEVER : PipelineState.NO_DEPTH_TEST,
+                testsDepth && depthWrite,
                 colorMask,
                 source,
                 destination,
@@ -162,18 +164,18 @@ final class DrawCalls {
     private static int colourFeatures(
             ShaderProgram program, RenderTarget target, VertexArray array, int first, int vertices, int instances) {
         int features = RenderTargets.isGraded(target) ? ColourGrade.mode(blending, blendDestination) : ColourGrade.NONE;
-        boolean writesColour = (colorMask & 0b111) != 0;
+        boolean writesColour = (colorMask & RED_GREEN_BLUE) != 0;
         if (!GammaCurve.appliesTo(target) || !writesColour) return features;
-        boolean separateAlpha =
+        boolean hasSeparateAlpha =
                 PipelineState.hasSeparateAlpha(blendSource) || PipelineState.hasSeparateAlpha(blendDestination);
-        if (program.fragmentSource == null || usesLogicOperation() || separateAlpha) {
-            GammaCurve.overlap(program.name + " " + blendSource + " " + blendDestination);
+        if (program.fragmentSource == null || usesLogicOperation() || hasSeparateAlpha) {
+            GammaCurve.pauseBecause(program.name + " " + blendSource + " " + blendDestination);
             return features;
         }
         if (!blending || GammaCurve.replacesPixels(program, array, first, vertices, instances)) {
             return features | ShaderFeatures.gamma(GammaCurve.PLAIN);
         }
-        GammaCurve.read(program, instances > 1 || vertices > VERTICES_PER_FACE);
+        GammaCurve.countRead(program, instances > 1 || vertices > VERTICES_PER_FACE);
         boolean changesDepth = depthTest && target.depth != null && depthWrite;
         boolean addsAlpha = blendSource == GL_SRC_ALPHA
                 && (blendDestination == GL_ONE_MINUS_SRC_ALPHA || blendDestination == GL_ONE);

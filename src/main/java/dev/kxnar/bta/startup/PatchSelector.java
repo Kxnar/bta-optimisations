@@ -19,8 +19,8 @@ import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /**
- * Decides at startup which of our patches apply. This is the first code of the mod that runs, and Mixin
- * calls it because {@code btaopt.mixins.json} names it as the plugin.
+ * Decides at startup which of our patches apply. This is the first code of the mod that runs. Mixin calls it, because
+ * {@code btaopt.mixins.json} names it as the plugin.
  *
  * <ol>
  *   <li>{@link ClientCheck}: with any other version of BTA, nothing is patched at all.
@@ -28,7 +28,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  *   <li>The settings, and {@code btaopt.disable.NAME} for a single patch.
  * </ol>
  *
- * Patches are known by the name of their class without its package, as in {@code RandomTicksMixin} or
+ * <p>Patches are known by the name of their class without its package, as in {@code RandomTicksMixin} or
  * {@code TickPausesMixin$Ticks}. {@link PatchGroups} says which of them only work together.
  */
 public final class PatchSelector implements IMixinConfigPlugin {
@@ -36,12 +36,12 @@ public final class PatchSelector implements IMixinConfigPlugin {
     /** An entry of btaopt.mixins.json, such as "world.RandomTicksMixin" or "pacing.TickPausesMixin$Ticks". */
     private static final Pattern MIXIN_ENTRY = Pattern.compile("\"(\\w+\\.\\w+Mixin(?:\\$\\w+)?)\"");
 
-    /** Whether this is the BTA we know. If not, no patch applies. */
-    private boolean verified;
+    /** Whether this is the right version of BTA. If not, no patch applies. */
+    private boolean isVerified;
 
     private boolean useVulkan;
     /** Names of the patches that do not apply. */
-    private final Set<String> off = new HashSet<>();
+    private final Set<String> disabled = new HashSet<>();
 
     static void log(String line) {
         System.out.println("[BTA Optimisations] " + line);
@@ -55,7 +55,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
         String renderer = Settings.get("renderer");
         boolean wantsVulkan = !Set.of("opengl", "gl").contains(renderer);
         try {
-            // The first runs in the background while the other two look at the driver and the mods.
+            // This runs on other threads while we look at the driver and the mods.
             var client = new ClientCheck();
             String noVulkan = wantsVulkan ? VulkanSupport.problem(renderer.equals("auto")) : "renderer=" + renderer;
             var mods = ModCompatibility.scan();
@@ -63,28 +63,28 @@ public final class PatchSelector implements IMixinConfigPlugin {
             if (different == null) {
                 log("Verified " + client.classCount + " client classes");
                 decide(mods, noVulkan);
-                verified = true;
+                isVerified = true;
             } else
                 log("This is not Better than Adventure! 8.0.1 (" + different + " is different), so nothing is patched");
         } catch (Exception e) {
             log("Startup check failed, so nothing is patched: " + e);
         } finally {
-            System.setProperty("btaopt.renderer", verified && useVulkan ? "vulkan" : "opengl");
+            System.setProperty("btaopt.renderer", isVerified && useVulkan ? "vulkan" : "opengl");
         }
     }
 
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
-        return verified && !off.contains(simpleName(mixin));
+        return isVerified && !disabled.contains(simpleName(mixin));
     }
 
     /** The patches for Vulkan, which are not in btaopt.mixins.json. */
     @Override
     public List<String> getMixins() {
-        if (!verified || !useVulkan) return null;
+        if (!isVerified || !useVulkan) return null;
         var names = new ArrayList<>(PatchGroups.VULKAN);
         if (Boolean.getBoolean("btaopt.vkProfile")) names.addAll(PatchGroups.VULKAN_PROFILE);
-        names.removeAll(off);
+        names.removeAll(disabled);
         names.replaceAll(name -> PatchGroups.VULKAN_PACKAGE + name);
         return names;
     }
@@ -121,35 +121,38 @@ public final class PatchSelector implements IMixinConfigPlugin {
         }
         disableIncompleteGroups();
 
-        boolean ourWorld = isAllowed("world", worldConflict(mods)) && Collections.disjoint(off, PatchGroups.WORLD);
-        boolean ourMeshes = isAllowed("meshes", meshConflict(mods)) && Collections.disjoint(off, PatchGroups.MESHES);
+        boolean ourWorld = isAllowed("world", worldConflict(mods)) && Collections.disjoint(disabled, PatchGroups.WORLD);
+        boolean ourMeshes =
+                isAllowed("meshes", meshConflict(mods)) && Collections.disjoint(disabled, PatchGroups.MESHES);
         for (var patch : patches.entrySet()) {
             String name = patch.getKey();
             for (String target : MixinReader.targets(patch.getValue())) {
-                if (!ourWorld && (PatchGroups.WORLD.contains(name) || PatchGroups.isWorldCode(target))) off.add(name);
-                if (!ourMeshes && (PatchGroups.MESHES.contains(name) || PatchGroups.isMeshCode(target))) off.add(name);
+                if (!ourWorld && (PatchGroups.WORLD.contains(name) || PatchGroups.isWorldCode(target)))
+                    disabled.add(name);
+                if (!ourMeshes && (PatchGroups.MESHES.contains(name) || PatchGroups.isMeshCode(target)))
+                    disabled.add(name);
             }
         }
         disableIncompleteGroups();
 
-        // It may add something between the sky and the ground.
+        // BackgroundLastMixin draws the sky after the ground, which would cover what the mod adds.
         String sceneMod = mods.touches("net/minecraft/client/render/WorldRenderer", "renderWorld");
         if (sceneMod != null) disable("BackgroundLastMixin", "the mod " + sceneMod + " adds to the scene");
         if (noVulkan == null) noVulkan = vulkanConflict(mods, ourMeshes);
         useVulkan = noVulkan == null;
 
-        if (Boolean.getBoolean("btaopt.trace")) log("Not applied: " + new TreeSet<>(off));
+        if (Boolean.getBoolean("btaopt.trace")) log("Not applied: " + new TreeSet<>(disabled));
         log("Renderer: " + (useVulkan ? "Vulkan" : "OpenGL, because " + noVulkan) + ". Chunks on all cores: "
                 + (ourWorld ? "on" : "off") + ". Meshes on all cores: " + (ourMeshes ? "on" : "off") + ". Examined "
                 + mods.modsExamined + " other mods");
     }
 
     private void disable(String name, String reason) {
-        if (off.add(name)) log("Without " + name + ", because " + reason);
+        if (disabled.add(name)) log("Without " + name + ", because " + reason);
     }
 
     private void disableIncompleteGroups() {
-        for (var group : PatchGroups.TOGETHER) if (!Collections.disjoint(group, off)) off.addAll(group);
+        for (var group : PatchGroups.TOGETHER) if (!Collections.disjoint(group, disabled)) disabled.addAll(group);
     }
 
     /** Whether a part of the mod may be used, given its setting and a mod that it could clash with, or null. */
@@ -196,7 +199,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
             var first = mods.missingOpenGl.entrySet().iterator().next();
             return "the mod " + first.getValue() + " uses " + first.getKey();
         }
-        for (String name : PatchGroups.VULKAN_ESSENTIAL) if (off.contains(name)) return name + " is off";
+        for (String name : PatchGroups.VULKAN_ESSENTIAL) if (disabled.contains(name)) return name + " is off";
         return null;
     }
 

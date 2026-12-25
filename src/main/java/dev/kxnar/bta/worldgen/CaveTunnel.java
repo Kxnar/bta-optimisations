@@ -4,38 +4,38 @@ import java.util.Arrays;
 import net.minecraft.core.util.helper.MathHelper;
 
 /**
- * One tunnel or round room, with the two branches that it may split into. Only the steps on which BTA could carve
- * are kept.
+ * One tunnel or round room, and the two branches that it may split into. It is a list of steps, and at each of them an
+ * ellipsoid is carved.
  *
- * The constructor takes the same steps as CavesLargeFeature.generateNode, with the same arithmetic and the same
- * random numbers. It leaves out only what BTA does with the column at hand.
+ * <p>The constructor is CavesLargeFeature.generateNode without the carving. All arithmetic and all random numbers have to
+ * stay exactly as they are there.
  */
 final class CaveTunnel {
     private static final float QUARTER_TURN = 1.5707964f;
-    /** The numbers that are kept for a step: x, y, z and half the width. */
+    /** For each step: x, y, z and half the width. */
     static final int NUMBERS_PER_STEP = 4;
 
-    /** The largest distance at which a step can still matter, without what the steps after it may add. */
+    /** How near a step has to be to the centre of a column to matter to it. */
     final double maxRadius;
-    /** Rooms do not go anywhere. They end once they have been carved into a column. */
-    final boolean room;
+    /** All steps of a room are in the same place, so a column that has carved one can skip the rest. */
+    final boolean isRoom;
     /** Height divided by width. */
     final double flatten;
 
-    /** {@link #NUMBERS_PER_STEP} for each step, beginning at {@link #base}. Other tunnels use the rest of the array. */
+    /** {@link #NUMBERS_PER_STEP} for each step. The first is at {@link #base}, because tunnels share arrays. */
     double[] steps;
 
     int base, stepCount;
-    /** For each step, how many more the tunnel could take after it. */
+    /** For each step, how many the tunnel can still take. An unsigned byte. */
     byte[] stepsLeft;
 
-    /** What this tunnel splits into at its end, or null. */
+    /** Null if the tunnel does not split. */
     CaveTunnel firstBranch, secondBranch;
 
-    /** The columns whose centre is in here are the only ones that this tunnel or its branches can touch. */
+    /** This tunnel and its branches can only touch columns whose centre is in here. */
     double lowX = 1e30, highX = -1e30, lowZ = 1e30, highZ = -1e30;
 
-    /** Steps of the tunnel that this thread is working on. */
+    /** Collects the steps of a tunnel. */
     private static final class Scratch {
         double[] steps = new double[256 * NUMBERS_PER_STEP];
         byte[] stepsLeft = new byte[256];
@@ -46,18 +46,17 @@ final class CaveTunnel {
                 steps = Arrays.copyOf(steps, steps.length * 2);
                 stepsLeft = Arrays.copyOf(stepsLeft, count * 2);
             }
-            int at = count * NUMBERS_PER_STEP;
-            steps[at] = x;
-            steps[at + 1] = y;
-            steps[at + 2] = z;
-            steps[at + 3] = width;
+            int step = count * NUMBERS_PER_STEP;
+            steps[step] = x;
+            steps[step + 1] = y;
+            steps[step + 2] = z;
+            steps[step + 3] = width;
             stepsLeft[count++] = (byte) left;
         }
     }
 
     private static final ThreadLocal<Scratch> SCRATCH = ThreadLocal.withInitial(Scratch::new);
 
-    /** A round room, which is what one step in the middle of a tunnel would carve. */
     static CaveTunnel room(CaveMemory memory, long seed, double x, double y, double z, float radius) {
         var random = new SingleThreadRandom(seed);
         int length = randomLength(random);
@@ -75,7 +74,7 @@ final class CaveTunnel {
         return longest - random.nextInt(longest / 4);
     }
 
-    /** @param step to begin with, out of {@code length} */
+    /** @param step the first one to take, out of {@code length} */
     private CaveTunnel(
             CaveMemory memory,
             SingleThreadRandom random,
@@ -88,7 +87,7 @@ final class CaveTunnel {
             float pitch,
             int step,
             int length) {
-        this.room = room;
+        isRoom = room;
         flatten = room ? 0.5 : 1;
         maxRadius = radius + 2.0f + 16.0f;
         float turn = 0, tilt = 0;
@@ -115,7 +114,7 @@ final class CaveTunnel {
                 float firstRadius = random.nextFloat() * 0.5f + 0.5f;
                 long secondSeed = random.nextLong();
                 float secondRadius = random.nextFloat() * 0.5f + 0.5f;
-                // The branches need the scratch as well.
+                // Before the branches use the same scratch.
                 keep(scratch, memory);
                 pitch /= 3.0f;
                 firstBranch = new CaveTunnel(
@@ -146,7 +145,6 @@ final class CaveTunnel {
                 include(secondBranch);
                 return;
             }
-            // BTA does not carve every step either.
             if (!room && random.nextInt(4) == 0) continue;
             scratch.add(x, y, z, width, length - step);
             double reach = 16.0 + width * 2.0;

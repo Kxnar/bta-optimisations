@@ -4,8 +4,9 @@ import java.util.Arrays;
 import java.util.function.ToDoubleFunction;
 
 /**
- * Mesh jobs with the nearest one first, as a binary min-heap by {@link MeshJob#distance}. Unlike
- * {@link java.util.PriorityQueue} it removes any job without a search, because each job knows its place.
+ * Mesh jobs, nearest first: a <a href="https://en.wikipedia.org/wiki/Binary_heap">binary heap</a>. Unlike
+ * {@link java.util.PriorityQueue} it can remove any job without searching, because each job knows its index. The entries
+ * below index i are at 2i + 1 and 2i + 2.
  *
  * <p>Not safe for several threads. {@link MeshJobs} guards it with its lock.
  */

@@ -66,7 +66,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
 
     void close() {
         VisibleSections.MAIN.setStore(null);
-        for (var c : commandsBySubmission) if (c != null) c.free();
+        for (var each : commandsBySubmission) if (each != null) each.free();
         if (occlusionTest != null) occlusionTest.release();
         memory.close();
     }
@@ -175,14 +175,14 @@ public final class TerrainRenderer implements MeshPacket.Store {
     }
 
     private long testPipeline(RenderTarget target) {
-        boolean possible = MAY_TEST
+        boolean canTest = MAY_TEST
                 && occlusionTest != null
                 && target.color != null
                 && target.depth != null
                 && OpenGlState.depthTest
                 && OpenGlState.depthWrite
                 && OpenGlState.depthFunction == GL_LEQUAL;
-        if (!possible) return 0;
+        if (!canTest) return 0;
         return pipelines.get(occlusionTest, PipelineState.occlusionTest(target.color.format, target.depth.format));
     }
 
@@ -215,7 +215,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
     /** Uses every second draw of the list, see {@link TerrainCommands#water}. */
     private static void recordWater(VkCommandBuffer to, TerrainCommands commands, boolean onlyDepth) {
         if (commands.water.count == 0) return;
-        long first = commands.waterAt + (onlyDepth ? 1 : 0);
+        long first = commands.waterStart + (onlyDepth ? 1 : 0);
         vkCmdDrawIndexedIndirect(
                 to, commands.buffer(), first * DrawList.BYTES, commands.water.count / 2, 2 * DrawList.BYTES);
     }
@@ -248,14 +248,14 @@ public final class TerrainRenderer implements MeshPacket.Store {
     private TerrainCommands commandsForThisSubmission() {
         if (planner.resize(VisibleSections.MAIN.solid.length)) {
             // The answers that they wait for are about other sections.
-            for (var c : commandsBySubmission) if (c != null) c.clear();
+            for (var each : commandsBySubmission) if (each != null) each.clear();
         }
-        int number = submissions.index();
-        if (commandsBySubmission[number] == null) commandsBySubmission[number] = new TerrainCommands();
-        var free = commandsBySubmission[number];
-        free.finish(planner.wasSeen());
+        int index = submissions.index();
+        if (commandsBySubmission[index] == null) commandsBySubmission[index] = new TerrainCommands();
+        var reused = commandsBySubmission[index];
+        reused.finish(planner.wasSeen());
         submission = submissions.number();
-        return free;
+        return reused;
     }
 
     /** Draws a list for {@link TerrainAudit}. Returns false if our shader does not suit. */

@@ -26,42 +26,46 @@ import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 
 /**
- * Keeps the arrays and shells of columns that have left memory for those that come next.
+ * Keeps the arrays and {@link Chunk} objects of unloaded columns, and uses them again for the next ones. All methods may be
+ * called from any thread, unless they say otherwise.
  *
- * Blocks, data, light, biomes, climates, Chunk and ChunkSection objects are most of what a world
- * has on the heap. Java copies every new object that is still in use when it collects garbage,
- * twice or more, and the game stands still for that long. A column that is used again has been
- * copied long ago. The first ones are made on the title screen.
+ * <p>These are most of what a world has on the heap. When Java collects garbage, it copies every new object that is still
+ * in use, more than once, and the game stands still for that long. An object that is used again was copied long ago. The
+ * first ones are made while the title screen is showing.
  *
- * A column only gives its shell and arrays away once nobody can hold them any more: it is out of
- * the pipeline, its save has been written, and every worker, frame and tick that began before all
- * that has ended. See {@link RetiredColumn#unreachable}.
+ * <p>Before memory may be used again, nobody may be able to reach it any more. The column has to be out of the pipeline,
+ * its save has to be written, and every job, frame and tick that began before that has to have ended. See
+ * {@link RetiredColumn#isUnreachable}.
  */
 public final class ChunkMemoryPool {
     private ChunkMemoryPool() {}
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.stock");
-    /** Not a block, light level or temperature that BTA would write. */
-    private static final short AUDIT_SHORT = 0x2aaa;
+    /**
+     * The audit fills unused arrays with these, and with NaN, which BTA never writes. If they have changed when the array
+     * is taken again, then somebody was still using it.
+     */
+    private static final short UNUSED_SHORT = 0x2aaa;
 
-    private static final byte AUDIT_BYTE = 0x5a;
+    private static final byte UNUSED_BYTE = 0x5a;
 
-    /** Entries of a section's block array, and of a page of light or block data. */
+    private static final int MEGABYTE = 1 << 20;
+    private static final int RECYCLED_AT_ONCE = 4;
+    private static final int BIOMES_PER_SECTION = 512;
+    private static final int DEFAULT_RENDER_DISTANCE = 12;
     private static final int SECTION_CELLS = 4096;
 
     public static final int CAVE_SLAB_LENGTH = 8192;
 
-    /** Things of one kind that nobody uses. Guarded by itself. */
+    /** Unused objects of one kind. Hold its own lock to use it. */
     private static class FreeList {
         final String name;
-        /** Roughly what one takes on the heap. */
         final int bytesPerItem;
-        /** How many a column has on average. */
+        /** On average. */
         final int itemsPerColumn;
 
         final Supplier<Object> allocate;
         final ArrayList<Object> free = new ArrayList<>();
-        /** Those that this world uses. */
         int inUse;
 
         long takenCount, allocatedCount, discardedCount;
@@ -73,16 +77,17 @@ public final class ChunkMemoryPool {
             this.allocate = allocate;
         }
 
-        /** How many to keep, counting those in use. */
+        /** How many there should be at most, including those in use. */
         int capacity() {
             return columns * itemsPerColumn;
         }
     }
 
+    // Name, bytes on the heap, items per column, how to make one.
     private static final FreeList BLOCKS = new FreeList("blocks", 8208, 9, () -> new short[SECTION_CELLS]);
     /** Light and block data. Sections in full sunlight or in the dark share theirs, so there are fewer than of blocks. */
     private static final FreeList BYTE_PAGES = new FreeList("pages", 4112, 5, () -> new byte[SECTION_CELLS]);
-    /** With their 16 sections, height map, biomes and climate. */
+    /** Including their sections, height map, biomes and climate, but without blocks, data and light. */
     private static final FreeList CHUNKS = new FreeList("chunks", 17680, 1, () -> new Chunk(null, 0, 0));
     /** Memory of {@link dev.kxnar.bta.worldgen.CaveCarver}, which does not belong to a column. */
     private static final FreeList CAVES =
@@ -95,12 +100,12 @@ public final class ChunkMemoryPool {
 
     private static final FreeList[] FREE_LISTS = {BLOCKS, BYTE_PAGES, CHUNKS, CAVES};
 
-    /** How many columns the heap has room for. A part of it, because the rest of the game needs some too. */
+    /** Never plan to fill more than 30 % of the heap. The rest of the game needs some too. */
     private static final int MAX_COLUMNS =
             (int) Math.min(1 << 20, Runtime.getRuntime().maxMemory() * 3 / 10 / bytesPerColumn());
 
     /** How many columns to keep memory for. */
-    private static volatile int columns = columnsFor(12);
+    private static volatile int columns = columnsFor(DEFAULT_RENDER_DISTANCE);
 
     private static int bytesPerColumn() {
         int sum = 0;
@@ -108,10 +113,7 @@ public final class ChunkMemoryPool {
         return sum;
     }
 
-    /**
-     * Columns with terrain at this render distance, and some more for a teleport, when old and new ones exist
-     * at once. That still leaves so much of the heap free that Java does not begin to look for garbage early.
-     */
+    /** All columns with terrain at this render distance, and 3/8 more, because a teleport needs new ones at once. */
     private static int columnsFor(int renderDistance) {
         int side = 2 * (renderDistance + 1 + ChunkPipeline.TERRAIN_RING) + 1;
         return OFF ? 0 : Math.min(MAX_COLUMNS, side * side * 11 / 8);
@@ -119,6 +121,7 @@ public final class ChunkMemoryPool {
 
     // ---- Taking.
 
+    /** Returns null if the list is empty. The caller then has to make one, which the list counts as made. */
     private static Object take(FreeList list) {
         Object found = null;
         synchronized (list) {
@@ -127,11 +130,11 @@ public final class ChunkMemoryPool {
             if (!list.free.isEmpty()) found = list.free.remove(list.free.size() - 1);
             else list.allocatedCount++;
         }
-        if (Audit.ON && found != null) auditUntouched(found);
+        if (Audit.ON && found != null) checkStillUnused(found);
         return found;
     }
 
-    /** All zero, unless the caller writes every cell. */
+    /** An array for the blocks of a section. Only pass false if you are going to overwrite every cell. */
     public static short[] takeBlocks(boolean clear) {
         var blocks = (short[]) take(BLOCKS);
         if (blocks == null) return new short[SECTION_CELLS];
@@ -139,6 +142,7 @@ public final class ChunkMemoryPool {
         return blocks;
     }
 
+    /** An array for the block data or light of a section. Only pass false if you are going to overwrite every cell. */
     public static byte[] takePage(boolean clear) {
         var page = (byte[]) take(BYTE_PAGES);
         if (page == null) return new byte[SECTION_CELLS];
@@ -157,17 +161,17 @@ public final class ChunkMemoryPool {
         return new ChunkUnsignedByteArray(16, 16, 16, takePage(true));
     }
 
-    /** An old-gen double slab for cached cave walks. Caller overwrites every used slot. */
+    /** An array of {@link #CAVE_SLAB_LENGTH}, which still contains old numbers. */
     public static double[] takeCaveSlab() {
         if (OFF) return new double[CAVE_SLAB_LENGTH];
         var slab = (double[]) take(CAVES);
         return slab != null ? slab : new double[CAVE_SLAB_LENGTH];
     }
 
-    /** A clean Chunk shell from the pool, or a new one if disabled or empty. */
+    /** A column that is just like a new one, without blocks. */
     public static Chunk takeChunk(World world, int x, int z) {
-        if (OFF || !(world instanceof WorkerWorld) && (world == null || world.getClass() != WorldClient.class))
-            return new Chunk(world, x, z);
+        boolean isKnownWorld = world instanceof WorkerWorld || world != null && world.getClass() == WorldClient.class;
+        if (OFF || !isKnownWorld) return new Chunk(world, x, z);
         var chunk = (Chunk) take(CHUNKS);
         if (chunk == null) return new Chunk(world, x, z);
         ChunkHooks.of(chunk).btaopt$setWorld(world);
@@ -190,7 +194,7 @@ public final class ChunkMemoryPool {
         return chunk;
     }
 
-    /** Moves blocks, data and light of a column read from a file into pooled arrays. */
+    /** Copies the blocks, data and light of a new column into arrays from the pool. */
     public static void moveIntoPool(Chunk chunk) {
         if (OFF || chunk.getClass() != Chunk.class) return;
         for (int i = 0; i < 16; i++) {
@@ -201,85 +205,93 @@ public final class ChunkMemoryPool {
                 System.arraycopy(section.blocks, 0, blocks, 0, SECTION_CELLS);
                 section.blocks = blocks;
             }
-            var data = section.data;
-            if (data != null
-                    && data.getClass() == ChunkUnsignedByteArray.class
-                    && data.data != null
-                    && data.data.length == SECTION_CELLS)
-                section.data = new ChunkUnsignedByteArray(16, 16, 16, copyPage(data.data));
-            if (section.lightData != null
-                    && section.lightData.length == SECTION_CELLS
-                    && !SharedLightPages.isShared(section.lightData)) section.lightData = copyPage(section.lightData);
+            if (hasPoolableData(section))
+                section.data = new ChunkUnsignedByteArray(16, 16, 16, copyPage(section.data.data));
+            if (hasPoolableLight(section)) section.lightData = copyPage(section.lightData);
         }
+    }
+
+    private static boolean hasPoolableData(ChunkSection section) {
+        var data = section.data;
+        return data != null
+                && data.getClass() == ChunkUnsignedByteArray.class
+                && data.data != null
+                && data.data.length == SECTION_CELLS;
+    }
+
+    private static boolean hasPoolableLight(ChunkSection section) {
+        byte[] light = section.lightData;
+        return light != null && light.length == SECTION_CELLS && !SharedLightPages.isShared(light);
     }
 
     // ---- Giving back.
 
-    /** Only for what nobody else has seen yet. */
+    /** Gives a page back at once. Only for one that no other thread has ever seen. */
     public static void giveBackPage(byte[] page) {
         put(BYTE_PAGES, page);
     }
 
     private static void put(FreeList list, Object item) {
         if (OFF) return;
-        if (Audit.ON) markForAudit(item);
+        if (Audit.ON) markUnused(item);
         synchronized (list) {
-            // There may be more than were taken, because other code also makes some.
+            // BTA also makes arrays, so more can be given back than were taken.
             list.inUse = Math.max(0, list.inUse - 1);
             if (list.inUse + list.free.size() < list.capacity()) list.free.add(item);
             else list.discardedCount++;
         }
     }
 
-    /** Strips a retired column of its blocks/data/light and returns its shell for reuse. */
-    private static void recycle(Chunk chunk) {
-        if (chunk.getClass() != Chunk.class) return;
-        boolean reusable = chunk.heightMap != null
+    /** Whether everything in this object is as BTA makes it, so that it can become another column. */
+    private static boolean isReusable(Chunk chunk) {
+        for (int i = 0; i < 16; i++) {
+            var section = chunk.getSection(i);
+            if (section.getClass() != ChunkSection.class
+                    || section.biome == null
+                    || section.biome.length != BIOMES_PER_SECTION
+                    || section.entities.getClass() != ArrayList.class
+                    || section.collidableEntities.getClass() != ArrayList.class) return false;
+        }
+        return chunk.heightMap != null
                 && chunk.heightMap.length == 256
-                && chunk.temperature != null
-                && chunk.temperature.length == 256
-                && chunk.humidity != null
-                && chunk.humidity.length == 256
-                && chunk.variety != null
-                && chunk.variety.length == 256
+                && hasClimateForEachBlock(chunk.temperature)
+                && hasClimateForEachBlock(chunk.humidity)
+                && hasClimateForEachBlock(chunk.variety)
                 && chunk.tileEntityMap.getClass() == HashMap.class
                 && chunk.tickList != null
                 && chunk.tickList.getClass() == Int2ObjectArrayMap.class;
+    }
+
+    private static boolean hasClimateForEachBlock(double[] climate) {
+        return climate != null && climate.length == 256;
+    }
+
+    private static void recycle(Chunk chunk) {
+        if (chunk.getClass() != Chunk.class) return;
+        boolean isReusable = isReusable(chunk);
         for (int i = 0; i < 16; i++) {
             var section = chunk.getSection(i);
-            if (section.getClass() != ChunkSection.class) {
-                reusable = false;
-                continue;
-            }
-            var blocks = section.blocks;
-            var data = section.data;
-            var light = section.lightData;
+            if (section.getClass() != ChunkSection.class) continue;
+            if (section.blocks != null && section.blocks.length == SECTION_CELLS) put(BLOCKS, section.blocks);
+            if (hasPoolableData(section)) put(BYTE_PAGES, section.data.data);
+            if (hasPoolableLight(section)) put(BYTE_PAGES, section.lightData);
             section.blocks = null;
             section.data = null;
             section.lightData = null;
             if (!section.entities.isEmpty()) section.entities.clear();
             if (!section.collidableEntities.isEmpty()) section.collidableEntities.clear();
-            // Triggers EntityGridMixin's @Inject(method="removeEntity") to release any spatial grid.
+            // Looks like useless bullshit, but EntityGridMixin hooks into this and lets go of its grid.
             section.removeEntity(null);
-            if (blocks != null && blocks.length == SECTION_CELLS) put(BLOCKS, blocks);
-            if (data != null
-                    && data.getClass() == ChunkUnsignedByteArray.class
-                    && data.data != null
-                    && data.data.length == SECTION_CELLS) put(BYTE_PAGES, data.data);
-            if (light != null && light.length == SECTION_CELLS && !SharedLightPages.isShared(light))
-                put(BYTE_PAGES, light);
-            if (section.biome == null
-                    || section.biome.length != 512
-                    || section.entities.getClass() != ArrayList.class
-                    || section.collidableEntities.getClass() != ArrayList.class) reusable = false;
         }
         if (!chunk.tileEntityMap.isEmpty()) chunk.tileEntityMap.clear();
         if (chunk.tickList != null && !chunk.tickList.isEmpty()) chunk.tickList.clear();
         ChunkHooks.of(chunk).btaopt$setWorld(null);
-        if (reusable) put(CHUNKS, chunk);
+        if (isReusable) put(CHUNKS, chunk);
     }
 
-    /** What a column gave up and when, in the order of time. */
+    /**
+     * Memory that somebody may still be using, and since when nobody new can get hold of it.
+     */
     public static final class RetiredColumn {
         public final int x, z;
         private final Chunk chunk;
@@ -302,15 +314,19 @@ public final class ChunkMemoryPool {
             this.pages = pages;
             this.slabs = slabs;
         }
-        /** Again, for one that is still being saved. */
+
+        /** The same memory, but retired now. For a column that was still being saved until now. */
         public RetiredColumn(RetiredColumn other) {
             this(other.x, other.z, other.chunk, other.pages, other.slabs);
         }
-        /** Whether everybody who may have come across it has finished what they were doing. */
-        public boolean unreachable(long oldestActivity) {
+
+        /** Whether everything that could still be using it has ended. See {@link ChunkMemoryPool#oldestActivity}. */
+        public boolean isUnreachable(long oldestActivity) {
+            // Not a plain comparison, because nanoTime may overflow.
             return oldestActivity - retiredAt > 0;
         }
 
+        /** Only once, and only if {@link #isUnreachable}. */
         public void recycle() {
             if (chunk != null) ChunkMemoryPool.recycle(chunk);
             if (pages != null) for (byte[] page : pages) if (page != null) put(BYTE_PAGES, page);
@@ -327,9 +343,10 @@ public final class ChunkMemoryPool {
         return BLOCKS.free.size() < 2048 || CHUNKS.free.size() < 256;
     }
 
-    /** Columns of a world that has been left. Another one may use their arrays. */
+    /** What the last worlds have left behind, oldest first. Hold its lock to use it. */
     private static final ArrayDeque<RetiredColumn> fromClosedWorlds = new ArrayDeque<>();
 
+    /** For the columns of a world that has been closed. */
     public static void retireAll(Collection<Column> columns) {
         if (OFF) return;
         synchronized (fromClosedWorlds) {
@@ -346,14 +363,15 @@ public final class ChunkMemoryPool {
             fromClosedWorlds.add(new RetiredColumn(copy));
         }
     }
-    /** Takes back the arrays of a few of them. */
+
+    /** Takes back a few columns of closed worlds, if nothing can be using them any more. */
     public static void recycleSome(long oldestActivity) {
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < RECYCLED_AT_ONCE; i++) {
             RetiredColumn first;
             synchronized (fromClosedWorlds) {
                 first = fromClosedWorlds.peek();
                 if (first == null
-                        || !first.unreachable(oldestActivity)
+                        || !first.isUnreachable(oldestActivity)
                         || SaveThread.mayHaveToWrite(first.x, first.z)
                         || WorldCloser.isBusy()) return;
                 fromClosedWorlds.poll();
@@ -363,12 +381,13 @@ public final class ChunkMemoryPool {
     }
 
     private static volatile long gameThreadIdleSince = System.nanoTime();
-    /** The game thread is between two frames, and holds on to nothing but what the world has. */
+
+    /** To be called by the game thread between two frames, while it uses no columns except those in the world. */
     public static void betweenFrames() {
         gameThreadIdleSince = TickSlicer.idleSince();
     }
 
-    /** Every worker, frame and tick that is running began after this time. */
+    /** The {@link System#nanoTime} at which the oldest job, frame or tick that is still running began. */
     public static long oldestActivity() {
         long gameThread = gameThreadIdleSince, workers = WorkerPool.oldestJobStart();
         return workers - gameThread < 0 ? workers : gameThread;
@@ -381,18 +400,17 @@ public final class ChunkMemoryPool {
 
     private static boolean noWorldOpen = true;
 
-    /** The world has been left. */
     public static synchronized void worldClosed() {
         noWorldOpen = true;
         startFilling();
     }
 
-    /** Begins to {@link #fillSome} if no world is open. */
+    /** Lets idle workers fill the pool until a world opens. */
     public static synchronized void startFilling() {
         if (!OFF && noWorldOpen) WorkerPool.join(FILLER);
     }
 
-    /** Makes some of the arrays and shells that a world is going to need. Returns false once there are enough. */
+    /** Makes up to a megabyte of each kind. Returns false once there is enough of everything. */
     private static synchronized boolean fillSome() {
         if (!noWorldOpen) return false;
         columns = columnsFor(GameSettings.RENDER_DISTANCE.value);
@@ -400,14 +418,14 @@ public final class ChunkMemoryPool {
         for (var list : FREE_LISTS) {
             int target = list.capacity(), count;
             synchronized (list) {
-                count = Math.min(target - list.free.size(), (1 << 20) / list.bytesPerItem);
+                count = Math.min(target - list.free.size(), MEGABYTE / list.bytesPerItem);
             }
             if (count <= 0) continue;
             more = collectWhenOpening = true;
             var made = new Object[count];
             for (int i = 0; i < count; i++) {
                 made[i] = list.allocate.get();
-                if (Audit.ON) markForAudit(made[i]);
+                if (Audit.ON) markUnused(made[i]);
             }
             synchronized (list) {
                 Collections.addAll(list.free, made);
@@ -417,7 +435,7 @@ public final class ChunkMemoryPool {
         return more;
     }
 
-    /** A world is about to open. The arrays of the last one do not come back. */
+    /** To be called behind the loading screen, because it can take a tenth of a second. */
     public static synchronized void worldOpening() {
         WorkerPool.leave(FILLER);
         noWorldOpen = false;
@@ -425,63 +443,61 @@ public final class ChunkMemoryPool {
             synchronized (list) {
                 list.inUse = 0;
             }
-        // Have Java move the new ones to where they stay. It takes a tenth of a second,
-        // and nobody notices behind the loading screen.
+        // Java moves the new objects to where they stay for good now, and not while somebody is playing.
         if (collectWhenOpening) System.gc();
         collectWhenOpening = false;
     }
 
-    /** The player may have changed the render distance. */
     public static void renderDistanceChanged(int distance) {
         columns = columnsFor(distance);
     }
 
     // ---- Checks.
 
-    private static void markForAudit(Object item) {
-        if (item instanceof short[] a) Arrays.fill(a, AUDIT_SHORT);
-        else if (item instanceof byte[] a) Arrays.fill(a, AUDIT_BYTE);
+    private static void markUnused(Object item) {
+        if (item instanceof short[] a) Arrays.fill(a, UNUSED_SHORT);
+        else if (item instanceof byte[] a) Arrays.fill(a, UNUSED_BYTE);
         else if (item instanceof double[] a) Arrays.fill(a, Double.NaN);
         else if (item instanceof Chunk chunk) {
             ChunkHooks.of(chunk).btaopt$setWorld(null);
             chunk.pos.set(Integer.MIN_VALUE, Integer.MIN_VALUE);
-            Arrays.fill(chunk.heightMap, AUDIT_SHORT);
+            Arrays.fill(chunk.heightMap, UNUSED_SHORT);
             Arrays.fill(chunk.temperature, Double.NaN);
             Arrays.fill(chunk.humidity, Double.NaN);
             Arrays.fill(chunk.variety, Double.NaN);
-            for (int i = 0; i < 16; i++) Arrays.fill(chunk.getSection(i).biome, AUDIT_BYTE);
+            for (int i = 0; i < 16; i++) Arrays.fill(chunk.getSection(i).biome, UNUSED_BYTE);
         }
     }
 
-    private static void auditUntouched(Object item) {
-        boolean untouched = true;
+    private static void checkStillUnused(Object item) {
+        boolean isStillUnused = true;
         if (item instanceof short[] a) {
-            for (short v : a) untouched &= v == AUDIT_SHORT;
+            for (short v : a) isStillUnused &= v == UNUSED_SHORT;
         } else if (item instanceof byte[] a) {
-            for (byte v : a) untouched &= v == AUDIT_BYTE;
+            for (byte v : a) isStillUnused &= v == UNUSED_BYTE;
         } else if (item instanceof double[] a) {
-            for (double v : a) untouched &= v != v;
+            for (double v : a) isStillUnused &= Double.isNaN(v);
         } else if (item instanceof Chunk chunk) {
-            untouched &= chunk.world == null
+            isStillUnused &= chunk.world == null
                     && chunk.pos.x == Integer.MIN_VALUE
                     && chunk.pos.z == Integer.MIN_VALUE
                     && chunk.tileEntityMap.isEmpty()
                     && chunk.tickList.isEmpty();
-            for (short v : chunk.heightMap) untouched &= v == AUDIT_SHORT;
-            for (double v : chunk.temperature) untouched &= v != v;
-            for (double v : chunk.humidity) untouched &= v != v;
-            for (double v : chunk.variety) untouched &= v != v;
+            for (short v : chunk.heightMap) isStillUnused &= v == UNUSED_SHORT;
+            for (double v : chunk.temperature) isStillUnused &= Double.isNaN(v);
+            for (double v : chunk.humidity) isStillUnused &= Double.isNaN(v);
+            for (double v : chunk.variety) isStillUnused &= Double.isNaN(v);
             for (int i = 0; i < 16; i++) {
                 var section = chunk.getSection(i);
-                untouched &= section.blocks == null
+                isStillUnused &= section.blocks == null
                         && section.data == null
                         && section.lightData == null
                         && section.entities.isEmpty()
                         && section.collidableEntities.isEmpty();
-                for (byte v : section.biome) untouched &= v == AUDIT_BYTE;
+                for (byte v : section.biome) isStillUnused &= v == UNUSED_BYTE;
             }
         }
-        if (!untouched) throw new AssertionError("A column that has left memory was written to");
+        if (!isStillUnused) throw new AssertionError("A column that has left memory was written to");
     }
 
     public static String stats() {

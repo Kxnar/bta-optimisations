@@ -4,18 +4,20 @@ import org.lwjgl.system.JNI;
 import org.lwjgl.system.linux.DynamicLinkLoader;
 
 /**
- * Java ignores thread priorities on Linux, so a full set of workers takes the
- * processor away from the game thread. Linux keeps a nice value for each
- * thread, and any thread may raise its own.
+ * Lowers the priority of a thread. Java's own thread priorities do nothing on Linux, so there we set the "nice" value of
+ * the thread. Any thread may raise its own: https://man7.org/linux/man-pages/man2/setpriority.2.html
  */
 public final class ThreadPriority {
-    private static final int LEVEL = Math.max(0, Math.min(19, Integer.getInteger("btaopt.nice", 10)));
-    private static final long SETPRIORITY = find();
+    private static final int NICE_VALUE = Math.max(0, Math.min(19, Integer.getInteger("btaopt.nice", 10)));
+    /** The address of the C function, or 0 if it is not available or not wanted. */
+    private static final long SETPRIORITY = findSetPriority();
+    /** Constants of setpriority. */
+    private static final int PRIO_PROCESS = 0, CALLING_THREAD = 0;
 
     private ThreadPriority() {}
 
-    private static long find() {
-        if (LEVEL == 0 || !System.getProperty("os.name", "").startsWith("Linux")) return 0;
+    private static long findSetPriority() {
+        if (NICE_VALUE == 0 || !System.getProperty("os.name", "").startsWith("Linux")) return 0;
         try {
             long libc = DynamicLinkLoader.dlopen("libc.so.6", DynamicLinkLoader.RTLD_LAZY);
             return libc == 0 ? 0 : DynamicLinkLoader.dlsym(libc, "setpriority");
@@ -24,9 +26,8 @@ public final class ThreadPriority {
         }
     }
 
-    /** Let the game thread, the compiler and the driver go before the calling thread. */
+    /** Makes the calling thread give way to the game thread, the compiler and the graphics driver. */
     public static void background() {
-        // PRIO_PROCESS with id 0 is the calling thread on Linux.
-        if (SETPRIORITY != 0) JNI.invokeI(0, 0, LEVEL, SETPRIORITY);
+        if (SETPRIORITY != 0) JNI.invokeI(PRIO_PROCESS, CALLING_THREAD, NICE_VALUE, SETPRIORITY);
     }
 }

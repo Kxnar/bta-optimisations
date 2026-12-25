@@ -7,24 +7,24 @@ import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.Chunk;
 
 /**
- * Finds out which lava stays dark in new terrain.
+ * Finds out which lava stays dark in new terrain. Some does in BTA, so the same lava has to be dark here. Yes, this is an
+ * entire fucking class whose only job is to leave the lights off.
  *
- * <p>BTA's generator puts lava into caves without a light update. The lava stays dark until an update covers one of its
- * blocks or light gets next to it, and then the whole lake lights up, one block after the other. Updates come from the
- * blocks that decoration changes. BTA joins an update with one of the last twelve in its queue if they are close, and
- * looks at everything in the joined box. The updates that spread light do the same to those that still wait. So which
- * lava stays dark depends on the exact queue, and this runs the same one after each decoration, but only for block
- * light and only around the lowest lava.
+ * <p><b>Why it is dark.</b> BTA's generator puts lava into caves without a light update. A lake stays dark until an update
+ * happens to cover one of its blocks, or light gets next to it. Updates come from blocks that decoration changes. BTA
+ * merges an update with one of the last twelve in its queue if they are close, and then updates everything in the larger
+ * box. So whether a lake lights up depends on the exact contents of that queue. This class runs the same queue after each
+ * decoration, but only for block light and only up to the height of the highest dark lava.
  *
- * <p>A column with dark lava has an array of block light, with the index y << 8 | z << 4 | x, that ends a little above
- * its highest dark lava. It is only for this. The light that players see comes from {@link ColumnLightSolver}, which
- * asks here which lava is dark.
+ * <p><b>What it stores.</b> A column with dark lava has an array of block light with the index
+ * {@code y << 8 | z << 4 | x}, which ends a little above the highest dark lava. Players never see that light. Theirs comes
+ * from {@link ColumnLightSolver}, which asks here which lava to leave dark.
  */
 public final class UnlitLava {
     private static final int MAX_LIGHT = 15;
-    /** BTA tries to join a new update with this many of the last ones. */
-    private static final int JOIN_WITH_LAST = 12;
-    /** Three columns. */
+    /** BTA tries to merge a new update with this many of the last ones. */
+    private static final int MERGE_WINDOW = 12;
+    /** The width of three columns. */
     private static final int SIDE = 48, LAYER = SIDE * SIDE;
 
     public static byte[] of(Chunk chunk) {
@@ -45,7 +45,7 @@ public final class UnlitLava {
         return page == null ? 0 : page[cell & 0xfff] & 15;
     }
 
-    /** For a column whose own light is all there is to know: whether any of its lamps are not lit. */
+    /** Finds the dark lava of a column that was loaded from a save, by its stored light. */
     public static void find(Chunk chunk, int[] lightSources) {
         byte[] light = null;
         // From the highest down, so the first one says how long the array is.
@@ -63,7 +63,7 @@ public final class UnlitLava {
         set(chunk, light);
     }
 
-    /** A light update of a single block. */
+    /** Does a light update of a single block. */
     public static void touch(Chunk chunk, int cell) {
         byte[] light = of(chunk);
         if (!isUnlit(light, cell)) return;
@@ -71,7 +71,7 @@ public final class UnlitLava {
         light[cell] = (byte) Blocks.lightEmission[id];
     }
 
-    /** A box of blocks whose light has to be worked out again, with all of its corners. This is BTA's LightUpdate. */
+    /** The same as BTA's LightUpdate: a box of blocks whose light has to be worked out again, both corners included. */
     static final class Update {
         boolean isSky;
         int lowX, lowY, lowZ, highX, highY, highZ;
@@ -90,12 +90,15 @@ public final class UnlitLava {
             this.highZ = highZ;
         }
 
-        /** BTA leaves out the last block in each direction, so a flat box has no volume and can grow without end. */
+        /**
+         * This should add 1 to each factor, but BTA does not either. So a box that is only one block thick has no volume, and
+         * can grow without limit in {@link #expandToContain}.
+         */
         private static int volume(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
             return (highX - lowX) * (highY - lowY) * (highZ - lowZ);
         }
 
-        /** Grows to include the other box if that is next to this one and the result is hardly larger than this. */
+        /** Grows to include the other box, if that one is next to it and the volume hardly grows. Returns whether it did. */
         boolean expandToContain(int x, int y, int z, int endX, int endY, int endZ) {
             boolean isNear = x >= lowX - 1
                     && y >= lowY - 1
@@ -110,7 +113,8 @@ public final class UnlitLava {
             endX = Math.max(endX, highX);
             endY = Math.max(endY, highY);
             endZ = Math.max(endZ, highZ);
-            if (volume(x, y, z, endX, endY, endZ) - volume(lowX, lowY, lowZ, highX, highY, highZ) > 2) return false;
+            int growth = volume(x, y, z, endX, endY, endZ) - volume(lowX, lowY, lowZ, highX, highY, highZ);
+            if (growth > 2) return false;
             setBox(x, y, z, endX, endY, endZ);
             return true;
         }
@@ -118,22 +122,23 @@ public final class UnlitLava {
 
     // ---- The updates of one decoration.
 
-    /** The nine columns around the decoration, row by row, and where the first of them is. */
+    /** The nine columns around the decoration, by z and then x. */
     private final Chunk[] chunks = new Chunk[9];
 
+    /** Chunk coordinates of the first of them. */
     private int originX, originZ;
-    /** There is nothing to find out from here up. 0 if there is no dark lava at all. */
+    /** Only blocks below this height matter. 0 if there is no dark lava at all. */
     private int height;
 
-    /** Dimensions with a ceiling have no daylight. */
+    /** If so, there is no daylight. */
     private boolean hasCeiling;
 
-    /** The last one is done first. Those beyond the count are kept to be used again. */
+    /** A stack. The objects beyond {@link #updateCount} are kept to be used again. */
     private Update[] updates = new Update[1024];
 
     private int updateCount;
 
-    /** Whether there is anything to find out. */
+    /** Whether there is dark lava, so that updates matter. */
     public boolean enabled() {
         return height > 0;
     }
@@ -156,14 +161,14 @@ public final class UnlitLava {
         Arrays.fill(chunks, null);
     }
 
-    /** The updates that {@code Chunk.setBlockIdData} asks for if the block is below the surface. */
+    /** Queues the updates of {@code Chunk.setBlockIdData} for a block below the surface. */
     public void blockChanged(int x, int y, int z, int height) {
         schedule(true, x, y, z, x, y, z);
         schedule(false, x, y, z, x, y, z);
         heightChanged(x, z, height);
     }
 
-    /** {@code Chunk.lightGaps}. It only updates daylight, but that also takes up places among the last twelve. */
+    /** The same as {@code Chunk.lightGaps}. These only update daylight, but they take up places in the merge window. */
     public void heightChanged(int x, int z, int height) {
         if (hasCeiling) return;
         updateBetween(x - 1, z, height);
@@ -182,10 +187,11 @@ public final class UnlitLava {
     private Chunk column(int x, int z) {
         x -= originX;
         z -= originZ;
+        // (x | z) has the sign bit if either of them does.
         return (x | z) < 0 || x > 2 || z > 2 ? null : chunks[z * 3 + x];
     }
 
-    /** Block light at this moment, in the columns of a decoration. */
+    /** The current block light at a position in the world. */
     public int light(int x, int y, int z) {
         Chunk chunk = height == 0 || y < 0 ? null : column(x >> 4, z >> 4);
         byte[] light = chunk == null ? null : of(chunk);
@@ -193,19 +199,21 @@ public final class UnlitLava {
         return light == null || cell >= light.length ? 0 : light[cell];
     }
 
-    /** {@code LightingEngineLegacy.scheduleLightingUpdate} */
+    /** The same as {@code LightingEngineLegacy.scheduleLightingUpdate}. */
     public void schedule(boolean isSky, int x, int y, int z, int highX, int highY, int highZ) {
         if (isSky && hasCeiling || column((x + highX) / 2 >> 4, (z + highZ) / 2 >> 4) == null) return;
-        for (int i = updateCount - 1; i >= Math.max(0, updateCount - JOIN_WITH_LAST); i--)
+        for (int i = updateCount - 1; i >= Math.max(0, updateCount - MERGE_WINDOW); i--)
             if (updates[i].isSky == isSky && updates[i].expandToContain(x, y, z, highX, highY, highZ)) return;
         if (updateCount == updates.length) updates = Arrays.copyOf(updates, updateCount * 2);
         if (updates[updateCount] == null) updates[updateCount] = new Update();
         updates[updateCount++].set(isSky, x, y, z, highX, highY, highZ);
     }
 
-    // ---- Running them. The nine columns lie next to each other here, up to the height that matters.
+    // ---- Running the updates.
 
+    /** The blocks and light of all nine columns up to {@link #height}, by {@code y * LAYER + z * SIDE + x}. */
     private short[] ids = new short[0];
+
     private byte[] level = new byte[0];
 
     private void runUpdates() {
@@ -218,13 +226,12 @@ public final class UnlitLava {
         boolean isChanged = false;
         while (updateCount > 0) {
             var update = updates[--updateCount];
-            // Daylight does not get down there without block changes that it would come from.
             if (!update.isSky && update.lowY < height) isChanged |= perform(update);
         }
         if (isChanged) for (int i = 0; i < 9; i++) store(i);
     }
 
-    /** Where a row of 16 blocks of a column begins in our arrays. */
+    /** Where a row of 16 blocks along x starts in {@link #ids} and {@link #level}. */
     private static int row(int column, int y, int z) {
         return y * LAYER + (column / 3 * 16 + z) * SIDE + column % 3 * 16;
     }
@@ -261,9 +268,9 @@ public final class UnlitLava {
         return Math.max(Math.max(Math.max(west, east), Math.max(below, above)), Math.max(north, south));
     }
 
-    /** {@code LightUpdate.performLightUpdate}, for the part of the box that is in our arrays. */
+    /** The same as {@code LightUpdate.performLightUpdate}, for the part of the box that is in our arrays. */
     private boolean perform(Update update) {
-        // While it runs, new updates may be written into this object.
+        // Copy everything first. The object is off the stack, so schedule() may reuse it while this runs.
         int highX = update.highX - originX * 16, highY = update.highY, highZ = update.highZ - originZ * 16;
         int firstX = Math.max(0, update.lowX - originX * 16), lastX = Math.min(SIDE - 1, highX);
         int firstY = Math.max(0, update.lowY), lastY = Math.min(height - 1, highY);
@@ -282,7 +289,7 @@ public final class UnlitLava {
                     scheduleNeighbour(x - 1, y, z, next);
                     scheduleNeighbour(x, y - 1, z, next);
                     scheduleNeighbour(x, y, z - 1, next);
-                    // The others are still to come in this box, unless this is its end.
+                    // The neighbours on the far side are still to come, unless this is the end of the box.
                     if (x + 1 >= highX) scheduleNeighbour(x + 1, y, z, next);
                     if (y + 1 >= highY) scheduleNeighbour(x, y + 1, z, next);
                     if (z + 1 >= highZ) scheduleNeighbour(x, y, z + 1, next);

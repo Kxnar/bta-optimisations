@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * Hands most of a tick to {@link TickSlicer}, which can stop it and go on in the next frame. BTA's {@code runTick}
  * still does the beginning, which reads the keyboard and moves the player. The four calls that follow (entities,
- * world, glints, particles) do nothing there and are made by {@link #opt$rest}.
+ * world, glints, particles) do nothing there and are made by {@link #opt$restOfTick}.
  */
 @Mixin(value = Minecraft.class, remap = false)
 abstract class SlicedTickMixin {
@@ -60,14 +60,14 @@ abstract class SlicedTickMixin {
 
     /** Whether this tick leaves the rest to the {@link TickSlicer}. Not in multiplayer. */
     @Unique
-    private boolean opt$later;
+    private boolean opt$leavesRest;
 
     @Unique
-    private final Runnable opt$rest = this::opt$rest;
+    private final Runnable opt$restOfTick = this::opt$restOfTick;
 
     @Inject(method = "runTick", at = @At("HEAD"), allow = 1)
     private void opt$settle(CallbackInfo ci) {
-        opt$later = false;
+        opt$leavesRest = false;
         TickSlicer.finish();
     }
 
@@ -76,7 +76,7 @@ abstract class SlicedTickMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;updateEntities()V"),
             allow = 1)
     private void opt$entities(WorldClient world) {
-        if (TickSlicer.enabled() && !isMultiplayerWorld()) opt$later = true;
+        if (TickSlicer.enabled() && !isMultiplayerWorld()) opt$leavesRest = true;
         else world.updateEntities();
     }
 
@@ -85,7 +85,7 @@ abstract class SlicedTickMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;tick()V"),
             allow = 1)
     private void opt$world(WorldClient world) {
-        if (!opt$later) world.tick();
+        if (!opt$leavesRest) world.tick();
     }
 
     @Redirect(
@@ -93,7 +93,7 @@ abstract class SlicedTickMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;randomDisplayUpdates(III)V"),
             allow = 1)
     private void opt$display(WorldClient world, int x, int y, int z) {
-        if (!opt$later) world.randomDisplayUpdates(x, y, z);
+        if (!opt$leavesRest) world.randomDisplayUpdates(x, y, z);
     }
 
     @Redirect(
@@ -101,19 +101,19 @@ abstract class SlicedTickMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/render/ParticleEngine;tick()V"),
             allow = 1)
     private void opt$particles(ParticleEngine engine) {
-        if (!opt$later) engine.tick();
+        if (!opt$leavesRest) engine.tick();
     }
 
     @Inject(method = "runTick", at = @At("RETURN"), allow = 1)
     private void opt$begin(CallbackInfo ci) {
-        if (!opt$later) return;
-        opt$later = false;
-        TickSlicer.begin(opt$rest, currentWorld.players.contains(thePlayer) ? thePlayer : null);
+        if (!opt$leavesRest) return;
+        opt$leavesRest = false;
+        TickSlicer.begin(opt$restOfTick, currentWorld.players.contains(thePlayer) ? thePlayer : null);
     }
 
     /** What BTA does from the entities on, with its handling of errors. */
     @Unique
-    private void opt$rest() {
+    private void opt$restOfTick() {
         try {
             currentWorld.updateEntities();
         } catch (StackOverflowError e) {

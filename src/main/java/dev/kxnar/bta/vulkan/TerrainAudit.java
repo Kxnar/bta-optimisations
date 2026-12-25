@@ -11,7 +11,7 @@ import org.joml.Vector3d;
 final class TerrainAudit {
     private TerrainAudit() {}
 
-    private static final int MOST_MESSAGES = 20;
+    private static final int MAX_MESSAGES = 20;
     private static int failures;
 
     static void check(VisibleSections view, TerrainRegions regions, Vector3d camera) {
@@ -27,7 +27,7 @@ final class TerrainAudit {
 
         int first = before.mismatch(after);
         if (first < 0) Audit.check("depths of the terrain", true);
-        if (first < 0 || ++failures > MOST_MESSAGES) return;
+        if (first < 0 || ++failures > MAX_MESSAGES) return;
         System.out.printf(
                 "[BTA Optimisations] Terrain is missing at pixel %d,%d: depth %f instead of %f, camera at %s%n",
                 first % depth.width,

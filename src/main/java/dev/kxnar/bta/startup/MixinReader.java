@@ -110,7 +110,7 @@ public final class MixinReader {
     /** An element of an annotation as a list, also if it is a single value or missing. */
     private static List<?> listOf(AnnotationNode annotation, String element) {
         if (annotation.values == null) return List.of();
-        // Names and values take turns.
+        // The list has a name, its value, the next name, its value and so on.
         for (int i = 0; i < annotation.values.size(); i += 2) {
             if (!annotation.values.get(i).equals(element)) continue;
             Object value = annotation.values.get(i + 1);

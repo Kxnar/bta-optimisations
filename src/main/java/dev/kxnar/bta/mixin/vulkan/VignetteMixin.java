@@ -23,14 +23,14 @@ abstract class VignetteMixin {
 
     /** Half a step of a colour channel. Less than that is rounded away. */
     @Unique
-    private static final float opt$leastVisible = .5f / 255;
+    private static final float opt$LEAST_VISIBLE = .5f / 255;
 
     @Inject(method = "renderVignette", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$skipInvisible(float light, int width, int height, CallbackInfo ci) {
         // As BTA computes it.
         float target = MathHelper.clamp(1 - light, 0f, 1f);
         float next = prevVignetteBrightness + (target - prevVignetteBrightness) * .01f;
-        if (next >= opt$leastVisible) return;
+        if (next >= opt$LEAST_VISIBLE) return;
         ci.cancel();
         prevVignetteBrightness = next;
         // What BTA leaves behind.

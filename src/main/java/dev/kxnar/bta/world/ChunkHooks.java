@@ -12,7 +12,7 @@ public interface ChunkHooks {
     /** Moves the column into another world. */
     void btaopt$setWorld(World world);
 
-    /** Grows with every block that changes, on whichever thread owns the column. */
+    /** How often a block of this column has changed. */
     int btaopt$edits();
 
     void btaopt$countEdit();
@@ -32,6 +32,6 @@ public interface ChunkHooks {
 
     void btaopt$setUnlitLava(byte[] light);
 
-    /** Forgets everything here, for a column that is used again somewhere else. */
+    /** Forgets all of the above except the world, for an object that becomes another column. */
     void btaopt$reset();
 }

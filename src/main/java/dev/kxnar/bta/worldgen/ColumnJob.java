@@ -8,12 +8,12 @@ enum ColumnJob {
     /** Runs BTA's decorator, which may write anywhere in the 3x3 around the column. */
     DECORATE("decorate", ChunkPipeline.DECORATE_RING),
     SOLVE_LIGHT("light", 0),
-    /** Places what a structure further away has left for this column. */
+    /** Places the {@link DistantWrites} for this column. */
     APPLY_DISTANT_WRITES("spill", ChunkPipeline.TERRAIN_RING);
 
-    /** In the statistics that are printed when a world closes. */
+    /** For the statistics that are printed when a world closes. */
     final String label;
-    /** How far a finished column can be away and still need this job. */
+    /** A column can only be finished once all columns up to this far from it have had this job. */
     final int ring;
 
     ColumnJob(String label, int ring) {

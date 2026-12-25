@@ -1,17 +1,21 @@
 package dev.kxnar.bta.mesh;
 
 /**
- * The box around the geometry of a section, in blocks from the corner of the section. Six signed bytes in one long, as
- * there are many of these to read in every frame.
+ * The box around the geometry of a section, in blocks from the corner of the section.
+ *
+ * <p>It is a long instead of an object because the renderer reads thousands in every frame. From the lowest byte up it
+ * has lowX, lowY, lowZ, highX, highY and highZ. {@code (byte) (bounds >> 8)} moves lowY to the bottom and cuts off the
+ * rest, and since bytes are signed, -1 comes out as -1. The top bit is {@link #KNOWN}.
  */
 public final class MeshBounds {
     private MeshBounds() {}
 
-    /** Not known, because something reaches far out of its section. */
+    /** Something reaches too far out of its section for a box. */
     public static final long UNKNOWN = 0;
 
+    /** Only the top bit, which is also the sign: bounds are known if the long is negative. */
     private static final long KNOWN = Long.MIN_VALUE;
-    /** Geometry further out than this gets no box. */
+
     private static final int FURTHEST = 100;
 
     public static long of(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {

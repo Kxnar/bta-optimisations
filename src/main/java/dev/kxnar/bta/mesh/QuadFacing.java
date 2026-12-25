@@ -1,13 +1,13 @@
 package dev.kxnar.bta.mesh;
 
 /**
- * Which way a quad points. Only its front can be seen, so a camera to the north of a section sees none of its quads
- * that point south. The quads of a section are sorted by this, and runs that cannot be seen are not drawn.
+ * Which way a quad points. Quads are only visible from the front, so a camera north of a section sees none of its quads
+ * that point south. Meshes are sorted by this, and the runs that point away are not drawn.
  */
 public final class QuadFacing {
     private QuadFacing() {}
 
-    /** The sides have the numbers of BTA's: -X +X -Y +Y -Z +Z. */
+    /** BTA's numbers for the sides: -X +X -Y +Y -Z +Z. */
     private static final int WEST = 0, EAST = 1, DOWN = 2, UP = 3, NORTH = 4, SOUTH = 5;
     /** Not parallel to a side of a block. */
     public static final int OTHER = 6;
@@ -15,32 +15,32 @@ public final class QuadFacing {
     public static final int COUNT = 7;
 
     /**
-     * The order in which a mesh has them. From above the ground one usually sees the tops and two sides that meet, so
-     * those are next to each other and need only one draw.
+     * The order of the runs in a mesh. From above the ground you usually see the tops and two sides that meet. Those are
+     * neighbours here, so one draw covers them.
      */
     public static final int[] ORDER = {OTHER, UP, WEST, NORTH, EAST, SOUTH, DOWN};
-    /** The place of each one in {@link #ORDER}. */
+    /** The reverse of {@link #ORDER}. */
     static final int[] RANK = new int[COUNT];
 
     static {
         for (int place = 0; place < COUNT; place++) RANK[ORDER[place]] = place;
     }
 
-    /** One bit for each of them. */
     public static final int ALL = (1 << COUNT) - 1;
 
     /**
-     * Which ones may be seen, as bits in the order of {@link #ORDER}. They are all visible from inside of the bounds and
-     * right next to them, and never otherwise.
+     * Which facings the camera may see: bit i stands for {@code ORDER[i]}. The result is {@link #ALL} only if the camera
+     * is inside the bounds or right next to them.
      *
-     * <p>Sections come in no particular order, so the processor could not guess the outcome of comparisons. This takes
-     * the sign of differences instead.
+     * <p>This avoids {@code if}, because the processor cannot predict the answers and each wrong guess costs about 15
+     * cycles. {@code a < b} becomes the sign bit of {@code a - b}, which is then shifted to its place.
      *
      * @param x,y,z the camera, in blocks from the corner of the section
      */
     public static int visible(float x, float y, float z, long bounds) {
-        // One block of tolerance is far more than any rounding, and costs almost nothing.
-        return 1
+        int other = 1;
+        // The extra block is a margin for rounding.
+        return other
                 | isNegative(MeshBounds.lowY(bounds) - 1 - y) << 1
                 | isNegative(x - (MeshBounds.highX(bounds) + 1)) << 2
                 | isNegative(z - (MeshBounds.highZ(bounds) + 1)) << 3
@@ -58,8 +58,8 @@ public final class QuadFacing {
         for (int axis = 0; axis < 3; axis++) {
             float height = corners[axis];
             if (corners[3 + axis] != height || corners[6 + axis] != height || corners[9 + axis] != height) continue;
-            // The quad is drawn as the triangles 0 1 2 and 0 2 3. Both have to point the same way.
-            float first = turn(corners, axis, 1, 2), second = turn(corners, axis, 2, 3);
+            // It is drawn as the triangles 0 1 2 and 0 2 3. Both have to point the same way.
+            float first = crossProduct(corners, axis, 1, 2), second = crossProduct(corners, axis, 2, 3);
             if (first > 0 && second >= 0 || first >= 0 && second > 0) return axis * 2 + 1;
             if (first < 0 && second <= 0 || first <= 0 && second < 0) return axis * 2;
             return OTHER;
@@ -67,8 +67,8 @@ public final class QuadFacing {
         return OTHER;
     }
 
-    /** The cross product of the ways from corner 0 to two others: positive if the triangle points along the axis. */
-    private static float turn(float[] corners, int axis, int second, int third) {
+    /** One axis of the cross product of two edges: positive if the triangle 0, second, third points along the axis. */
+    private static float crossProduct(float[] corners, int axis, int second, int third) {
         int u = (axis + 1) % 3, v = (axis + 2) % 3;
         float secondU = corners[second * 3 + u] - corners[u], secondV = corners[second * 3 + v] - corners[v];
         float thirdU = corners[third * 3 + u] - corners[u], thirdV = corners[third * 3 + v] - corners[v];

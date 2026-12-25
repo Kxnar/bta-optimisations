@@ -26,14 +26,14 @@ final class SeparateFacesMixin {
                 method = {"drawBlockBreaking", "drawSelectionBox", "drawTileSelectionBox", "renderCloudsFancy"},
                 at = @At("HEAD"))
         private void opt$begin(CallbackInfo ci) {
-            GammaCurve.apart(true);
+            GammaCurve.setFacesApart(true);
         }
 
         @Inject(
                 method = {"drawBlockBreaking", "drawSelectionBox", "drawTileSelectionBox", "renderCloudsFancy"},
                 at = @At("RETURN"))
         private void opt$end(CallbackInfo ci) {
-            GammaCurve.apart(false);
+            GammaCurve.setFacesApart(false);
         }
 
         /** The glow around the sun at dawn is a fan of triangles. */
@@ -46,9 +46,9 @@ final class SeparateFacesMixin {
                                 target = "Lnet/minecraft/client/render/tessellator/TessellatorGeneral;draw()V"),
                 allow = 1)
         private void opt$dawn(TessellatorGeneral fan, Operation<Void> draw) {
-            GammaCurve.apart(true);
+            GammaCurve.setFacesApart(true);
             draw.call(fan);
-            GammaCurve.apart(false);
+            GammaCurve.setFacesApart(false);
         }
 
         @WrapOperation(
@@ -61,9 +61,9 @@ final class SeparateFacesMixin {
                                         "Lnet/minecraft/client/render/renderer/GLRenderer;render(Lnet/minecraft/client/render/tessellator/RenderBuffer;)V"),
                 allow = 1)
         private void opt$stars(RenderBuffer stars, Operation<Void> draw) {
-            GammaCurve.apart(true);
+            GammaCurve.setFacesApart(true);
             draw.call(stars);
-            GammaCurve.apart(false);
+            GammaCurve.setFacesApart(false);
         }
     }
 
@@ -74,14 +74,14 @@ final class SeparateFacesMixin {
                 method = {"renderParticles", "renderLitParticles"},
                 at = @At("HEAD"))
         private void opt$begin(CallbackInfo ci) {
-            GammaCurve.apart(true);
+            GammaCurve.setFacesApart(true);
         }
 
         @Inject(
                 method = {"renderParticles", "renderLitParticles"},
                 at = @At("RETURN"))
         private void opt$end(CallbackInfo ci) {
-            GammaCurve.apart(false);
+            GammaCurve.setFacesApart(false);
         }
     }
 }

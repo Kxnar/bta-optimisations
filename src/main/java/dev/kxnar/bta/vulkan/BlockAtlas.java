@@ -18,11 +18,11 @@ final class BlockAtlas {
         var mask = layer("maskColor");
         transparency = TextureOpacity.ofAtlas(
                 colour.opacity, glow == null ? null : glow.opacity, mask == null ? null : mask.opacity);
-        for (var moving :
+        for (var animated :
                 Minecraft.getMinecraft().textureManager.dynamicTextures.values()) {
-            var icon = moving.targetTexture;
+            var icon = animated.targetTexture;
             if (icon.parentAtlas == TextureRegistry.worldAtlas) {
-                transparency.addMovingPicture(icon.iconX, icon.iconY, icon.width, icon.height);
+                transparency.addAnimatedTexture(icon.iconX, icon.iconY, icon.width, icon.height);
             }
         }
         return transparency;
@@ -34,7 +34,7 @@ final class BlockAtlas {
     }
 
     /** Whether what the meshes say about their quads is still true. */
-    boolean meshesAreRight() {
+    boolean meshesAreUpToDate() {
         return transparency != null && !transparency.outdated;
     }
 }

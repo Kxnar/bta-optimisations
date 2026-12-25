@@ -32,10 +32,10 @@ public final class VulkanSupport {
     private VulkanSupport() {}
 
     /** Extensions that a device must have. {@link VulkanDevice} turns them on. */
-    static final List<String> NEEDED =
+    static final List<String> DEVICE_EXTENSIONS =
             List.of(VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_push_descriptor", "VK_EXT_depth_clip_control");
-    /** One of these is for the window, and which one depends on the system. */
-    private static final List<String> FOR_WINDOWS = List.of(
+    /** Every system has the first and at least one of the others. */
+    private static final List<String> WINDOW_EXTENSIONS = List.of(
             "VK_KHR_surface",
             "VK_KHR_xlib_surface",
             "VK_KHR_xcb_surface",
@@ -51,7 +51,7 @@ public final class VulkanSupport {
      */
     public static String problem(boolean isAutomatic) {
         try {
-            if (isAutomatic && FailedStarts.count() >= FailedStarts.MOST) {
+            if (isAutomatic && FailedStarts.count() >= FailedStarts.MAX_IN_A_ROW) {
                 return "Vulkan did not get as far as a picture " + FailedStarts.count() + " times. Delete "
                         + FailedStarts.file() + " to try again";
             }
@@ -76,8 +76,8 @@ public final class VulkanSupport {
         try (var stack = MemoryStack.stackPush()) {
             var available = readExtensions(
                     (count, list) -> check(vkEnumerateInstanceExtensionProperties((ByteBuffer) null, count, list)));
-            var enabled = stack.mallocPointer(FOR_WINDOWS.size());
-            for (String name : FOR_WINDOWS) if (available.contains(name)) enabled.put(stack.UTF8(name));
+            var enabled = stack.mallocPointer(WINDOW_EXTENSIONS.size());
+            for (String name : WINDOW_EXTENSIONS) if (available.contains(name)) enabled.put(stack.UTF8(name));
             var application = VkApplicationInfo.calloc(stack)
                     .sType$Default()
                     .apiVersion(VK_API_VERSION_1_3)
@@ -122,7 +122,7 @@ public final class VulkanSupport {
             if (properties.deviceType() == VK_PHYSICAL_DEVICE_TYPE_CPU) return name + "is a software renderer";
             if (properties.apiVersion() < VK_API_VERSION_1_3) return name + "does not support Vulkan 1.3";
             var extensions = extensionsOf(device);
-            for (String needed : NEEDED) if (!extensions.contains(needed)) return name + "lacks " + needed;
+            for (String needed : DEVICE_EXTENSIONS) if (!extensions.contains(needed)) return name + "lacks " + needed;
 
             var push = VkPhysicalDevicePushDescriptorPropertiesKHR.calloc(stack).sType$Default();
             vkGetPhysicalDeviceProperties2(

@@ -32,16 +32,16 @@ final class LateTickViewMixin {
     @Mixin(value = World.class, remap = false)
     abstract static class Sky {
         @ModifyVariable(method = "getCelestialAngle", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$angle(float part) {
-            return LateTickView.sky(part);
+        private float opt$angle(float partialTicks) {
+            return LateTickView.sky(partialTicks);
         }
     }
 
     @Mixin(value = EntityRendererDispatcher.class, remap = false)
     abstract static class Entities {
         @ModifyVariable(method = "renderEntity", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$entity(float part, TessellatorGeneral mesh, Entity entity) {
-            return LateTickView.entity(entity, part);
+        private float opt$entity(float partialTicks, TessellatorGeneral mesh, Entity entity) {
+            return LateTickView.entity(entity, partialTicks);
         }
     }
 
@@ -76,8 +76,8 @@ final class LateTickViewMixin {
     @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class ViewBobbing {
         @ModifyVariable(method = "setupViewBobbing", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$bob(float part) {
-            return LateTickView.walking(part);
+        private float opt$bob(float partialTicks) {
+            return LateTickView.walking(partialTicks);
         }
     }
 
@@ -89,8 +89,8 @@ final class LateTickViewMixin {
                 at = @At("HEAD"),
                 argsOnly = true,
                 allow = 1)
-        private float opt$tile(float part) {
-            return LateTickView.blockEntity(part);
+        private float opt$tile(float partialTicks) {
+            return LateTickView.blockEntity(partialTicks);
         }
     }
 
@@ -104,8 +104,8 @@ final class LateTickViewMixin {
                                 target =
                                         "Lnet/minecraft/client/render/particle/Particle;render(Lnet/minecraft/client/render/tessellator/TessellatorParticle;F)V"),
                 allow = 1)
-        private float opt$particle(float part) {
-            return LateTickView.particle(part);
+        private float opt$particle(float partialTicks) {
+            return LateTickView.particle(partialTicks);
         }
     }
 

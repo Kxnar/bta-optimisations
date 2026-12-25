@@ -22,11 +22,11 @@ final class Submissions {
     /** The one that is being recorded, and the most that the GPU can be behind by. */
     static final int COUNT = 4;
 
-    // How long a frame takes decides how many may be on their way, see mostUnfinished.
-    private static final int LONG_FRAME = 3_000_000, SHORT_FRAME = 2_250_000, LONGEST_COUNTED = 50_000_000;
+    // For maxUnfinished, in nanoseconds.
+    private static final int LONG_FRAME = 3_000_000, SHORT_FRAME = 2_250_000, LONGEST_COUNTED_FRAME = 50_000_000;
 
     private final Submission[] all = new Submission[COUNT];
-    /** All before this one have been sent off. The {@link #current} one has this number. */
+    /** Of the {@link #current} one. All before it have been sent off. */
     private long number = -1;
 
     /** Null if everything happens on the game thread. */
@@ -100,6 +100,8 @@ final class Submissions {
         if (Audit.ON && TickSlicer.onTickThread()) throw new AssertionError("drawing from a tick");
         ensure(bytes + alignment);
         var submission = current();
+        // Rounds up to a multiple of the alignment. For 16, -alignment has all bits set but the lowest four:
+        // 33 + 15 = 48 stays 48, and 32 + 15 = 47 becomes 32.
         int start = (submission.used + alignment - 1) & -alignment;
         need(bytes >= 0 && bytes <= submission.uploads.length - start, "cannot upload " + bytes + " bytes at once");
         submission.used = start + bytes;
@@ -163,7 +165,7 @@ final class Submissions {
             var info = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(submission.commands));
             if (waitsForImage) {
                 int stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-                info.pWaitSemaphores(stack.longs(submission.imageIsFree))
+                info.pWaitSemaphores(stack.longs(submission.imageIsFreeSemaphore))
                         .waitSemaphoreCount(1)
                         .pWaitDstStageMask(stack.ints(stages));
             }
@@ -174,8 +176,8 @@ final class Submissions {
 
     void beginNext() {
         number++;
-        int most = mostUnfinished();
-        if (most < COUNT && number >= most) await(all[(int) ((number - most) % COUNT)]);
+        int limit = maxUnfinished();
+        if (limit < COUNT && number >= limit) await(all[(int) ((number - limit) % COUNT)]);
         await(current());
         current().recycle();
         current().begin();
@@ -185,9 +187,10 @@ final class Submissions {
      * How many submissions may be on their way, this one included. With more of them the GPU stays busy while the game is
      * in a tick, but a picture appears later. So only as many as are done within some nine milliseconds.
      */
-    private int mostUnfinished() {
+    private int maxUnfinished() {
         long now = System.nanoTime();
-        averageNanos += (Math.min(now - lastBegin, LONGEST_COUNTED) - averageNanos) / 16;
+        // A sixteenth of the difference, so that a single long frame hardly changes the average.
+        averageNanos += (Math.min(now - lastBegin, LONGEST_COUNTED_FRAME) - averageNanos) / 16;
         lastBegin = now;
         if (VulkanWindow.vsync || averageNanos > LONG_FRAME) return 2;
         return averageNanos > SHORT_FRAME ? 3 : 4;

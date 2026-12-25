@@ -33,19 +33,19 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
 final class SceneRecorder {
     private static final boolean SECOND_THREAD = !Boolean.getBoolean("btaopt.disable.recorder");
     /** Draws that are worth waking the thread for. */
-    private static final int GROUP = 24;
+    private static final int DRAWS_PER_GROUP = 24;
 
     private interface Command {
         /** Whatever this takes from the stack is only valid until it returns. */
         void record(VkCommandBuffer to, MemoryStack stack);
     }
 
-    /** Commands in order, and those that {@link #setAside} keeps for later. */
     private List<Command> commands = new ArrayList<>();
-
-    private final List<Command> late = new ArrayList<>();
-    private boolean aside;
+    /** The number of draws in {@link #commands}. */
     private int draws;
+
+    private final List<Command> setAsideCommands = new ArrayList<>();
+    private boolean isSettingAside;
 
     private ExecutorService thread;
     /** What the thread is doing or has done last. */
@@ -58,12 +58,12 @@ final class SceneRecorder {
     }
 
     private void add(Command command) {
-        (aside ? late : commands).add(command);
+        (isSettingAside ? setAsideCommands : commands).add(command);
     }
 
     private void addDraw(Command draw) {
         add(draw);
-        if (!aside && ++draws >= GROUP && recording.isDone()) handOver();
+        if (!isSettingAside && ++draws >= DRAWS_PER_GROUP && recording.isDone()) handOver();
     }
 
     private void handOver() {
@@ -95,13 +95,13 @@ final class SceneRecorder {
 
     /** Whether the following commands are to wait for {@link #addLate}. */
     void setAside(boolean on) {
-        aside = on;
+        isSettingAside = on;
     }
 
     /** Puts everything that was set aside behind the other commands. */
     void addLate() {
-        commands.addAll(late);
-        late.clear();
+        commands.addAll(setAsideCommands);
+        setAsideCommands.clear();
     }
 
     // ---- What the next draws use.
@@ -165,9 +165,9 @@ final class SceneRecorder {
     }
 
     /** @param at one of the offsets in {@link ShaderBindings} */
-    void constants(int at, float... values) {
+    void constants(int offset, float... values) {
         add((to, stack) ->
-                vkCmdPushConstants(to, pipelines.layout, VK_SHADER_STAGE_FRAGMENT_BIT, at, stack.floats(values)));
+                vkCmdPushConstants(to, pipelines.layout, VK_SHADER_STAGE_FRAGMENT_BIT, offset, stack.floats(values)));
     }
 
     /** @param flippedHeight see {@link RenderTarget#flippedHeight} */
@@ -230,7 +230,7 @@ final class SceneRecorder {
      */
     void terrain(Consumer<VkCommandBuffer> draw, boolean takesLong) {
         addDraw((to, stack) -> draw.accept(to));
-        if (takesLong && !aside) handOver();
+        if (takesLong && !isSettingAside) handOver();
     }
 
     /**

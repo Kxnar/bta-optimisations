@@ -9,16 +9,16 @@ import java.util.ArrayList;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * Has Java read the classes that a world uses while the title screen is up. It does so when
- * something first needs one, which takes milliseconds in the middle of a tick: for the first
- * drop of lava, the first creature of a kind or the first chest that opens. They are only read
- * and checked. What they do when they are first used still happens then.
+ * Has Java load the classes that a world needs while the title screen is showing. Java loads a class when something first
+ * needs it, and that takes milliseconds in the middle of a tick, for example for the first chest that opens.
+ *
+ * <p>This only loads and verifies them. It does not run their static initialisers, because their order matters.
  */
 public final class ClassPreloader {
     private ClassPreloader() {}
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.classes");
-    /** Most likely to come up first. Packages with all that is below them. */
+    /** Includes the packages below these. Those that are needed first come first. */
     private static final String[] GAME = {
         "client/render/particle",
         "client/render/entity",
@@ -37,30 +37,30 @@ public final class ClassPreloader {
         "client/world"
     };
 
-    private static volatile boolean over;
-    private static int read, failed;
+    private static volatile boolean hasEnded;
+    private static int loaded, failed;
     private static long nanos;
 
     public static void begin() {
-        if (OFF || over) return;
+        if (OFF || hasEnded) return;
         var thread = HelperThread.factory("BTA class loading").newThread(ClassPreloader::run);
         thread.setPriority(Thread.MIN_PRIORITY);
         thread.start();
     }
 
-    /** A world opens and needs the processor, or the game thread may need the same class. */
+    /** To be called before a world opens, because that needs the processor and maybe the same classes. */
     public static void end() {
-        over = true;
+        hasEnded = true;
     }
 
     private static void run() {
         long start = System.nanoTime();
-        for (String part : GAME) read("minecraft", "net/minecraft/" + part);
-        read("btaoptimisations", "dev/kxnar/bta");
+        for (String part : GAME) loadAll("minecraft", "net/minecraft/" + part);
+        loadAll("btaoptimisations", "dev/kxnar/bta");
         nanos = System.nanoTime() - start;
     }
 
-    private static void read(String mod, String folder) {
+    private static void loadAll(String mod, String folder) {
         var container = FabricLoader.getInstance().getModContainer(mod);
         if (container.isEmpty()) return;
         var names = new ArrayList<String>();
@@ -70,31 +70,31 @@ public final class ClassPreloader {
             try (var files = Files.walk(top)) {
                 files.forEach(file -> {
                     String name = root.relativize(file).toString();
-                    // The code of mixins cannot be loaded as such.
+                    // Mixins are not real classes, and loading one throws an exception.
                     if (name.endsWith(".class") && !name.contains("mixin"))
                         names.add(name.substring(0, name.length() - 6)
                                 .replace('/', '.')
                                 .replace('\\', '.'));
                 });
             } catch (IOException | UncheckedIOException ignored) {
-                /* they load when they are needed */
+                // Then they are loaded when they are needed.
             }
         }
         for (String name : names) {
-            if (over) return;
+            if (hasEnded) return;
             try {
-                // Java checks a class before it lists what is in it.
+                // Listing the constructors makes Java verify the class. The false means: do not initialise it.
                 Class.forName(name, false, ClassPreloader.class.getClassLoader())
                         .getDeclaredConstructors();
-                read++;
+                loaded++;
             } catch (Throwable other) {
-                // Something for a mod that is not here. Whoever uses it will see the error.
+                // Probably needs a mod that is not installed. If somebody uses the class, they will get the error.
                 failed++;
             }
         }
     }
 
     public static String stats() {
-        return "CLASSES read=" + read + " failed=" + failed + " ms=" + nanos / 1000000;
+        return "CLASSES read=" + loaded + " failed=" + failed + " ms=" + nanos / 1000000;
     }
 }

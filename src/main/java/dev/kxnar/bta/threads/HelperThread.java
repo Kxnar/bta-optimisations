@@ -8,18 +8,18 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Makes threads for a single kind of work, for what does not fit the {@link WorkerPool}. They end with the game. Their
- * names begin with BTA, so that they are easy to find in a debugger or profiler.
+ * Makes threads for a single kind of work that does not fit the {@link WorkerPool}. They do not keep the game from ending.
+ * Begin their names with "BTA", so that they are easy to find in a profiler.
  */
 public final class HelperThread {
     private HelperThread() {}
 
-    /** One thread that does its jobs in order. It starts with the first one. */
+    /** One thread that does its jobs in order. It starts with the first job. */
     public static ExecutorService create(String name) {
         return Executors.newSingleThreadExecutor(factory(name));
     }
 
-    /** The same with several threads, which end when they have not had any work for three seconds. */
+    /** Several threads, which end after three seconds without work. */
     public static ThreadPoolExecutor createPool(String name, int threads) {
         var pool = new ThreadPoolExecutor(
                 threads, threads, 3, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), factory(name));

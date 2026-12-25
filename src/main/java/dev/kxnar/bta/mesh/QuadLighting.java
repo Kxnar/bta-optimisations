@@ -16,9 +16,11 @@ import net.minecraft.core.block.BlockLogicLeavesBase;
 import net.minecraft.core.util.helper.LightIndexHelper;
 
 /**
- * The light of the four corners of a face. This does what {@code StaticBlockModelMojang.renderAttached} does, with
- * the same numbers in the same order, since each rounding shows in the result. There are two parts to it: the light
- * level, of the sky and of torches, and the shade that blocks throw on faces next to them.
+ * The light of the four corners of a face, as {@code StaticBlockModelMojang.renderAttached} works it out. There are two
+ * parts: the light level, of the sky and of torches, and the shade that blocks cast on the faces next to them.
+ *
+ * <p>Do not "simplify" the arithmetic. Floats added in another order round differently, and the result has to be the same
+ * as in BTA.
  */
 final class QuadLighting {
     private final SectionCells cells;
@@ -31,7 +33,7 @@ final class QuadLighting {
     /** How much the leaves next to a face darken it. */
     private float leafShade;
 
-    // What shadesAround() returns.
+    // The result of shadesAround().
     private float topLeft, topRight, bottomRight, bottomLeft;
 
     QuadLighting(SectionCells cells) {
@@ -61,7 +63,7 @@ final class QuadLighting {
             Arrays.fill(lights, light(centre, (byte) emission, quad.leastLight));
             topLeft = topRight = bottomRight = bottomLeft = hasShade ? brightness(centre, quad.leastBrightness) : 1.0f;
         }
-        // The corners of the quad are not always those of the block.
+        // The corners of the quad need not be those of the block, so interpolate between those.
         float left = quad.left, right = quad.right;
         float upLeft = quad.top * topLeft + (1.0f - quad.top) * bottomLeft;
         float upRight = quad.top * topRight + (1.0f - quad.top) * bottomRight;
@@ -83,7 +85,7 @@ final class QuadLighting {
         byte bottom = isBottomSolid ? centre : light(cell + around[BOTTOM], emission, least);
         byte left = isLeftSolid ? centre : light(cell + around[LEFT], emission, least);
         byte right = isRightSolid ? centre : light(cell + around[RIGHT], emission, least);
-        // Behind two solid cells BTA does not look at the one in the corner.
+        // If both cells next to a corner are solid, the corner itself does not count.
         byte topLeft =
                 isTopSolid && isLeftSolid ? left : lightOrCentre(cell + around[TOP_LEFT], centre, emission, least);
         byte bottomLeft = isBottomSolid && isLeftSolid
@@ -117,7 +119,7 @@ final class QuadLighting {
     private void shadesAround(RotatedModel.Quad quad, int cell) {
         shadesAround(quad.inFront, cell, quad.leastBrightness);
         if (quad.isOnSurface) return;
-        // The face lies somewhere inside the block, so mix the shade in front of the block with that at its middle.
+        // The face is inside the block, so mix the shade in front of the block with the one level with it.
         float topLeft = this.topLeft, topRight = this.topRight;
         float bottomRight = this.bottomRight, bottomLeft = this.bottomLeft;
         shadesAround(quad.level, cell, quad.leastBrightness);

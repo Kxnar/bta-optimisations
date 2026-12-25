@@ -5,26 +5,26 @@ import java.nio.ByteOrder;
 import java.util.concurrent.ArrayBlockingQueue;
 
 /**
- * Direct buffers that are used again and again. While a world loads there are hundreds of megabytes of meshes, which
- * would otherwise keep the garbage collector busy.
+ * Direct buffers to use again. A loading world makes hundreds of megabytes of meshes, which would keep the garbage
+ * collector busy.
  */
 final class MeshPacketPool {
     private MeshPacketPool() {}
 
-    // One queue for each power of two.
+    /** There is one queue per power of two, from 512 bytes to 128 KB. A "shift" is the exponent. */
     private static final int SMALLEST_SHIFT = 9;
-    private static final int LARGEST_SHIFT = 17;
-    /** How many bytes each queue may hold on to. */
-    private static final int BYTES_PER_SIZE = 4 << 20;
 
-    private static final int MOST_BUFFERS = 512;
+    private static final int LARGEST_SHIFT = 17;
+    private static final int BYTES_PER_QUEUE = 4 << 20;
+
+    private static final int MAX_BUFFERS = 512;
 
     private static final ArrayBlockingQueue<?>[] QUEUES = new ArrayBlockingQueue[LARGEST_SHIFT - SMALLEST_SHIFT + 1];
 
     static {
         for (int i = 0; i < QUEUES.length; i++) {
             QUEUES[i] =
-                    new ArrayBlockingQueue<ByteBuffer>(Math.min(MOST_BUFFERS, BYTES_PER_SIZE >> SMALLEST_SHIFT + i));
+                    new ArrayBlockingQueue<ByteBuffer>(Math.min(MAX_BUFFERS, BYTES_PER_QUEUE >> SMALLEST_SHIFT + i));
         }
     }
 
@@ -35,6 +35,7 @@ final class MeshPacketPool {
 
     /** An empty buffer with at least this many bytes, in the byte order of this computer. */
     static ByteBuffer take(int size) {
+        // The exponent of the next power of two. For 600: 599 has 10 bits, so 2^10 = 1024.
         int shift = Math.max(SMALLEST_SHIFT, Integer.SIZE - Integer.numberOfLeadingZeros(size - 1));
         var buffer = shift > LARGEST_SHIFT ? null : queue(shift).poll();
         if (buffer != null) return buffer.clear();
@@ -44,7 +45,8 @@ final class MeshPacketPool {
 
     static void give(ByteBuffer buffer) {
         int shift = Integer.numberOfTrailingZeros(buffer.capacity());
-        if (buffer.capacity() != 1 << shift || shift < SMALLEST_SHIFT || shift > LARGEST_SHIFT) return;
+        boolean isPowerOfTwo = buffer.capacity() == 1 << shift;
+        if (!isPowerOfTwo || shift < SMALLEST_SHIFT || shift > LARGEST_SHIFT) return;
         queue(shift).offer(buffer);
     }
 }

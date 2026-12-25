@@ -103,7 +103,6 @@ abstract class SectionGridMixin {
 
     @Inject(method = "updateDirtyChunks", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$update(ICamera camera, CallbackInfoReturnable<Boolean> cir) {
-        boolean done = opt$meshes.frame(camera, world, chunkRenderers, xChunks, yChunks, zChunks);
-        cir.setReturnValue(done);
+        cir.setReturnValue(opt$meshes.frame(camera, world, chunkRenderers, xChunks, yChunks, zChunks));
     }
 }

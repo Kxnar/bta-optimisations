@@ -14,11 +14,11 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 
 /**
- * Checks that the game is exactly the version our patches were written for.
+ * Checks that the game is exactly the version that our patches were written for.
  *
- * {@code targets.properties} has the SHA-256 of every class that a patch changes or relies on. Prism
- * merges BTA with the original Beta client into one jar, so this looks at the classes and not at the jar.
- * {@code ./gradlew hashClient} writes that file.
+ * <p>{@code targets.properties} has the SHA-256 of every class that a patch changes or relies on, and
+ * {@code ./gradlew hashClient} writes that file. A hash of the whole jar would not work, because Prism merges BTA with the
+ * original Beta client.
  */
 final class ClientCheck {
     private static final int THREADS = 4;
@@ -27,8 +27,8 @@ final class ClientCheck {
     final int classCount;
 
     /**
-     * Starts checking in the background. Mixin holds its lock while this runs, so only the thread that
-     * started the game can load classes of the mod. What the other threads need has to be loaded here.
+     * Starts checking on other threads. Mixin holds a lock at this point, and only this thread can load classes of the mod.
+     * So if the other threads need one of our classes, use it here first, or the game hangs.
      */
     ClientCheck() throws IOException {
         var hashes = new Properties();
@@ -58,7 +58,7 @@ final class ClientCheck {
         return null;
     }
 
-    /** Waits for the result. A class that is not the one we know, or null if this is the right version. */
+    /** Waits for the result. Returns the name of a class that is different, or null if this is the right version. */
     String differentClass() throws ExecutionException, InterruptedException {
         String different = null;
         for (var part : parts) if (part.get() != null) different = part.get();

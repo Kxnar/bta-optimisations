@@ -99,9 +99,9 @@ abstract class PartTimers {
         @WrapMethod(method = "performSpawning")
         private static int bench$spawn(World world, SpawnerConfig config, Operation<Integer> run) {
             enter(SPAWN);
-            int n = run.call(world, config);
+            int spawned = run.call(world, config);
             leave(SPAWN);
-            return n;
+            return spawned;
         }
     }
 
@@ -138,9 +138,9 @@ abstract class PartTimers {
     @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class Scenes {
         @WrapMethod(method = "renderWorld")
-        private void bench$scene(float t, long end, Operation<Void> run) {
+        private void bench$scene(float partialTicks, long end, Operation<Void> run) {
             enter(SCENE);
-            run.call(t, end);
+            run.call(partialTicks, end);
             leave(SCENE);
         }
     }
@@ -148,9 +148,9 @@ abstract class PartTimers {
     @Mixin(value = WorldRenderer.class, remap = false)
     abstract static class Draws {
         @WrapMethod(method = "updateCameraAndRender")
-        private void bench$draw(float t, Operation<Void> run) {
+        private void bench$draw(float partialTicks, Operation<Void> run) {
             enter(DRAW);
-            run.call(t);
+            run.call(partialTicks);
             leave(DRAW);
         }
     }
@@ -180,18 +180,18 @@ abstract class PartTimers {
         @WrapMethod(method = "solid(Lnet/minecraft/core/world/World;Lorg/joml/Vector3d;)I")
         private static int bench$terrain(World world, Vector3d eye, Operation<Integer> run) {
             enter(TERRAIN);
-            int n = run.call(world, eye);
+            int sections = run.call(world, eye);
             leave(TERRAIN);
-            return n;
+            return sections;
         }
     }
 
     @Mixin(value = LightmapHelper.class, remap = false)
     abstract static class Glows {
         @WrapMethod(method = "update")
-        private void bench$glow(float t, Operation<Void> run) {
+        private void bench$glow(float partialTicks, Operation<Void> run) {
             enter(GLOW);
-            run.call(t);
+            run.call(partialTicks);
             leave(GLOW);
         }
     }
@@ -199,9 +199,9 @@ abstract class PartTimers {
     @Mixin(value = GuiElementToastsHud.class, remap = false)
     abstract static class Toasts {
         @WrapMethod(method = "render")
-        private void bench$toasts(float t, Operation<Void> run) {
+        private void bench$toasts(float partialTicks, Operation<Void> run) {
             enter(TOASTS);
-            run.call(t);
+            run.call(partialTicks);
             leave(TOASTS);
         }
     }
@@ -220,9 +220,9 @@ abstract class PartTimers {
     @Mixin(value = HudIngame.class, remap = false)
     abstract static class Huds {
         @WrapMethod(method = "renderGameOverlay")
-        private void bench$hud(float t, boolean screen, int x, int y, Operation<Void> run) {
+        private void bench$hud(float partialTicks, boolean screen, int x, int y, Operation<Void> run) {
             enter(HUD);
-            run.call(t, screen, x, y);
+            run.call(partialTicks, screen, x, y);
             leave(HUD);
         }
     }
@@ -230,9 +230,9 @@ abstract class PartTimers {
     @Mixin(value = SoundEngine.class, remap = false)
     abstract static class Sounds {
         @WrapMethod(method = "updateListener")
-        private void bench$sound(Mob ears, float t, Operation<Void> run) {
+        private void bench$sound(Mob ears, float partialTicks, Operation<Void> run) {
             enter(SOUND);
-            run.call(ears, t);
+            run.call(ears, partialTicks);
             leave(SOUND);
         }
     }

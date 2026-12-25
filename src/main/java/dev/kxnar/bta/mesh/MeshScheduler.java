@@ -27,14 +27,14 @@ public final class MeshScheduler {
     private static final long LIGHT_AFTER_EDIT_NANOS = 250_000_000;
 
     /** Columns to ask of a provider that has no thread of its own, and how long that may take. */
-    private static final int MOST_REQUESTS = 32;
+    private static final int MAX_REQUESTS = 32;
 
     private static final long REQUEST_NANOS = 4_000_000;
 
     private static final boolean TRACE = Boolean.getBoolean("btaopt.trace");
     private static final long NANOS_BETWEEN_TRACES = 1_000_000_000;
 
-    /** The one that BTA's renderer uses. */
+    /** That of BTA's renderer. */
     private static MeshScheduler current;
 
     private final Thread gameThread = Thread.currentThread();
@@ -46,11 +46,11 @@ public final class MeshScheduler {
 
     private boolean gridHasMoved, isResorting;
 
-    /** Columns that want a job and have none, for example because a neighbour is still missing. */
+    /** Columns that need a job and have none, usually because a neighbour is still missing. */
     private final ArrayList<MeshColumn> waiting = new ArrayList<>();
-    /** Those of them for which something has changed since they were last looked at. */
+    /** The waiting columns for which something has changed since {@link #schedule} last looked. */
     private final ArrayList<MeshColumn> toCheck = new ArrayList<>();
-    /** Columns that the player has changed something in. This frame should show it. */
+    /** Columns with a change by the player, which this frame should show. */
     private final ArrayList<MeshColumn> edited = new ArrayList<>();
 
     private long lastEdit = System.nanoTime() - LIGHT_AFTER_EDIT_NANOS;
@@ -61,6 +61,7 @@ public final class MeshScheduler {
     private long columnsReceived = -1;
 
     private double eyeX, eyeZ, lookX, lookZ;
+    private static final int BLOCKS_BETWEEN_SORTS = 8;
     /** Where the player was when the jobs were last sorted. */
     private double sortedX, sortedZ;
 
@@ -128,19 +129,19 @@ public final class MeshScheduler {
 
     // ---- What is outdated.
 
-    /** For BTA's debug screen. */
     int outdatedSections() {
         return outdatedSections;
     }
 
-    /** The game thread works off changes of light, whoever has made them. */
-    public static boolean spreadingLight;
+    /** Set while the game thread updates light. It cannot tell whose change that light belongs to. */
+    public static boolean isSpreadingLight;
 
-    /** Blocks or light have changed in these sections, both ends included. They may be outside of the grid. */
+    /** Blocks or light have changed in these sections, both ends included. They may be outside the grid. */
     public void blocksChanged(int firstX, int firstY, int firstZ, int lastX, int lastY, int lastZ) {
         if (grid == null) return;
         int bottom = Math.max(0, firstY), top = Math.min(grid.sizeY - 1, lastY);
         if (bottom > top) return;
+        // Bits bottom to top. For 1 to 3: 10000 - 00010 = 01110.
         int changed = (2 << top) - (1 << bottom);
         for (int z = firstZ; z <= lastZ; z++) {
             for (int x = firstX; x <= lastX; x++) {
@@ -154,7 +155,7 @@ public final class MeshScheduler {
     }
 
     void blocksChanged(ChunkRenderer section) {
-        // BTA reports what it moves as changed. We find that out later.
+        // BTA reports sections as changed when it moves them. followGrid takes care of those.
         if (isResorting || !(section instanceof SectionGrid.SectionRenderer view)) return;
         var position = view.btaopt$position();
         int x = position.x() >> 4, y = position.y() >> 4, z = position.z() >> 4;
@@ -171,14 +172,14 @@ public final class MeshScheduler {
     }
 
     /**
-     * Whether a change near the player is their own, or light from that. Those show in the next frame. Water that flows
-     * and the light of lava may take one more.
+     * Whether the player made this change, or it is light from such a change. Those have to show in the next frame, while
+     * flowing water and the like may take longer.
      */
     private boolean isByPlayer(MeshColumn column) {
         if (TickSlicer.onTickThread()) return false;
         double dx = column.x * 16 + 8 - eyeX, dz = column.z * 16 + 8 - eyeZ;
         if (dx * dx + dz * dz > NEAR_DISTANCE_SQUARED) return false;
-        if (spreadingLight) return System.nanoTime() - lastEdit <= LIGHT_AFTER_EDIT_NANOS;
+        if (isSpreadingLight) return System.nanoTime() - lastEdit <= LIGHT_AFTER_EDIT_NANOS;
         lastEdit = System.nanoTime();
         return true;
     }
@@ -201,7 +202,7 @@ public final class MeshScheduler {
         }
     }
 
-    /** Puts the last one in its place, because moving all others would take long. */
+    /** Moves the last entry into the gap, since moving up all the others would be slow. */
     private void removeWaiting(MeshColumn column) {
         column.isWaiting = false;
         var last = waiting.remove(waiting.size() - 1);
@@ -210,7 +211,7 @@ public final class MeshScheduler {
         last.waitingIndex = column.waitingIndex;
     }
 
-    /** The world has received a column, which may be the last one that a mesh next to it needs. */
+    /** The world has received a column. It may be the last one that a neighbour was waiting for. */
     public static void columnArrived(World world, int x, int z) {
         var meshes = current;
         if (meshes == null || meshes.world != world || meshes.grid == null) return;
@@ -241,12 +242,12 @@ public final class MeshScheduler {
             followGrid();
         }
         grid.raiseSome();
-        // It is null with other providers, such as that of a server.
+        // Null on a server, for example, which has another provider.
         var streamer = world.getChunkProvider() instanceof ChunkStreamer s ? s : null;
         if (TRACE) trace(streamer);
         if (outdatedSections == 0 && !jobs.hasFinished()) return true;
         finishEdits(streamer);
-        // The same time in every frame. With a share of the last frame, slow frames would make the next one slower.
+        // A fixed budget. A share of the last frame's time would let one slow frame make the next one slow, too.
         boolean isIdle = showFinished(System.nanoTime() + NEW_MESHES_NANOS, streamer);
         schedule(streamer);
         return isIdle;
@@ -257,7 +258,7 @@ public final class MeshScheduler {
     private void schedule(ChunkStreamer streamer) {
         if (streamer == null) requestMissingColumns();
         double dx = eyeX - sortedX, dz = eyeZ - sortedZ;
-        if (dx * dx + dz * dz > 64) {
+        if (dx * dx + dz * dz > BLOCKS_BETWEEN_SORTS * BLOCKS_BETWEEN_SORTS) {
             sortedX = eyeX;
             sortedZ = eyeZ;
             jobs.updateDistances(this::distanceTo);
@@ -305,7 +306,7 @@ public final class MeshScheduler {
         return world.isChunkLoaded(position) ? world.getChunk(position, false) : null;
     }
 
-    /** Squared, and longer for what is not in view, so that this comes later. */
+    /** The squared distance in blocks, times four behind the player's back, so that those jobs come later. */
     private double distanceTo(MeshJob job) {
         double dx = job.x * 16 + 8 - eyeX, dz = job.z * 16 + 8 - eyeZ;
         double distance = dx * dx + dz * dz;
@@ -333,7 +334,7 @@ public final class MeshScheduler {
                     if (world.isChunkLoaded(position)) continue;
                     // Some providers load it right here.
                     world.getChunk(position, false);
-                    if (++requests == MOST_REQUESTS || System.nanoTime() > limit) return;
+                    if (++requests == MAX_REQUESTS || System.nanoTime() > limit) return;
                 }
             }
         }
@@ -363,6 +364,7 @@ public final class MeshScheduler {
         column.job = null;
         unfinishedJobs--;
         grid.raise(column);
+        // rest & rest - 1 clears the lowest bit, so this visits each bit that is set.
         for (int rest = job.sections; rest != 0; rest &= rest - 1) {
             int y = Integer.numberOfTrailingZeros(rest), slot = grid.slot(column, y);
             var mesh = job.built[y];
@@ -439,7 +441,7 @@ public final class MeshScheduler {
 
     // ---- What the camera sees.
 
-    /** Tells BTA's own lists of draws about it. */
+    /** Passes {@link VisibleSections} on to BTA's own draw lists. */
     public static void updateVisibility() {
         if (current != null && current.grid != null) current.grid.reveal(VisibleSections.MAIN);
     }

@@ -9,12 +9,12 @@ import java.util.List;
  * them still are, and one test is enough to find that out for a whole group.
  */
 final class HiddenGroups {
-    /** Eight sections next to each other, or fewer, and the box around their geometry in blocks. */
+    /** Up to eight sections, and the box around their geometry in blocks. */
     static final class Group {
         final int[] slots = new int[8];
         int count;
         int lowX, lowY, lowZ, highX, highY, highZ;
-        private int key;
+        private int place;
 
         private void add(int slot, int x, int y, int z, long bounds) {
             if (count == 0) {
@@ -36,11 +36,12 @@ final class HiddenGroups {
         }
     }
 
-    /** Sections in this many columns next to each other are never mistaken for others. */
-    static final int WIDEST_VIEW = 128;
+    /** In columns of sections. In a wider view, two groups could share a place in {@link #byPlace}. */
+    static final int MAX_VIEW_WIDTH = 128;
 
-    private static final int SIDE = WIDEST_VIEW / 2;
-    private final Group[] byPlace = new Group[SIDE * SIDE * 8];
+    private static final int GROUP_SHIFT = 5;
+    private static final int GROUPS_WIDE = MAX_VIEW_WIDTH / 2, GROUPS_HIGH = 256 >> GROUP_SHIFT;
+    private final Group[] byPlace = new Group[GROUPS_WIDE * GROUPS_WIDE * GROUPS_HIGH];
 
     /** Only the first {@link #count} are in use. The others are kept for later frames. */
     private final List<Group> groups = new ArrayList<>();
@@ -48,7 +49,7 @@ final class HiddenGroups {
     private int count;
 
     void clear() {
-        for (int i = 0; i < count; i++) byPlace[groups.get(i).key] = null;
+        for (int i = 0; i < count; i++) byPlace[groups.get(i).place] = null;
         count = 0;
     }
 
@@ -64,21 +65,23 @@ final class HiddenGroups {
      * @param x,y,z the corner of the section
      * @return false if this would need another group and there may not be one
      */
-    boolean add(int slot, int x, int y, int z, long bounds, boolean mayBegin) {
-        int key = (Math.floorMod(x >> 5, SIDE) * SIDE + Math.floorMod(z >> 5, SIDE)) * 8 + (y >> 5);
-        var group = byPlace[key];
+    boolean add(int slot, int x, int y, int z, long bounds, boolean mayStartGroup) {
+        int groupX = Math.floorMod(x >> GROUP_SHIFT, GROUPS_WIDE),
+                groupZ = Math.floorMod(z >> GROUP_SHIFT, GROUPS_WIDE);
+        int place = (groupX * GROUPS_WIDE + groupZ) * GROUPS_HIGH + (y >> GROUP_SHIFT);
+        var group = byPlace[place];
         if (group == null) {
-            if (!mayBegin) return false;
-            group = byPlace[key] = begin(key);
+            if (!mayStartGroup) return false;
+            group = byPlace[place] = startGroup(place);
         }
         group.add(slot, x, y, z, bounds);
         return true;
     }
 
-    private Group begin(int key) {
+    private Group startGroup(int place) {
         if (count == groups.size()) groups.add(new Group());
         var group = groups.get(count++);
-        group.key = key;
+        group.place = place;
         group.count = 0;
         return group;
     }

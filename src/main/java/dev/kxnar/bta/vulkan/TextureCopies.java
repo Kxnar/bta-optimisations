@@ -15,7 +15,7 @@ import org.lwjgl.vulkan.VkBufferImageCopy;
  * copies wait until something needs the result, which takes a barrier in any case.
  */
 final class TextureCopies {
-    private static final int MOST_WAITING = 128;
+    private static final int MAX_WAITING = 128;
     /** Textures with copies that wait. */
     private static final List<VulkanTexture> textures = new ArrayList<>();
 
@@ -39,12 +39,12 @@ final class TextureCopies {
         this.texture = texture;
     }
 
-    /** The texture has had a barrier. */
-    void ordered() {
+    /** Has to be called when the texture has had a barrier. */
+    void afterBarrier() {
         needsBarrier = false;
     }
 
-    /** The texture is gone. */
+    /** Has to be called before the texture is destroyed. */
     void forget() {
         waiting.clear();
         textures.remove(texture);
@@ -56,7 +56,7 @@ final class TextureCopies {
         var copy = new Copy(from, level, x, y, width, height);
         boolean overlaps = false;
         for (var other : waiting) overlaps |= other.overlaps(copy);
-        if (overlaps || waiting.size() == MOST_WAITING) recordAll();
+        if (overlaps || waiting.size() == MAX_WAITING) recordAll();
         if (waiting.isEmpty()) {
             if (needsBarrier) texture.barrier();
             textures.add(texture);
@@ -100,6 +100,6 @@ final class TextureCopies {
         var written = List.copyOf(textures);
         recordAll();
         Barriers.images(written, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-        for (var texture : written) texture.copies.ordered();
+        for (var texture : written) texture.copies.afterBarrier();
     }
 }

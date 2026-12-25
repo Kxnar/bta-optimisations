@@ -29,11 +29,13 @@ bool mayNeed(uint flag) {
     return !QUAD_FLAGS || (maskColour & flag) != 0u;
 }
 
+const float LOG2_OF_E = 1.442695;
+
 float fogAmount(float distance) {
     if (FOG_MODE == 0) return clamp(distance * fogScale + fogBias, 0.0, 1.0);
     float thickness = fogDensity * distance;
     if (FOG_MODE == 1) return 1.0 - clamp(exp(-thickness), 0.0, 1.0);
-    return 1.0 - clamp(exp2(thickness * thickness * -1.442695), 0.0, 1.0);
+    return 1.0 - clamp(exp2(thickness * thickness * -LOG2_OF_E), 0.0, 1.0);
 }
 
 void main() {

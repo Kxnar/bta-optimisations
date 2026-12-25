@@ -7,8 +7,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * The pixels of an image, line by line from the top left, as {@code 0xAARRGGBB}. Going through them in an array
- * is many times faster than {@code BufferedImage.getRGB} for each of them.
+ * The pixels of an image, line by line from the top left. Reading them from an array is many times faster than calling
+ * {@code BufferedImage.getRGB} for each.
+ *
+ * <p>A pixel is one int with four bytes: {@code 0xAARRGGBB} for alpha, red, green and blue. So {@code pixel >>> 24} is alpha,
+ * and {@code pixel >> 16 & 0xFF} is red.
  */
 public record Picture(int width, int height, int[] argb) {
     public static Picture copyOf(BufferedImage image) {
@@ -22,20 +25,20 @@ public record Picture(int width, int height, int[] argb) {
         return image;
     }
 
-    /** The array in which an image itself has its pixels, or null if it stores them in some other way. */
+    /** The array in which the image itself has its pixels, or null if it does not store them like this. */
     public static int[] pixelsOf(BufferedImage image) {
         if (image.getClass() != BufferedImage.class || image.getType() != BufferedImage.TYPE_INT_ARGB) return null;
         var raster = image.getRaster();
-        // An image can also be a part of a larger one.
-        boolean whole = raster.getSampleModelTranslateX() == 0
+        // Not if it is a part of a larger image.
+        boolean isWhole = raster.getSampleModelTranslateX() == 0
                 && raster.getSampleModelTranslateY() == 0
                 && raster.getSampleModel() instanceof SinglePixelPackedSampleModel layout
                 && layout.getScanlineStride() == image.getWidth()
                 && raster.getDataBuffer().getSize() == image.getWidth() * image.getHeight();
-        return whole && raster.getDataBuffer() instanceof DataBufferInt data ? data.getData() : null;
+        return isWhole && raster.getDataBuffer() instanceof DataBufferInt data ? data.getData() : null;
     }
 
-    /** Puts an image into a buffer the way OpenGL wants it: four bytes for red, green, blue and alpha. */
+    /** Fills a buffer with an image in the format that OpenGL wants: red, green, blue and alpha, with one byte each. */
     public static void writeRgba(BufferedImage image, ByteBuffer out) {
         int[] argb = pixelsOf(image);
         if (argb == null) argb = copyOf(image).argb;
@@ -44,7 +47,12 @@ public record Picture(int width, int height, int[] argb) {
         out.position(0).limit(argb.length * 4);
     }
 
-    /** The same from the position of the buffer on, which does not change. */
+    /**
+     * Writes from the position of the buffer on, but does not move it.
+     *
+     * <p>Rotating by 8 bits moves everything up by one byte, and what falls out at the top comes back in at the bottom:
+     * 0xAARRGGBB becomes 0xRRGGBBAA. Big endian means that the upper byte, which is now red, comes first in memory.
+     */
     static void writeRgba(int[] argb, ByteBuffer out) {
         var rgba = out.duplicate().order(ByteOrder.BIG_ENDIAN).asIntBuffer();
         for (int i = 0; i < argb.length; i++) rgba.put(i, Integer.rotateLeft(argb[i], 8));

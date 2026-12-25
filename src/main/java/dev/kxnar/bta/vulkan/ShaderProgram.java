@@ -56,7 +56,7 @@ public final class ShaderProgram {
     /** Locations from here on stand for textures, and all below for offsets in {@link #uniforms}. */
     static final int FIRST_TEXTURE = 4096;
 
-    private static final int MOST_UNIFORM_BYTES = 2048;
+    private static final int MAX_UNIFORM_BYTES = 2048;
 
     // What was attached and linked.
 
@@ -71,7 +71,7 @@ public final class ShaderProgram {
     // Uniforms.
 
     final HashMap<String, Integer> uniformLocations = new HashMap<>();
-    final ByteBuffer uniforms = ByteBuffer.allocate(MOST_UNIFORM_BYTES).order(ByteOrder.nativeOrder());
+    final ByteBuffer uniforms = ByteBuffer.allocate(MAX_UNIFORM_BYTES).order(ByteOrder.nativeOrder());
     int uniformBytes;
     /** Whether {@link #uniforms} may have changed since the last draw. */
     boolean uniformsChanged;
@@ -115,7 +115,7 @@ public final class ShaderProgram {
     long lastPipeline;
 
     ShaderProgram() {
-        this(new int[ShaderBindings.MOST_TEXTURES]);
+        this(new int[ShaderBindings.MAX_TEXTURES]);
     }
 
     /** @param textureUnits shared with another program, so that it finds the same textures */
@@ -126,23 +126,23 @@ public final class ShaderProgram {
     // ---- Uniforms.
 
     /** The values of the last upload. The GPU's memory is slow to read, so this is what to compare with. */
-    private final byte[] uploadedUniforms = new byte[MOST_UNIFORM_BYTES];
+    private final byte[] uploadedUniforms = new byte[MAX_UNIFORM_BYTES];
 
-    private int uploadedAt;
+    private int uploadOffset;
     private long uploadedIn = -1;
 
     /** Copies the uniforms to where this submission's draws can read them. Returns the offset. */
     int uploadUniforms() {
         byte[] values = uniforms.array();
-        boolean uploaded = uploadedIn == submissions.number()
+        boolean isUploaded = uploadedIn == submissions.number()
                 && (!uniformsChanged || Arrays.equals(uploadedUniforms, 0, uniformBytes, values, 0, uniformBytes));
         uniformsChanged = false;
-        if (uploaded) return uploadedAt;
-        uploadedAt = submissions.reserve(uniformBytes, gpu.uniformAlignment);
+        if (isUploaded) return uploadOffset;
+        uploadOffset = submissions.reserve(uniformBytes, gpu.uniformAlignment);
         uploadedIn = submissions.number();
-        submissions.data().put(uploadedAt, values, 0, uniformBytes);
+        submissions.data().put(uploadOffset, values, 0, uniformBytes);
         System.arraycopy(values, 0, uploadedUniforms, 0, uniformBytes);
-        return uploadedAt;
+        return uploadOffset;
     }
 
     // ---- Translating.
@@ -180,7 +180,7 @@ public final class ShaderProgram {
                         findInputs(source);
                     }
                     case FRAGMENT -> {
-                        examineFragmentStage(stage.source);
+                        recognizeFragmentStage(stage.source);
                         source = withPassesOfBta(source);
                     }
                     default -> {}
@@ -202,7 +202,10 @@ public final class ShaderProgram {
         };
     }
 
-    /** Finds a place for every uniform. Returns the block that has them. */
+    /** Smaller uniforms take the space of a whole vector, because the next one may have to begin at a multiple of 16. */
+    private static final int VECTOR_BYTES = 16, MATRIX_BYTES = 64;
+
+    /** Finds a place for every uniform. Returns the declaration of the block that has them. */
     private String declareUniforms() {
         var block = new StringBuilder("layout(std140,binding=0) uniform Parameters {\n");
         for (var stage : stages) {
@@ -216,12 +219,12 @@ public final class ShaderProgram {
                 }
                 uniformLocations.put(name, uniformBytes);
                 block.append("layout(offset=%d) %s %s;\n".formatted(uniformBytes, type, renamed(name)));
-                uniformBytes += type.equals("mat4") ? 64 : 16;
+                uniformBytes += type.equals("mat4") ? MATRIX_BYTES : VECTOR_BYTES;
             }
         }
         if (uniformBytes == 0) {
             block.append("vec4 unused;\n");
-            uniformBytes = 16;
+            uniformBytes = VECTOR_BYTES;
         }
         return block.append("};\n").toString();
     }
@@ -240,7 +243,7 @@ public final class ShaderProgram {
             int binding = textureBinding(uniform.group(2));
             return "\nlayout(binding=" + binding + ") uniform sampler2D " + uniform.group(2) + ";";
         });
-        // All that is left of that name besides the function is the uniform.
+        // Every "texture" that has no parenthesis behind it is the uniform and not the function.
         source = source.replaceAll("\\btexture\\b(?!\\s*\\()", renamed("texture"));
         for (int i = 0; i < BLOCKS.length; i++) {
             String declaration = "layout (std140) uniform " + BLOCKS[i];
@@ -292,7 +295,7 @@ public final class ShaderProgram {
         return INPUT.matcher(source).find();
     }
 
-    private void examineFragmentStage(String source) {
+    private void recognizeFragmentStage(String source) {
         String digest = TerrainShaders.digest(source);
         isLastPass = digest.equals(LAST_PASS);
         isWorldPass = digest.equals(WORLD_PASS);
@@ -318,7 +321,16 @@ public final class ShaderProgram {
 
     /**
      * BTA's terrain vertices have floats at offsets that Vulkan does not allow. So the shader gets the four words after
-     * the position as integers, and puts the floats together again.
+     * the position as integers, and puts the floats together again. From the lowest byte to the highest, the words are
+     *
+     * <pre>
+     * attributes.x: red, green, blue, normal x
+     * attributes.y: normal y, normal z, lower half of u
+     * attributes.z: upper half of u, lower half of v
+     * attributes.w: upper half of v, first and second part of aLightShade
+     * </pre>
+     *
+     * <p>So {@code y >> 16} is the lower half of u, and {@code z << 16} moves the upper half above it.
      */
     private static String unpackTerrainInputs(String source) {
         return TERRAIN_INPUTS.matcher(source).replaceAll("").replace("void main() {", """
@@ -338,29 +350,32 @@ public final class ShaderProgram {
     /** The fragment stage for {@link GammaCurve#READ}, which few draws need. */
     long readingModule(MemoryStack stack) {
         if (readingModule == 0) {
-            readingModule =
-                    ShaderCache.module(stack, GammaCurve.reading(fragmentSource), shaderc_fragment_shader, "reading");
+            readingModule = ShaderCache.module(
+                    stack, GammaCurve.withPixelBelow(fragmentSource), shaderc_fragment_shader, "reading");
         }
         return readingModule;
     }
 
     /** Whether this is the program of BTA's last pass, and not one from a texture pack or mod. */
     public static boolean isLastPassOfBta(int program) {
-        var p = OpenGlState.programs.get(program);
-        return p != null && p.isLastPass;
+        var found = OpenGlState.programs.get(program);
+        return found != null && found.isLastPass;
     }
 
     /** The same for its pass over the world. */
     public static boolean isWorldPassOfBta(int program) {
-        var p = OpenGlState.programs.get(program);
-        return p != null && p.isWorldPass;
+        var found = OpenGlState.programs.get(program);
+        return found != null && found.isWorldPass;
     }
 
-    private static final long HASH_PRIME = 0x100000001b3L;
+    private static final long HASH_START = 0xcbf29ce484222325L, HASH_PRIME = 0x100000001b3L;
 
-    /** FNV-1a. A String's own hash has too few bits to rely on. */
+    /**
+     * <a href="https://en.wikipedia.org/wiki/Fowler%E2%80%93Noll%E2%80%93Vo_hash_function">FNV-1a</a>, with chars in the
+     * place of bytes. A String's own hash has too few bits to rely on.
+     */
     static long hash(String text) {
-        long hash = 0xcbf29ce484222325L;
+        long hash = HASH_START;
         for (int i = 0; i < text.length(); i++) hash = (hash ^ text.charAt(i)) * HASH_PRIME;
         return hash;
     }

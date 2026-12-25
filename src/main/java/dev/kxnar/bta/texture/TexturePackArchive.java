@@ -10,8 +10,8 @@ import java.nio.file.Path;
 import java.util.Map;
 
 /**
- * Keeps the archive with BTA's textures open while BTA looks for images in it. BTA opens and closes it for each
- * folder, and every time all of its directory has to be read.
+ * Keeps the archive with BTA's textures open while BTA looks for images in it. BTA opens and closes it again for each
+ * folder, and every time Java has to read its complete table of contents.
  */
 public final class TexturePackArchive implements Closeable {
     private static final ThreadLocal<TexturePackArchive> CURRENT = new ThreadLocal<>();
@@ -24,12 +24,12 @@ public final class TexturePackArchive implements Closeable {
         CURRENT.set(this);
     }
 
-    /** From now on until the result is closed. If this thread has begun already, that one counts. */
+    /** Keeps archives open on this thread until the result is closed. Does nothing if that is already the case. */
     public static Closeable begin() {
         return CURRENT.get() != null ? () -> {} : new TexturePackArchive();
     }
 
-    /** In place of {@link FileSystems#newFileSystem(URI, Map)}. */
+    /** To be called in place of {@link FileSystems#newFileSystem(URI, Map)}. */
     public static FileSystem open(URI uri, Map<String, ?> options) throws IOException {
         var archive = CURRENT.get();
         String text = uri.getRawSchemeSpecificPart();
@@ -43,7 +43,7 @@ public final class TexturePackArchive implements Closeable {
         return archive.files = FileSystems.newFileSystem(Path.of(URI.create(location)), options);
     }
 
-    /** Whether somebody else has it open, in which case Java refuses to open it by its URI. BTA handles that. */
+    /** Whether somebody else has it open. Then Java refuses to open it by its URI, and BTA handles that. */
     private static boolean isOpen(URI uri) {
         try {
             FileSystems.getFileSystem(uri);
@@ -53,7 +53,7 @@ public final class TexturePackArchive implements Closeable {
         }
     }
 
-    /** In place of {@code files.close()}. */
+    /** To be called in place of {@code files.close()}. */
     public static void close(FileSystem files) throws IOException {
         var archive = CURRENT.get();
         if (archive == null || files != archive.files) files.close();

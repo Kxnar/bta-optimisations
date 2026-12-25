@@ -44,6 +44,6 @@ final class VulkanRenderer {
         pipelines.close();
         submissions.close();
         gpu.close();
-        if (PROFILE) FrameTimes.report(VulkanWindow.swapchain.presents);
+        if (PROFILE) FrameTimes.report(VulkanWindow.swapchain.picturesShown);
     }
 }

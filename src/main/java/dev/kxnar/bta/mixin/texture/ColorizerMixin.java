@@ -41,15 +41,16 @@ final class ColorizerMixin {
                 at = @At("HEAD"),
                 cancellable = true,
                 allow = 1)
-        private void opt$blend(ColorMap first, ColorMap second, float share, CallbackInfo ci) {
-            if (!(share >= 0 && share <= 1)) return;
+        private void opt$blend(ColorMap first, ColorMap second, float secondShare, CallbackInfo ci) {
+            if (!(secondShare >= 0 && secondShare <= 1)) return;
             int[] from = first.buffer, to = second.buffer, result = currentColor.buffer;
-            float rest = 1 - share;
+            float firstShare = 1 - secondShare;
             for (int i = 0; i < result.length; i++) {
-                int a = from[i], b = to[i];
-                int red = (int) ((a >> 16 & 0xFF) * rest + (b >> 16 & 0xFF) * share);
-                int green = (int) ((a >> 8 & 0xFF) * rest + (b >> 8 & 0xFF) * share);
-                int blue = (int) ((a & 0xFF) * rest + (b & 0xFF) * share);
+                int fromColour = from[i], toColour = to[i];
+                // Colours are 0xRRGGBB, so red is in the bits from 16 on, green from 8 on.
+                int red = (int) ((fromColour >> 16 & 0xFF) * firstShare + (toColour >> 16 & 0xFF) * secondShare);
+                int green = (int) ((fromColour >> 8 & 0xFF) * firstShare + (toColour >> 8 & 0xFF) * secondShare);
+                int blue = (int) ((fromColour & 0xFF) * firstShare + (toColour & 0xFF) * secondShare);
                 result[i] = red << 16 | green << 8 | blue;
             }
             ci.cancel();

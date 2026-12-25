@@ -22,17 +22,15 @@ import java.util.zip.CRC32C;
 import net.fabricmc.loader.api.FabricLoader;
 
 /**
- * Keeps something between sessions that takes long to work out, in the folder {@code .bta-optimisations} of the
- * game.
+ * Keeps results that take long to compute for the next session, in the folder {@code .bta-optimisations} of the game.
  *
- * <p>There is a fixed number of files for each kind of result. Which one is used depends on a hash of what the
- * result was made from, and that hash is also in the file. So if two results need the same file, they replace
- * each other, and an outdated result is never used. All of it can be deleted at any time: whatever is wrong
- * with a file, {@link #read} returns null and the result is worked out again.
+ * <p>There is a fixed number of files for each kind of result. A hash of everything that the result was made from picks the
+ * file, and is also stored in it. So an outdated result is never used, and two results that need the same file replace each
+ * other. Users may delete the folder at any time. If anything is wrong with a file, {@link #read} returns null.
  */
 public final class CacheFile {
-    /** What is kept, in how many files, and how large one may be. */
     public enum Kind {
+        // Start of the file name, how many files, and how large each may be.
         ATLAS("atlas-", 1, 16 << 20),
         MIPMAPS("mipmaps-", 6, 12 << 20),
         COLOURS("colours-", 64, 256 << 10),
@@ -51,6 +49,7 @@ public final class CacheFile {
     }
 
     private static final String FOLDER = ".bta-optimisations";
+    /** The first four bytes of each file. */
     private static final int MAGIC = 0x42545001;
 
     /** Writes the files one after the other. If too many are waiting, the next ones are not written at all. */
@@ -68,7 +67,7 @@ public final class CacheFile {
     private final byte[] key;
 
     /**
-     * @param format how the result is made and stored. Has to change whenever that does
+     * @param format any name for how the result is computed and stored. Change it whenever you change that
      * @param source everything that the result depends on
      */
     public CacheFile(Kind kind, String format, byte[] source) {
@@ -90,7 +89,7 @@ public final class CacheFile {
         file = game.resolve(FOLDER).resolve(kind.name + number + ".bin");
     }
 
-    /** Java itself decodes images and sounds for us, so another version of it could give another result. */
+    /** Includes the version of Java, because Java decodes images and sounds for us. */
     private static MessageDigest hash(String format) {
         try {
             var hash = MessageDigest.getInstance("SHA-256");
@@ -105,9 +104,9 @@ public final class CacheFile {
     private static byte[] hash(String format, int[] source) {
         var hash = hash(format);
         var part = ByteBuffer.allocate(4096);
-        for (int at = 0; at < source.length; at += 1024) {
-            int count = Math.min(1024, source.length - at);
-            part.asIntBuffer().put(source, at, count);
+        for (int start = 0; start < source.length; start += 1024) {
+            int count = Math.min(1024, source.length - start);
+            part.asIntBuffer().put(source, start, count);
             hash.update(part.array(), 0, count * 4);
         }
         return hash.digest();
@@ -117,7 +116,7 @@ public final class CacheFile {
         return key.clone();
     }
 
-    /** What was written for the same source, or null. */
+    /** Returns what was written for the same source, or null. */
     public byte[] read() {
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
         try (var in = new DataInputStream(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS))) {
@@ -142,7 +141,7 @@ public final class CacheFile {
         Path unfinished = null;
         try {
             Files.createDirectories(file.getParent());
-            // Under another name first, so that nobody can find half a file.
+            // Under another name first, so that nobody ever reads half a file.
             unfinished = Files.createTempFile(file.getParent(), "unfinished-", ".tmp");
             try (var out = new DataOutputStream(Files.newOutputStream(unfinished, StandardOpenOption.WRITE))) {
                 out.writeInt(MAGIC);
@@ -153,7 +152,7 @@ public final class CacheFile {
             }
             Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException | SecurityException e) {
-            // The disk may be full or read-only. Then it is worked out again next time.
+            // The disk may be full or read-only. Then the result is computed again next time.
             if (unfinished != null) unfinished.toFile().delete();
         }
     }
@@ -173,14 +172,14 @@ public final class CacheFile {
         return (int) crc.getValue();
     }
 
-    /** Versions up to 0.2.0 also kept backgrounds of the main menu, up to 50 MB, and named some files otherwise. */
+    /** Deletes what versions up to 0.2.0 left behind: up to 50 MB of menu backgrounds, and an atlas in an old format. */
     public static void removeOldFiles() {
         Path folder = FabricLoader.getInstance().getGameDir().resolve(FOLDER);
         WRITER.execute(() -> {
             try (var old = Files.newDirectoryStream(folder, "{menu-*,atlas-v1}.bin")) {
                 for (Path file : old) Files.delete(file);
             } catch (IOException | RuntimeException e) {
-                // They only take up space.
+                // Then they stay. They only take up space.
             }
         });
     }

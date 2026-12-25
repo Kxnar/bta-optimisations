@@ -10,3 +10,9 @@ layout(std140, binding = 0) uniform Clouds {
     float alphaTest;
     float extent;           // of the layers to each side, in cells
 };
+
+// Goes around a square with 0 to 3: (0, 0), (1, 0), (1, 1), (0, 1). Adding 1 turns 0 1 2 3 into 1 2 3 4, in which the
+// second bit is 0 1 1 0.
+vec2 squareCorner(int number) {
+    return vec2((number + 1) >> 1 & 1, number >> 1);
+}

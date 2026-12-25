@@ -8,12 +8,12 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 
 /**
- * What the rest of the mod may know and do about BTA's save thread.
+ * Access to BTA's save thread, for any thread.
  *
- * <p>That thread ({@code ChunkLoaderRegionAsync$ChunkSaveThread}) takes a chunk and its world from two queues
- * and writes it to a region file. It holds a lock from taking the chunk until the file is written, and
- * everybody who adds a chunk needs the same lock. The queues are {@link SaveQueue}s, see
- * {@code SaveQueueMixin}. All fields are set before that thread starts.
+ * <p>That thread ({@code ChunkLoaderRegionAsync$ChunkSaveThread}) takes a chunk and its world from two queues and writes the
+ * chunk to a region file. It holds a lock from taking the chunk until the file is written, and everybody who adds a chunk
+ * needs the same lock. {@code SaveQueueMixin} replaces its queue of chunks with a {@link SaveQueue} and calls
+ * {@link #register} before the thread starts.
  */
 public final class SaveThread {
     private static Lock lock;
@@ -35,8 +35,8 @@ public final class SaveThread {
     }
 
     /**
-     * Whether this column of this world still has to be written. If not, the region file is current. Waits
-     * for the chunk that is being written, unless no chunk at that place is waiting.
+     * Whether this column of this world still has to be written. If not, the region file is up to date. May have to wait
+     * until a chunk is written.
      */
     public static boolean hasToWrite(World world, int x, int z) {
         if (lock == null || !chunks.mentions(x, z)) return false;
@@ -69,7 +69,7 @@ public final class SaveThread {
         lock.unlock();
     }
 
-    /** How many chunks wait. With the lock held. */
+    /** How many chunks are waiting. Lock held. */
     static int queued() {
         return chunks.size();
     }
@@ -92,7 +92,7 @@ public final class SaveThread {
         }
     }
 
-    /** With the lock held. */
+    /** Lock held. */
     static void signalAllCaptured() {
         if (allCaptured != null) allCaptured.signalAll();
     }

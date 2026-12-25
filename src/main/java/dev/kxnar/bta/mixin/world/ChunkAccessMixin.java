@@ -120,6 +120,8 @@ abstract class ChunkAccessMixin {
     private ChunkPos opt$position(int x, int z) {
         ChunkPos[] known = opt$positions;
         if (known == null || !opt$onOwnThread()) return new ChunkPos(x, z);
+        // The width is a power of two, so width - 1 has a 1 in every bit below it, and & leaves the remainder. Also of
+        // negative numbers: with a width of 8, both 7 and -1 give 7.
         int slot = (x & opt$width - 1) + (z & opt$width - 1) * opt$width;
         ChunkPos position = known[slot];
         if (position == null || position.x != x || position.z != z) known[slot] = position = new ChunkPos(x, z);

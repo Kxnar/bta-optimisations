@@ -18,6 +18,7 @@ import net.minecraft.core.block.Blocks;
 import net.minecraft.core.entity.player.Player;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkSection;
 
 /**
  * Follows columns from the moment a world is left until some time after it is open
@@ -29,21 +30,65 @@ import net.minecraft.core.world.chunk.Chunk;
 public final class Reopen {
     private Reopen() {}
 
-    private record Write(long column, int cell, int after, boolean live, String cause) {}
+    /**
+     * @param position in the column, see {@link #positionOf}
+     * @param after the new cell, see {@link #cellOf}
+     * @param isInNewWorld false if it was still in the world that is being left, or before the column was finished
+     */
+    private record Write(long column, int position, int after, boolean isInNewWorld, String cause) {}
 
-    /** Block and data of every cell, by section. */
+    private static final int CELLS_OF_SECTION = 4096, CELLS_OF_COLUMN = 16 * CELLS_OF_SECTION;
+
+    /** The lowest 14 bits of what BTA stores for a block. */
+    private static final int ID_MASK = 0x3fff;
+
+    // Numbers put next to each other in the bits of one. A cell has the block data in its lowest 8 bits and the block
+    // id above. A position in a column is yyyyyyyyzzzzxxxx, so its upper 4 bits say which section it is in and the
+    // lower 12 which cell of the section. The key of a column has x in the upper half of a long and z in the lower.
+
+    private static int cellOf(ChunkSection section, int index) {
+        if (section.blocks == null) return 0;
+        int data = section.data == null || section.data.data == null ? 0 : section.data.data[index] & 255;
+        return (section.blocks[index] & ID_MASK) << 8 | data;
+    }
+
+    private static int positionOf(int x, int y, int z) {
+        return y << 8 | z << 4 | x;
+    }
+
+    private static long key(int x, int z) {
+        return (long) x << 32 | z & 0xffffffffL;
+    }
+
+    private static long key(Chunk chunk) {
+        return key(chunk.pos.x, chunk.pos.z);
+    }
+
+    private static int xOf(long key) {
+        return (int) (key >> 32);
+    }
+
+    private static int zOf(long key) {
+        return (int) key;
+    }
+
+    /** All cells, by section. Null for a section of air. */
     private static int[][] copy(Chunk chunk) {
-        var all = new int[16][];
+        var sections = new int[16][];
         for (int i = 0; i < 16; i++) {
             var section = chunk.getSection(i);
-            short[] blocks = section.blocks;
-            if (blocks == null) continue;
-            byte[] data = section.data == null ? null : section.data.data;
-            var page = all[i] = new int[4096];
-            for (int k = 0; k < 4096; k++) page[k] = (blocks[k] & 0x3fff) << 8 | (data == null ? 0 : data[k] & 255);
+            if (section.blocks == null) continue;
+            var cells = sections[i] = new int[CELLS_OF_SECTION];
+            for (int index = 0; index < CELLS_OF_SECTION; index++) cells[index] = cellOf(section, index);
         }
-        return all;
+        return sections;
     }
+
+    private static int cellAt(int[][] sections, int position) {
+        int[] cells = sections[position >> 12];
+        return cells == null ? 0 : cells[position & 4095];
+    }
+
     /** Everything else that a column saves, in full: items, animals, falling blocks, chests with what is in them. */
     private static List<String> contents(Chunk chunk) {
         var all = new ArrayList<String>();
@@ -52,9 +97,9 @@ public final class Reopen {
                 var tag = new CompoundTag();
                 if (!(entity instanceof Player) && entity.save(tag)) all.add(text(tag));
             }
-        for (var t : List.copyOf(chunk.tileEntityMap.values())) {
+        for (var blockEntity : List.copyOf(chunk.tileEntityMap.values())) {
             var tag = new CompoundTag();
-            t.writeToNBT(tag);
+            blockEntity.writeToNBT(tag);
             all.add(text(tag));
         }
         Collections.sort(all);
@@ -85,87 +130,88 @@ public final class Reopen {
         return String.valueOf(value);
     }
 
-    private static int cell(int[][] all, int at) {
-        return all[at >> 12] == null ? 0 : all[at >> 12][at & 4095];
-    }
-
-    private static long key(int x, int z) {
-        return (long) x << 32 | z & 0xffffffffL;
-    }
-
+    /** The keys of the columns that this follows. */
     private static final Set<Long> tracked = ConcurrentHashMap.newKeySet();
+    /** Copies of the columns when they were left, when they were read, and when they entered the new world. */
     private static final Map<Long, int[][]> left = new ConcurrentHashMap<>(),
             read = new ConcurrentHashMap<>(),
             entered = new ConcurrentHashMap<>();
-    private static final Map<Long, List<String>> held = new ConcurrentHashMap<>(), found = new ConcurrentHashMap<>();
-    private static final Queue<Write> writes = new ConcurrentLinkedQueue<>();
-    private static volatile World old;
-    private static volatile long opened;
+    /** Their {@link #contents} when they were left, and when they entered the new world. */
+    private static final Map<Long, List<String>> contentsLeft = new ConcurrentHashMap<>(),
+            contentsEntered = new ConcurrentHashMap<>();
 
-    /** Remember these columns. Nothing may change them any more. */
+    private static final Queue<Write> writes = new ConcurrentLinkedQueue<>();
+    private static volatile World oldWorld;
+    /** The time in the new world when the first column entered it, in ticks. */
+    private static volatile long openedAt;
+
+    /** Remembers these columns. Nothing may change them any more. */
     static void leave(World world, List<Chunk> columns) {
         tracked.clear();
         left.clear();
         read.clear();
         entered.clear();
         writes.clear();
-        held.clear();
-        found.clear();
+        contentsLeft.clear();
+        contentsEntered.clear();
         for (Chunk chunk : columns) {
-            left.put(key(chunk.pos.x, chunk.pos.z), copy(chunk));
-            held.put(key(chunk.pos.x, chunk.pos.z), contents(chunk));
+            left.put(key(chunk), copy(chunk));
+            contentsLeft.put(key(chunk), contents(chunk));
         }
-        old = world;
+        oldWorld = world;
         tracked.addAll(left.keySet());
     }
 
     // ---- Called by the mixins, on any thread.
 
     public static void read(World world, int x, int z, Chunk chunk) {
-        if (world == old || !tracked.contains(key(x, z))) return;
+        if (world == oldWorld || !tracked.contains(key(x, z))) return;
         if (chunk != null) read.put(key(x, z), copy(chunk));
     }
 
     public static void entered(Chunk chunk) {
-        long at = key(chunk.pos.x, chunk.pos.z);
-        if (chunk.world == old || !tracked.contains(at)) return;
-        if (entered.isEmpty()) opened = chunk.world.getLevelData().getTotalWorldTime();
-        entered.put(at, copy(chunk));
-        found.put(at, contents(chunk));
+        long column = key(chunk);
+        if (chunk.world == oldWorld || !tracked.contains(column)) return;
+        if (entered.isEmpty()) openedAt = chunk.world.getLevelData().getTotalWorldTime();
+        entered.put(column, copy(chunk));
+        contentsEntered.put(column, contents(chunk));
     }
 
+    /** @param id of the new block, or {@link #SAME_BLOCK} */
     public static void write(Chunk chunk, int x, int y, int z, int id, int data) {
-        long at = key(chunk.pos.x, chunk.pos.z);
-        if (tracked.isEmpty() || !tracked.contains(at) || y < 0 || y > 255) return;
-        var section = chunk.getSection(y >> 4);
-        int k = (y & 15) << 8 | z << 4 | x;
-        int before = section.blocks == null
-                ? 0
-                : (section.blocks[k] & 0x3fff) << 8
-                        | (section.data == null || section.data.data == null ? 0 : section.data.data[k] & 255);
-        int after = (id < 0 ? before >> 8 : id & 0x3fff) << 8 | data & 255;
+        long column = key(chunk);
+        if (tracked.isEmpty() || !tracked.contains(column) || y < 0 || y > 255) return;
+        int before = cellOf(chunk.getSection(y >> 4), positionOf(x, y & 15, z));
+        int newId = id == SAME_BLOCK ? before >> 8 : id & ID_MASK;
+        int after = newId << 8 | data & 255;
         if (before == after) return;
-        writes.add(new Write(at, y << 8 | z << 4 | x, after, chunk.world != old && entered.containsKey(at), cause()));
+        boolean isInNewWorld = chunk.world != oldWorld && entered.containsKey(column);
+        writes.add(new Write(column, positionOf(x, y, z), after, isInNewWorld, cause()));
     }
+
+    /** In place of a block id, if only the data changes. */
+    public static final int SAME_BLOCK = -1;
 
     /** What BTA was doing, and the first thing outside of world and column that asked for the write. */
     private static String cause() {
-        var frames = StackWalker.getInstance()
-                .walk(s -> s.map(f -> {
-                            String n = f.getClassName();
-                            return n.substring(n.lastIndexOf('.') + 1) + "." + f.getMethodName();
+        List<String> methods = StackWalker.getInstance()
+                .walk(stack -> stack.map(frame -> {
+                            String type = frame.getClassName();
+                            return type.substring(type.lastIndexOf('.') + 1) + "." + frame.getMethodName();
                         })
-                        .filter(f -> !f.startsWith("Reopen.") && !f.startsWith("Chunk.") && !f.contains("handler$"))
+                        .filter(method -> !method.startsWith("Reopen.")
+                                && !method.startsWith("Chunk.")
+                                && !method.contains("handler$"))
                         .toList());
         String by = "?", kind = null;
-        for (String f : frames) {
-            if (by.equals("?") && !f.startsWith("World.")) by = f;
+        for (String method : methods) {
+            if (by.equals("?") && !method.startsWith("World.")) by = method;
             if (kind != null) continue;
-            if (f.endsWith(".doEnvironmentUpdate")) kind = "weather";
-            else if (f.equals("World.tickPendingTicks")) kind = "scheduled";
-            else if (f.equals("World.updateBlocksAndPlayCaveSounds")) kind = "random";
-            else if (f.equals("World.updateEntities")) kind = "entity";
-            else if (f.equals("ChunkGenerator.decorate")) {
+            if (method.endsWith(".doEnvironmentUpdate")) kind = "weather";
+            else if (method.equals("World.tickPendingTicks")) kind = "scheduled";
+            else if (method.equals("World.updateBlocksAndPlayCaveSounds")) kind = "random";
+            else if (method.equals("World.updateEntities")) kind = "entity";
+            else if (method.equals("ChunkGenerator.decorate")) {
                 kind = OUTSIDE;
                 by = "decoration";
             }
@@ -175,7 +221,7 @@ public final class Reopen {
     /** Not part of a tick. BTA still decorates columns that were left before their neighbours existed. */
     private static final String OUTSIDE = "outside";
 
-    // ----
+    // ---- The comparison.
 
     private static String name(int cell) {
         return Blocks.getBlock(cell >> 8).getKey() + ":" + (cell & 255);
@@ -183,76 +229,89 @@ public final class Reopen {
 
     /** Number of cells that differ, and what is known about the first few. */
     private static int differ(String what, Map<Long, int[][]> from, Map<Long, int[][]> to, Map<String, String> causes) {
-        int n = 0;
-        for (var entry : from.entrySet()) {
-            int[][] a = entry.getValue(), b = to.get(entry.getKey());
-            if (b == null) {
-                n += 65536;
-                System.out.println(
-                        "BENCH " + what + " no column " + (entry.getKey() >> 32) + "," + (int) (long) entry.getKey());
+        int differing = 0;
+        for (long column : from.keySet()) {
+            int[][] before = from.get(column), after = to.get(column);
+            if (after == null) {
+                differing += CELLS_OF_COLUMN;
+                System.out.println("BENCH " + what + " no column " + xOf(column) + "," + zOf(column));
                 continue;
             }
-            for (int at = 0; at < 65536; at++)
-                if (cell(a, at) != cell(b, at) && n++ < 20)
-                    System.out.println("BENCH " + what + " " + place(entry.getKey(), at) + " " + name(cell(a, at))
-                            + " -> " + name(cell(b, at)) + " "
-                            + causes.getOrDefault(place(entry.getKey(), at), "without a write"));
+            for (int position = 0; position < CELLS_OF_COLUMN; position++) {
+                int cellBefore = cellAt(before, position), cellAfter = cellAt(after, position);
+                if (cellBefore == cellAfter || differing++ >= 20) continue;
+                String place = place(column, position);
+                System.out.println("BENCH " + what + " " + place + " " + name(cellBefore) + " -> " + name(cellAfter)
+                        + " " + causes.getOrDefault(place, WITHOUT_A_WRITE));
+            }
         }
-        return n;
+        return differing;
     }
 
-    private static String place(long column, int at) {
-        return ((int) (column >> 32) * 16 + (at & 15)) + "," + (at >> 8) + "," + ((int) column * 16 + (at >> 4 & 15));
+    private static final String WITHOUT_A_WRITE = "without a write";
+
+    /** The coordinates in the world. */
+    private static String place(long column, int position) {
+        int x = xOf(column) * 16 + (position & 15), z = zOf(column) * 16 + (position >> 4 & 15);
+        return x + "," + (position >> 8) + "," + z;
     }
 
     /**
-     * saving and loading are cells that changed on the way to and from the region
-     * file, contents are columns whose entities or block entities did, and unexplained
-     * are cells that are now different without a write. All of them have to be 0.
-     * The world itself did the rest, which depends on how long it has been open.
+     * Prints how much differs. saving and loading are cells that changed on the way to and from the region file, contents
+     * are columns whose entities or block entities did, and unexplained are cells that are now different without a write.
+     * All of them have to be 0. The world itself did the rest, which depends on how long it has been open.
      */
     static void compare(World world) {
         tracked.clear();
         var now = new HashMap<Long, int[][]>();
-        for (long k : left.keySet()) now.put(k, copy(world.getChunkFromChunkCoords((int) (k >> 32), (int) k)));
-        // Put the recorded writes on top of what entered the world. That must give what is there now.
-        var expected = new HashMap<Long, int[][]>();
-        for (var entry : entered.entrySet()) {
-            var pages = new int[16][];
-            for (int i = 0; i < 16; i++) if (entry.getValue()[i] != null) pages[i] = entry.getValue()[i].clone();
-            expected.put(entry.getKey(), pages);
-        }
+        for (long column : left.keySet())
+            now.put(column, copy(world.getChunkFromChunkCoords(xOf(column), zOf(column))));
+
         var causes = new HashMap<String, String>();
-        for (Write w : writes) {
-            causes.put(place(w.column, w.cell), w.cause);
-            var pages = expected.get(w.column);
-            if (!w.live || pages == null) continue;
-            if (pages[w.cell >> 12] == null) pages[w.cell >> 12] = new int[4096];
-            pages[w.cell >> 12][w.cell & 4095] = w.after;
-        }
+        for (Write write : writes) causes.put(place(write.column, write.position), write.cause);
         int saving = differ("saving", left, read, causes), loading = differ("loading", read, entered, causes);
-        int unexplained = differ("unexplained", expected, now, causes);
+        int unexplained = differ("unexplained", withWrites(entered), now, causes);
+
         int objects = 0, contents = 0;
-        for (var entry : held.entrySet()) {
-            var a = entry.getValue();
-            var b = found.getOrDefault(entry.getKey(), List.of());
-            objects += a.size();
-            if (a.equals(b)) continue;
+        for (long column : contentsLeft.keySet()) {
+            var before = contentsLeft.get(column);
+            var after = contentsEntered.getOrDefault(column, List.of());
+            objects += before.size();
+            if (before.equals(after)) continue;
             contents++;
-            System.out.println("BENCH contents " + (entry.getKey() >> 32) + "," + (int) (long) entry.getKey() + " " + a
-                    + " -> " + b);
+            System.out.println("BENCH contents " + xOf(column) + "," + zOf(column) + " " + before + " -> " + after);
         }
+
         int changed = 0;
-        var why = new TreeMap<String, Integer>();
-        for (var entry : entered.entrySet())
-            for (int at = 0; at < 65536; at++)
-                if (cell(entry.getValue(), at) != cell(now.get(entry.getKey()), at)) {
+        var changesByCause = new TreeMap<String, Integer>();
+        for (long column : entered.keySet())
+            for (int position = 0; position < CELLS_OF_COLUMN; position++)
+                if (cellAt(entered.get(column), position) != cellAt(now.get(column), position)) {
                     changed++;
-                    why.merge(causes.getOrDefault(place(entry.getKey(), at), "without a write"), 1, Integer::sum);
+                    String cause = causes.getOrDefault(place(column, position), WITHOUT_A_WRITE);
+                    changesByCause.merge(cause, 1, Integer::sum);
                 }
         System.out.println("BENCH reopened columns=" + left.size() + " objects=" + objects + " saving=" + saving
                 + " loading=" + loading + " contents=" + contents + " unexplained=" + unexplained);
-        System.out.println("BENCH since then ticks=" + (world.getLevelData().getTotalWorldTime() - opened) + " changed="
-                + changed + " " + why);
+        System.out.println("BENCH since then ticks=" + (world.getLevelData().getTotalWorldTime() - openedAt)
+                + " changed=" + changed + " " + changesByCause);
+    }
+
+    /** These columns with everything that was written to them in the new world. That must be what is there now. */
+    private static Map<Long, int[][]> withWrites(Map<Long, int[][]> columns) {
+        var expected = new HashMap<Long, int[][]>();
+        columns.forEach((column, sections) -> {
+            var copy = new int[16][];
+            for (int i = 0; i < 16; i++) if (sections[i] != null) copy[i] = sections[i].clone();
+            expected.put(column, copy);
+        });
+        for (Write write : writes) {
+            var sections = expected.get(write.column);
+            if (!write.isInNewWorld || sections == null) continue;
+            int section = write.position >> 12;
+            if (sections[section] == null) sections[section] = new int[CELLS_OF_SECTION];
+            sections[section][write.position & 4095] = write.after;
+        }
+        return expected;
     }
 }

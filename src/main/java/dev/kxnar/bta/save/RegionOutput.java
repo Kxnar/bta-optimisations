@@ -10,14 +10,14 @@ import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
 
 /**
- * Compresses a chunk for its region file. The result is that of a {@link DeflaterOutputStream}, but the
- * compressor and its buffers are used again.
+ * Compresses a chunk for its region file. Gives the same bytes as a {@link DeflaterOutputStream}, but uses the compressor
+ * and its buffers again for the next chunk.
  *
- * <p>The buffers are outside of the Java heap. With arrays, the garbage collector would have to wait for the
- * compressor, and the game for the garbage collector.
+ * <p>The buffers are outside of the Java heap. While the compressor works on a Java array, the garbage collector may have to
+ * wait for it, and the whole game waits for the garbage collector.
  */
 public final class RegionOutput extends DeflaterOutputStream {
-    private static final int BUFFER = 8192, MOST_SPARE_BUFFERS = 16;
+    private static final int BUFFER = 8192, MAX_SPARE_BUFFERS = 16;
     private static final ByteBuffer NOTHING = ByteBuffer.allocateDirect(0);
 
     private static final class Buffers {
@@ -47,7 +47,7 @@ public final class RegionOutput extends DeflaterOutputStream {
     }
 
     private static void giveBack(Buffers buffers) {
-        if (spareBufferCount.get() >= MOST_SPARE_BUFFERS) return;
+        if (spareBufferCount.get() >= MAX_SPARE_BUFFERS) return;
         spareBufferCount.incrementAndGet();
         spareBuffers.offer(buffers);
     }
@@ -95,7 +95,7 @@ public final class RegionOutput extends DeflaterOutputStream {
         plain.clear();
     }
 
-    /** Passes on what the compressor has ready, up to a buffer. */
+    /** Writes up to a buffer of compressed bytes. Returns how many. */
     private int writeCompressed() throws IOException {
         ByteBuffer compressed = buffers.compressed.clear();
         int count = def.deflate(compressed);
@@ -138,8 +138,7 @@ public final class RegionOutput extends DeflaterOutputStream {
             buffers = null;
             if (successful && spareCompressor.get() == null) spareCompressor.set(def);
             else def.end();
-            // Another stream may have it from here on.
-            def = null;
+            def = null; // It belongs to the next stream now.
         }
     }
 }

@@ -25,9 +25,9 @@ import org.lwjgl.vulkan.VkPushConstantRange;
  * opens: those that nearly every session needs, and those that {@link PipelineHistory} remembers.
  */
 final class PipelineLibrary {
-    private final Map<PipelineKey, Long> known = new HashMap<>();
+    private final Map<PipelineKey, Long> pipelines = new HashMap<>();
     /** Pipelines that were made in the middle of a frame, and how long that took. */
-    private long madeLate, nanosLate;
+    private long lateCount, lateNanos;
 
     /** VkPipelineLayout of all pipelines, see {@link ShaderBindings}. */
     long layout;
@@ -38,7 +38,7 @@ final class PipelineLibrary {
             for (int i = 0; i < ShaderBindings.TEXTURES; i++) {
                 binding(bindings, i, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, VK_SHADER_STAGE_ALL_GRAPHICS);
             }
-            for (int i = 0; i < ShaderBindings.MOST_TEXTURES; i++) {
+            for (int i = 0; i < ShaderBindings.MAX_TEXTURES; i++) {
                 binding(
                         bindings,
                         ShaderBindings.TEXTURES + i,
@@ -92,12 +92,12 @@ final class PipelineLibrary {
     long get(ShaderProgram program, PipelineState state) {
         if (state.equals(program.lastState)) return program.lastPipeline;
         var key = new PipelineKey(program, state);
-        Long pipeline = known.get(key);
+        Long pipeline = pipelines.get(key);
         if (pipeline == null) {
             long start = System.nanoTime();
             pipeline = make(key);
-            nanosLate += System.nanoTime() - start;
-            madeLate++;
+            lateNanos += System.nanoTime() - start;
+            lateCount++;
             PipelineHistory.add(key);
             if (PROFILE || Audit.ON) System.out.println("New pipeline: " + program.name + " " + state);
         }
@@ -108,7 +108,7 @@ final class PipelineLibrary {
     private long make(PipelineKey key) {
         try (var stack = MemoryStack.stackPush()) {
             long pipeline = PipelineBuilder.build(stack, key, layout);
-            known.put(key, pipeline);
+            pipelines.put(key, pipeline);
             return pipeline;
         }
     }
@@ -117,7 +117,7 @@ final class PipelineLibrary {
         if (program == null) return;
         for (var state : states) {
             var key = new PipelineKey(program, state);
-            if (!known.containsKey(key)) make(key);
+            if (!pipelines.containsKey(key)) make(key);
         }
     }
 
@@ -128,12 +128,13 @@ final class PipelineLibrary {
         prepareRemembered();
 
         int color = VK_FORMAT_B8G8R8A8_UNORM, depth = VulkanWindow.depthFormat();
-        var common = new CommonPipelines(color, depth, GammaCurve.active && GammaCurve.readable);
+        var common = new CommonPipelines(color, depth, GammaCurve.active && GammaCurve.isReadable);
         prepare(LateBackground.program, List.of(PipelineState.background(color, depth)));
         prepare(terrain.occlusionTest, List.of(PipelineState.occlusionTest(color, depth)));
         prepare(terrainProgram(), common.terrain());
         prepare(CloudRenderer.layer, common.clouds());
         prepare(CloudRenderer.walls, common.clouds());
+        // The numbers are the shaders' vertex attributes, with one bit for each location.
         prepare(linked(Shaders.COLOR_WORLD, 0b11011), common.sky());
         var lines = linked(Shaders.LINES, 0b11);
         if (lines != null && lines.modules[ShaderProgram.GEOMETRY] != 0) prepare(lines, common.lines());
@@ -147,9 +148,9 @@ final class PipelineLibrary {
     /** What earlier sessions needed. The driver has most of it on disk. */
     private void prepareRemembered() {
         for (var program : List.copyOf(programs.values())) {
-            for (var p = program; p != null; p = p.terrainReplacement) {
-                if (p.modules[ShaderProgram.FRAGMENT] == 0) continue;
-                for (var recipe : PipelineHistory.of(p.identity)) prepare(p, List.of(recipe.state()));
+            for (var variant = program; variant != null; variant = variant.terrainReplacement) {
+                if (variant.modules[ShaderProgram.FRAGMENT] == 0) continue;
+                for (var recipe : PipelineHistory.of(variant.identity)) prepare(variant, List.of(recipe.state()));
             }
         }
     }
@@ -158,9 +159,8 @@ final class PipelineLibrary {
     private static ShaderProgram linked(Shader shader, int locations) {
         if (shader == null) return null;
         var program = programs.get(shader.id());
-        boolean suits =
-                program != null && program.modules[ShaderProgram.VERTEX] != 0 && program.vertexLocations == locations;
-        return suits ? program : null;
+        boolean isLinked = program != null && program.modules[ShaderProgram.VERTEX] != 0;
+        return isLinked && program.vertexLocations == locations ? program : null;
     }
 
     /** Our own terrain shader, or null while BTA's is not linked or a texture pack has replaced it. */
@@ -177,7 +177,7 @@ final class PipelineLibrary {
     }
 
     private void dropIf(Predicate<ShaderProgram> condition) {
-        known.entrySet().removeIf(entry -> {
+        pipelines.entrySet().removeIf(entry -> {
             var program = entry.getKey().shader();
             if (!condition.test(program)) return false;
             program.lastState = null;
@@ -192,6 +192,6 @@ final class PipelineLibrary {
     }
 
     String statistics() {
-        return madeLate + " pipelines made during frames, in " + nanosLate / 1_000_000 + " ms";
+        return lateCount + " pipelines made during frames, in " + lateNanos / 1_000_000 + " ms";
     }
 }

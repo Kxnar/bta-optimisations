@@ -10,25 +10,23 @@ import java.util.zip.DataFormatException;
 import java.util.zip.InflaterInputStream;
 
 /**
- * Decompresses a chunk of a region file in one go. BTA reads it a few bytes at a time through several
- * streams.
+ * Decompresses a chunk of a region file in one go. BTA reads it a few bytes at a time through several streams.
  *
- * <p>If anything about the data is unusual, it starts over in Java's way, so that damaged chunks fail as
- * they do in BTA, and after as many bytes. The buffers are outside of the Java heap for the same reason as
- * in {@link RegionOutput}.
+ * <p>If anything about the data is unusual, it starts again in Java's way, so that damaged chunks fail exactly as they do
+ * in BTA. The buffers are outside of the Java heap for the same reason as in {@link RegionOutput}.
  */
 public final class RegionInput extends InflaterInputStream {
-    private static final int SECTOR = 8192, LARGEST = 256 * 1024;
+    private static final int SECTOR = 8192, MAX_CONTENT = 256 * 1024;
 
     private static final class Buffers {
-        final byte[] sector = new byte[SECTOR], content = new byte[LARGEST];
+        final byte[] sector = new byte[SECTOR], content = new byte[MAX_CONTENT];
         final ByteBuffer directSector = ByteBuffer.allocateDirect(SECTOR);
-        final ByteBuffer directContent = ByteBuffer.allocateDirect(LARGEST);
+        final ByteBuffer directContent = ByteBuffer.allocateDirect(MAX_CONTENT);
     }
 
     private static final ThreadLocal<Buffers> spare = new ThreadLocal<>();
 
-    /** Set while somebody reads the content from them. */
+    /** Null unless somebody is reading the content from them. */
     private Buffers buffers;
 
     public RegionInput(InputStream in) {

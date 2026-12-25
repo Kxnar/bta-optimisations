@@ -23,9 +23,10 @@ final class TerrainMemory {
     /** Meshes begin at a multiple of this. */
     static final int UNIT = 16;
 
+    private static final int PAGE_BYTES = 4096;
     private static final int FIRST_SIZE = 64 * MEGABYTE;
-    /** What an address can reach with the bits it has, see {@link TerrainRegions}. */
-    private static final int MOST = 1 << 30;
+    /** The 26 bits for an address in {@link TerrainRegions} reach 2^26 units of 16 bytes. */
+    private static final int MAX_SIZE = 1 << 30;
     /** What a column of chunks takes. With 40 KB the buffer still had to grow in play at render distance 24. */
     private static final long BYTES_PER_COLUMN = 66_000;
 
@@ -33,26 +34,27 @@ final class TerrainMemory {
     private final BufferSpaceAllocator space = new BufferSpaceAllocator(UNIT);
 
     /**
-     * Space that no frame on the GPU reads any more, as the address in the lower and the size in the upper half, both in
-     * units. A teleport leaves tens of thousands of these, so they are given back over several frames.
+     * Space that no frame on the GPU reads any more. Bits 0-31 of each number are its address and bits 32-63 its size,
+     * both in units. A teleport leaves tens of thousands of these, so they are given back over several frames.
      */
     private final LongArrayList unused = new LongArrayList();
-    /** The same for space that only the current submission may still read, and the number of that. */
-    private LongArrayList freed;
-
-    private long freedIn = -1;
 
     private long unusedBytes;
     private static final long NANOS_PER_FRAME = 250_000;
 
+    /** The same for space that the submission with the number {@link #freedIn} may still read. */
+    private LongArrayList freed;
+
+    private long freedIn = -1;
+
     private final ExecutorService thread = HelperThread.create("BTA terrain memory");
     /** A larger buffer that is being made. Drivers clear new memory, which takes too long for a frame. */
-    private CompletableFuture<GpuBuffer> next;
-    /** Whether to change over as soon as it is there, and not only when this one is full. */
-    private boolean changeSoon;
+    private CompletableFuture<GpuBuffer> nextBuffer;
+    /** Whether to use it as soon as it is there, and not only when this one is full. */
+    private boolean switchWhenReady;
 
-    /** While the GPU copies the old buffer to the new one, how much of it, and since which submission. */
-    private long copiedBytes, copying;
+    /** How much of the old buffer the GPU is still copying to the new one, or 0, and in which submission. */
+    private long copiedBytes, copySubmission;
 
     void open() {
         buffer = gpu.memory.createLocalAndMapped(FIRST_SIZE);
@@ -61,8 +63,8 @@ final class TerrainMemory {
     void close() {
         buffer.free();
         thread.shutdown();
-        if (next == null) return;
-        var unneeded = next.join();
+        if (nextBuffer == null) return;
+        var unneeded = nextBuffer.join();
         if (unneeded != null) unneeded.free();
     }
 
@@ -75,25 +77,25 @@ final class TerrainMemory {
     /** Copies a mesh. Returns its address in units. */
     int put(MeshPacket packet) {
         int bytes = packet.units() * UNIT;
-        long at = space.take(bytes);
-        if (at + bytes > buffer.length && !unused.isEmpty()) {
-            space.free(at, bytes);
+        long start = space.take(bytes);
+        if (start + bytes > buffer.length && !unused.isEmpty()) {
+            space.free(start, bytes);
             giveBackUnused(Long.MAX_VALUE);
-            at = space.take(bytes);
+            start = space.take(bytes);
         }
-        boolean isFull = at + bytes > buffer.length;
-        if (isFull || changeSoon && next.isDone()) grow(at + bytes);
+        boolean isFull = start + bytes > buffer.length;
+        if (isFull || switchWhenReady && nextBuffer.isDone()) grow(start + bytes);
         else if (isNearlyFull()) prepare(sizeAfter(buffer.length));
 
         // The GPU's copy of the old buffer would overwrite what is written below its end from here.
-        if (buffer.mapped != null && at >= copiedBytes) {
-            buffer.mapped.put((int) at, packet.data(), 0, packet.data().remaining());
+        if (buffer.mapped != null && start >= copiedBytes) {
+            buffer.mapped.put((int) start, packet.data(), 0, packet.data().remaining());
         } else {
-            int from = submissions.reserve(bytes, UNIT);
-            submissions.data().put(from, packet.data(), 0, packet.data().remaining());
-            BufferCopies.add(submissions.uploads().id, buffer.id, from, at, bytes);
+            int upload = submissions.reserve(bytes, UNIT);
+            submissions.data().put(upload, packet.data(), 0, packet.data().remaining());
+            BufferCopies.add(submissions.uploads().id, buffer.id, upload, start, bytes);
         }
-        return (int) (at / UNIT);
+        return (int) (start / UNIT);
     }
 
     /** The space can be used again once the GPU is done with the current frame. */
@@ -139,57 +141,61 @@ final class TerrainMemory {
 
     private static int sizeAfter(int size) {
         // Integrated graphics shares the memory with the game, so this goes in smaller steps there.
-        boolean small = !gpu.isDiscrete && size >= 128 * MEGABYTE;
-        return (int) Math.min(MOST, small ? size + 64L * MEGABYTE : size * 2L);
+        boolean growsSlowly = !gpu.isDiscrete && size >= 128 * MEGABYTE;
+        return (int) Math.min(MAX_SIZE, growsSlowly ? size + 64L * MEGABYTE : size * 2L);
     }
 
     private boolean isNearlyFull() {
-        if (next != null || !unused.isEmpty()) return false;
+        if (nextBuffer != null || !unused.isEmpty()) return false;
         return space.top() > buffer.length / 16 * 15L || space.used() > buffer.length / 8 * 7L;
     }
 
     /** Makes room for a view of this many columns before they come. Growing while a world loads costs many frames. */
     void expect(int columns) {
         int size = buffer.length;
-        while (size < MOST && size < columns * BYTES_PER_COLUMN) size = sizeAfter(size);
-        if (size == buffer.length || next != null) return;
-        changeSoon = true;
+        while (size < MAX_SIZE && size < columns * BYTES_PER_COLUMN) size = sizeAfter(size);
+        if (size == buffer.length || nextBuffer != null) return;
+        switchWhenReady = true;
         prepare(size);
     }
 
-    private static long most() {
-        return Math.min(MOST, Integer.toUnsignedLong(gpu.largestStorageBuffer));
+    private static long maxSize() {
+        return Math.min(MAX_SIZE, Integer.toUnsignedLong(gpu.maxStorageBufferBytes));
     }
 
     private void prepare(int size) {
-        if (size <= most()) next = CompletableFuture.supplyAsync(() -> allocate(size), thread);
+        if (size <= maxSize()) nextBuffer = CompletableFuture.supplyAsync(() -> allocate(size), thread);
     }
 
     private static GpuBuffer allocate(int size) {
         try {
-            var made = gpu.memory.createLocalAndMapped(size);
+            var newBuffer = gpu.memory.createLocalAndMapped(size);
             // Otherwise the game thread has to wait for the memory page by page.
-            if (made.mapped != null) for (int page = 0; page < size; page += 4096) made.mapped.put(page, (byte) 0);
-            return made;
+            if (newBuffer.mapped != null) {
+                for (int page = 0; page < size; page += PAGE_BYTES) newBuffer.mapped.put(page, (byte) 0);
+            }
+            return newBuffer;
         } catch (RuntimeException outOfMemory) {
             // If there is still not enough when it is needed, grow() reports it.
             return null;
         }
     }
 
-    private void grow(long bytes) {
-        need(bytes <= most(), "terrain needs " + bytes + " bytes");
-        var larger = next == null ? null : next.join();
-        next = null;
-        changeSoon = false;
-        if (larger != null && larger.length < bytes) {
+    private void grow(long neededBytes) {
+        need(neededBytes <= maxSize(), "terrain needs " + neededBytes + " bytes");
+        var larger = nextBuffer == null ? null : nextBuffer.join();
+        nextBuffer = null;
+        switchWhenReady = false;
+        if (larger != null && larger.length < neededBytes) {
             larger.free();
             larger = null;
         }
-        if (larger == null && buffer.length >= bytes) return;
-        if (larger == null)
-            larger = gpu.memory.createLocalAndMapped(
-                    (int) Math.min(MOST, Math.max(buffer.length * 2L, (bytes + MEGABYTE - 1) & -MEGABYTE)));
+        if (larger == null && buffer.length >= neededBytes) return;
+        if (larger == null) {
+            // Rounded up to whole megabytes. A megabyte is 2^20, so -MEGABYTE is an int whose lowest 20 bits are zero.
+            long roundedUp = (neededBytes + MEGABYTE - 1) & -MEGABYTE;
+            larger = gpu.memory.createLocalAndMapped((int) Math.min(MAX_SIZE, Math.max(buffer.length * 2L, roundedUp)));
+        }
 
         var old = buffer;
         buffer = larger;
@@ -198,13 +204,12 @@ final class TerrainMemory {
             BufferCopies.finish();
             BufferCopies.add(old.id, buffer.id, 0, 0, used);
             BufferCopies.finish();
-            long submission = copying = submissions.number();
+            long submission = copySubmission = submissions.number();
             copiedBytes = used;
             submissions.whenDone(() -> {
-                if (copying == submission) copiedBytes = 0;
+                if (copySubmission == submission) copiedBytes = 0;
             });
         }
-        // Earlier frames still read the old one.
         submissions.whenDone(old::free);
     }
 }

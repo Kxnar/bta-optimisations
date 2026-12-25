@@ -18,11 +18,11 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 /**
- * Turns LWJGL's OpenGL classes into calls to {@code OpenGlOnVulkan}, for the Vulkan renderer. BTA and other mods go
- * on calling OpenGL and do not notice. {@code glDrawArrays} becomes {@code OpenGlOnVulkan.drawArrays}, and so on.
+ * Makes LWJGL's OpenGL classes call {@code OpenGlOnVulkan}, for the Vulkan renderer. BTA and other mods go on calling
+ * OpenGL and do not notice. {@code glDrawArrays} calls {@code OpenGlOnVulkan.drawArrays}, and so on.
  *
- * <p>A function that has no counterpart there throws an exception which names it. {@link ModCompatibility} looks for
- * such calls in other mods beforehand, and chooses OpenGL if it finds one.
+ * <p>If there is no such method, the OpenGL function throws an exception. {@link ModCompatibility} looks for such calls in
+ * other mods beforehand, and then chooses OpenGL.
  */
 public final class OpenGlCallRewriter {
     private OpenGlCallRewriter() {}
@@ -39,7 +39,7 @@ public final class OpenGlCallRewriter {
         return Character.toLowerCase(function.charAt(2)) + function.substring(3);
     }
 
-    /** Name and descriptor of all public static methods. Reads the file, as loading the class would be too early. */
+    /** Name and descriptor of all public static methods. Reads the class file, because it is too early to load the class. */
     private static synchronized Set<String> supported() {
         if (supported != null) return supported;
         var device = new ClassNode();
@@ -56,7 +56,7 @@ public final class OpenGlCallRewriter {
         return supported = found;
     }
 
-    /** Replaces the code of all functions in one of LWJGL's classes GL11 to GL46. */
+    /** Replaces the code of all functions in one of LWJGL's classes, such as GL11. */
     public static void sendToVulkan(ClassNode openGl) {
         for (var method : openGl.methods) {
             if (method.name.equals("<clinit>")) {
@@ -80,7 +80,7 @@ public final class OpenGlCallRewriter {
         method.maxLocals = method.maxStack = 0;
     }
 
-    /** return OpenGlOnVulkan.name(all arguments); */
+    /** Writes {@code return OpenGlOnVulkan.name(argument1, argument2, …);} */
     private static void call(MethodNode method) {
         var code = method.instructions;
         int slot = 0;
@@ -92,7 +92,7 @@ public final class OpenGlCallRewriter {
         code.add(new InsnNode(Type.getReturnType(method.desc).getOpcode(IRETURN)));
     }
 
-    /** throw new UnsupportedOperationException(message); */
+    /** Writes {@code throw new UnsupportedOperationException(message);} */
     private static void refuse(MethodNode method) {
         String exception = "java/lang/UnsupportedOperationException";
         String message =

@@ -3,17 +3,16 @@ package dev.kxnar.bta.mesh;
 import dev.kxnar.bta.texture.TexelBits;
 
 /**
- * Which parts of the block atlas have no holes, no glow and no colour mask, so that the shader does not have to look.
- * Taken when the world gets a new set of meshes, as it does after every change of the textures. Moving pictures may
- * get holes later, so they count as having some.
+ * Which parts of the block atlas have holes, glow or a colour mask. Faces without them get a cheaper shader. Animated
+ * textures may get some later, so they count as having all three.
  */
 public final class AtlasTransparency {
-    /** For meshes made from now on. Null as long as nothing is known. */
+    /** For new meshes. Null while nothing is known. */
     static volatile AtlasTransparency current;
 
-    /** Texels that are not opaque, that glow, and that the colour of the biome applies to. */
+    /** Texels that are not opaque, that glow, and that take the biome's colour. */
     public final TexelBits holes, glow, mask;
-    /** Whether a later change of the textures has put a hole, glow or mask where there was none. */
+    /** Set once a texture gets a hole, glow or mask where there was none. Meshes that rely on this are then wrong. */
     public volatile boolean outdated;
 
     public AtlasTransparency(TexelBits holes, TexelBits glow, TexelBits mask) {
@@ -22,14 +21,13 @@ public final class AtlasTransparency {
         this.mask = mask;
     }
 
-    /** From now on, this area can have anything. */
-    public void addMovingPicture(int x, int y, int width, int height) {
+    public void addAnimatedTexture(int x, int y, int width, int height) {
         holes.fill(x, y, width, height);
         glow.fill(x, y, width, height);
         mask.fill(x, y, width, height);
     }
 
-    /** Looks at the textures again. Game thread. */
+    /** Game thread only. */
     static void refresh() {
         var store = VisibleSections.MAIN.store();
         current = store == null ? null : store.atlasTransparency();

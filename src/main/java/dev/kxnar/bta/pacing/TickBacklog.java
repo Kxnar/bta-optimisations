@@ -1,25 +1,24 @@
 package dev.kxnar.bta.pacing;
 
 /**
- * Ticks whose time has come, but which have not begun.
+ * Decides when to begin ticks. Overdue ticks are those that should have begun by now.
  *
- * After a long frame the original does all the ticks that it missed in the next one, which then takes long as
- * well. This begins one per frame, and none before the last one is done, unless the world stays behind.
+ * <p>After a long frame, BTA does all overdue ticks in the next one, which then takes long as well. This begins only one
+ * per frame, and none before the last one is done, unless the world falls behind for too long.
  */
 public final class TickBacklog {
     private TickBacklog() {}
 
-    /** The original does no more than ten at once either, and drops the rest. */
-    private static final int MOST = 10;
-    /** On a machine that is too slow, no more than this many are left for later. */
-    private static final int MOST_IF_TOO_SLOW = 3;
-    /** After this long it is not one long frame that the world has to make up for: the machine is too slow. */
+    /** Like BTA, this forgets any further ticks. */
+    private static final int MAX_OVERDUE = 10;
+
+    private static final int MAX_OVERDUE_IF_TOO_SLOW = 3;
+    /** If the world has been behind for this long, it was not just one long frame, but the machine is too slow. */
     private static final long TOO_SLOW_AFTER_NANOS = 1_500_000_000;
 
     private static int overdueTicks;
-    /** New ones in the last frame. */
-    private static int dueLastFrame;
-    /** When nothing was overdue last. */
+    private static int newlyDueLastFrame;
+    /** When the world was last not behind the clock. */
     private static long onTimeAt;
 
     private static long heldBackCount;
@@ -27,20 +26,20 @@ public final class TickBacklog {
     /**
      * How many ticks to begin in this frame.
      *
-     * @param newlyDue ticks whose time has come since the last frame
-     * @param sliced whether {@link TickSlicer} runs them. Without that all begin now, as in the original
-     * @param surroundingsReady whether a tick would find the columns around the player. Without them none begins
+     * @param newlyDue how many ticks have become due since the last frame
+     * @param sliced whether {@link TickSlicer} runs them. If not, all begin now, as in BTA
+     * @param surroundingsReady whether a tick would find the columns around the player and not have to wait for them
      */
     public static int ticksToBegin(int newlyDue, boolean sliced, boolean surroundingsReady) {
         if (!TickSlicer.enabled() || !sliced) {
             newlyDue += overdueTicks;
-            overdueTicks = dueLastFrame = 0;
-            return Math.min(newlyDue, MOST);
+            overdueTicks = newlyDueLastFrame = 0;
+            return Math.min(newlyDue, MAX_OVERDUE);
         }
-        overdueTicks = Math.min(overdueTicks + newlyDue, MOST);
-        // If there are several in every frame then there have to be.
-        int usual = Math.min(newlyDue, dueLastFrame);
-        dueLastFrame = newlyDue;
+        overdueTicks = Math.min(overdueTicks + newlyDue, MAX_OVERDUE);
+        // At a very low frame rate, several ticks become due in every frame. Then one per frame is not enough.
+        int dueInEveryFrame = Math.min(newlyDue, newlyDueLastFrame);
+        newlyDueLastFrame = newlyDue;
         if (overdueTicks == 0) {
             onTimeAt = System.nanoTime();
             return 0;
@@ -50,20 +49,21 @@ public final class TickBacklog {
             heldBackCount++;
             return 0;
         }
-        int count = Math.max(Math.max(1, usual), tooSlow ? overdueTicks - MOST_IF_TOO_SLOW : 0);
+        int count = Math.max(Math.max(1, dueInEveryFrame), tooSlow ? overdueTicks - MAX_OVERDUE_IF_TOO_SLOW : 0);
         overdueTicks -= count;
         return count;
     }
 
     private static boolean mustWait(boolean tooSlow, boolean surroundingsReady) {
-        // The clock drops what is overdue beyond ten, so by then a tick begins in any case and waits for what it needs.
-        if (TickSlicer.tickUnfinished()
-                && (TickSlicer.waitingForChunk() || overdueTicks < (tooSlow ? MOST_IF_TOO_SLOW + 1 : MOST)))
-            return true;
-        return !surroundingsReady && overdueTicks < MOST;
+        if (TickSlicer.tickUnfinished()) {
+            int mostThatCanWait = tooSlow ? MAX_OVERDUE_IF_TOO_SLOW + 1 : MAX_OVERDUE;
+            if (TickSlicer.waitingForChunk() || overdueTicks < mostThatCanWait) return true;
+        }
+        // At the limit a tick has to begin anyway, or else the next ones would be forgotten.
+        return !surroundingsReady && overdueTicks < MAX_OVERDUE;
     }
 
-    /** Whether the world has been behind the clock for so long that it needs more time than frames would like. */
+    /** Whether the machine cannot keep up, so that ticks have to take more time from each frame. */
     static boolean tooSlow() {
         return System.nanoTime() - onTimeAt > TOO_SLOW_AFTER_NANOS;
     }
@@ -72,7 +72,6 @@ public final class TickBacklog {
         return overdueTicks;
     }
 
-    /** Whether the world is behind the clock. Nothing moves on until it has caught up. */
     public static boolean worldBehindClock() {
         return overdueTicks > 0 || TickSlicer.playerStillToMove();
     }
