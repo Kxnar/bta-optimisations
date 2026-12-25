@@ -1,31 +1,27 @@
 package fixture;
 
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Random;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
-import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
+import net.minecraft.client.render.terrain.*;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.ChunkSection;
 import org.lwjgl.opengl.GL41;
 
 public final class MeshTrial {
     public static final boolean ENABLED = Boolean.getBoolean("fixture.meshTrial");
-    public static final boolean TRANSFER = Boolean.getBoolean("fixture.transferTrial");
-    public static final boolean ADAPTIVE = Boolean.getBoolean("fixture.adaptiveTrial");
+    public static final boolean TRANSFER=Boolean.getBoolean("fixture.transferTrial");
+    public static final boolean ADAPTIVE=Boolean.getBoolean("fixture.adaptiveTrial");
     public static final boolean PACKED = Boolean.getBoolean("fixture.packedTrial");
     public static boolean bypass, compact, active;
     public static int decisions;
     public static int committed;
-
     private MeshTrial() {}
 
-    static void measure(Minecraft minecraft) {
-        var terrain = (TerrainRendererMultiDraw) minecraft.terrainRenderer;
-        var renderer = (ChunkRendererMultiDraw)
-                terrain.createChunkRenderer(minecraft.currentWorld, new ObjectArrayList<>(), -16, 96, 0, 16);
-        ChunkSection section =
-                minecraft.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
+    static void measure(Minecraft mc) {
+        var terrain = (TerrainRendererMultiDraw)mc.terrainRenderer;
+        var renderer = (ChunkRendererMultiDraw)terrain.createChunkRenderer(mc.currentWorld,
+                new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), -16, 96, 0, 16);
+        ChunkSection section = mc.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
         short[] saved = section.blocks;
         byte[] illumination = section.lightData;
         var rng = new Random(10981);
@@ -36,7 +32,7 @@ public final class MeshTrial {
                 int y = cell >> 8;
                 int height = 5 + ((cell & 15) >> 1) + (cell >> 6 & 3);
                 if (y < height && (k < 4 || rng.nextInt(16) != 0))
-                    patterns[k][cell] = (short) materials[rng.nextInt(materials.length)];
+                    patterns[k][cell] = (short)materials[rng.nextInt(materials.length)];
             }
         }
         section.lightData = new byte[4096];
@@ -59,22 +55,20 @@ public final class MeshTrial {
                     for (var entry : renderer.renderListEntries) if (entry != null) bytes += entry.size;
                 }
                 GL41.glFinish();
-                System.out.println(
-                        "MESH-TRIAL " + mode + " " + (System.nanoTime() - start) + " " + bytes + " " + committed);
+                System.out.println("MESH-TRIAL " + mode + " " + (System.nanoTime()-start) + " " + bytes + " " + committed);
                 if (bytes == 0 || bypass != (committed == 0)) throw new AssertionError("worker state");
                 if (TRANSFER) {
-                    if (committed < 160 || committed > 192 || (compact ? decisions != committed : decisions != 0))
-                        throw new AssertionError("incomplete GPU comparison " + committed + "/" + decisions);
-                    System.out.println("TRANSFER accepted=" + decisions);
+                    if (committed<160 || committed>192 || (compact ? decisions!=committed : decisions!=0))
+                        throw new AssertionError("incomplete GPU comparison "+committed+"/"+decisions);
+                    System.out.println("TRANSFER accepted="+decisions);
                 }
                 if (ADAPTIVE) {
-                    if (committed != 192 || decisions != 192) throw new AssertionError("missing adaptive job");
-                    System.out.println("SPLIT decisions=" + decisions + " adaptive=" + compact);
+                    if (committed!=192 || decisions!=192) throw new AssertionError("missing adaptive job");
+                    System.out.println("SPLIT decisions="+decisions+" adaptive="+compact);
                 }
                 if (PACKED) {
-                    if (decisions != 192 || committed < 160 || committed > 192)
-                        throw new AssertionError("incomplete section trial");
-                    System.out.println("PACKED decisions=" + decisions + " compact=" + compact);
+                    if (decisions!=192 || committed<160 || committed>192) throw new AssertionError("incomplete section trial");
+                    System.out.println("PACKED decisions="+decisions+" compact="+compact);
                 }
             }
         } finally {

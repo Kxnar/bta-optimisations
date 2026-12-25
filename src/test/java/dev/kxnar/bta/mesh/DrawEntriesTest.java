@@ -1,10 +1,11 @@
 package dev.kxnar.bta.mesh;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -12,24 +13,23 @@ import org.junit.jupiter.api.Test;
 class DrawEntriesTest {
     @Test
     void behavesLikeAnArrayList() {
-        Random random = new Random(12345);
-        Object[] pool = new Object[128];
-        Arrays.setAll(pool, i -> new Object());
-        var entries = new DrawEntries<Object>();
-        var plain = new ArrayList<Object>();
-        for (int i = 0; i < 50000; i++) {
-            var entry = pool[random.nextInt(pool.length)];
-            if (plain.contains(entry)) assertTrue(entries.remove(entry) == plain.remove(entry));
-            else {
+        var random = new Random(12345);
+        var entries = new DrawEntries<Integer>();
+        var plain = new ArrayList<Integer>();
+        for (int i = 0; i < 5000; i++) {
+            Integer entry = random.nextInt(128);
+            if (plain.contains(entry)) {
+                assertTrue(entries.remove(entry));
+                plain.remove(entry);
+            } else {
+                assertFalse(entries.remove(entry));
                 entries.add(entry);
                 plain.add(entry);
             }
-            assertTrue(entries.size() == plain.size());
+            assertEquals(plain.size(), entries.size());
         }
-        entries.add(pool[0]);
-        plain.add(pool[0]);
-        entries.add(pool[0]);
-        plain.add(pool[0]);
         assertEquals(plain, entries);
+        for (int i = 0; i < plain.size(); i++) assertEquals(plain.get(i), entries.get(i));
+        assertThrows(IllegalArgumentException.class, () -> entries.add(plain.get(0)));
     }
 }

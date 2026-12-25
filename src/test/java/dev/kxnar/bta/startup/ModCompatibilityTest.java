@@ -42,14 +42,14 @@ class ModCompatibilityTest {
 
     @BeforeEach
     void addMods() {
-        mods.changes.addAll(ModCompatibility.changes("injects", change(mixin(WORLD), "Inject", "tick()V", null)));
-        mods.changes.addAll(ModCompatibility.changes(
+        mods.changes.addAll(MixinReader.changes("injects", change(mixin(WORLD), "Inject", "tick()V", null)));
+        mods.changes.addAll(MixinReader.changes(
                 "redirects", change(mixin(WORLD), "Redirect", "Lnet/minecraft/core/world/World;save(Z)V", CALL)));
         var overwrite = mixin(WORLD);
         overwrite
                 .visitMethod(ACC_PUBLIC, "load", "()V", null, null)
                 .visitAnnotation("Lorg/spongepowered/asm/mixin/Overwrite;", false);
-        mods.changes.addAll(ModCompatibility.changes("overwrites", overwrite));
+        mods.changes.addAll(MixinReader.changes("overwrites", overwrite));
     }
 
     @Test
@@ -67,7 +67,7 @@ class ModCompatibilityTest {
 
     @Test
     void aPatternCountsAsAnyMethod() {
-        var change = ModCompatibility.changes("a", change(mixin(WORLD), "Inject", "/^set.*/", null))
+        var change = MixinReader.changes("a", change(mixin(WORLD), "Inject", "/^set.*/", null))
                 .get(0);
         assertEquals("*", change.method());
     }

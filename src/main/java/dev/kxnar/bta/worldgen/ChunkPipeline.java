@@ -120,8 +120,8 @@ public final class ChunkPipeline implements WorkerPool.Source {
         return adders;
     }
 
-    /** A pipeline around the origin that nobody plays in. The caller hands out its jobs. */
-    public static ChunkPipeline offstage(World world, int radius) {
+    /** For {@link dev.kxnar.bta.startup.WarmUpWorld}, which hands out the jobs itself. Nothing is saved. */
+    public static ChunkPipeline forWarmUp(World world, int radius) {
         var pipeline = new ChunkPipeline(world, new NoStorage(), SharedLightPages.sunlit());
         pipeline.started = true;
         pipeline.caves = new CaveCarver(world);
@@ -700,7 +700,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
                 + saves.size() + " " + graph.area());
     }
 
-    /** Drop everything without saving. Jobs that are running finish on their own. */
+    /** Drops everything without saving. Jobs that are running finish on their own. */
     public void abandon() {
         lock.lock();
         try {
@@ -711,7 +711,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         }
     }
 
-    /** Drop every column. BTA does this when it leaves a world, before it closes it. */
+    /** Drops every column. BTA does this when it leaves a world, before it closes it. */
     public void forget() {
         lock.lock();
         try {

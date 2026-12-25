@@ -17,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/** Draws the terrain with {@link TerrainRenderer}. What BTA does around it stays: sorting and the depth of water. */
 @Mixin(value = TerrainRendererMultiDraw.class, remap = false)
 abstract class TerrainMixin {
     @Shadow
@@ -30,18 +31,18 @@ abstract class TerrainMixin {
     @Shadow
     private boolean forceResort;
 
-    // BTA's own terrain buffer stays empty.
+    /** BTA would reserve 128 MB for a buffer of vertices that stays empty now. */
     @ModifyConstant(method = "<init>", constant = @Constant(longValue = 0x8000000L), allow = 1)
-    private long opt$small(long size) {
+    private long opt$reserveLittle(long size) {
         return 1 << 16;
     }
 
     @Inject(method = "renderSolidTerrain", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$opaque(float t, CallbackInfo ci) {
+    private void opt$drawSolid(float partialTick, CallbackInfo ci) {
         Minecraft minecraft = Minecraft.getMinecraft();
-        minecraft.activeCamera.getPosition(t, renderPos);
-        double x = renderPos.x - prevSort.x, y = renderPos.y - prevSort.y, z = renderPos.z - prevSort.z;
-        if (forceResort || Math.fma(x, x, Math.fma(y, y, z * z)) > 64.0) {
+        minecraft.activeCamera.getPosition(partialTick, renderPos);
+        // As BTA does, after every 8 blocks.
+        if (forceResort || renderPos.distanceSquared(prevSort) > 64.0) {
             forceResort = false;
             prevSort.set(renderPos);
             minecraft.renderGlobal.resortChunks(
@@ -53,16 +54,18 @@ abstract class TerrainMixin {
     }
 
     @Inject(method = "renderTranslucentTerrain", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$translucent(float t, CallbackInfo ci) {
-        boolean depth = GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
-        if (depth) GLRenderer.setColorMask(false, false, false, false);
-        // Without that depth, faces of water blend with those behind them.
-        GammaCurve.apart(depth);
-        drawCalls[1] += TerrainRenderer.water(renderPos);
-        if (depth) {
+    private void opt$drawTranslucent(float partialTick, CallbackInfo ci) {
+        // With this option, water is drawn into the depth buffer first. Then only the nearest of its faces show, while
+        // without it they blend with those behind them.
+        boolean depthFirst = GameSettings.TRANSPARENCY_DEPTH_CHECK.value;
+        GammaCurve.apart(depthFirst);
+        if (depthFirst) {
+            GLRenderer.setColorMask(false, false, false, false);
+            drawCalls[1] += TerrainRenderer.water(renderPos);
             GLRenderer.setColorMask(true, true, true, true);
-            if (drawCalls[1] > 0) drawCalls[1] += TerrainRenderer.water(renderPos);
         }
+        boolean isNothingToDraw = depthFirst && drawCalls[1] == 0;
+        if (!isNothingToDraw) drawCalls[1] += TerrainRenderer.water(renderPos);
         GammaCurve.apart(false);
         ci.cancel();
     }

@@ -12,71 +12,92 @@ import org.joml.Vector3d;
 import org.joml.Vector3f;
 
 /**
- * Per-thread meshing state, including a private copy of every scratch object
- * that BTA's block models keep in shared fields. {@link dev.kxnar.bta.threads.PerThreadState} hands them to BTA's code.
+ * What one thread needs to build meshes. Half of it are the objects that BTA's block models keep in static fields to
+ * use them again and again. With several threads each needs its own: {@link dev.kxnar.bta.threads.PerThreadState}
+ * exchanges the fields for these.
  */
 public final class MeshScratch {
-    /** Thrown on a worker when an answer would change the world. The section is built on the game thread. */
-    static final class GameThreadOnly extends RuntimeException {
-        GameThreadOnly() {
-            super("needs the game thread", null, false, false);
+    public final SectionMesher mesher = new SectionMesher();
+
+    // ---- The columns that the current section may be built from.
+
+    /** The column of the section and the ones around it, by z and then x. Null between two sections. */
+    private Chunk[] neighbours;
+
+    /** The chunk coordinates of the column in the middle. */
+    private int chunkX, chunkZ;
+
+    void begin(Chunk[] neighbours, int chunkX, int chunkZ) {
+        this.neighbours = neighbours;
+        this.chunkX = chunkX;
+        this.chunkZ = chunkZ;
+    }
+
+    void end() {
+        neighbours = null;
+    }
+
+    /** One of the columns that the calling thread builds a section from, or null if this is not one of them. */
+    public static Chunk column(ChunkPosc pos) {
+        var scratch = current();
+        if (scratch == null || scratch.neighbours == null) return null;
+        int x = pos.x() - scratch.chunkX + 1, z = pos.z() - scratch.chunkZ + 1;
+        return x < 0 || x > 2 || z < 0 || z > 2 ? null : scratch.neighbours[z * 3 + x];
+    }
+
+    /** Thrown on a worker if a model needs something that only the game thread may do. */
+    static final class NeedsGameThread extends RuntimeException {
+        private NeedsGameThread() {
+            // Without a stack trace, as this is no failure and can happen often.
+            super("this section has to be built on the game thread", null, false, false);
         }
     }
 
-    private static final GameThreadOnly DEFER = new GameThreadOnly();
+    private static final NeedsGameThread NEEDS_GAME_THREAD = new NeedsGameThread();
 
-    public static RuntimeException defer() {
-        return DEFER;
+    /** To be thrown on a worker. The game thread then builds the section instead. */
+    public static RuntimeException needsGameThread() {
+        return NEEDS_GAME_THREAD;
     }
 
-    public final RenderBlocks renderBlocks = new RenderBlocks();
-    public final LightingCache lightingCache = new LightingCache();
-    public final TilePos genericQuery = new TilePos(),
-            slabQuery = new TilePos(),
-            layerQuery = new TilePos(),
-            portalQuery = new TilePos();
-    public final Vector3d vertexPosition = new Vector3d();
-    public final Vector3f faceVector = new Vector3f();
-    public final Vector2f vertexUv = new Vector2f();
-    public final Vector3d fluidBr = new Vector3d(),
-            fluidBl = new Vector3d(),
-            fluidTr = new Vector3d(),
-            fluidA = new Vector3d(),
-            fluidB = new Vector3d(),
-            fluidNormal = new Vector3d();
-    public final Random modelRandom = new Random();
+    // ---- One of these for each thread.
 
-    public final SectionMesher mesher = new SectionMesher();
-    /** The nine columns around the section being built. */
-    Chunk[] near;
+    private static MeshScratch ofGameThread;
 
-    int cx, cz;
-
-    private static MeshScratch game;
-
-    /** The state of the calling thread, or null if it has never built a section. */
-    static MeshScratch current() {
-        Worker worker = Worker.current();
-        return worker == null ? game : (MeshScratch) worker.meshScratch;
+    static MeshScratch ofGameThread() {
+        if (ofGameThread == null) ofGameThread = new MeshScratch();
+        return ofGameThread;
     }
 
-    /** Call from a worker only. */
+    /** To be called on that worker only. */
     public static MeshScratch of(Worker worker) {
         var scratch = (MeshScratch) worker.meshScratch;
         if (scratch == null) worker.meshScratch = scratch = new MeshScratch();
         return scratch;
     }
 
-    static MeshScratch game() {
-        if (game == null) game = new MeshScratch();
-        return game;
+    /** That of the calling thread, or null if it has never built a section. */
+    static MeshScratch current() {
+        Worker worker = Worker.current();
+        return worker == null ? ofGameThread : (MeshScratch) worker.meshScratch;
     }
 
-    /** A column for a ChunkCache that is made during a build. */
-    public static Chunk column(ChunkPosc pos) {
-        MeshScratch scratch = current();
-        if (scratch == null || scratch.near == null) return null;
-        int dx = pos.x() - scratch.cx + 1, dz = pos.z() - scratch.cz + 1;
-        return dx < 0 || dx > 2 || dz < 0 || dz > 2 ? null : scratch.near[dz * 3 + dx];
-    }
+    // ---- In place of BTA's static fields.
+
+    public final RenderBlocks renderBlocks = new RenderBlocks();
+    public final LightingCache lightingCache = new LightingCache();
+    public final TilePos genericQuery = new TilePos();
+    public final TilePos slabQuery = new TilePos();
+    public final TilePos layerQuery = new TilePos();
+    public final TilePos portalQuery = new TilePos();
+    public final Vector3d vertexPosition = new Vector3d();
+    public final Vector3f faceVector = new Vector3f();
+    public final Vector2f vertexUv = new Vector2f();
+    public final Vector3d fluidBr = new Vector3d();
+    public final Vector3d fluidBl = new Vector3d();
+    public final Vector3d fluidTr = new Vector3d();
+    public final Vector3d fluidA = new Vector3d();
+    public final Vector3d fluidB = new Vector3d();
+    public final Vector3d fluidNormal = new Vector3d();
+    public final Random modelRandom = new Random();
 }

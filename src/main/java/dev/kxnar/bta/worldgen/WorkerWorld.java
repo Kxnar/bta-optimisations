@@ -185,7 +185,7 @@ public final class WorkerWorld extends World {
 
     private static boolean canFallTo(Chunk chunk, int x, int y, int z) {
         short[] blocks = chunk.getSection(y >> 4).blocks;
-        return blocks == null || BlockTraits.OVERWRITE[blocks[BlockCells.index(x, y, z)] & BlockCells.ID_MASK];
+        return blocks == null || BlockTraits.LETS_FALL[blocks[BlockCells.index(x, y, z)] & BlockCells.ID_MASK];
     }
 
     /** Takes the ticks that were kept. There are four numbers for each: x, y, z, and delay << 14 | id. */

@@ -1,120 +1,74 @@
 package bench;
 
 import java.lang.management.ManagementFactory;
-import java.lang.reflect.Field;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.stream.IntStream;
 
-/** What the game thread did in the slowest frames. Times include whatever a part calls. */
+/**
+ * What the game thread did in the slowest frames. The mixins in PartTimers call {@link #enter} and {@link #leave}. The
+ * time of a part includes that of the parts inside of it.
+ */
 public final class Parts {
     private Parts() {}
 
+    public enum Part {
+        TICK,
+        ENTITIES,
+        TILES,
+        WORLD,
+        SPAWN,
+        PENDING,
+        BLOCKS,
+        DISPLAY,
+        PARTICLES,
+        PICTURES,
+        LIGHT,
+        WINDOW,
+        DRAW,
+        SCENE,
+        HUD,
+        TOASTS,
+        GLOW,
+        SOUND,
+        MESHES,
+        /** The rest are parts of our mod: the slices of a tick, new columns, and drawing blocks with Vulkan. */
+        SLICE,
+        PUBLISH,
+        TERRAIN,
+        /** Garbage collection, which can happen in any other part. */
+        GC
+    }
+
     public static final boolean ON = Boolean.getBoolean("bench.parts");
-    public static final int TICK = 0,
-            PLAYER = 1,
-            ENTITIES = 2,
-            TILES = 3,
-            WORLD = 4,
-            SPAWN = 5,
-            PROVIDER = 6,
-            PENDING = 7,
-            BLOCKS = 8,
-            DISPLAY = 9,
-            PARTICLES = 10,
-            PICTURES = 11,
-            LIGHT = 12,
-            WINDOW = 13,
-            SCENE = 14,
-            HUD = 15,
-            SOUND = 16,
-            MESHES = 17,
-            GC = 18,
-            REST = 19,
-            FIRST = 20,
-            GLOW = 21,
-            TOASTS = 22,
-            DRAW = 23,
-            PUBLISH = 24,
-            TERRAIN = 25,
-            ENTRY = 26;
-    private static final String[] NAMES = {
-        "tick",
-        "player",
-        "entities",
-        "tiles",
-        "world",
-        "spawn",
-        "provider",
-        "pending",
-        "blocks",
-        "display",
-        "particles",
-        "pictures",
-        "light",
-        "window",
-        "scene",
-        "hud",
-        "sound",
-        "meshes",
-        "gc",
-        "rest",
-        "first",
-        "glow",
-        "toasts",
-        "draw",
-        "publish",
-        "terrain",
-        "entry"
-    };
-    private static final int N = NAMES.length;
-    private static final long[] since = new long[N], spent = new long[N];
-    private static long[] log = new long[N << 17];
-    private static long collected;
+    private static final int COUNT = Part.values().length;
+    /** How many of the slowest frames get a line of their own. */
+    private static final int WORST_FRAMES = 14;
 
-    public static void enter(int part) {
-        if (ON) since[part] = System.nanoTime();
+    private static final long[] enteredAt = new long[COUNT], spent = new long[COUNT];
+    /** The nanoseconds in each part, for one frame after the other. */
+    private static long[] log = new long[COUNT << 17];
+
+    private static long collectedBefore;
+
+    public static void enter(Part part) {
+        if (ON) enteredAt[part.ordinal()] = System.nanoTime();
     }
 
-    public static void leave(int part) {
-        if (ON) spent[part] += System.nanoTime() - since[part];
-    }
-
-    private static final long[] sliced = new long[2];
-    private static final Field[] SLICES = new Field[2];
-
-    static {
-        if (ON)
-            try {
-                var c = Class.forName("dev.kxnar.bta.pacing.TickSlicer");
-                SLICES[0] = c.getField("total");
-                SLICES[1] = c.getField("starts");
-            } catch (ReflectiveOperationException e) {
-            }
-    }
-
-    private static long slices(int i) {
-        try {
-            return SLICES[i] == null ? 0 : SLICES[i].getLong(null);
-        } catch (IllegalAccessException e) {
-            return 0;
-        }
+    public static void leave(Part part) {
+        if (ON) spent[part.ordinal()] += System.nanoTime() - enteredAt[part.ordinal()];
     }
 
     /** The frame with this number is over. */
-    static void frame(int n) {
+    static void frame(int number) {
         if (!ON) return;
-        long all = 0;
-        for (var gc : ManagementFactory.getGarbageCollectorMXBeans()) all += gc.getCollectionTime();
-        spent[GC] = (all - collected) * 1_000_000;
-        // Of a tick, what is done between frames, and how much of it at once after its start.
-        for (int i = 0; i < 2; i++) {
-            long now = slices(i);
-            spent[REST + i] = now - sliced[i];
-            sliced[i] = now;
-        }
-        collected = all;
-        if ((n + 1) * N > log.length) log = Arrays.copyOf(log, log.length * 2);
-        System.arraycopy(spent, 0, log, n * N, N);
+        long collected = 0;
+        for (var collector : ManagementFactory.getGarbageCollectorMXBeans()) collected += collector.getCollectionTime();
+        spent[Part.GC.ordinal()] = (collected - collectedBefore) * 1_000_000;
+        collectedBefore = collected;
+        if ((number + 1) * COUNT > log.length) log = Arrays.copyOf(log, log.length * 2);
+        System.arraycopy(spent, 0, log, number * COUNT, COUNT);
         Arrays.fill(spent, 0);
     }
 
@@ -122,49 +76,47 @@ public final class Parts {
         frame(0);
     }
 
-    static void report(String name, long[] times, int n, int state) {
-        if (!ON || n < 100) return;
-        Integer[] order = new Integer[n];
-        Arrays.setAll(order, i -> i);
-        Arrays.sort(order, (a, b) -> Long.compare(times[b], times[a]));
-        for (int i = 0; i < Math.min(n, 14); i++) {
-            line(name, "#" + order[i], times, new Integer[] {order[i]}, 1);
-            Sampler.report(name, state, order[i]);
-        }
-        line(name, "worst1%", times, order, Math.max(1, n / 100));
-        line(name, "worst5%", times, order, Math.max(1, n / 20));
-        line(name, "all", times, order, n);
-        var ticks = Arrays.stream(order)
-                .filter(i -> log[i * N] != 0)
-                .sorted((a, b) -> Long.compare(log[b * N], log[a * N]))
-                .toArray(Integer[]::new);
-        if (ticks.length == 0) return;
-        System.out.printf(
-                Locale.ROOT,
-                "BENCH parts %s ticks=%d p50=%.2f p95=%.2f max=%.2f%n",
-                name,
-                ticks.length,
-                log[ticks[ticks.length / 2] * N] / 1e6,
-                log[ticks[ticks.length / 20] * N] / 1e6,
-                log[ticks[0] * N] / 1e6);
-        line(name, "ticks", times, ticks, ticks.length);
+    private static long spent(int frame, Part part) {
+        return log[frame * COUNT + part.ordinal()];
     }
 
-    private static void line(String name, String which, long[] times, Integer[] order, int k) {
-        var out = new StringBuilder("BENCH parts " + name + " " + which);
-        double total = 0;
-        for (int i = 0; i < k; i++) total += times[order[i]];
-        out.append(String.format(Locale.ROOT, " frame=%.2f", total / k / 1e6));
-        if (k == 1) {
-            double at = 0;
-            for (int i = 0; i < order[0]; i++) at += times[i];
-            out.append(String.format(Locale.ROOT, " at=%.2f", at / 1e9));
+    static void print(String name, long[] lengths, int count, int step) {
+        if (!ON || count < 100) return;
+        int[] slowestFirst = sorted(count, Comparator.comparingLong(frame -> -lengths[frame]));
+        for (int i = 0; i < Math.min(count, WORST_FRAMES); i++) {
+            int frame = slowestFirst[i];
+            printMean(name, "#" + frame, lengths, new int[] {frame});
+            Sampler.print(name, step, frame);
         }
-        for (int p = 0; p < N; p++) {
-            double sum = 0;
-            for (int i = 0; i < k; i++) sum += log[order[i] * N + p];
-            if (sum / k >= 10_000) out.append(String.format(Locale.ROOT, " %s=%.2f", NAMES[p], sum / k / 1e6));
+        printMean(name, "worst1%", lengths, Arrays.copyOf(slowestFirst, Math.max(1, count / 100)));
+        printMean(name, "worst5%", lengths, Arrays.copyOf(slowestFirst, Math.max(1, count / 20)));
+        printMean(name, "all", lengths, slowestFirst);
+        int[] withTick =
+                IntStream.of(slowestFirst).filter(i -> spent(i, Part.TICK) > 0).toArray();
+        if (withTick.length > 0) printMean(name, "with a tick", lengths, withTick);
+    }
+
+    private static int[] sorted(int count, Comparator<Integer> order) {
+        return IntStream.range(0, count)
+                .boxed()
+                .sorted(order)
+                .mapToInt(Integer::intValue)
+                .toArray();
+    }
+
+    /** How long these frames took on average, and each part that took more than 0.01 ms. */
+    private static void printMean(String name, String which, long[] lengths, int[] frames) {
+        var line = new StringBuilder("BENCH parts " + name + " " + which);
+        double nanos = 0;
+        for (int frame : frames) nanos += lengths[frame];
+        line.append(String.format(Locale.ROOT, " frame=%.2f", nanos / frames.length / 1e6));
+        for (var part : Part.values()) {
+            double inPart = 0;
+            for (int frame : frames) inPart += spent(frame, part);
+            double millis = inPart / frames.length / 1e6;
+            if (millis >= 0.01)
+                line.append(String.format(Locale.ROOT, " %s=%.2f", part.name().toLowerCase(Locale.ROOT), millis));
         }
-        System.out.println(out);
+        System.out.println(line);
     }
 }

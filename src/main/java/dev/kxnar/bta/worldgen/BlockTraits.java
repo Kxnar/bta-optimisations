@@ -10,76 +10,75 @@ import net.minecraft.core.block.tag.BlockTags;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePosc;
 
-/** Block properties that worldgen asks for once per cell, by id. Built after registration is over. */
+/**
+ * What world generation needs to know about each block, as tables by block id. Asking the block itself takes several
+ * calls and lookups, and generation asks for most of the cells of a column. Made after all blocks are registered.
+ */
 final class BlockTraits {
     private BlockTraits() {}
 
-    /** Can be swapped for another such block by writing its id. Opaque to the height map and
-     * without a tile entity or a removal callback. */
-    static final boolean[] PLAIN = new boolean[BlockCells.ID_COUNT];
-    /** Does something when placed, as gravel does. */
-    static final boolean[] PLACED = new boolean[BlockCells.ID_COUNT];
-    /** Plain falling block whose onPlacedByWorld only schedules an update. */
-    static final boolean[] FALLS = new boolean[BlockCells.ID_COUNT];
-    /** Air or PLACE_OVERWRITES: a falling block can fall into this cell. */
-    static final boolean[] OVERWRITE = new boolean[BlockCells.ID_COUNT];
+    /**
+     * Can be exchanged for another such block by just writing its id: the height map stays the same, there is no tile
+     * entity, and the block does nothing when it is removed.
+     */
+    static final boolean[] IS_SWAPPABLE = new boolean[BlockCells.ID_COUNT];
+    /** Does something when it is placed, as gravel does. */
+    static final boolean[] REACTS_TO_PLACING = new boolean[BlockCells.ID_COUNT];
+    /** Has its own onChunkLoad. */
+    static final boolean[] REACTS_TO_LOADING = new boolean[BlockCells.ID_COUNT];
 
-    static final boolean[] CARVED = new boolean[BlockCells.ID_COUNT];
-    static final boolean[] SURFACE = new boolean[BlockCells.ID_COUNT];
-    /** Has its own onChunkLoad. Everything else can skip the visit. */
-    static final boolean[] REACTS = new boolean[BlockCells.ID_COUNT];
+    /** Falls exactly as BTA's falling blocks do. */
+    static final boolean[] FALLS = new boolean[BlockCells.ID_COUNT];
+    /** A falling block can take its place, as it can with air. */
+    static final boolean[] LETS_FALL = new boolean[BlockCells.ID_COUNT];
+
+    /** Caves cut through it. */
+    static final boolean[] IS_CARVED = new boolean[BlockCells.ID_COUNT];
+    /** Where a cave removes it, the ground below becomes the new surface. */
+    static final boolean[] IS_SURFACE = new boolean[BlockCells.ID_COUNT];
 
     static {
-        OVERWRITE[0] = true;
-        for (int id = 0; id < BlockCells.ID_COUNT && id < Blocks.blocksList.length; id++) {
+        LETS_FALL[0] = true;
+        int count = Math.min(BlockCells.ID_COUNT, Blocks.blocksList.length);
+        for (int id = 1; id < count; id++) {
             Block<?> block = Blocks.blocksList[id];
             if (block == null) continue;
-            CARVED[id] = Blocks.hasTag(id, BlockTags.CAVES_CUT_THROUGH);
-            SURFACE[id] = Blocks.hasTag(id, BlockTags.CAVE_GEN_REPLACES_SURFACE);
-            OVERWRITE[id] = id == 0 || Blocks.hasTag(id, BlockTags.PLACE_OVERWRITES);
-            FALLS[id] = block.getClass() == Block.class
-                    && block.getLogic() instanceof BlockLogicFallingBlock
-                    && inheritsFrom(
-                            block.getLogic(),
-                            BlockLogicFallingBlock.class,
-                            "onPlacedByWorld",
-                            World.class,
-                            TilePosc.class)
-                    && inheritsFrom(
-                            block.getLogic(),
-                            BlockLogicFallingBlock.class,
-                            "updateTick",
-                            World.class,
-                            TilePosc.class,
-                            Random.class,
-                            boolean.class);
-            REACTS[id] = !inherits(block, "onChunkLoad", World.class, TilePosc.class);
-            PLACED[id] = !inherits(block, "onPlacedByWorld", World.class, TilePosc.class);
-            PLAIN[id] = id != 0
-                    && Blocks.lightBlock[id] != 0
+            IS_CARVED[id] = Blocks.hasTag(id, BlockTags.CAVES_CUT_THROUGH);
+            IS_SURFACE[id] = Blocks.hasTag(id, BlockTags.CAVE_GEN_REPLACES_SURFACE);
+            LETS_FALL[id] = Blocks.hasTag(id, BlockTags.PLACE_OVERWRITES);
+            FALLS[id] = fallsAsUsual(block);
+            REACTS_TO_LOADING[id] = !doesNothing(block, "onChunkLoad", World.class, TilePosc.class);
+            REACTS_TO_PLACING[id] = !doesNothing(block, "onPlacedByWorld", World.class, TilePosc.class);
+            IS_SWAPPABLE[id] = Blocks.lightBlock[id] != 0
                     && !block.isEntityTile
-                    && inherits(block, "onRemoved", World.class, TilePosc.class, int.class);
+                    && doesNothing(block, "onRemoved", World.class, TilePosc.class, int.class);
         }
     }
 
-    static boolean anyReacts(short[] blocks) {
-        for (short cell : blocks) if (REACTS[cell & BlockCells.ID_MASK]) return true;
+    static boolean anyReactsToLoading(short[] blocks) {
+        for (short cell : blocks) if (REACTS_TO_LOADING[cell & BlockCells.ID_MASK]) return true;
         return false;
     }
 
-    private static boolean inheritsFrom(Object instance, Class<?> owner, String method, Class<?>... args) {
-        try {
-            return instance.getClass().getMethod(method, args).getDeclaringClass() == owner;
-        } catch (ReflectiveOperationException unknown) {
-            return false;
-        }
+    private static boolean fallsAsUsual(Block<?> block) {
+        var falling = BlockLogicFallingBlock.class;
+        return block.getClass() == Block.class
+                && block.getLogic() instanceof BlockLogicFallingBlock logic
+                && isDefinedBy(falling, logic, "onPlacedByWorld", World.class, TilePosc.class)
+                && isDefinedBy(falling, logic, "updateTick", World.class, TilePosc.class, Random.class, boolean.class);
     }
 
-    private static boolean inherits(Block<?> block, String method, Class<?>... args) {
+    /** Whether neither the block nor its logic overrides this method, which does nothing by default. */
+    private static boolean doesNothing(Block<?> block, String method, Class<?>... parameters) {
+        return isDefinedBy(Block.class, block, method, parameters)
+                && isDefinedBy(BlockLogic.class, block.getLogic(), method, parameters);
+    }
+
+    /** Whether calling this method runs the code of this class, and not that of a subclass. */
+    private static boolean isDefinedBy(Class<?> owner, Object object, String method, Class<?>... parameters) {
         try {
-            return block.getClass().getMethod(method, args).getDeclaringClass() == Block.class
-                    && block.getLogic().getClass().getMethod(method, args).getDeclaringClass() == BlockLogic.class;
-        } catch (ReflectiveOperationException unknown) {
+            return object.getClass().getMethod(method, parameters).getDeclaringClass() == owner;
+        } catch (ReflectiveOperationException e) {
             return false;
         }
     }

@@ -195,11 +195,11 @@ def run(args, enabled, source=None):
         flags.extend(['-Dfixture.jitProfile=true',
                       '-XX:StartFlightRecording=filename=render.jfr,settings=profile,dumponexit=true',
                       '-XX:+UnlockDiagnosticVMOptions','-XX:+LogCompilation','-XX:LogFile=render.xml',
-                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vulkan.DrawPipelines::draw',
-                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vulkan.DrawPipelines::descriptors',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::draw',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Pipeline::descriptors',
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.DrawCommands::prepare',
-                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vulkan.OpenGlOnVulkan$Data::expose',
-                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vulkan.VulkanDevice::reserve',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Commands$Data::expose',
+                      '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.vk.Device::reserve',
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.mesh.ResidentTerrain$Batch::draw',
                       '-XX:CompileCommand=PrintInlining,net.minecraft.client.render.RenderGlobal::cull',
                       '-XX:CompileCommand=PrintInlining,dev.kxnar.bta.ViewState::outside'])
@@ -464,7 +464,7 @@ def run(args, enabled, source=None):
             raise RuntimeError('Missing GPU uniform audit')
     if enabled and args.verify and not args.overworld:
         codec=game/'.mixin.out/class/paulscode/sound/codecs/CodecJOrbis.class'
-        if not codec.exists() or b'dev/kxnar/bta/audio/PcmPages' not in codec.read_bytes() or 'AUDIT PCM bytes=' not in output:
+        if not codec.exists() or b'dev/kxnar/bta/PcmPages' not in codec.read_bytes() or 'AUDIT PCM bytes=' not in output:
             raise RuntimeError('Missing decoder hooks')
     if args.packs and any('FIXTURE shader relink stock='+mode+' passes=64' not in output for mode in ('false','true')):
         raise RuntimeError('Shader reload test did not run')

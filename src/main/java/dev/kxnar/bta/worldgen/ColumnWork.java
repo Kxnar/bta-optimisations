@@ -315,7 +315,7 @@ final class ColumnWork {
         long bands = 0;
         for (int i = 0; i < SECTIONS; i++) {
             var section = chunk.getSection(i);
-            if (quiet && section.blocks != null) quiet = !BlockTraits.anyReacts(section.blocks);
+            if (quiet && section.blocks != null) quiet = !BlockTraits.anyReactsToLoading(section.blocks);
             if (section.getClass() != ChunkSection.class || section.yPosition != i || section.chunk != chunk)
                 bandsKnown = false;
             if (bandsKnown) bands |= (long) RandomTickBands.inSection(section.blocks, Blocks.shouldTick) << (i << 2);

@@ -23,124 +23,138 @@ import net.minecraft.core.world.save.LevelStorageDummy;
 import net.minecraft.core.world.settings.WorldConfiguration;
 
 /**
- * Generates, lights and meshes a few columns of a world that exists only in
- * memory while the title screen is up. Java runs new code in an interpreter
- * first and compiles it once it has been used a lot, which made the first
- * seconds of the first world the slowest. Nothing is saved or shown, and the
- * whole thing stops as soon as a real world opens.
+ * Generates, lights and meshes some columns of a world that exists only in memory, while the title screen is up. Java
+ * runs new code slowly at first and compiles it once it has been used a lot, so without this the first seconds in the
+ * first world are the slowest. Nothing is saved or shown, and it ends as soon as a real world opens.
  */
 public final class WarmUpWorld implements WorkerPool.Source {
-    private static final int REACH = Integer.getInteger("btaopt.rehearsal", 8);
-    private static final int CROWD = Math.max(1, WorkerPool.SIZE / 2);
-    private static WarmUpWorld running;
+    /** Render distance of this world. Less than 2 turns it off. */
+    private static final int RADIUS = Integer.getInteger("btaopt.rehearsal", 8);
 
-    private final Map<Long, Chunk> columns = new HashMap<>();
-    private final ArrayDeque<Chunk[]> ready = new ArrayDeque<>();
-    private ChunkPipeline pipeline;
+    private static final int MOST_WORKERS = Math.max(1, WorkerPool.SIZE / 2);
+    private static final int SECTIONS = 16;
+
+    /** That of this run of the game, or null if there has been none. */
+    private static WarmUpWorld instance;
+
     private World world;
-    private int busy, left = (2 * REACH - 1) * (2 * REACH - 1);
-    private volatile boolean over;
-    private boolean started;
+    private ChunkPipeline pipeline;
+    private boolean isOpen;
+    private volatile boolean isOver;
 
-    /** Called when the game has finished starting. */
+    // The rest is guarded by this object.
+    private int workersBusy;
+    /** Columns that are finished except for their meshes. */
+    private final Map<Long, Chunk> columns = new HashMap<>();
+    /** Columns to mesh, each with the ones around it, by z and then x. */
+    private final ArrayDeque<Chunk[]> toMesh = new ArrayDeque<>();
+    /** The outermost columns have too few neighbours for a mesh. */
+    private int columnsUnmeshed = (2 * RADIUS - 1) * (2 * RADIUS - 1);
+
+    /** To be called when the game has finished starting. */
     public static void begin() {
-        // Links a hundred lambdas, otherwise in the tick that has the first particle.
+        // Loading this class takes long enough to see when the first particle does it.
         ParticleDispatcher.getInstance();
-        // Without our chunk pipeline there is nothing to rehearse.
-        if (REACH < 2 || running != null || !WorldHooks.class.isAssignableFrom(World.class)) return;
-        running = new WarmUpWorld();
+        boolean isOurWorldCodeOn = WorldHooks.class.isAssignableFrom(World.class);
+        if (RADIUS < 2 || instance != null || !isOurWorldCodeOn) return;
+        instance = new WarmUpWorld();
         ChunkMemoryPool.startFilling();
-        WorkerPool.join(running);
+        WorkerPool.join(instance);
     }
 
-    /** A real world is about to be made. */
+    /** To be called before a real world is made. */
     public static void end() {
-        var r = running;
-        if (r != null && !r.over) r.finish();
+        if (instance != null && !instance.isOver) instance.finish();
     }
 
     private void finish() {
-        over = true;
+        isOver = true;
         WorkerPool.leave(this);
-        // World construction is not safe on two threads, so wait for that part.
+        // If a worker is still opening this world, wait for it: making two worlds at once is not safe.
         synchronized (WorkerWorld.class) {
         }
-        ChunkPipeline p;
         synchronized (this) {
-            p = pipeline;
             columns.clear();
-            ready.clear();
+            toMesh.clear();
         }
-        if (p != null) p.abandon();
+        if (pipeline != null) pipeline.abandon();
     }
 
     @Override
-    public boolean work(Worker worker, int kind) {
-        // Behind everything that a real world asks for.
-        if (kind != WorkerPool.IDLE || over) return false;
-        Chunk[] near;
+    public boolean work(Worker worker, int priority) {
+        if (priority != WorkerPool.IDLE || isOver) return false;
+        Chunk[] nextToMesh;
         synchronized (this) {
-            if (busy >= (started ? CROWD : 1)) return false;
-            busy++;
-            near = ready.poll();
+            if (workersBusy >= (isOpen ? MOST_WORKERS : 1)) return false;
+            workersBusy++;
+            nextToMesh = toMesh.poll();
         }
         try {
-            if (!started) open();
-            else if (near != null) mesh(worker, near);
+            if (!isOpen) open();
+            else if (nextToMesh != null) mesh(worker, nextToMesh);
             else if (!pipeline.work(worker, WorkerPool.NORMAL)) return false;
-            else collect();
+            else collectColumns();
             return true;
         } catch (Throwable failure) {
-            // It only exists to save time. The real world reports real problems.
-            System.getLogger("BTA Optimisations").log(System.Logger.Level.DEBUG, "Rehearsal stopped", failure);
+            // This only exists to save time. If there is a real problem, the real world will report it.
+            System.getLogger("BTA Optimisations").log(System.Logger.Level.DEBUG, "The warm-up stopped", failure);
             finish();
             return true;
         } finally {
-            boolean done;
+            boolean isDone;
             synchronized (this) {
-                busy--;
-                done = left <= 0 && ready.isEmpty();
+                workersBusy--;
+                isDone = columnsUnmeshed <= 0 && toMesh.isEmpty();
             }
-            if (done && !over) finish();
-            else WorkerPool.wake();
+            if (!isDone) WorkerPool.wake();
+            else if (!isOver) finish();
         }
     }
 
     private void open() {
         synchronized (WorkerWorld.class) {
-            if (over) return;
-            var config = new WorldConfiguration();
-            config.setWorldName("Rehearsal");
-            config.setNumericSeed(1);
-            world = new Stage(config);
-            pipeline = ChunkPipeline.offstage(world, REACH);
-            started = true;
+            if (isOver) return;
+            var settings = new WorldConfiguration();
+            settings.setWorldName("Warm-up");
+            settings.setNumericSeed(1);
+            world = new WorldInMemory(settings);
+            pipeline = ChunkPipeline.forWarmUp(world, RADIUS);
+            isOpen = true;
         }
     }
 
-    private synchronized void collect() {
+    /** Takes over the columns that are finished, and finds out which can be meshed now. */
+    private synchronized void collectColumns() {
         for (Column column; (column = pipeline.takeFinished()) != null; ) {
-            Chunk chunk = column.chunk();
+            var chunk = column.chunk();
             columns.put(key(chunk.pos.x, chunk.pos.z), chunk);
-            for (int dz = -1; dz <= 1; dz++)
-                for (int dx = -1; dx <= 1; dx++) {
-                    var near = new Chunk[9];
-                    int found = 0;
-                    for (int i = 0; i < 9; i++) {
-                        near[i] = columns.get(key(chunk.pos.x + dx + i % 3 - 1, chunk.pos.z + dz + i / 3 - 1));
-                        if (near[i] != null) found++;
-                    }
-                    if (found == 9) ready.add(near);
+            for (int z = chunk.pos.z - 1; z <= chunk.pos.z + 1; z++) {
+                for (int x = chunk.pos.x - 1; x <= chunk.pos.x + 1; x++) {
+                    var around = columnsAround(x, z);
+                    if (around != null) toMesh.add(around);
                 }
+            }
         }
     }
 
-    private void mesh(Worker worker, Chunk[] near) {
+    /** Nine columns, or null if one of them is missing. */
+    private Chunk[] columnsAround(int x, int z) {
+        var around = new Chunk[9];
+        for (int i = 0; i < 9; i++) {
+            around[i] = columns.get(key(x + i % 3 - 1, z + i / 3 - 1));
+            if (around[i] == null) return null;
+        }
+        return around;
+    }
+
+    private void mesh(Worker worker, Chunk[] columnsAround) {
         var scratch = MeshScratch.of(worker);
-        for (int y = 0; y < 16 && !over; y++)
-            scratch.mesher.build(scratch, world, near, near[4].pos.x << 4, y << 4, near[4].pos.z << 4, true);
+        var position = columnsAround[4].pos;
+        for (int y = 0; y < SECTIONS && !isOver; y++) {
+            scratch.mesher.build(scratch, world, columnsAround, position.x << 4, y << 4, position.z << 4, true);
+        }
         synchronized (this) {
-            left--;
+            columnsUnmeshed--;
         }
     }
 
@@ -148,15 +162,15 @@ public final class WarmUpWorld implements WorkerPool.Source {
         return (long) x << 32 | z & 0xffffffffL;
     }
 
-    /** Has the default settings, no storage and no resident columns. */
-    private static final class Stage extends World {
-        Stage(WorldConfiguration config) {
+    /** An overworld with the default settings and no save folder. */
+    private static final class WorldInMemory extends World {
+        WorldInMemory(WorldConfiguration settings) {
             super(
                     Dimension.OVERWORLD,
                     new LevelStorageDummy(),
-                    config,
-                    new LevelData(config),
-                    new DimensionData(Dimension.OVERWORLD, config));
+                    settings,
+                    new LevelData(settings),
+                    new DimensionData(Dimension.OVERWORLD, settings));
         }
 
         @Override

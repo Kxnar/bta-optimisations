@@ -1,21 +1,17 @@
 package fixture;
 
-import java.util.IdentityHashMap;
-import java.util.Map;
+import java.util.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.entity.EntityItem;
 import net.minecraft.core.util.helper.DyeColor;
-import net.minecraft.core.world.Dimension;
-import net.minecraft.core.world.PortalHandler;
-import net.minecraft.core.world.World;
+import net.minecraft.core.world.*;
 import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 
 final class PortalCheck {
     private record Original(short[] blocks, ChunkUnsignedByteArray data) {}
-
-    private final Map<ChunkSection, Original> saved = new IdentityHashMap<>();
+    private final Map<ChunkSection,Original> saved = new IdentityHashMap<>();
     private final PortalHandler handler = new PortalHandler();
     private final World world;
     private final EntityItem entity;
@@ -26,14 +22,14 @@ final class PortalCheck {
     }
 
     private void column(int x, int y, int z, int id, DyeColor color) {
-        for (int i = y; i < y + 3; ++i) {
-            var section = world.getChunkFromBlockCoords(x, z).getSection(i >> 4);
+        for (int i = y; i < y+3; ++i) {
+            var section = world.getChunkFromBlockCoords(x,z).getSection(i >> 4);
             if (!saved.containsKey(section)) {
                 saved.put(section, new Original(section.blocks, section.data));
                 section.blocks = section.blocks == null ? new short[4096] : section.blocks.clone();
                 section.data = null;
             }
-            section.blocks[((i & 15) << 8) | ((z & 15) << 4) | (x & 15)] = (short) (0xc000 | id);
+            section.blocks[((i & 15) << 8) | ((z & 15) << 4) | (x & 15)] = (short)(0xc000 | id);
             section.setData(x & 15, i & 15, z & 15, 8 | color.blockMeta << 4);
         }
     }
@@ -54,8 +50,8 @@ final class PortalCheck {
         return handler.attemptToTeleportToClosestPortal(world, entity, color, from, to);
     }
 
-    static void verify(Minecraft minecraft, boolean timed) throws Exception {
-        var probe = new PortalCheck(minecraft.currentWorld);
+    static void verify(Minecraft mc, boolean timed) throws Exception {
+        var probe = new PortalCheck(mc.currentWorld);
         var data = new Checks();
         try {
             int id = Blocks.PORTAL_NETHER.id();
@@ -70,7 +66,7 @@ final class PortalCheck {
                 var e = probe.entity;
                 if (n == 0 && e.x > 0 || n == 3 && e.x < 0) throw new AssertionError("portal tie or filter");
                 data.data.writeBoolean(found);
-                for (double value : new double[] {e.x, e.y, e.z, e.xd, e.yd, e.zd, e.xRot, e.yRot})
+                for (double value : new double[]{e.x,e.y,e.z,e.xd,e.yd,e.zd,e.xRot,e.yRot})
                     data.data.writeLong(Double.doubleToRawLongBits(value));
             }
             data.report("portals-7");
@@ -78,7 +74,7 @@ final class PortalCheck {
                 for (int pass = 0; pass < 4; pass++) {
                     long start = System.nanoTime();
                     int successes = 0;
-                    for (int i = 0; i < 28; i++) if (probe.find(i % 7)) successes++;
+                    for (int i = 0; i < 28; i++) if (probe.find(i%7)) successes++;
                     long time = System.nanoTime() - start;
                     if (successes != 24) throw new AssertionError("portal trial");
                     System.out.println("PORTALS " + pass + " " + time);

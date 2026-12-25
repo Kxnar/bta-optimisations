@@ -1,6 +1,7 @@
 /*
  * ./gradlew build         compile, test, and make build/libs/bta-optimisations-VERSION.jar
  * ./gradlew test --tests '*LightUpdateStack*'
+ * ./gradlew testGame      play by itself for a few minutes and compare everything with BTA
  * ./gradlew runGame       play with the mod in run/ (add --debug-jvm to attach a debugger to port 5005)
  * ./gradlew installMod    build, then update every Prism instance that already has the mod
  * ./gradlew spotlessApply format the code
@@ -222,6 +223,14 @@ def testTools = tasks.register('testTools', Exec) {
     workingDir 'tools'
     environment 'PYTHONDONTWRITEBYTECODE', '1'
     commandLine windows ? 'python' : 'python3', '-m', 'unittest', 'discover', '-s', 'tests'
+}
+
+tasks.register('testGame', Exec) {
+    description = 'Plays the game by itself and checks that everything is the same as in BTA. See tools/check.py.'
+    dependsOn jar, benchJar, describeGame
+    workingDir 'tools'
+    environment 'BENCH_IS_BUILT', 'yes'
+    commandLine windows ? 'python' : 'python3', 'check.py'
 }
 
 check.dependsOn testTools, tasks.named('compileBenchJava')

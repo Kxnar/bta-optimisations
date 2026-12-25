@@ -1,5 +1,7 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.startup.RendererChoice;
+
 /** One column of the {@link SectionGrid}, and which of its sections need a new mesh. Only the game thread uses it. */
 final class MeshColumn {
     /** The slot of its lowest section, which never changes. */

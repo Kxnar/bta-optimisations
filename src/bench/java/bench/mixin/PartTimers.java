@@ -1,6 +1,8 @@
 package bench.mixin;
 
-import static bench.Parts.*;
+import static bench.Parts.Part.*;
+import static bench.Parts.enter;
+import static bench.Parts.leave;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -23,18 +25,15 @@ import net.minecraft.core.world.config.spawning.SpawnerConfig;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Mixin;
 
-/** Clocks around the parts of a frame, for {@link bench.Parts}. */
-abstract class Timed {
+/** Measures the parts of a frame for {@link bench.Parts}. */
+abstract class PartTimers {
     @Mixin(value = Minecraft.class, remap = false)
     abstract static class Game {
         @WrapMethod(method = "runTick")
         private void bench$tick(Operation<Void> run) {
             enter(TICK);
-            try {
-                run.call();
-            } finally {
-                leave(TICK);
-            }
+            run.call();
+            leave(TICK);
         }
     }
 
@@ -156,6 +155,16 @@ abstract class Timed {
         }
     }
 
+    @Mixin(targets = "dev.kxnar.bta.pacing.TickSlicer", remap = false)
+    abstract static class Slices {
+        @WrapMethod(method = "slice")
+        private static void bench$slice(float partialTicks, float ticksPerSecond, Operation<Void> run) {
+            enter(SLICE);
+            run.call(partialTicks, ticksPerSecond);
+            leave(SLICE);
+        }
+    }
+
     @Mixin(targets = "dev.kxnar.bta.world.ChunkStreamer", remap = false)
     abstract static class Publish {
         @WrapMethod(method = "frame")
@@ -174,16 +183,6 @@ abstract class Timed {
             int n = run.call(world, eye);
             leave(TERRAIN);
             return n;
-        }
-    }
-
-    @Mixin(targets = "dev.kxnar.bta.vulkan.GameFrame", remap = false)
-    abstract static class Entry {
-        @WrapMethod(method = "hand")
-        private void bench$hand(float t, Operation<Void> run) {
-            enter(ENTRY);
-            run.call(t);
-            leave(ENTRY);
         }
     }
 
