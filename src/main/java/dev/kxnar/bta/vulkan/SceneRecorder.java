@@ -2,7 +2,7 @@ package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.pipelines;
-import static dev.kxnar.bta.vulkan.VulkanRenderer.terrain;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.vulkan.KHRPushDescriptor.vkCmdPushDescriptorSetKHR;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.function.Consumer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkClearAttachment;
 import org.lwjgl.vulkan.VkClearRect;
@@ -53,7 +54,7 @@ final class SceneRecorder {
     void start() {
         if (!SECOND_THREAD) return;
         thread = HelperThread.create("BTA Vulkan recorder");
-        gpu.cleanup.push(thread::shutdown);
+        gpu.whenClosed(thread::shutdown);
     }
 
     private void add(Command command) {
@@ -69,7 +70,7 @@ final class SceneRecorder {
         if (thread == null) return;
         recording.join();
         var group = commands;
-        var to = gpu.cmd;
+        var to = submissions.commands();
         commands = new ArrayList<>(group.size());
         draws = 0;
         recording = CompletableFuture.runAsync(() -> record(group, to), thread);
@@ -87,7 +88,7 @@ final class SceneRecorder {
     /** Returns once everything is in the command buffer, except for what was set aside. */
     void finish() {
         recording.join();
-        record(commands, gpu.cmd);
+        record(commands, submissions.commands());
         commands.clear();
         draws = 0;
     }
@@ -220,15 +221,16 @@ final class SceneRecorder {
 
     /** Draws a list of VkDrawIndexedIndirectCommand. */
     void drawList(long buffer, long offset, int count) {
-        addDraw((to, stack) -> vkCmdDrawIndexedIndirect(to, buffer, offset, count, DRAW_COMMAND_BYTES));
+        addDraw((to, stack) -> vkCmdDrawIndexedIndirect(to, buffer, offset, count, DrawList.BYTES));
     }
 
-    static final int DRAW_COMMAND_BYTES = 20;
-
-    /** Has {@link TerrainRenderer#record} find and draw the terrain. That takes a while, so it begins at once. */
-    void terrain(int pass) {
-        addDraw((to, stack) -> terrain.record(to, pass));
-        if (pass == TerrainRenderer.SOLID && !aside) handOver();
+    /**
+     * Draws terrain in some way.
+     * @param takesLong whether to begin at once, and not wait for more draws
+     */
+    void terrain(Consumer<VkCommandBuffer> draw, boolean takesLong) {
+        addDraw((to, stack) -> draw.accept(to));
+        if (takesLong && !aside) handOver();
     }
 
     /**

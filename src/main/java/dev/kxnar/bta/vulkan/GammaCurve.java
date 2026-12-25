@@ -2,7 +2,6 @@ package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.PROFILE;
-import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static org.lwjgl.opengl.GL11.*;
 
 import dev.kxnar.bta.mesh.RendererChoice;
@@ -13,7 +12,7 @@ import java.util.Map;
  * colours=fast.
  *
  * <p>The window then holds colours after the curve. A draw that replaces pixels only has to put its own colour through
- * it. One that blends has to read the pixel below, take it back through the curve and blend in the shader. That only
+ * it, in passes.glsl. One that blends has to read the pixel below, take it back through the curve and blend in the shader. That only
  * works for draws whose own faces do not overlap, and costs time, so there must be few of them. A frame that does not
  * suit uses BTA's pass, and so do the frames after it for a while.
  */
@@ -24,7 +23,10 @@ public final class GammaCurve {
     static final int NONE = 0, PLAIN = 1, READ = 2;
 
     static final String EXTENSION = "VK_KHR_dynamic_rendering_local_read";
-    /** VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR, which is newer than LWJGL's bindings. */
+    // LWJGL's bindings are older than these.
+    /** VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_LOCAL_READ_FEATURES_KHR */
+    static final int FEATURE_TYPE = 1000232000;
+    /** VK_IMAGE_LAYOUT_RENDERING_LOCAL_READ_KHR */
     static final int LAYOUT = 1000232000;
 
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.curve");
@@ -62,7 +64,7 @@ public final class GammaCurve {
         var window = VulkanWindow.target();
         if (!window.isWindow()) return false;
         // The image needs another layout for this.
-        if (gpu.rendering && gpu.color == window.color) gpu.endPass();
+        if (RenderPasses.drawsTo(window.color)) RenderPasses.end();
         float next = 1.5f - gamma;
         if (next != power) {
             power = next;
@@ -216,52 +218,6 @@ public final class GammaCurve {
         }
         return true;
     }
-
-    // ---- For the fragment shaders.
-
-    /** Members of the push constants, see {@link ShaderBindings}. */
-    static final String CONSTANTS = "layout(offset=8) vec2 btaPower; layout(offset=16) vec4 btaGrade[3];";
-
-    /** Goes after the declaration of FragColor. The shader has to call btaFinish() last. */
-    static final String CODE = """
-
-        layout(constant_id=1) const int btaCurve=0;
-        #ifdef BTA_READ
-        layout(input_attachment_index=0,binding=14) uniform subpassInput btaUnder;
-        layout(constant_id=2) const int btaSource=1;
-        layout(constant_id=3) const int btaTarget=0;
-        layout(constant_id=4) const int btaSkip=0;
-        // OpenGL's blend factors.
-        vec4 btaFactor(int f,vec4 s,vec4 d) {
-            switch (f) {
-                case 0: return vec4(0.0);
-                case 768: return s;
-                case 769: return 1.0-s;
-                case 770: return vec4(s.a);
-                case 771: return vec4(1.0-s.a);
-                case 772: return vec4(d.a);
-                case 773: return vec4(1.0-d.a);
-                case 774: return d;
-                case 775: return 1.0-d;
-                case 776: return vec4(vec3(min(s.a,1.0-d.a)),1.0);
-                default: return vec4(1.0);
-            }
-        }
-        #endif
-        // BTA's first pass would have stored bytes.
-        vec3 btaBytes(vec3 c) { return floor(clamp(c,0.0,1.0)*255.0+0.5)*(1.0/255.0); }
-        void btaFinish() {
-            if (btaCurve==0) return;
-        #ifdef BTA_READ
-            vec4 s=clamp(FragColor,0.0,1.0),d=subpassLoad(btaUnder);
-            // It would only put back what an earlier face of this draw has covered.
-            if (btaSkip!=0 && s.a==0.0) discard;
-            d.rgb=btaBytes(pow(d.rgb,vec3(btaPower.y)));
-            FragColor=s*btaFactor(btaSource,s,d)+d*btaFactor(btaTarget,s,d);
-        #endif
-            FragColor.rgb=pow(btaBytes(FragColor.rgb),vec3(btaPower.x));
-        }
-        """;
 
     /** The variant of a fragment stage for {@link #READ}. */
     static String reading(String source) {

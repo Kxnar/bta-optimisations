@@ -123,8 +123,8 @@ public record PipelineState(
                 .build();
     }
 
-    /** Boxes for {@link OcclusionProbe}, which test depth and leave no trace in the image. */
-    static PipelineState occlusionProbe(int colorFormat, int depthFormat) {
+    /** Boxes for {@link OcclusionTests}, which test depth and leave no trace in the image. */
+    static PipelineState occlusionTest(int colorFormat, int depthFormat) {
         return into(colorFormat, depthFormat)
                 .frontFace(0)
                 .withoutDepthWrite()

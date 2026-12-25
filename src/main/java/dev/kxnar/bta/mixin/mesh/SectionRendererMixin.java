@@ -65,7 +65,7 @@ abstract class SectionRendererMixin extends ChunkRenderer implements MeshSchedul
         if (packet == null) return;
         emptyBitSet &= ~(1 << pass);
         // With Vulkan, TerrainRenderer draws it.
-        if (!packet.raw) return;
+        if (RendererChoice.DIRECT) return;
         var list = terrainRenderer.getOrCreateRenderList((ChunkRendererMultiDraw) (Object) this, pass);
         renderListEntries[pass] = (VertexBuffer.Entry<TessellatorTerrainImpl.TerrainVertexConfig>)
                 ((MeshPacketTarget) list).btaopt$add(packet, visible);

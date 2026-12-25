@@ -1,5 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
+
 import dev.kxnar.bta.cache.CacheFile;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -43,8 +45,8 @@ public final class PipelineHistory {
         open = true;
         if (OFF) return;
         // A state may only be possible with what this device has.
-        String device = VulkanDevice.gpu.name + "/" + VulkanDevice.gpu.local + VulkanDevice.gpu.bounds
-                + VulkanDevice.gpu.probes + VulkanDevice.gpu.logic;
+        String device = gpu.name + "/" + gpu.canReadTarget + gpu.hasDepthBounds + gpu.fragmentsCanStore
+                + gpu.hasLogicOperations;
         file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-3", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
         if (page != null) known.addAll(read(page));

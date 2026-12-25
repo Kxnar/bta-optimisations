@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL11.GL_FLOAT;
 
 import java.nio.ByteBuffer;
@@ -16,7 +17,7 @@ final class OpenGlBuffer {
     /** Bytes that the game has put into it. */
     int size;
     /** The buffer on the GPU, or null. */
-    VulkanDevice.Buffer storage;
+    GpuBuffer storage;
     /** What the game has put into it, or null if only {@link #storage} has it. */
     ByteBuffer contents;
 
@@ -59,14 +60,14 @@ final class OpenGlBuffer {
     }
 
     private void dropContents() {
-        if (fromPool && contents != null) pool.release(contents);
+        if (fromPool && contents != null) pool.give(contents);
         contents = null;
         fromPool = false;
         changed();
     }
 
     void free() {
-        if (storage != null) gpu.slot.retired.add(storage::free);
+        if (storage != null) submissions.whenDone(storage::free);
         storage = null;
         storedStride = 0;
         awaitsLayout = false;
@@ -79,20 +80,22 @@ final class OpenGlBuffer {
      * @return the offset in the upload buffer
      */
     int upload(int from, int length, int stride) {
-        if (uploadedIn == gpu.sent && uploadedStride == stride && uploadedFrom == from && uploadedLength == length)
-            return uploadedAt;
+        if (uploadedIn == submissions.number()
+                && uploadedStride == stride
+                && uploadedFrom == from
+                && uploadedLength == length) return uploadedAt;
         int aligned = align(stride);
         if (stride == aligned) {
-            uploadedAt = gpu.reserve(length, stride == 0 ? gpu.alignment : 16);
-            gpu.slot.arena.mapped.put(uploadedAt, contents, from, length);
+            uploadedAt = submissions.reserve(length, stride == 0 ? gpu.uniformAlignment : 16);
+            submissions.data().put(uploadedAt, contents, from, length);
         } else {
             need(length % stride == 0, "partial vertex " + stride + "/" + length);
-            uploadedAt = gpu.reserve(length / stride * aligned, 16);
+            uploadedAt = submissions.reserve(length / stride * aligned, 16);
             for (int source = from, to = uploadedAt; source < from + length; source += stride, to += aligned) {
                 copyVertex(source, to, stride);
             }
         }
-        uploadedIn = gpu.sent;
+        uploadedIn = submissions.number();
         uploadedStride = stride;
         uploadedFrom = from;
         uploadedLength = length;
@@ -100,7 +103,7 @@ final class OpenGlBuffer {
     }
 
     private void copyVertex(int from, int to, int stride) {
-        ByteBuffer out = gpu.slot.arena.mapped;
+        ByteBuffer out = submissions.data();
         int i = 0;
         for (; i + Long.BYTES <= stride; i += Long.BYTES) out.putLong(to + i, contents.getLong(from + i));
         for (; i < stride; i++) out.put(to + i, contents.get(from + i));
@@ -124,8 +127,8 @@ final class OpenGlBuffer {
     void store(int stride) {
         need(size > 0 && size % stride == 0, "partial static mesh " + size + "/" + stride);
         int from = upload(0, size, stride), aligned = align(stride), length = size / stride * aligned;
-        storage = gpu.buffer(length, false);
-        BufferCopies.add(gpu.slot.arena.id, storage.id, from, 0, length);
+        storage = gpu.memory.createLocal(length);
+        BufferCopies.add(submissions.uploads().id, storage.id, from, 0, length);
         storedStride = aligned;
         awaitsLayout = false;
         dropContents();

@@ -3,6 +3,7 @@ package dev.kxnar.bta.vulkan;
 import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.recorder;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.white;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -45,11 +46,11 @@ final class BoundState {
 
     /** Has to come before the first of the other methods for each draw. */
     void startDraw() {
-        if (submission != gpu.sent) forget();
+        if (submission != submissions.number()) forget();
     }
 
     void forget() {
-        submission = gpu.sent;
+        submission = submissions.number();
         pipeline = 0;
         Arrays.fill(vertexBuffers, 0);
         Arrays.fill(valuesAt, UNKNOWN);
@@ -75,7 +76,7 @@ final class BoundState {
         for (int rest = locations; rest != 0; rest &= rest - 1) {
             int location = Integer.numberOfTrailingZeros(rest);
             var attribute = array.attributes[location];
-            long buffer = gpu.slot.arena.id, offset;
+            long buffer = submissions.uploads().id, offset;
             if (!attribute.enabled) offset = value(location);
             else {
                 offset = OpenGlBuffer.alignedOffset(attribute.offset, attribute.stride, attribute.type);
@@ -104,10 +105,10 @@ final class BoundState {
     private int value(int location) {
         float[] value = attributeValues[location];
         if (valuesAt[location] == UNKNOWN || !Arrays.equals(values[location], value)) {
-            valuesAt[location] = gpu.reserve(16, 16);
+            valuesAt[location] = submissions.reserve(16, 16);
             for (int i = 0; i < 4; i++) {
                 values[location][i] = value[i];
-                gpu.slot.arena.mapped.putFloat(valuesAt[location] + i * Float.BYTES, value[i]);
+                submissions.data().putFloat(valuesAt[location] + i * Float.BYTES, value[i]);
             }
         }
         return valuesAt[location];
@@ -140,7 +141,7 @@ final class BoundState {
         if (uniformsAt[number] == at && uniformLengths[number] == size) return;
         uniformsAt[number] = at;
         uniformLengths[number] = size;
-        changed.add(new BufferBinding(number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, gpu.slot.arena.id, at, size));
+        changed.add(new BufferBinding(number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, submissions.uploads().id, at, size));
     }
 
     private void texture(List<Binding> changed, int number, int unit, RenderTarget target) {

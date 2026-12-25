@@ -4,7 +4,7 @@ package dev.kxnar.bta.vulkan;
  * Bits of {@link PipelineState#features}. They become specialisation constants of the fragment shader, so the driver
  * compiles a version without the branches that are not needed.
  *
- * <p>Bits 0 and 1 hold a mode of {@link ColourGrade}, and bits 2 and 3 one of {@link GammaCurve}.
+ * <p>Bits 0 and 1 hold a mode of {@link ColourGrade}, bits 2 and 3 one of {@link GammaCurve}, and bits 8 and 9 the fog.
  */
 final class ShaderFeatures {
     private ShaderFeatures() {}
@@ -20,16 +20,8 @@ final class ShaderFeatures {
     static final int QUAD_FLAGS = 1 << 6;
     /** The block texture alone decides whether a pixel is transparent. */
     static final int ALPHA_FROM_TEXTURE = 1 << 7;
-    /** Some quads cover several blocks and repeat their texture. Only with greedy=true. */
-    static final int MERGED_QUADS = 1 << 8;
-    /** The block atlas has mipmaps. Only matters for merged quads. */
-    static final int ATLAS_MIPMAPS = 1 << 9;
-    /** The lightmap applies at full strength. */
-    static final int FULL_LIGHTMAP = 1 << 10;
 
-    private static final int FOG_SHIFT = 11;
-    /** The shader reads the fog mode from its parameters. */
-    private static final int FOG_FROM_PARAMETERS = 3;
+    private static final int FOG_SHIFT = 8;
 
     static int gamma(int mode) {
         return mode << GAMMA_SHIFT;
@@ -43,15 +35,12 @@ final class ShaderFeatures {
         return features & MODE_MASK;
     }
 
-    /** The bits that the terrain shader reads as btaFast, from {@link #QUAD_FLAGS} up. */
-    static int terrainBits(int features) {
-        return features >> 6 & 127;
+    /** @param mode the ordinal of BTA's FogManager.FogState.Mode */
+    static int fog(int mode) {
+        return mode << FOG_SHIFT;
     }
 
-    /** The fog and lightmap that {@link TerrainShaders} found in the game's current state. */
-    static int currentLighting() {
-        int mode = TerrainShaders.fogMode;
-        int fog = mode >= 0 && mode <= 2 ? mode : FOG_FROM_PARAMETERS;
-        return fog << FOG_SHIFT | (TerrainShaders.fullLight ? FULL_LIGHTMAP : 0);
+    static int fogMode(int features) {
+        return features >> FOG_SHIFT & MODE_MASK;
     }
 }

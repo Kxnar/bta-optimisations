@@ -46,7 +46,7 @@ abstract class DebugHudMixin {
             slice = @Slice(from = @At(value = "CONSTANT", args = "stringValue= T: ")),
             require = 0)
     private int opt$total(int none) {
-        return VisibleSections.MAIN.stored();
+        return VisibleSections.MAIN.packets();
     }
 
     /** The third is that of the sections that are ready to be drawn. */
@@ -60,6 +60,6 @@ abstract class DebugHudMixin {
             slice = @Slice(from = @At(value = "CONSTANT", args = "stringValue= T: ")),
             require = 0)
     private int opt$ready(int none) {
-        return VisibleSections.MAIN.stored();
+        return VisibleSections.MAIN.packets();
     }
 }

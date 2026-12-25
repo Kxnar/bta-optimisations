@@ -10,6 +10,7 @@ import java.nio.ByteBuffer;
 final class VulkanRenderer {
     private VulkanRenderer() {}
 
+    static final Submissions submissions = new Submissions();
     static final SceneRecorder recorder = new SceneRecorder();
     static final PipelineLibrary pipelines = new PipelineLibrary();
     static final DrawCalls draws = new DrawCalls();
@@ -19,14 +20,14 @@ final class VulkanRenderer {
     static final VulkanTexture white = new VulkanTexture();
 
     static void start(long window) {
-        VulkanSupport.starting();
+        FailedStarts.starting();
         gpu.open(window);
+        submissions.open();
         ShaderCache.open();
         recorder.start();
         pipelines.open();
         draws.open();
         LateBackground.open();
-        TerrainDraws.open();
         terrain.open();
         OpenGlState.vertexArrays.put(0, new VertexArray());
         OpenGlState.textures.put(0, new VulkanTexture());
@@ -40,8 +41,8 @@ final class VulkanRenderer {
         white.release();
         CloudRenderer.release();
         LateBackground.close();
-        TerrainDraws.close();
         pipelines.close();
+        submissions.close();
         gpu.close();
         if (PROFILE) FrameTimes.report(VulkanWindow.swapchain.presents);
     }

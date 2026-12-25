@@ -30,14 +30,14 @@ public final class LateBackground {
     private static boolean waiting, aside;
 
     static void open() {
-        if (!gpu.bounds) return;
+        if (!gpu.hasDepthBounds) return;
         try (var stack = MemoryStack.stackPush()) {
             program = new ShaderProgram();
             program.name = "background";
             program.modules[ShaderProgram.VERTEX] =
-                    ShaderCache.module(stack, VERTEX_SHADER, shaderc_vertex_shader, program.name);
-            program.modules[ShaderProgram.FRAGMENT] =
-                    ShaderCache.module(stack, FRAGMENT_SHADER, shaderc_fragment_shader, program.name);
+                    ShaderCache.module(stack, ShaderFiles.read("background.vert"), shaderc_vertex_shader, program.name);
+            program.modules[ShaderProgram.FRAGMENT] = ShaderCache.module(
+                    stack, ShaderFiles.read("background.frag"), shaderc_fragment_shader, program.name);
         }
     }
 
@@ -100,15 +100,4 @@ public final class LateBackground {
         recorder.addLate();
         draws.bound.forget();
     }
-
-    private static final String VERTEX_SHADER = """
-        #version 450
-        void main() { gl_Position=vec4(vec2(gl_VertexIndex&1,gl_VertexIndex>>1)*4.0-1.0,0.0,1.0); }
-        """;
-    private static final String FRAGMENT_SHADER = """
-        #version 450
-        layout(push_constant) uniform Fill { layout(offset=64) vec4 colour; };
-        layout(location=0) out vec4 result;
-        void main() { result=colour; }
-        """;
 }

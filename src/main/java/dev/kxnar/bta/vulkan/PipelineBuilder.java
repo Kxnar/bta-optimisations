@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.check;
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static org.lwjgl.opengl.GL11.*;
 import static org.lwjgl.vulkan.VK13.*;
 
@@ -60,7 +61,7 @@ final class PipelineBuilder {
                         .pDynamicStates(stack.ints(
                                 VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_DEPTH_BIAS)));
         var handle = stack.mallocLong(1);
-        check(vkCreateGraphicsPipelines(VulkanDevice.gpu.dev, VulkanDevice.gpu.pipelineCache, info, null, handle));
+        check(vkCreateGraphicsPipelines(gpu.device, gpu.pipelineCache, info, null, handle));
         return handle.get(0);
     }
 
@@ -98,7 +99,7 @@ final class PipelineBuilder {
         return ShaderFeatures.gammaMode(state.features()) == GammaCurve.READ;
     }
 
-    /** The constants by their constant_id in ShaderProgram.MAIN, GammaCurve.CODE and TerrainShaders.PIXELS. */
+    /** The constants by their constant_id in passes.glsl and terrain.frag. */
     private static VkSpecializationInfo features(MemoryStack stack, PipelineState state) {
         int features = state.features();
         int[] constants = {
@@ -106,9 +107,11 @@ final class PipelineBuilder {
             ShaderFeatures.gammaMode(features),
             state.blendSource(),
             state.blendDestination(),
-            features & ShaderFeatures.SKIP_INVISIBLE,
-            features & ShaderFeatures.NO_HOLES,
-            ShaderFeatures.terrainBits(features)
+            has(features, ShaderFeatures.SKIP_INVISIBLE),
+            has(features, ShaderFeatures.NO_HOLES),
+            has(features, ShaderFeatures.QUAD_FLAGS),
+            has(features, ShaderFeatures.ALPHA_FROM_TEXTURE),
+            ShaderFeatures.fogMode(features)
         };
         var entries = VkSpecializationMapEntry.calloc(constants.length, stack);
         var data = stack.malloc(constants.length * Integer.BYTES);
@@ -118,6 +121,10 @@ final class PipelineBuilder {
             data.putInt(offset, constants[id]);
         }
         return VkSpecializationInfo.calloc(stack).pMapEntries(entries).pData(data);
+    }
+
+    private static int has(int features, int feature) {
+        return (features & feature) != 0 ? VK_TRUE : VK_FALSE;
     }
 
     private static VkPipelineVertexInputStateCreateInfo vertexInput(MemoryStack stack, PipelineKey key) {

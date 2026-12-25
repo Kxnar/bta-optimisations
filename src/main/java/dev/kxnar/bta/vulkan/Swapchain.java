@@ -1,7 +1,9 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.check;
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static dev.kxnar.bta.vulkan.VulkanDevice.need;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.*;
 import static org.lwjgl.vulkan.VK13.*;
@@ -24,7 +26,6 @@ final class Swapchain {
     private static final int NONE = -1;
     private static final long LONGEST_WAIT = 5_000_000_000L;
 
-    private final VulkanDevice device;
     /** VkSwapchainKHR, or 0. */
     private long handle;
 
@@ -40,10 +41,6 @@ final class Swapchain {
     private boolean outdated;
     /** Pictures shown so far. */
     long presents;
-
-    Swapchain(VulkanDevice device) {
-        this.device = device;
-    }
 
     boolean isOutdated() {
         return handle == 0 || outdated;
@@ -73,7 +70,8 @@ final class Swapchain {
 
     private boolean acquireNext(MemoryStack stack) {
         var index = stack.ints(0);
-        int result = vkAcquireNextImageKHR(device.dev, handle, LONGEST_WAIT, device.slot.acquire, 0, index);
+        int result =
+                vkAcquireNextImageKHR(gpu.device, handle, LONGEST_WAIT, submissions.current().imageIsFree, 0, index);
         if (result == VK_ERROR_OUT_OF_DATE_KHR) {
             outdated = true;
             return false;
@@ -82,7 +80,7 @@ final class Swapchain {
         else check(result);
         acquired = index.get(0);
         images[acquired].layout = VK_IMAGE_LAYOUT_UNDEFINED;
-        device.waitAcquire = true;
+        submissions.current().waitsForImage = true;
         return true;
     }
 
@@ -100,8 +98,7 @@ final class Swapchain {
         }
         need(image == images[acquired], "another image was acquired");
         if (LoadingScreenHold.down()) {
-            device.send(0);
-            device.begin();
+            submissions.next();
             return true;
         }
         image.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -109,12 +106,12 @@ final class Swapchain {
         long chain = handle, isDrawn = drawn[index];
         acquired = NONE;
         if (onOtherThread) {
-            device.sendOnOtherThread(isDrawn, () -> present(device.queue, chain, index, isDrawn));
+            submissions.sendOnOtherThread(isDrawn, () -> present(gpu.queue, chain, index, isDrawn));
         } else {
-            device.send(isDrawn);
-            count(present(device.queue, chain, index, isDrawn));
+            submissions.send(isDrawn);
+            count(present(gpu.queue, chain, index, isDrawn));
         }
-        device.begin();
+        submissions.beginNext();
         return true;
     }
 
@@ -138,16 +135,16 @@ final class Swapchain {
 
     /** Waits until the other thread has shown the last frame. */
     void collectPresent() {
-        if (device.flight != null && device.flight.pending()) count(device.flight.collect());
+        if (submissions.submitter != null && submissions.submitter.pending()) count(submissions.submitter.collect());
     }
 
     void close() {
         collectPresent();
         if (handle == 0) return;
-        check(vkDeviceWaitIdle(device.dev));
-        for (var image : images) vkDestroyImageView(device.dev, image.target, null);
-        for (long semaphore : drawn) vkDestroySemaphore(device.dev, semaphore, null);
-        vkDestroySwapchainKHR(device.dev, handle, null);
+        check(vkDeviceWaitIdle(gpu.device));
+        for (var image : images) vkDestroyImageView(gpu.device, image.target, null);
+        for (long semaphore : drawn) vkDestroySemaphore(gpu.device, semaphore, null);
+        vkDestroySwapchainKHR(gpu.device, handle, null);
         images = null;
         drawn = null;
         acquired = NONE;
@@ -160,7 +157,7 @@ final class Swapchain {
     private boolean create(MemoryStack stack, int width, int height) {
         close();
         var surface = VkSurfaceCapabilitiesKHR.malloc(stack);
-        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical, device.surface, surface));
+        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu.physical, gpu.surface, surface));
         var size = surface.currentExtent();
         if (size.width() == 0 || size.height() == 0) {
             // Minimised on Windows. Nothing waits for the screen then, so this keeps the game from running wild.
@@ -176,13 +173,13 @@ final class Swapchain {
                         && surface.currentTransform() == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
                 "the window does not support what the renderer needs");
         boolean vsync = VulkanWindow.vsync;
-        // One to show, and one for each frame that VulkanDevice.queue lets the game be ahead.
-        int count = Math.max(vsync ? 3 : device.frames.length + 1, surface.minImageCount());
+        // One to show, and one for each frame that Submissions lets the game be ahead.
+        int count = Math.max(vsync ? 3 : Submissions.COUNT + 1, surface.minImageCount());
         if (surface.maxImageCount() != 0) count = Math.min(count, surface.maxImageCount());
         int mode = vsync ? VK_PRESENT_MODE_FIFO_KHR : modeWithoutVsync(stack);
         var info = VkSwapchainCreateInfoKHR.calloc(stack)
                 .sType$Default()
-                .surface(device.surface)
+                .surface(gpu.surface)
                 .minImageCount(count)
                 .imageFormat(VK_FORMAT_B8G8R8A8_UNORM)
                 .imageColorSpace(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
@@ -194,7 +191,7 @@ final class Swapchain {
                 .presentMode(mode)
                 .clipped(true);
         var out = stack.mallocLong(1);
-        check(vkCreateSwapchainKHR(device.dev, info, null, out));
+        check(vkCreateSwapchainKHR(gpu.device, info, null, out));
         handle = out.get(0);
         findImages(stack, width, height);
         this.width = width;
@@ -218,9 +215,9 @@ final class Swapchain {
 
     private void requireFormat(MemoryStack stack) {
         var count = stack.ints(0);
-        check(vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, device.surface, count, null));
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu.physical, gpu.surface, count, null));
         var formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
-        check(vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, device.surface, count, formats));
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(gpu.physical, gpu.surface, count, formats));
         for (var format : formats) {
             if (format.format() == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace() == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
                 return;
@@ -233,7 +230,7 @@ final class Swapchain {
         int supported = surface.supportedUsageFlags();
         int usage =
                 VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        GammaCurve.able = device.local && (supported & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
+        GammaCurve.able = gpu.canReadTarget && (supported & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
         GammaCurve.readable = GammaCurve.able && GammaCurve.wanted;
         if (!GammaCurve.readable) return usage;
         usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
@@ -241,9 +238,9 @@ final class Swapchain {
         // read. Going back and forth costs more than the pass that this saves. Images that could be storage images
         // are never compressed.
         int uncompressed = usage | VK_IMAGE_USAGE_STORAGE_BIT;
-        if (!device.amd || (supported & VK_IMAGE_USAGE_STORAGE_BIT) == 0) return usage;
+        if (!gpu.isAmd || (supported & VK_IMAGE_USAGE_STORAGE_BIT) == 0) return usage;
         int result = vkGetPhysicalDeviceImageFormatProperties(
-                device.physical,
+                gpu.physical,
                 VK_FORMAT_B8G8R8A8_UNORM,
                 VK_IMAGE_TYPE_2D,
                 VK_IMAGE_TILING_OPTIMAL,
@@ -256,9 +253,9 @@ final class Swapchain {
     /** Showing each frame at once is best. Otherwise a newer frame may replace one that waits for the screen. */
     private int modeWithoutVsync(MemoryStack stack) {
         var count = stack.ints(0);
-        check(vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, device.surface, count, null));
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu.physical, gpu.surface, count, null));
         var modes = stack.mallocInt(count.get(0));
-        check(vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, device.surface, count, modes));
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu.physical, gpu.surface, count, modes));
         int best = VK_PRESENT_MODE_FIFO_KHR;
         for (int i = 0; i < modes.capacity(); i++) {
             if (modes.get(i) == VK_PRESENT_MODE_IMMEDIATE_KHR) return VK_PRESENT_MODE_IMMEDIATE_KHR;
@@ -269,14 +266,14 @@ final class Swapchain {
 
     private void findImages(MemoryStack stack, int width, int height) {
         var count = stack.ints(0);
-        check(vkGetSwapchainImagesKHR(device.dev, handle, count, null));
+        check(vkGetSwapchainImagesKHR(gpu.device, handle, count, null));
         var handles = stack.mallocLong(count.get(0));
-        check(vkGetSwapchainImagesKHR(device.dev, handle, count, handles));
+        check(vkGetSwapchainImagesKHR(gpu.device, handle, count, handles));
         images = new VulkanTexture[handles.capacity()];
         drawn = new long[handles.capacity()];
         for (int i = 0; i < images.length; i++) {
             images[i] = VulkanTexture.ofWindow(stack, handles.get(i), width, height);
-            drawn[i] = device.semaphore(stack);
+            drawn[i] = gpu.createSemaphore(stack);
         }
     }
 }

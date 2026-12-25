@@ -1,11 +1,13 @@
 package dev.kxnar.bta.mesh;
 
-import static dev.kxnar.bta.mesh.PaddedSection.*;
+import static dev.kxnar.bta.mesh.SectionQuadBuilder.Y;
+import static dev.kxnar.bta.mesh.SectionQuadBuilder.Z;
 
 import dev.kxnar.bta.world.BlockCells;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import net.minecraft.client.render.block.model.BlockModel;
 import net.minecraft.client.render.block.model.BlockModelDispatcher;
 import net.minecraft.client.render.block.model.BlockModelEmpty;
@@ -30,6 +32,13 @@ import org.useless.dragonfly.models.block.mojang.StaticBlockModelMojang;
 /** Convert only the exact, untinted, non-emissive opaque cube path to immutable vertices. */
 public final class CubeModels {
     private CubeModels() {}
+
+    record Vertex(float x, float y, float z, float u, float v) {}
+
+    /** Steps are in the padded arrays of {@link SectionQuadBuilder}. */
+    record Face(int step, int up, int left, byte nx, byte ny, byte nz, List<Vertex> corners) {}
+
+    public record Shape(boolean ambient, List<Face> faces) {}
 
     private static volatile long epoch = 1;
     /** Changes whenever block models or atlas coordinates do. */

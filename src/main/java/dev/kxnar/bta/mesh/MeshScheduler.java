@@ -146,14 +146,14 @@ public final class MeshScheduler implements WorkerPool.Source {
 
     private void followGrid() {
         gridMoved = false;
-        VisibleSections.MAIN.settle();
+        VisibleSections.MAIN.takeBack();
         for (int z = 0; z < sizeZ; z++)
             for (int x = 0; x < sizeX; x++) {
                 var column = columns[z * sizeX + x];
                 var pos = cornerOf(x, z);
                 if (column.x == pos.x() >> 4 && column.z == pos.z() >> 4) continue;
                 cancelJob(column);
-                VisibleSections.MAIN.clearColumn((z * sizeY) * sizeX + x, sizeY, sizeX);
+                VisibleSections.MAIN.clearColumn(z * sizeY * sizeX + x);
                 setPosition(column, x, z);
             }
         updateCentre();
@@ -543,13 +543,14 @@ public final class MeshScheduler implements WorkerPool.Source {
         var view = VisibleSections.MAIN;
         if (m == null || m.renderers == null || m.shownVersion == view.version) return;
         m.shownVersion = view.version;
-        int mark = ++m.drawnMark;
-        for (int i = 0; i < view.count; i++) m.marks[view.visible[i]] = mark;
+        int[] visible = view.visible.slots;
+        int count = view.visible.count, mark = ++m.drawnMark;
+        for (int i = 0; i < count; i++) m.marks[visible[i]] = mark;
         for (int i = 0; i < m.drawnCount; i++)
             if (m.marks[m.drawn[i]] != mark) ((SectionRenderer) m.renderers[m.drawn[i]]).btaopt$reveal(false);
-        m.drawnCount = view.count;
-        System.arraycopy(view.visible, 0, m.drawn, 0, view.count);
-        for (int i = 0; i < view.count; i++) ((SectionRenderer) m.renderers[m.drawn[i]]).btaopt$reveal(true);
+        m.drawnCount = count;
+        System.arraycopy(visible, 0, m.drawn, 0, count);
+        for (int i = 0; i < count; i++) ((SectionRenderer) m.renderers[m.drawn[i]]).btaopt$reveal(true);
     }
 
     private long shownVersion = -1;

@@ -1,7 +1,8 @@
 package dev.kxnar.bta.mesh;
 
-import static dev.kxnar.bta.mesh.PaddedSection.*;
-
+import dev.kxnar.bta.mesh.CubeModels.Face;
+import dev.kxnar.bta.mesh.CubeModels.Shape;
+import dev.kxnar.bta.mesh.CubeModels.Vertex;
 import dev.kxnar.bta.world.BlockCells;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
@@ -33,6 +34,9 @@ import net.minecraft.core.world.pos.TilePosc;
  * the face back through BTA's model code. Each thread has its own instance.
  */
 public final class SectionQuadBuilder {
+    /** Steps in the padded arrays, and their size. */
+    static final int Z = 18, Y = Z * Z, SIZE = Y * 18;
+
     private static final short[] EMPTY = new short[4096];
     private static final byte[] DARK = new byte[4096];
 
@@ -53,10 +57,10 @@ public final class SectionQuadBuilder {
 
     // Facts about the centre, filled by load().
     int tileCount;
-    /** Bit 0 and 1: BTA's render passes that have something to draw. */
-    int passes;
+    /** One bit for each of BTA's passes that has something to draw. */
+    private int passes;
 
-    boolean cubes, foreign;
+    boolean needsGameThread;
     private boolean blank;
     private final SectionOpenings.Search search = new SectionOpenings.Search();
     /** Air or stone is not what BTA ships, so nothing here can be assumed. */
@@ -67,16 +71,10 @@ public final class SectionQuadBuilder {
     private float leafShade;
     private double shiftX, shiftZ;
 
-    // Only for all-cube sections.
-    private final byte[] cells = new byte[SIZE], palette = new byte[BlockCells.ID_COUNT];
-    private final int[] filled = new int[Z * Z], ids = new int[256];
-    private final Shape[] shapes = new Shape[256];
-    private int shapeCount;
-
     public static SectionQuadBuilder current() {
         MeshScratch scratch = MeshScratch.current();
         if (scratch == null) return null;
-        SectionQuadBuilder builder = scratch.mesher.emitter;
+        SectionQuadBuilder builder = scratch.mesher.quads;
         return builder.active ? builder : null;
     }
 
@@ -85,7 +83,12 @@ public final class SectionQuadBuilder {
         active = world != null && !unknown;
     }
 
-    short[] tiles() {
+    /** Whether this pass of BTA has anything to draw. */
+    boolean hasPass(int pass) {
+        return (passes & 1 << pass) != 0;
+    }
+
+    short[] blockEntities() {
         return tileCount == 0 ? null : Arrays.copyOf(tiles, tileCount);
     }
 
@@ -93,14 +96,14 @@ public final class SectionQuadBuilder {
     boolean load(Chunk[] near, int x, int y, int z) {
         active = false;
         tileCount = passes = 0;
-        foreign = false;
+        needsGameThread = false;
         ChunkSection center = near[4].getSection(y >> 4);
         short[] source = center.blocks;
         blank = source == null;
         if (blank) return false;
         CubeModels.Cache c = CubeModels.cache();
         // Unusual air or stone models would break every shortcut below.
-        foreign = unknown = !c.ready(CubeModels.epoch());
+        needsGameThread = unknown = !c.ready(CubeModels.epoch());
         cache = c;
         if (lit) Arrays.fill(interiors, (short) 0);
         lit = false;
@@ -115,7 +118,7 @@ public final class SectionQuadBuilder {
         ao = GameSettings.AMBIENT_OCCLUSION.value;
         leafShade = BlockLogicLeavesBase.enableTreeShadowing ? 0.8f : 0.0f;
         byte[] kt = c.kind, lt = c.layer, ft = c.flags;
-        boolean any = false, cubesOnly = true;
+        boolean any = false;
         // Most blocks repeat the one before, which has nothing new to say.
         int last = 0;
         byte lastKind = 0;
@@ -142,21 +145,18 @@ public final class SectionQuadBuilder {
                         last = id;
                         lastKind = kind[dest + k];
                     }
-                    if (ck != CubeModels.Cache.CUBE) cubesOnly = false;
                     int f = ft[id];
                     if (f != 0) {
                         if ((f & CubeModels.Cache.TILE) != 0) {
                             if (id != 0) tiles[tileCount++] = (short) (src + k);
-                            cubesOnly = false;
                         }
-                        if ((f & CubeModels.Cache.FOREIGN) != 0) foreign = true;
+                        if ((f & CubeModels.Cache.FOREIGN) != 0) needsGameThread = true;
                         if ((f & CubeModels.Cache.HOLLOW) != 0) continue;
                     }
                     any = true;
                     if (lt[id] <= 2) passes |= lt[id];
                 }
             }
-        cubes = cubesOnly;
         mysteries = c.mysteries;
         if (!any || passes == 0) return false;
         int cy = y >> 4, i = 0;
@@ -224,48 +224,6 @@ public final class SectionQuadBuilder {
             rawIds[layer + i] = 0;
             lights[layer + i] = LightIndexHelper.max(LightLayer.DEFAULT_LIGHT_INDEX, lights[inside + i]);
         }
-    }
-
-    /** The whole section as shared unit-cube faces, or null if any visible neighbour needs a model. */
-    PaddedSection section() {
-        if (!cubes || foreign) return null;
-        for (int i = 1; i <= shapeCount; i++) palette[ids[i]] = 0;
-        shapeCount = 0;
-        for (int p = 0; p < SIZE; p++) {
-            int id = rawIds[p];
-            if (id == 0) {
-                cells[p] = 0;
-                continue;
-            }
-            byte slot = palette[id];
-            if (slot == 0) {
-                byte k = cache.kind[id];
-                if (k != CubeModels.Cache.CUBE) {
-                    if (kind[p] == 2) return null;
-                    // An opaque block of another shape only hides faces here.
-                    cells[p] = kind[p];
-                    continue;
-                }
-                if (shapeCount == 255) return null;
-                ids[++shapeCount] = id;
-                shapes[shapeCount] = cache.shapes[id];
-                palette[id] = slot = (byte) shapeCount;
-            }
-            cells[p] = slot;
-        }
-        if (shapeCount == 0) return null;
-        return new PaddedSection(
-                baseX,
-                baseY,
-                baseZ,
-                ao,
-                cells,
-                lights,
-                null,
-                null,
-                null,
-                Arrays.copyOf(shapes, shapeCount + 1),
-                filled);
     }
 
     /** Fast padded-section lookup for BlockModelGeneric.cullSide (-1 = fallback, 0 = false, 1 = true). */

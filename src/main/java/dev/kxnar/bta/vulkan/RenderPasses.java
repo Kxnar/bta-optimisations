@@ -3,6 +3,7 @@ package dev.kxnar.bta.vulkan;
 import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.recorder;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL11.GL_COLOR_BUFFER_BIT;
 import static org.lwjgl.opengl.GL11.GL_DEPTH_BUFFER_BIT;
 import static org.lwjgl.vulkan.VK13.*;
@@ -12,15 +13,37 @@ import org.lwjgl.vulkan.VkRect2D;
 import org.lwjgl.vulkan.VkRenderingAttachmentInfo;
 import org.lwjgl.vulkan.VkRenderingInfo;
 
-/** Has the GPU begin to draw to a target, and clears it. {@link VulkanDevice#endPass} is the end of that. */
+/**
+ * Between {@link #begin} and {@link #end} the GPU draws to one target. It cannot do much else in that time, such as
+ * copying.
+ */
 final class RenderPasses {
     private RenderPasses() {}
 
     /** Goes with the bits of glClear: no pixel keeps its colour, but the new one is still to come. */
     static final int DISCARD_COLOR = 1;
 
+    private static boolean isOpen;
+    /** What the GPU draws to, or did last. */
+    private static VulkanTexture color, depth;
+
+    static boolean isOpen() {
+        return isOpen;
+    }
+
+    static boolean drawsTo(VulkanTexture texture) {
+        return isOpen && texture == color;
+    }
+
+    /** Ends the current pass, if there is one, with all draws in it. */
+    static void end() {
+        recorder.finish();
+        if (isOpen) vkCmdEndRendering(submissions.commands());
+        isOpen = false;
+    }
+
     private static boolean isActive(RenderTarget target) {
-        return gpu.rendering && target.color == gpu.color && target.depth == gpu.depth;
+        return isOpen && target.color == color && target.depth == depth;
     }
 
     /** Draws go to this target from now on, on top of what it has. */
@@ -30,42 +53,42 @@ final class RenderPasses {
 
     /** @param clear bits of glClear and {@link #DISCARD_COLOR} */
     static void begin(MemoryStack stack, RenderTarget target, int clear) {
-        gpu.endPass();
-        gpu.finishUploads();
-        gpu.color = target.color;
-        gpu.depth = target.depth;
+        end();
+        TextureCopies.finishAll();
+        color = target.color;
+        depth = target.depth;
         var main = target.main();
         var info = VkRenderingInfo.calloc(stack).sType$Default().layerCount(1);
         info.renderArea().extent().set(main.width, main.height);
         if (target.color != null) {
             target.color.opacity = null;
-            var color = VkRenderingAttachmentInfo.calloc(1, stack);
+            var colors = VkRenderingAttachmentInfo.calloc(1, stack);
             int layout = GammaCurve.appliesTo(target) ? GammaCurve.LAYOUT : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-            attach(target.color, color.get(0), layout);
-            if ((clear & DISCARD_COLOR) != 0) color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE);
+            attach(target.color, colors.get(0), layout);
+            if ((clear & DISCARD_COLOR) != 0) colors.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_DONT_CARE);
             if ((clear & GL_COLOR_BUFFER_BIT) != 0) {
-                color.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR);
-                color.get(0).clearValue().color().float32(stack.floats(clearColor(target)));
+                colors.get(0).loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR);
+                colors.get(0).clearValue().color().float32(stack.floats(clearColor(target)));
             }
-            info.pColorAttachments(color);
+            info.pColorAttachments(colors);
         }
         if (target.depth != null) {
-            var depth = VkRenderingAttachmentInfo.calloc(stack);
-            attach(target.depth, depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            var attachment = VkRenderingAttachmentInfo.calloc(stack);
+            attach(target.depth, attachment, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             if ((clear & GL_DEPTH_BUFFER_BIT) != 0) {
-                depth.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR);
-                depth.clearValue().depthStencil().depth(clearDepth);
+                attachment.loadOp(VK_ATTACHMENT_LOAD_OP_CLEAR);
+                attachment.clearValue().depthStencil().depth(clearDepth);
             }
-            info.pDepthAttachment(depth);
+            info.pDepthAttachment(attachment);
         }
         BufferCopies.finish();
-        vkCmdBeginRendering(gpu.cmd, info);
-        gpu.rendering = true;
+        vkCmdBeginRendering(submissions.commands(), info);
+        isOpen = true;
     }
 
     private static void attach(VulkanTexture texture, VkRenderingAttachmentInfo to, int layout) {
         // Draws of the pass before have to be done, even if the layout stays the same.
-        if (texture.layout == layout) gpu.barrier(texture.id, texture.aspect, 0, 1, layout, layout);
+        if (texture.layout == layout) texture.barrier();
         else texture.layout(layout);
         to.sType$Default()
                 .imageView(texture.target)

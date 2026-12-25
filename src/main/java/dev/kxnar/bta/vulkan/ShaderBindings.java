@@ -16,10 +16,12 @@ final class ShaderBindings {
     static final int MOST_TEXTURES = 8;
     /** A buffer that the vertex shader reads by itself, such as packets of terrain. */
     static final int VERTEX_STORAGE = 12;
-    /** Lists of draws that {@link OcclusionProbe} changes. */
+    /** Lists of draws that {@link OcclusionTests} turn on and off. */
     static final int DRAW_LISTS = 13;
     /** The image that is being drawn to, for {@link GammaCurve#READ}. Only with that extension. */
     static final int IMAGE_BELOW = 14;
+
+    static final int COUNT = 15;
 
     // Push constants of the fragment shader, by their offset in bytes.
 

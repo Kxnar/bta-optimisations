@@ -32,7 +32,7 @@ final class ShaderCache {
         need(compiler != 0 && options != 0, "the shader compiler does not start");
         shaderc_compile_options_set_target_env(options, shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
         shaderc_compile_options_set_auto_map_locations(options, true);
-        gpu.cleanup.push(() -> {
+        gpu.whenClosed(() -> {
             shaderc_compile_options_release(options);
             shaderc_compiler_release(compiler);
         });
@@ -66,7 +66,7 @@ final class ShaderCache {
 
     private static int create(MemoryStack stack, ByteBuffer code, LongBuffer module) {
         var info = VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(code);
-        return vkCreateShaderModule(gpu.dev, info, null, module);
+        return vkCreateShaderModule(gpu.device, info, null, module);
     }
 
     private static long compile(MemoryStack stack, String source, int kind, String name, CacheFile file) {

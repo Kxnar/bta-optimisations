@@ -1,12 +1,11 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.opengl.GL41.*;
 import static org.lwjgl.vulkan.VK13.*;
 
 import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkBufferImageCopy;
 import org.lwjgl.vulkan.VkImageBlit;
@@ -34,8 +33,6 @@ final class VulkanTexture {
     /** The transparency of the first level, or null if that is not known because something draws to it. */
     TextureOpacity opacity;
 
-    private long memoryBytes;
-
     static VulkanTexture ofWindow(MemoryStack stack, long image, int width, int height) {
         var texture = new VulkanTexture();
         texture.id = image;
@@ -60,7 +57,7 @@ final class VulkanTexture {
     /** Starts anew with undefined content. */
     void allocate(int width, int height, int format, boolean mipmaps) {
         release();
-        int most = gpu.maximum;
+        int most = gpu.largestImage;
         need(
                 width > 0 && height > 0 && width <= most && height <= most,
                 "a texture cannot have " + width + "x" + height + " pixels");
@@ -71,7 +68,6 @@ final class VulkanTexture {
         aspect = isDepth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
         levels = mipmaps ? 32 - Integer.numberOfLeadingZeros(Math.max(width, height)) : 1;
         layout = VK_IMAGE_LAYOUT_UNDEFINED;
-        unorderedCopy = false;
         version++;
         opacity = isDepth ? null : new TextureOpacity(width, height);
         int drawnTo = isDepth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
@@ -89,13 +85,12 @@ final class VulkanTexture {
                             | drawnTo);
             info.extent().set(width, height, 1);
             var out = stack.mallocLong(1);
-            check(vkCreateImage(gpu.dev, info, null, out));
+            check(vkCreateImage(gpu.device, info, null, out));
             id = out.get(0);
             var needed = VkMemoryRequirements.malloc(stack);
-            vkGetImageMemoryRequirements(gpu.dev, id, needed);
-            memoryBytes = needed.size();
-            memory = gpu.allocate(stack, needed);
-            check(vkBindImageMemory(gpu.dev, id, memory, 0));
+            vkGetImageMemoryRequirements(gpu.device, id, needed);
+            memory = gpu.memory.allocateForImage(stack, needed);
+            check(vkBindImageMemory(gpu.device, id, memory, 0));
             view = createView(stack, levels);
             target = levels == 1 ? view : createView(stack, 1);
         }
@@ -109,25 +104,24 @@ final class VulkanTexture {
                 .viewType(VK_IMAGE_VIEW_TYPE_2D);
         info.subresourceRange().set(aspect, 0, levels, 0, 1);
         var out = stack.mallocLong(1);
-        check(vkCreateImageView(gpu.dev, info, null, out));
+        check(vkCreateImageView(gpu.device, info, null, out));
         return out.get(0);
     }
 
     /** Destroys it once no frame uses it any more. */
     void release() {
-        waitingCopies.clear();
+        copies.forget();
         if (id == 0) return;
-        gpu.endPass();
+        RenderPasses.end();
         resetSampler();
-        long image = id, itsMemory = memory, itsView = view, itsTarget = target, bytes = memoryBytes;
-        gpu.slot.retired.add(() -> {
-            if (itsTarget != itsView) vkDestroyImageView(gpu.dev, itsTarget, null);
-            vkDestroyImageView(gpu.dev, itsView, null);
-            vkDestroyImage(gpu.dev, image, null);
-            vkFreeMemory(gpu.dev, itsMemory, null);
-            gpu.account(-bytes);
+        long image = id, itsMemory = memory, itsView = view, itsTarget = target;
+        submissions.whenDone(() -> {
+            if (itsTarget != itsView) vkDestroyImageView(gpu.device, itsTarget, null);
+            vkDestroyImageView(gpu.device, itsView, null);
+            vkDestroyImage(gpu.device, image, null);
+            vkFreeMemory(gpu.device, itsMemory, null);
         });
-        id = view = target = memory = memoryBytes = 0;
+        id = view = target = memory = 0;
     }
 
     // ---- How shaders look at it.
@@ -174,7 +168,7 @@ final class VulkanTexture {
 
     private void resetSampler() {
         long old = sampler;
-        if (old != 0) gpu.slot.retired.add(() -> vkDestroySampler(gpu.dev, old, null));
+        if (old != 0) submissions.whenDone(() -> vkDestroySampler(gpu.device, old, null));
         sampler = 0;
     }
 
@@ -220,7 +214,7 @@ final class VulkanTexture {
                     .minLod(firstLevel)
                     .maxLod(usesMipmaps() ? lastUsedLevel() : firstLevel);
             var out = stack.mallocLong(1);
-            check(vkCreateSampler(gpu.dev, info, null, out));
+            check(vkCreateSampler(gpu.device, info, null, out));
             return sampler = out.get(0);
         }
     }
@@ -234,77 +228,31 @@ final class VulkanTexture {
         };
     }
 
-    // ---- Copies.
-    //
-    // Animated tiles come one at a time, and drivers spend far more on starting a copy than on copying that little. So
-    // copies from the upload buffer wait until something needs the result, which takes a barrier in any case.
+    // ---- Content.
 
-    /** One that waits, from an offset in the upload buffer to an area of a level. */
-    private record Copy(int from, int level, int x, int y, int width, int height) {
-        boolean overlaps(Copy other) {
-            return level == other.level
-                    && x < other.x + other.width
-                    && other.x < x + width
-                    && y < other.y + other.height
-                    && other.y < y + height;
-        }
-    }
+    final TextureCopies copies = new TextureCopies(this);
 
-    private static final int MOST_WAITING = 128;
-    private final List<Copy> waitingCopies = new ArrayList<>();
-    /** Whether a copy to it has been recorded without a barrier behind it. */
-    boolean unorderedCopy;
-
+    /** @param next VkImageLayout */
     void layout(int next) {
-        if (layout == next) return;
-        gpu.barrier(id, aspect, 0, levels, layout, next);
-        layout = next;
-        unorderedCopy = false;
+        if (layout != next) barrier(next);
     }
 
-    /** Makes sure that a copy to it comes after all earlier ones. */
-    private void prepareForCopy() {
-        layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        gpu.recordTextureCopies();
-        if (unorderedCopy) gpu.barrier(id, aspect, 0, levels, layout, layout);
-        unorderedCopy = false;
+    /** Has later commands wait for earlier ones that use this. */
+    void barrier() {
+        barrier(layout);
     }
 
-    private void add(Copy copy) {
-        layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        boolean overlaps = false;
-        for (var other : waitingCopies) overlaps |= other.overlaps(copy);
-        if (overlaps || waitingCopies.size() == MOST_WAITING) gpu.recordTextureCopies();
-        if (waitingCopies.isEmpty()) {
-            if (unorderedCopy) prepareForCopy();
-            gpu.texturesWithCopies.add(this);
-        }
-        waitingCopies.add(copy);
+    private void barrier(int next) {
+        Barriers.image(this, next);
+        copies.ordered();
     }
 
-    /**
-     * Records the copies that wait. {@link VulkanDevice#recordTextureCopies} calls this for all textures.
-     * @return whether there were any
-     */
-    boolean recordCopies() {
-        if (waitingCopies.isEmpty() || id == 0) return false;
-        try (var stack = MemoryStack.stackPush()) {
-            var areas = VkBufferImageCopy.calloc(waitingCopies.size(), stack);
-            for (var copy : waitingCopies) {
-                describe(areas.get(), copy.from, copy.level, copy.x, copy.y, copy.width, copy.height);
-            }
-            vkCmdCopyBufferToImage(gpu.cmd, gpu.slot.arena.id, id, layout, areas.flip());
-        }
-        waitingCopies.clear();
-        unorderedCopy = true;
-        return true;
-    }
-
-    private void describe(VkBufferImageCopy area, int from, int level, int x, int y, int width, int height) {
-        area.bufferOffset(from);
-        area.imageSubresource().set(aspect, level, 0, 1);
-        area.imageOffset().set(x, y, 0);
-        area.imageExtent().set(width, height, 1);
+    /** Describes a copy between a buffer and an area of a level. */
+    void describe(VkBufferImageCopy copy, int offset, int level, int x, int y, int width, int height) {
+        copy.bufferOffset(offset);
+        copy.imageSubresource().set(aspect, level, 0, 1);
+        copy.imageOffset().set(x, y, 0);
+        copy.imageExtent().set(width, height, 1);
     }
 
     /** @param pixelFormat GL_RGBA or GL_RGB, with one byte per channel */
@@ -315,8 +263,8 @@ final class VulkanTexture {
                 "the update of a texture does not fit into it");
         version++;
         int bytes = width * height * 4;
-        int at = gpu.reserve(bytes, 16);
-        ByteBuffer to = gpu.slot.arena.mapped;
+        int at = submissions.reserve(bytes, 16);
+        ByteBuffer to = submissions.data();
         switch (pixelFormat) {
             case GL_RGBA -> to.put(at, pixels, pixels.position(), bytes);
             case GL_RGB -> {
@@ -333,20 +281,20 @@ final class VulkanTexture {
             if (pixelFormat == GL_RGBA) opacity.put(x, y, width, height, pixels);
             else if (!opacity.isSolid) opacity = null;
         }
-        add(new Copy(at, level, x, y, width, height));
+        copies.add(at, level, x, y, width, height);
     }
 
     /** Waits for the GPU, and then copies four bytes per pixel to the buffer's position. */
     void read(int level, int x, int y, int width, int height, ByteBuffer out) {
         int bytes = width * height * 4;
-        gpu.endPass();
-        var readable = gpu.buffer(bytes, true);
+        RenderPasses.end();
+        var readable = gpu.memory.createMapped(bytes);
         try (var stack = MemoryStack.stackPush()) {
             layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             var area = VkBufferImageCopy.calloc(1, stack);
             describe(area.get(0), 0, level, x, y, width, height);
-            vkCmdCopyImageToBuffer(gpu.cmd, id, layout, readable.id, area);
-            gpu.sync();
+            vkCmdCopyImageToBuffer(submissions.commands(), id, layout, readable.id, area);
+            submissions.finish();
             out.put(out.position(), readable.mapped, 0, bytes);
         } finally {
             readable.free();
@@ -362,10 +310,9 @@ final class VulkanTexture {
         need(from != to, "a blit cannot read what it writes");
         to.opacity = null;
         from.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        to.prepareForCopy();
+        to.copies.prepareForWrite();
         area.get(0).srcSubresource().set(from.aspect, 0, 0, 1);
         area.get(0).dstSubresource().set(to.aspect, 0, 0, 1);
-        vkCmdBlitImage(gpu.cmd, from.id, from.layout, to.id, to.layout, area, filter);
-        to.unorderedCopy = true;
+        vkCmdBlitImage(submissions.commands(), from.id, from.layout, to.id, to.layout, area, filter);
     }
 }

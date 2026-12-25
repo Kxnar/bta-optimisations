@@ -4,6 +4,7 @@ import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.pipelines;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.recorder;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.terrain;
 import static org.lwjgl.opengl.GL41.*;
 import static org.lwjgl.vulkan.VK13.*;
@@ -16,17 +17,17 @@ final class DrawCalls {
     /** Most quads that one draw can have, because the numbers of their vertices have sixteen bits. */
     static final int MOST_QUADS = 1 << 14;
 
-    private static final int VERTICES_PER_FACE = 6;
+    static final int VERTICES_PER_FACE = 6;
 
     final BoundState bound = new BoundState();
     /** Two triangles for every four vertices. */
-    private VulkanDevice.Buffer quadIndices;
+    private GpuBuffer quadIndices;
     /** How often something was drawn, for {@link FrameTimes}. */
     long count;
 
     void open() {
-        quadIndices = gpu.drawBuffer(MOST_QUADS * VERTICES_PER_FACE * Short.BYTES);
-        gpu.cleanup.push(quadIndices::free);
+        quadIndices = gpu.memory.createForDraws(MOST_QUADS * VERTICES_PER_FACE * Short.BYTES);
+        gpu.whenClosed(quadIndices::free);
         for (int quad = 0, at = 0; quad < MOST_QUADS; quad++) {
             for (int corner : new int[] {0, 1, 2, 0, 2, 3}) {
                 quadIndices.mapped.putShort(at, (short) (quad * 4 + corner));
@@ -74,25 +75,24 @@ final class DrawCalls {
         try (var stack = MemoryStack.stackPush()) {
             var area = VkRect2D.calloc(stack);
             if (!RenderPasses.findArea(target, area)) return;
-            int bytes = draws * SceneRecorder.DRAW_COMMAND_BYTES;
+            int bytes = draws * DrawList.BYTES;
             startDraw(program, bytes + 16);
             var state = quadState(program, target, features);
             prepare(stack, program, target, area, state, buffer);
             bound.quadIndices(quadIndices.id);
-            int at = gpu.reserve(bytes, 16);
+            int at = submissions.reserve(bytes, 16);
             for (int i = 0; i < bytes / Integer.BYTES; i++) {
-                gpu.slot.arena.mapped.putInt(at + i * Integer.BYTES, list[i]);
+                submissions.data().putInt(at + i * Integer.BYTES, list[i]);
             }
-            recorder.drawList(gpu.slot.arena.id, at, draws);
+            recorder.drawList(submissions.uploads().id, at, draws);
             count++;
         }
     }
 
-    /** The same for a pass of terrain that {@link TerrainRenderer#record} fills in later. */
-    void drawTerrain(MemoryStack stack, ShaderProgram program, VkRect2D area, PipelineState state, int pass) {
+    /** Prepares everything for draws of terrain by the {@link SceneRecorder}. */
+    void startTerrain(MemoryStack stack, ShaderProgram program, VkRect2D area, PipelineState state) {
         prepare(stack, program, RenderTargets.current(), area, state, terrain.buffer());
         bound.quadIndices(quadIndices.id);
-        recorder.terrain(pass);
         count++;
     }
 
@@ -102,11 +102,11 @@ final class DrawCalls {
      * @param bytes for vertices and lists. This adds the uniforms.
      */
     void startDraw(ShaderProgram program, int bytes) {
-        bytes += program.uniformBytes + 4 * gpu.alignment + 256;
+        bytes += program.uniformBytes + 4 * gpu.uniformAlignment + 256;
         for (int i = 0; i < ShaderProgram.BLOCKS.length; i++) {
             if (program.usesBlock[i]) bytes += uniformSizes[program.blockSlots[i]];
         }
-        gpu.ensure(bytes);
+        submissions.ensure(bytes);
         bound.startDraw();
     }
 

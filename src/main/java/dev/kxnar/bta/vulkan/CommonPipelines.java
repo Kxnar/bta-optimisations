@@ -77,20 +77,17 @@ final class CommonPipelines {
         return draw().blend(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA).features(blended);
     }
 
-    List<PipelineState> terrain(boolean mergedQuads, boolean atlasMipmaps) {
-        int merged = mergedQuads ? MERGED_QUADS | (atlasMipmaps ? ATLAS_MIPMAPS : 0) : 0;
-        int solid = opaque | QUAD_FLAGS | ALPHA_FROM_TEXTURE | FULL_LIGHTMAP;
-        int water = QUAD_FLAGS | FULL_LIGHTMAP | merged;
+    List<PipelineState> terrain() {
+        int solid = opaque | QUAD_FLAGS | ALPHA_FROM_TEXTURE;
         var ground = draw().pullsVertices().cullBackFaces();
         var lake = translucent().pullsVertices();
         return List.of(
                 ground.features(solid).build(),
-                ground.features(solid | merged).build(),
-                ground.features(solid | merged | NO_HOLES).build(),
+                ground.features(solid | NO_HOLES).build(),
                 // BTA draws water twice, first for its depth alone.
-                lake.colorMask(0).features(opaque | water).build(),
+                lake.colorMask(0).features(opaque | QUAD_FLAGS).build(),
                 lake.colorMask(PipelineState.ALL_CHANNELS)
-                        .features(blended | water)
+                        .features(blended | QUAD_FLAGS)
                         .build());
     }
 
