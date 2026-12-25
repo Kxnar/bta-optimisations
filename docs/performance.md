@@ -128,7 +128,7 @@ Runs of the same build differ by up to 5%, so only the loading times are a real 
 [Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.
 
 ```sh
-python3 tools/bench.py stock build/libs/bta-optimisations-0.2.0.jar:vk
+python3 tools/bench.py stock build/libs/bta-optimisations-0.3.0.jar:vk
 ```
 
 Compare two versions of the mod by keeping a copy of the older JAR. A single pair says little, so repeat it a few times and alternate.

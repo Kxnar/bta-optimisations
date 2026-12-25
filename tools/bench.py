@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays the game by itself in one client after the other, and prints how fast each was.
 
-  bench.py stock ../build/libs/bta-optimisations-0.2.0.jar
+  bench.py stock ../build/libs/bta-optimisations-0.3.0.jar
   bench.py before.jar after.jar --rd 24 --still 5 --fly 20 --jumps 1
 
 A client is "stock" for BTA without the mod, or the jar of a version of the mod. JAR:gl and JAR:vk choose the renderer.
