@@ -20,7 +20,7 @@ final class OpeningWorld extends Step {
 
     private static Method loadingScreenHold() {
         try {
-            return Class.forName("dev.kxnar.bta.pacing.LoadingScreenHold").getMethod("isHeld");
+            return Class.forName("btaoptimisations.pacing.LoadingScreenHold").getMethod("isHeld");
         } catch (ReflectiveOperationException notOurMod) {
             return null;
         }

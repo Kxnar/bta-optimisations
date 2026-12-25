@@ -17,7 +17,7 @@ plugins {
     id 'com.diffplug.spotless' version '8.12.0'
 }
 
-group = 'dev.kxnar.bta'
+group = 'btaoptimisations'
 
 // ---- Finding the game.
 
@@ -247,7 +247,7 @@ tasks.register('installMod', Exec) {
 tasks.register('hashClient') {
     description = 'Writes the hashes of the client classes named in targets.properties. See docs/porting.md.'
     dependsOn checkGame
-    File list = file('src/main/resources/dev/kxnar/bta/startup/targets.properties')
+    File list = file('src/main/resources/btaoptimisations/startup/targets.properties')
     doLast {
         new java.util.zip.ZipFile(client).withCloseable { zip ->
             def names = list.readLines().findAll { it && !it.startsWith('#') }*.tokenize('=')*.first()*.trim()

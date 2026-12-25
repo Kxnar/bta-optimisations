@@ -155,7 +155,7 @@ abstract class PartTimers {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.pacing.TickSlicer", remap = false)
+    @Mixin(targets = "btaoptimisations.pacing.TickSlicer", remap = false)
     abstract static class Slices {
         @WrapMethod(method = "slice")
         private static void bench$slice(float partialTicks, float ticksPerSecond, Operation<Void> run) {
@@ -165,7 +165,7 @@ abstract class PartTimers {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.world.ChunkStreamer", remap = false)
+    @Mixin(targets = "btaoptimisations.world.ChunkStreamer", remap = false)
     abstract static class Publish {
         @WrapMethod(method = "frame")
         private void bench$publish(Operation<Void> run) {
@@ -175,7 +175,7 @@ abstract class PartTimers {
         }
     }
 
-    @Mixin(targets = "dev.kxnar.bta.vulkan.TerrainRenderer", remap = false)
+    @Mixin(targets = "btaoptimisations.vulkan.TerrainRenderer", remap = false)
     abstract static class Terrain {
         @WrapMethod(method = "solid(Lnet/minecraft/core/world/World;Lorg/joml/Vector3d;)I")
         private static int bench$terrain(World world, Vector3d eye, Operation<Integer> run) {
