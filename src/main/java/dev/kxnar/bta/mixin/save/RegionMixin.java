@@ -1,6 +1,5 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
 import dev.kxnar.bta.save.RegionInput;
 import dev.kxnar.bta.save.RegionOutput;
 import java.io.BufferedOutputStream;
@@ -48,11 +47,7 @@ abstract class RegionMixin {
             at = @At(value = "NEW", target = "(Ljava/io/OutputStream;)Ljava/io/DataOutputStream;"),
             allow = 1)
     private DataOutputStream opt$buffer(OutputStream compressor) {
-        if (compressor instanceof RegionOutput output) {
-            var page = ChunkSaveBatch.stream(output);
-            if (page != null) return page;
-            return new DataOutputStream(output);
-        }
+        if (compressor instanceof RegionOutput) return new DataOutputStream(compressor);
         return new DataOutputStream(new BufferedOutputStream(compressor, 8192));
     }
 }

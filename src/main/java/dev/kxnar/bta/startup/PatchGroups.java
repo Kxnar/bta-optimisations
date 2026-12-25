@@ -37,20 +37,21 @@ final class PatchGroups {
             Set.of("CompiledMixin", "UvMixin"),
             Set.of("BandsMixin", "BandWritesMixin"),
             Set.of("AtlasMixin", "AtlasBoxMixin", "AtlasReloadMixin"),
-            Set.of("LightUpdateMixin$Cursor", "LightUpdateMixin$Neighbours"),
             Set.of("CollisionMixin", "SweepMixin"),
             Set.of(
                     "SlicesMixin",
                     "PaceMixin",
-                    "PausesMixin$Worlds",
-                    "PausesMixin$Entities",
-                    "PausesMixin$Actors",
-                    "PausesMixin$Eyes",
-                    "PausesMixin$Steps",
-                    "PausesMixin$Tiles",
+                    "PausesMixin$Ticks",
+                    "PausesMixin$LastTick",
+                    "PausesMixin$Spawning",
                     "PausesMixin$Particles",
-                    "PausesMixin$Spawns",
-                    "PausesMixin$Pickups"));
+                    "LateTickMixin$Sky",
+                    "LateTickMixin$Entities",
+                    "LateTickMixin$Camera",
+                    "LateTickMixin$ViewBobbing",
+                    "LateTickMixin$BlockEntities",
+                    "LateTickMixin$Particles",
+                    "LateTickMixin$Pickups"));
 
     /** Where the patches for Vulkan are, below the mixin package. */
     static final String VULKAN_PACKAGE = "vulkan.";

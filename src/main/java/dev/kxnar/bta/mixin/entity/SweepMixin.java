@@ -3,7 +3,6 @@ package dev.kxnar.bta.mixin.entity;
 import dev.kxnar.bta.entity.PlainCollisionShape;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
-import dev.kxnar.bta.world.LoadedChunkLookup;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.world.WorldClient;
@@ -44,8 +43,8 @@ abstract class SweepMixin {
                 || pos.getClass() != TilePos.class
                 || !pos.inBounds(world)
                 || pos.y() >= 256
-                || !(world.getChunkProvider() instanceof LoadedChunkLookup provider)) return null;
-        Chunk chunk = provider.btaopt$current(pos.x() >> 4, pos.z() >> 4);
+                || !(world.getChunkProvider() instanceof ChunkStreamer provider)) return null;
+        Chunk chunk = provider.findIfLast(pos.x() >> 4, pos.z() >> 4);
         if (chunk == null || chunk.getClass() != Chunk.class) return null;
         var section = chunk.getSection(pos.y() >> 4);
         return section.getClass() == ChunkSection.class ? section : null;

@@ -1,4 +1,4 @@
-package dev.kxnar.bta.mixin.startup;
+package dev.kxnar.bta.mixin.audio;
 
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;

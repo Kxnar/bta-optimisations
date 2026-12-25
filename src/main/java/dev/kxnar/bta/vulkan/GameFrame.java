@@ -91,12 +91,12 @@ public final class GameFrame {
 
     public void world(float partialTick, long deadline) {
         entered = true;
-        boolean prev = ChunkStreamer.noDemand;
-        ChunkStreamer.noDemand = true;
+        boolean prev = ChunkStreamer.neverWait;
+        ChunkStreamer.neverWait = true;
         try {
             scene(partialTick, deadline);
         } finally {
-            ChunkStreamer.noDemand = prev;
+            ChunkStreamer.neverWait = prev;
             entered = false;
         }
     }

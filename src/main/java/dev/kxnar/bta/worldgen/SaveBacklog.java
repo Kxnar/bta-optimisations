@@ -1,6 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.SaveThread;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayDeque;
 import java.util.Collection;
@@ -56,7 +56,7 @@ final class SaveBacklog {
 
     /** Whether nobody reads this column to save it. Until then its blocks may not change. */
     boolean isSaved(int x, int z) {
-        return !unsaved.containsKey(ColumnGraph.key(x, z)) && !ChunkSaveBatch.mentions(x, z);
+        return !unsaved.containsKey(ColumnGraph.key(x, z)) && !SaveThread.mayHaveToWrite(x, z);
     }
 
     boolean isSaved(Column[] columns) {

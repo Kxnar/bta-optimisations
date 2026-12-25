@@ -1,6 +1,6 @@
 package dev.kxnar.bta.mixin.world;
 
-import dev.kxnar.bta.world.LoadedChunkLookup;
+import dev.kxnar.bta.world.ChunkStreamer;
 import java.util.List;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.entity.Entity;
@@ -27,13 +27,13 @@ abstract class RadiusMixin {
             Class<T> type, double x, double y, double z, double radius, CallbackInfoReturnable<List<T>> cir) {
         World world = (World) (Object) this;
         if (world.getClass() != WorldClient.class
-                || !(world.getChunkProvider() instanceof LoadedChunkLookup index)
+                || !(world.getChunkProvider() instanceof ChunkStreamer index)
                 || !(radius >= 16 && radius <= 4096)
                 || Math.abs(x) > 32000000
                 || Math.abs(z) > 32000000) return;
         int x0 = MathHelper.floor(x - radius), z0 = MathHelper.floor(z - radius);
         int x1 = MathHelper.ceil(x + radius), z1 = MathHelper.ceil(z + radius);
-        var positions = index.btaopt$positions((long) (x1 - x0 + 1) * (z1 - z0 + 1));
+        var positions = index.positionsIfFewerThan((long) (x1 - x0 + 1) * (z1 - z0 + 1));
         if (positions == null) return;
         List<T> result = (List<T>) (List<?>) entityBuffer;
         result.clear();

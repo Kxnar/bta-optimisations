@@ -1,37 +1,28 @@
 package dev.kxnar.bta.mixin.pacing;
 
-import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import dev.kxnar.bta.pacing.LateTickView;
 import dev.kxnar.bta.pacing.TickSlicer;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.EntityRendererDispatcher;
 import net.minecraft.client.render.ParticleEngine;
-import net.minecraft.client.render.TileEntityRenderDispatcher;
-import net.minecraft.client.render.WorldRenderer;
-import net.minecraft.client.render.camera.EntityCamera;
-import net.minecraft.client.render.particle.ParticlePickupAnimation;
-import net.minecraft.client.render.tessellator.TessellatorGeneral;
 import net.minecraft.core.entity.Entity;
-import net.minecraft.core.entity.Mob;
 import net.minecraft.core.world.SpawnerMobs;
 import net.minecraft.core.world.World;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** Where a tick may stop until the next frame, and what is shown of it until it is done. */
+/**
+ * Where a tick may pause until the next frame ({@link TickSlicer#yieldPoint}): before each entity, block entity,
+ * scheduled tick, column with random ticks, column with new monsters and particle, and between the parts of a
+ * tick. Nothing may be drawn or saved from the middle of one of these.
+ */
 final class PausesMixin {
     private PausesMixin() {}
 
     @Mixin(value = World.class, remap = false)
-    abstract static class Worlds {
+    abstract static class Ticks {
         @Inject(
                 method = "updateEntities",
                 at =
@@ -122,15 +113,11 @@ final class PausesMixin {
         private void opt$chunk(CallbackInfo ci) {
             TickSlicer.yieldPoint();
         }
-
-        @ModifyVariable(method = "getCelestialAngle", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$angle(float part) {
-            return LateTickView.sky(part);
-        }
     }
 
+    /** In which tick each entity has moved last, which {@link LateTickView} has to know. */
     @Mixin(value = Entity.class, remap = false)
-    abstract static class Entities implements TickSlicer.TickStamped {
+    abstract static class LastTick implements TickSlicer.TickStamped {
         @Unique
         private int opt$moved;
 
@@ -146,7 +133,7 @@ final class PausesMixin {
     }
 
     @Mixin(value = SpawnerMobs.class, remap = false)
-    abstract static class Spawns {
+    abstract static class Spawning {
         @Inject(
                 method = "performSpawning",
                 at =
@@ -161,63 +148,6 @@ final class PausesMixin {
         }
     }
 
-    @Mixin(value = EntityRendererDispatcher.class, remap = false)
-    abstract static class Actors {
-        @ModifyVariable(method = "renderEntity", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$entity(float part, TessellatorGeneral mesh, Entity entity) {
-            return LateTickView.entity(entity, part);
-        }
-    }
-
-    // The camera goes on moving while a tick is late.
-    @Mixin(value = EntityCamera.class, remap = false)
-    abstract static class Eyes {
-        @Shadow
-        @Final
-        public Mob mob;
-
-        @ModifyReturnValue(method = "getX(F)D", at = @At("RETURN"), allow = 2)
-        private double opt$x(double x) {
-            return opt$mine() ? x + LateTickView.aheadX() : x;
-        }
-
-        @ModifyReturnValue(method = "getY(F)D", at = @At("RETURN"), allow = 2)
-        private double opt$y(double y) {
-            return opt$mine() ? y + LateTickView.aheadY() : y;
-        }
-
-        @ModifyReturnValue(method = "getZ(F)D", at = @At("RETURN"), allow = 2)
-        private double opt$z(double z) {
-            return opt$mine() ? z + LateTickView.aheadZ() : z;
-        }
-
-        @Unique
-        private boolean opt$mine() {
-            return mob == Minecraft.getMinecraft().thePlayer;
-        }
-    }
-
-    @Mixin(value = WorldRenderer.class, remap = false)
-    abstract static class Steps {
-        @ModifyVariable(method = "setupViewBobbing", at = @At("HEAD"), argsOnly = true, allow = 1)
-        private float opt$bob(float part) {
-            return LateTickView.walking(part);
-        }
-    }
-
-    @Mixin(value = TileEntityRenderDispatcher.class, remap = false)
-    abstract static class Tiles {
-        @ModifyVariable(
-                method =
-                        "renderTileEntity(Lnet/minecraft/client/render/tessellator/TessellatorGeneral;Lnet/minecraft/client/render/camera/ICamera;Lnet/minecraft/core/world/World;Lnet/minecraft/core/block/entity/TileEntity;F)V",
-                at = @At("HEAD"),
-                argsOnly = true,
-                allow = 1)
-        private float opt$tile(float part) {
-            return LateTickView.blockEntity(part);
-        }
-    }
-
     @Mixin(value = ParticleEngine.class, remap = false)
     abstract static class Particles {
         @Inject(
@@ -226,31 +156,6 @@ final class PausesMixin {
                 allow = 1)
         private void opt$pause(CallbackInfo ci) {
             TickSlicer.yieldPoint();
-        }
-
-        @ModifyArg(
-                method = "renderParticles",
-                at =
-                        @At(
-                                value = "INVOKE",
-                                target =
-                                        "Lnet/minecraft/client/render/particle/Particle;render(Lnet/minecraft/client/render/tessellator/TessellatorParticle;F)V"),
-                allow = 1)
-        private float opt$particle(float part) {
-            return LateTickView.particle(part);
-        }
-    }
-
-    // An item flying to whoever picked it up. That one has already moved.
-    @Mixin(value = ParticlePickupAnimation.class, remap = false)
-    abstract static class Pickups {
-        @Shadow
-        @Final
-        private int lifeTime;
-
-        @ModifyVariable(method = "renderLit", at = @At(value = "STORE", ordinal = 0), index = 8, allow = 1)
-        private float opt$age(float time) {
-            return LateTickView.particlesLate() ? Math.min(time + 1f / lifeTime, 1) : time;
         }
     }
 }

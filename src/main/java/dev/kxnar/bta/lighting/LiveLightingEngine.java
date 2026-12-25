@@ -281,7 +281,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
                 && stream.onGameThread()
                 && Integer.compareUnsigned(x + WORLD_EDGE, 2 * WORLD_EDGE) <= 0
                 && Integer.compareUnsigned(z + WORLD_EDGE, 2 * WORLD_EDGE) <= 0) {
-            Chunk hit = stream.lightColumn(x >> 4, z >> 4);
+            Chunk hit = stream.findOnGameThread(x >> 4, z >> 4);
             if (AUDIT
                     && ((hit != null) != world.isBlockLoaded(x, 0, z)
                             || hit != null && world.getChunkFromBlockCoords(x, z) != hit))

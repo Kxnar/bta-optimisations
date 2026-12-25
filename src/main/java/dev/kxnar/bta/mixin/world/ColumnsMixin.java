@@ -1,8 +1,8 @@
 package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.lighting.LiveLightingEngine;
+import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.world.ColumnHeights;
-import dev.kxnar.bta.world.LoadedChunkLookup;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.enums.LightLayer;
@@ -79,8 +79,8 @@ abstract class ColumnsMixin {
                 || chunk.pos.z >= 2_000_000
                 || chunk.world.getLightingEngine().getClass() != LightingEngineLegacy.class
                         && !(chunk.world.getLightingEngine() instanceof LiveLightingEngine)
-                || !(chunk.world.getChunkProvider() instanceof LoadedChunkLookup provider)
-                || provider.btaopt$hit(chunk.pos) != chunk) {
+                || !(chunk.world.getChunkProvider() instanceof ChunkStreamer provider)
+                || provider.find(chunk.pos.x, chunk.pos.z) != chunk) {
             lightGaps(x, z);
             return;
         }

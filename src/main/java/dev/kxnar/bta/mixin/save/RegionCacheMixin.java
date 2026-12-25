@@ -1,6 +1,5 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
 import java.io.File;
 import java.lang.ref.Reference;
 import java.util.Map;
@@ -29,11 +28,6 @@ abstract class RegionCacheMixin {
 
     @Unique
     private static Reference<RegionFile> opt$last;
-
-    @Inject(method = "<clinit>", at = @At("RETURN"), allow = 1)
-    private static void opt$size(CallbackInfo ci) {
-        ChunkSaveBatch.registerCache(cache);
-    }
 
     // A live reference already held by the original cache needs no path
     // construction or second lookup. All misses still check the file on disk.

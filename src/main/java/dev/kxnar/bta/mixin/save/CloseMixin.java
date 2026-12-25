@@ -1,6 +1,5 @@
 package dev.kxnar.bta.mixin.save;
 
-import dev.kxnar.bta.save.ChunkSaveBatch;
 import dev.kxnar.bta.save.WorldCloser;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.WorldClient;
@@ -32,7 +31,7 @@ abstract class CloseMixin {
                             target = "Lnet/minecraft/core/world/chunk/provider/ChunkProvider;unloadAllChunks()V"),
             allow = 1)
     private void opt$unloadChunks(ChunkProvider provider) {
-        if (!WorldCloser.detached(currentWorld)) provider.unloadAllChunks();
+        if (!WorldCloser.isDetached(currentWorld)) provider.unloadAllChunks();
     }
 
     @Redirect(
@@ -40,7 +39,7 @@ abstract class CloseMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;onUnload()V"),
             allow = 1)
     private void opt$unloadWorld(WorldClient world) {
-        if (!WorldCloser.detached(world)) world.onUnload();
+        if (!WorldCloser.isDetached(world)) world.onUnload();
     }
 
     @Redirect(
@@ -48,12 +47,12 @@ abstract class CloseMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/client/world/WorldClient;close()V"),
             allow = 1)
     private void opt$stopWorld(WorldClient world) {
-        if (!WorldCloser.detached(world)) world.close();
+        if (!WorldCloser.isDetached(world)) world.close();
     }
 
     @Inject(method = "runTick", at = @At("HEAD"), allow = 1)
     private void opt$retire(CallbackInfo ci) {
-        WorldCloser.poll();
+        WorldCloser.unloadWhenCaptured();
     }
 
     @Redirect(
@@ -66,7 +65,7 @@ abstract class CloseMixin {
                                     "Lnet/minecraft/client/world/WorldClient;saveWorldIndirectly(Lnet/minecraft/core/world/ProgressListener;)V"),
             allow = 1)
     private void opt$finalSave(WorldClient world, ProgressListener progress) {
-        ChunkSaveBatch.finalSave(world, progress);
+        WorldCloser.save(world, progress);
     }
 
     @Redirect(
@@ -74,6 +73,6 @@ abstract class CloseMixin {
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/chunk/ChunkLoader;isSaving()Z"),
             allow = 1)
     private boolean opt$drain(ChunkLoader loader) {
-        return ChunkSaveBatch.await(currentWorld, loader);
+        return WorldCloser.isSaving(currentWorld, loader);
     }
 }

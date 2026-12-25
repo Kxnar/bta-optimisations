@@ -2,7 +2,7 @@ package dev.kxnar.bta.world;
 
 import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.pacing.TickSlicer;
-import dev.kxnar.bta.save.ChunkSaveBatch;
+import dev.kxnar.bta.save.SaveThread;
 import dev.kxnar.bta.save.WorldCloser;
 import dev.kxnar.bta.threads.WorkerPool;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
@@ -355,8 +355,8 @@ public final class ChunkMemoryPool {
                 first = fromClosedWorlds.peek();
                 if (first == null
                         || !first.unreachable(oldestActivity)
-                        || ChunkSaveBatch.mentions(first.x, first.z)
-                        || WorldCloser.busy()) return;
+                        || SaveThread.mayHaveToWrite(first.x, first.z)
+                        || WorldCloser.isBusy()) return;
                 fromClosedWorlds.poll();
             }
             first.recycle();

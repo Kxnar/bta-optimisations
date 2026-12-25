@@ -15,51 +15,51 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 /** Files are written in the background, one after the other, and whoever reads them waits for that. */
-class WriteFenceTest {
-    private final WriteFence fence = new WriteFence();
+class BackgroundWritesTest {
+    private final BackgroundWrites writes = new BackgroundWrites();
 
     @Test
     void waitsForAllWritesInOrderEvenIfInterrupted() throws Exception {
         var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var written = new ArrayList<Integer>();
-        fence.submit(() -> {
+        writes.submit(() -> {
             entered.countDown();
             release.await();
         });
         assertTrue(entered.await(5, TimeUnit.SECONDS));
         for (int i = 0; i < 63; i++) {
             int value = i;
-            fence.submit(() -> written.add(value));
+            writes.submit(() -> written.add(value));
         }
         var interrupted = new AtomicBoolean();
         var reader = new Thread(() -> {
             Thread.currentThread().interrupt();
-            fence.await();
+            writes.await();
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         reader.start();
         reader.join(30);
         assertTrue(reader.isAlive());
-        assertTrue(fence.busy());
+        assertTrue(writes.isBusy());
         assertTrue(written.isEmpty());
         release.countDown();
         reader.join(5000);
         assertFalse(reader.isAlive());
         assertTrue(interrupted.get(), "the interruption must not get lost");
-        assertFalse(fence.busy());
+        assertFalse(writes.isBusy());
         assertEquals(IntStream.range(0, 63).boxed().toList(), written);
     }
 
     @Test
     void reportsAFailedWriteToEveryReader() {
         var failure = new IOException("simulated");
-        fence.submit(() -> {
+        writes.submit(() -> {
             throw failure;
         });
         for (int i = 0; i < 2; i++)
             assertSame(
                     failure,
-                    assertThrows(IllegalStateException.class, fence::await).getCause());
+                    assertThrows(IllegalStateException.class, writes::await).getCause());
     }
 }

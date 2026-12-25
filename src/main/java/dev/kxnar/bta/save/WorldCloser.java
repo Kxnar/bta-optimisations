@@ -1,422 +1,362 @@
 package dev.kxnar.bta.save;
 
 import dev.kxnar.bta.pacing.TickSlicer;
-import java.io.ByteArrayOutputStream;
+import dev.kxnar.bta.world.ChunkStreamer;
 import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.util.Arrays;
-import java.util.Queue;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.Lock;
+import net.minecraft.client.render.LoadingScreenRenderer;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.save.LevelStorageClientSP;
+import net.minecraft.core.world.ProgressListener;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkLoader;
 import net.minecraft.core.world.chunk.ChunkLoaderRegion;
+import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
+import net.minecraft.core.world.chunk.provider.ChunkProvider;
 import net.minecraft.core.world.save.LevelData;
-import net.minecraft.core.world.save.LevelStorage;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
 
 /**
- * The live save thread captures the ordinary NBT under BTA's save lock. Only closed
- * byte streams cross the fence. Keep duplicates, writer order and the session check.
+ * Shows the title screen before the world that was left is saved.
+ *
+ * <p>BTA saves the world, waits until its save thread has written the last chunk, unloads the world, and then
+ * shows the title screen. Here it goes on right away, and the rest happens in the background:
+ *
+ * <ol>
+ *   <li>The thread "BTA closing world" saves the level, the player and the dimension, and queues all changed
+ *       chunks for BTA's save thread. If it cannot be used, the game thread does so
+ *       ({@link #saveChunks}), which is still much faster than writing them.
+ *   <li>BTA's save thread turns each chunk into a {@link ChunkSnapshot}.
+ *   <li>The game thread unloads the world once the last chunk is a snapshot ({@link #unloadWhenCaptured}),
+ *       because that calls code of blocks, entities and other mods.
+ *   <li>{@link BackgroundWrites} writes the snapshots in the order of the queue, and at last has the system put
+ *       every file on the disk ({@link WrittenFiles}).
+ * </ol>
+ *
+ * Whatever reads or changes a save first calls {@link #await}. {@code BackgroundSaveMixin} has all these
+ * places. If a write fails, so does every later {@code await}, and no save is touched again until the game
+ * is restarted.
  */
 public final class WorldCloser {
-    public interface Region {
-        void btaopt$publish(int x, int z, byte[] encoded);
-    }
+    private static final boolean IN_BACKGROUND = !Boolean.getBoolean("btaopt.disable.detach");
 
-    private static final int MAX_PAGE = 262144;
-    private static final ThreadPoolExecutor COMPRESS =
-            new ThreadPoolExecutor(2, 2, 3, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
-                var t = new Thread(null, task, "BTA final deflate", 0L, false);
-                t.setDaemon(true);
-                return t;
-            });
+    static final BackgroundWrites WRITES = new BackgroundWrites();
 
-    static {
-        COMPRESS.allowCoreThreadTimeOut(true);
-    }
-
-    private static final WriteFence FENCE = new WriteFence();
-    private static final ThreadLocal<Snapshot> CAPTURE = new ThreadLocal<>();
-    private static final ThreadLocal<Snapshot> PUBLISH = new ThreadLocal<>();
-    private static final ThreadLocal<World> MENU = new ThreadLocal<>();
-    private static final ThreadLocal<byte[]> SCRATCH = ThreadLocal.withInitial(() -> new byte[MAX_PAGE]);
-    // Accessed only under ChunkLoaderRegionAsync.lockChunksToSave.
-    private static World closing;
-    // Admission runs under the pinned async loader's lock. The owner keeps the
-    // entire session intact until the last capture returns, even on failure.
-    private static volatile Closing pending;
-    private static final ThreadLocal<Closing> ADMITTED = new ThreadLocal<>();
-
-    private static final class Closing {
-        final Thread owner = Thread.currentThread();
+    /** A world that the player has left, until all its chunks are snapshots. */
+    private static final class Session {
         final World world;
-        final MetadataReceipt receipt = METADATA.get();
+        final Thread gameThread = Thread.currentThread();
+        final WrittenFiles files = FILES.get();
         final CountDownLatch captured = new CountDownLatch(1);
 
-        Closing(World world) {
+        Session(World world) {
             this.world = world;
         }
     }
 
-    private static Closing writing;
-    private static final ThreadLocal<Closing> SESSION = new ThreadLocal<>();
+    // For the game thread, while changeWorld takes it to the title screen.
 
-    // There is at most one detached local world. The game thread has stopped
-    // its ticks and generator and holds the empty save queue lock. The next
-    // opener cannot pass pending until the last capture and force are done.
-    static boolean transfer(World world, Lock lock, Queue<Chunk> queue) {
-        if (METADATA.get() == null || pending != null || closing != null || writing != null) return false;
-        Closing session = new Closing(world);
-        Thread worker = new Thread(null, () -> saveSession(session, lock, queue), "BTA closing world", 0, false);
-        worker.setDaemon(false);
-        pending = session;
-        try {
-            worker.start();
-        } catch (RuntimeException unavailable) {
-            pending = null;
-            return false;
-        }
-        return true;
-    }
+    private static final ThreadLocal<World> LEAVING = new ThreadLocal<>();
+    /** The world that is saved for the last time, until {@link #saveChunks} gets to its chunks. */
+    private static final ThreadLocal<World> LAST_SAVE = new ThreadLocal<>();
+    /** Set by {@link #saveChunks}. */
+    private static final ThreadLocal<Session> QUEUED = new ThreadLocal<>();
 
-    private static void saveSession(Closing session, Lock lock, Queue<Chunk> queue) {
-        SESSION.set(session);
-        METADATA.set(session.receipt);
-        lock.lock();
-        try {
-            if (!queue.isEmpty()) throw new IllegalStateException("save queue changed during session transfer");
-            // Reenter the pinned save lock when each eligible chunk is
-            // appended. Metadata, player NBT, eligibility and FIFO admission
-            // now belong to the same exclusive session as chunk capture.
-            session.world.saveWorldIndirectly(null);
-        } catch (Throwable thrown) {
-            FENCE.fail(thrown);
-        } finally {
-            try {
-                writing = session;
-                remaining = queue.size();
-                if (remaining == 0) completed();
-                else closing = session.world;
-                System.out.println("CLOSE_SESSION background=true chunks=" + remaining);
-            } finally {
-                lock.unlock();
-                METADATA.remove();
-                SESSION.remove();
-            }
-        }
-    }
+    // For the thread that saves the level and the player.
 
-    private static final ThreadLocal<MetadataReceipt> METADATA = new ThreadLocal<>();
-    private static volatile long lastForced;
+    /** The files it writes. Null where these cannot be forced to the disk. */
+    private static final ThreadLocal<WrittenFiles> FILES = new ThreadLocal<>();
+    /** What the thread "BTA closing world" works on. */
+    private static final ThreadLocal<Session> SAVING = new ThreadLocal<>();
 
-    public static long lastForced() {
-        return lastForced;
-    }
+    /** The world that still has to be unloaded. There is never more than one. */
+    private static volatile Session detached;
 
-    static void forced(long when) {
-        lastForced = when;
-    }
+    // Only with BTA's save lock held.
 
-    public static boolean rename(File source, File target) {
-        boolean ok = source.renameTo(target);
-        var receipt = METADATA.get();
-        if (receipt != null) receipt.renamed(target, ok);
-        return ok;
-    }
+    /** The world whose chunks are to become snapshots, and how many of them are left. */
+    private static World capturedWorld;
 
-    private static int remaining;
+    private static int chunksLeft;
+    private static Session capturedSession;
 
-    public static void menu(World world, Runnable action) {
+    private WorldCloser() {}
+
+    // ---- Leaving the world, on the game thread.
+
+    /** Runs {@code changeWorld}, which leaves the given world for the title screen. */
+    public static void leave(World world, Runnable changeWorld) {
         await();
-        lastForced = 0;
-        MENU.set(world);
+        LEAVING.set(world);
         if (world != null
                 && world.getClass() == WorldClient.class
                 && world.getLevelStorage().getClass() == LevelStorageClientSP.class
                 && System.getProperty("os.name").equals("Linux"))
-            METADATA.set(new MetadataReceipt(world.getLevelStorage(), world.players.size()));
+            FILES.set(new WrittenFiles(world.getLevelStorage(), world.players.size()));
         try {
-            action.run();
+            changeWorld.run();
         } finally {
-            MENU.remove();
-            ADMITTED.remove();
-            METADATA.remove();
+            LEAVING.remove();
+            QUEUED.remove();
+            FILES.remove();
         }
     }
 
-    static boolean requested(World world) {
-        return world != null && MENU.get() == world;
+    private static boolean isLeaving(World world) {
+        return world != null && LEAVING.get() == world;
     }
 
-    static void admit(World world, int count) {
-        if (count > 0 && requested(world)) {
-            closing = world;
-            remaining = count;
-            if (!Boolean.getBoolean("btaopt.disable.detach")
-                    && !Boolean.getBoolean("btaopt.disable.ResidencyMixin")
-                    && !Boolean.getBoolean("btaopt.disable.GeneratorMixin")) {
-                writing = new Closing(world);
-                ADMITTED.set(writing);
+    /** Instead of BTA saving a world that it is about to close. */
+    public static void save(WorldClient world, ProgressListener progress) {
+        if (!isLeaving(world)
+                || LAST_SAVE.get() != null
+                || world.getClass() != WorldClient.class
+                || progress == null
+                || progress.getClass() != LoadingScreenRenderer.class
+                || world.getLevelStorage().getClass() != LevelStorageClientSP.class) {
+            world.saveWorldIndirectly(progress);
+            return;
+        }
+        if (IN_BACKGROUND && SaveThread.isKnown() && world.getChunkProvider() instanceof ChunkStreamer) {
+            // Our workers look at the queue of the save thread. They have to be done before we take its lock.
+            world.close();
+            if (SaveThread.lockIfIdle()) {
+                try {
+                    if (startSaving(world)) return;
+                } finally {
+                    SaveThread.unlock();
+                }
+            }
+        }
+        LAST_SAVE.set(world);
+        try {
+            world.saveWorldIndirectly(IN_BACKGROUND ? new SaveProgress(progress, System.nanoTime()) : progress);
+        } finally {
+            LAST_SAVE.remove();
+        }
+    }
+
+    /** Has a thread do the rest. It begins when the game thread gives back the save lock. */
+    private static boolean startSaving(World world) {
+        if (FILES.get() == null || detached != null || capturedWorld != null || capturedSession != null) return false;
+        var session = new Session(world);
+        var thread = new Thread(null, () -> saveInBackground(session), "BTA closing world", 0, false);
+        thread.setDaemon(false);
+        detached = session;
+        try {
+            thread.start();
+        } catch (RuntimeException unavailable) {
+            detached = null;
+            return false;
+        }
+        return true;
+    }
+
+    private static void saveInBackground(Session session) {
+        SAVING.set(session);
+        FILES.set(session.files);
+        // Queueing a chunk takes the same lock again. The save thread begins once all of them are there.
+        SaveThread.lock();
+        try {
+            if (SaveThread.queued() != 0) throw new IllegalStateException("Another world is being saved");
+            session.world.saveWorldIndirectly(null);
+        } catch (Throwable failure) {
+            WRITES.fail(failure);
+        } finally {
+            try {
+                expect(session.world, SaveThread.queued(), session);
+            } finally {
+                SaveThread.unlock();
+                FILES.remove();
+                SAVING.remove();
             }
         }
     }
 
-    static boolean detach(World world) {
-        Closing scope = ADMITTED.get();
-        if (scope == null || scope.world != world) return false;
-        // Stop and join the generator before installing the read barrier. An
-        // in-flight region read must never wait for its own join.
-        world.close();
-        pending = scope;
-        return true;
-    }
-
-    public static boolean detached(World world) {
-        Closing scope = pending;
-        return scope != null && scope.world == world && requested(world);
-    }
-
-    // World.onUnload calls updateEntities, releases skins and invokes listeners.
-    // Keep all of those callbacks on the owning game thread, after serialization.
-    public static void poll() {
-        Closing scope = pending;
-        if (scope == null
-                || scope.captured.getCount() != 0
-                || scope.owner != TickSlicer.logicalThread()
-                || requested(scope.world)) return;
-        pending = null;
+    /**
+     * Instead of BTA saving the chunks of a world. If it is for the last time and the save thread has nothing
+     * else to do, that thread gets all chunks at once, and makes snapshots of them.
+     */
+    public static boolean saveChunks(
+            World world, ChunkProvider provider, boolean immediate, ProgressListener progress) {
+        boolean last = immediate
+                && LAST_SAVE.get() == world
+                && provider instanceof ChunkStreamer
+                && progress != null
+                && (progress.getClass() == LoadingScreenRenderer.class || progress instanceof SaveProgress);
+        if (!last || !SaveThread.lockIfIdle()) {
+            if (progress instanceof SaveProgress hidden) hidden.show();
+            return provider.saveChunks(immediate, progress);
+        }
+        LAST_SAVE.remove();
         try {
-            scope.world.getChunkProvider().unloadAllChunks();
-            scope.world.onUnload();
+            boolean result = provider.saveChunks(true, progress);
+            if (SaveThread.queued() > 0 && isLeaving(world)) {
+                Session session = IN_BACKGROUND ? new Session(world) : null;
+                QUEUED.set(session);
+                expect(world, SaveThread.queued(), session);
+            }
+            return result;
+        } finally {
+            SaveThread.unlock();
+        }
+    }
+
+    /** Instead of BTA asking whether it has to wait before it unloads the world. */
+    public static boolean isSaving(World world, ChunkLoader loader) {
+        if (!isLeaving(world) || !SaveThread.isKnown() || loader.getClass() != ChunkLoaderRegionAsync.class)
+            return loader.isSaving();
+        if (isDetached(world)) return false;
+        Session session = QUEUED.get();
+        if (session != null && session.world == world) {
+            // Our workers can wait for the save thread, and from here on that waits for us.
+            world.close();
+            detached = session;
+        } else SaveThread.awaitAllCaptured();
+        return false;
+    }
+
+    /** Whether {@code changeWorld} has to leave this world loaded, because it is still being saved. */
+    public static boolean isDetached(World world) {
+        Session session = detached;
+        return session != null && session.world == world && isLeaving(world);
+    }
+
+    /** Unloads the world that was left, if that is possible by now. In every tick. */
+    public static void unloadWhenCaptured() {
+        Session session = detached;
+        if (session == null
+                || session.captured.getCount() != 0
+                || session.gameThread != TickSlicer.logicalThread()
+                || isLeaving(session.world)) return;
+        detached = null;
+        try {
+            session.world.getChunkProvider().unloadAllChunks();
+            session.world.onUnload();
         } catch (Throwable failure) {
-            FENCE.fail(failure);
+            WRITES.fail(failure);
             throw failure;
         }
     }
 
+    // ---- Waiting, on any thread.
+
+    /** Returns once everything is written. Throws if that went wrong. */
     public static void await() {
-        Closing scope = pending;
-        if (scope != null && SESSION.get() == scope) return;
-        if (scope != null && CAPTURE.get() == null) {
+        Session session = detached;
+        if (session != null && SAVING.get() == session) return;
+        if (session != null && ChunkSnapshot.filling() == null) {
             boolean interrupted = false;
-            for (; ; ) {
+            while (true) {
                 try {
-                    scope.captured.await();
+                    session.captured.await();
                     break;
-                } catch (InterruptedException ex) {
+                } catch (InterruptedException e) {
                     interrupted = true;
                 }
             }
             try {
-                poll();
+                unloadWhenCaptured();
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
         }
-        FENCE.await();
+        WRITES.await();
     }
 
-    public static boolean busy() {
-        Closing scope = pending;
-        return scope != null && scope.captured.getCount() != 0 || FENCE.busy();
+    public static boolean isBusy() {
+        Session session = detached;
+        return session != null && session.captured.getCount() != 0 || WRITES.isBusy();
     }
 
-    private static void completed() {
-        if (writing != null) {
-            // The last producer is still under the BTA save lock. Submit the
-            // flush before waking an opener, even if other writes failed.
-            try {
-                if (writing.receipt != null) FENCE.submit(writing.receipt);
-            } catch (Throwable thrown) {
-                FENCE.fail(thrown);
-            } finally {
-                writing.captured.countDown();
-                writing = null;
+    // ---- Making snapshots, on BTA's save thread. It holds the save lock.
+
+    private static void expect(World world, int chunks, Session session) {
+        capturedSession = session;
+        chunksLeft = chunks;
+        if (chunks == 0) allCaptured();
+        else capturedWorld = world;
+    }
+
+    /** Instead of BTA writing a chunk from its queue. */
+    public static void writeChunk(ChunkLoaderRegion loader, World world, Chunk chunk) throws IOException {
+        if (capturedWorld != null) {
+            if (world == capturedWorld && loader.getClass() == ChunkLoaderRegion.class) {
+                capture(loader, chunk);
+                return;
             }
+            capturedWorld = null;
+            WRITES.fail(new IOException("A chunk of another world is in the queue"));
+            allCaptured();
+            await();
         }
-        ChunkSaveBatch.signalCaptureDone();
+        loader.saveChunk(world, chunk);
     }
 
-    static boolean capture(ChunkLoaderRegion loader, World world, Chunk chunk) {
-        if (closing == null) return false;
-        if (world != closing || loader.getClass() != ChunkLoaderRegion.class) {
-            closing = null;
-            FENCE.fail(new IOException("Final save queue changed owner"));
-            completed();
-            await();
-            return false;
-        }
-        boolean last = --remaining == 0;
-        if (last) closing = null;
-        var frame = new Snapshot(world.getLevelStorage(), chunk.pos.x, chunk.pos.z, SCRATCH.get());
-        CAPTURE.set(frame);
+    private static void capture(ChunkLoaderRegion loader, Chunk chunk) {
+        World world = capturedWorld;
+        boolean last = --chunksLeft == 0;
+        if (last) capturedWorld = null;
+        var snapshot = new ChunkSnapshot(world.getLevelStorage(), chunk.pos.x, chunk.pos.z);
+        snapshot.beginFilling();
         try {
             loader.saveChunk(world, chunk);
-            // BTA catches serialization exceptions internally. Demand positive completion.
-            if (!frame.accounted) FENCE.fail(new IOException("Incomplete NBT at " + frame.x + ", " + frame.z));
-        } catch (Exception error) {
-            FENCE.fail(error);
+            if (!snapshot.isComplete())
+                WRITES.fail(new IOException("Could not save the chunk at " + snapshot.x + ", " + snapshot.z));
+        } catch (Exception failure) {
+            WRITES.fail(failure);
         } finally {
-            CAPTURE.remove();
-            if (last) completed();
+            snapshot.endFilling();
+            if (last) allCaptured();
         }
-        return true;
     }
 
-    public static DataOutputStream output(File dir, int x, int z) {
-        var frame = CAPTURE.get();
-        if (frame == null) return RegionFileCache.getChunkOutputStream(dir, x, z);
-        if (frame.directory != null || frame.x != x || frame.z != z) throw new IllegalStateException("nested save");
-        frame.directory = dir;
-        if (writing != null && writing.receipt != null) writing.receipt.region(dir, x, z);
-        return new DataOutputStream(frame);
-    }
-
-    public static boolean capturing() {
-        return CAPTURE.get() != null;
-    }
-
-    static boolean account(LevelData level) {
-        var frame = CAPTURE.get();
-        if (frame == null) return false;
-        if (!frame.sealed || frame.accounted) throw new IllegalStateException("unsealed NBT");
-        frame.level = level;
-        if (frame.direct == null) {
-            // The sole producer can have at most one additional page waiting for admission.
+    private static void allCaptured() {
+        if (capturedSession != null) {
+            // Before anybody can open the world again.
             try {
-                frame.compressed = CompletableFuture.supplyAsync(frame::compress, COMPRESS);
-            } catch (RejectedExecutionException busy) {
-                /* compress on the FIFO worker */
-            }
-            FENCE.submit(frame);
-        } else frame.account();
-        frame.accounted = true;
-        return true;
-    }
-
-    // RegionFile.write catches IOException and silently rejects oversized frames.
-    // A successful timestamp write is the final operation in its success path.
-    public static void committed(int x, int z) {
-        var frame = PUBLISH.get();
-        if (frame != null && (frame.x & 31) == x && (frame.z & 31) == z) frame.committed = true;
-    }
-
-    private static final class Snapshot extends OutputStream implements WriteFence.Write {
-        private final LevelStorage storage;
-        private final int x, z;
-        private byte[] scratch;
-        private int count;
-        private byte[] payload;
-        private CompletableFuture<byte[]> compressed;
-        private File directory;
-        private LevelData level;
-        private DataOutputStream direct;
-        private boolean sealed, accounted, committed;
-
-        Snapshot(LevelStorage storage, int x, int z, byte[] scratch) {
-            this.storage = storage;
-            this.x = x;
-            this.z = z;
-            this.scratch = scratch;
-        }
-
-        // Cap each queued page at 256 KiB. On overflow drain older pages and
-        // continue into the original compressor without serializing callbacks twice.
-        private void spill() throws IOException {
-            await();
-            storage.checkSessionLock();
-            direct = RegionFileCache.getChunkOutputStream(directory, x, z);
-            if (count > 0) direct.write(scratch, 0, count);
-            scratch = null;
-            count = 0;
-        }
-
-        @Override
-        public void write(int b) throws IOException {
-            if (direct == null) {
-                if (count < MAX_PAGE) {
-                    scratch[count++] = (byte) b;
-                    return;
-                }
-                spill();
-            }
-            direct.write(b);
-        }
-
-        @Override
-        public void write(byte[] bytes, int off, int len) throws IOException {
-            if (len <= 0) return;
-            if (direct == null) {
-                if (len <= MAX_PAGE - count) {
-                    System.arraycopy(bytes, off, scratch, count, len);
-                    count += len;
-                    return;
-                }
-                spill();
-            }
-            direct.write(bytes, off, len);
-        }
-
-        @Override
-        public void close() throws IOException {
-            if (direct != null) finish(direct);
-            else if (!sealed) {
-                payload = Arrays.copyOf(scratch, count);
-                scratch = null;
-            }
-            sealed = true;
-        }
-
-        private void finish(DataOutputStream out) throws IOException {
-            PUBLISH.set(this);
-            try {
-                out.close();
+                if (capturedSession.files != null) WRITES.submit(capturedSession.files);
+            } catch (Throwable failure) {
+                WRITES.fail(failure);
             } finally {
-                PUBLISH.remove();
-            }
-            if (!committed) throw new IOException("Region publication failed at " + directory + " " + x + ", " + z);
-        }
-
-        private void account() {
-            level.setSizeOnDisk(level.getSizeOnDisk() + RegionFileCache.getSizeDelta(directory, x, z));
-        }
-
-        private byte[] compress() {
-            var packed = new ByteArrayOutputStream(8192);
-            try (var out = new RegionOutput(packed)) {
-                out.write(payload, 0, payload.length);
-            } catch (IOException error) {
-                throw new UncheckedIOException(error);
-            }
-            return packed.toByteArray();
-        }
-
-        @Override
-        public void publish() throws IOException {
-            byte[] encoded = compressed == null ? compress() : compressed.join();
-            storage.checkSessionLock();
-            synchronized (RegionFileCache.class) {
-                var region = RegionFileCache.loadRegionFileFromCoords(directory, x, z);
-                PUBLISH.set(this);
-                try {
-                    ((Region) region).btaopt$publish(x & 31, z & 31, encoded);
-                } finally {
-                    PUBLISH.remove();
-                }
-                if (!committed) throw new IOException("Region publication failed at " + directory + " " + x + ", " + z);
-                account();
+                capturedSession.captured.countDown();
+                capturedSession = null;
             }
         }
+        SaveThread.signalAllCaptured();
+    }
+
+    /** Whether this thread is making a snapshot, and not writing to a file. */
+    public static boolean isCapturing() {
+        return ChunkSnapshot.filling() != null;
+    }
+
+    /** Instead of BTA opening a region file to write a chunk. */
+    public static DataOutputStream openChunk(File directory, int x, int z) {
+        var snapshot = ChunkSnapshot.filling();
+        if (snapshot == null) return RegionFileCache.getChunkOutputStream(directory, x, z);
+        snapshot.open(directory, x, z);
+        if (capturedSession != null && capturedSession.files != null) capturedSession.files.addRegion(directory, x, z);
+        return new DataOutputStream(snapshot);
+    }
+
+    /** Instead of BTA setting the size of the world after it has written a chunk. */
+    public static void setSizeOnDisk(LevelData level, long size) {
+        var snapshot = ChunkSnapshot.filling();
+        if (snapshot == null) level.setSizeOnDisk(size);
+        else snapshot.finish(level);
+    }
+
+    // ---- The other files.
+
+    /** Instead of BTA giving a file that it has just written its final name. */
+    public static boolean rename(File from, File to) {
+        boolean renamed = from.renameTo(to);
+        var files = FILES.get();
+        if (files != null) files.addRenamed(to, renamed);
+        return renamed;
     }
 }

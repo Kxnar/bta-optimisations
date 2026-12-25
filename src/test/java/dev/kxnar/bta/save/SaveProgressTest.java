@@ -48,7 +48,7 @@ class SaveProgressTest {
         var progress = new SaveProgress(screen, later);
         progress.progressStart("save");
         progress.progressStage("chunks");
-        progress.refresh(later + 20_000_000L);
+        progress.showIfSlow(later + 20_000_000L);
         progress.progressStagePercentage(20);
         progress.show();
         progress.progressStop();

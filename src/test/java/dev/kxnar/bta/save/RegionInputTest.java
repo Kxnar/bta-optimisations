@@ -50,11 +50,11 @@ class RegionInputTest {
             random.nextBytes(input);
             byte[] bytes = compress(input);
             try (var outer = open(bytes)) {
-                var view = outer.chunk();
+                var view = outer.content();
                 if (n < 262144) assertTrue(view != outer);
                 if (n > 262144) assertTrue(view == outer);
                 try (var nested = open(compress(new byte[160000]))) {
-                    assertArrayEquals(nested.chunk().readAllBytes(), new byte[160000]);
+                    assertArrayEquals(nested.content().readAllBytes(), new byte[160000]);
                 }
                 assertArrayEquals(view.readAllBytes(), input);
             }
@@ -76,7 +76,7 @@ class RegionInputTest {
             for (byte[] corrupt : List.of(broken, Arrays.copyOf(bytes, p))) {
                 try (var candidate = open(corrupt);
                         var ref = new DataInputStream(new InflaterInputStream(new ByteArrayInputStream(corrupt)))) {
-                    var view = candidate.chunk();
+                    var view = candidate.content();
                     assertTrue(view == candidate);
                     assertTrue(trace(ref).equals(trace(view)));
                 }
