@@ -132,7 +132,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
         var shown = currentCamera(world, camera);
         int calls = 1;
         if (drawSolidWithOurShader(shown, camera)) {
-            view.lend(recorder::finish);
+            view.lend(recorder::finishAll);
         } else {
             view.update(shown.projection(), shown.view(), shown.x(), shown.y(), shown.z(), shown.isBuried());
             calls = PlainTerrain.drawSolid(view, regions, camera);
@@ -203,6 +203,8 @@ public final class TerrainRenderer implements MeshPacket.Store {
             }
             int features = TerrainShaders.currentFeatures(atlas);
             draws.startTerrain(stack, program, area, draws.quadState(program, RenderTargets.current(), features));
+            // This may be recorded before the solid pass is, which also makes the list for the water.
+            if (submissions.current().hasSecondPart()) VisibleSections.MAIN.takeBack();
             boolean onlyDepth = OpenGlState.colorMask == 0
                     && OpenGlState.depthTest
                     && OpenGlState.depthWrite

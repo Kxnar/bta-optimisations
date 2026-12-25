@@ -28,7 +28,8 @@ import org.lwjgl.vulkan.VkWriteDescriptorSet;
  *
  * <p>Each method takes a command that is to be recorded in a moment. By then the game may have changed everything, so
  * commands only hold on to numbers and copies. Commands go over in groups, because waking a thread takes longer than
- * recording a few draws. When a pass ends, the game thread waits for the other one and records what is left itself.
+ * recording a few draws. When a pass ends, the game thread usually waits for the other one and records what is left
+ * itself. Once in a submission it can go on right away, see {@link #endPassLater}.
  */
 final class SceneRecorder {
     private static final boolean SECOND_THREAD = !Boolean.getBoolean("btaopt.disable.recorder");
@@ -48,8 +49,10 @@ final class SceneRecorder {
     private boolean isSettingAside;
 
     private ExecutorService thread;
-    /** What the thread is doing or has done last. */
+    /** Is done once the thread has recorded everything that it was given for the current command buffer. */
     private CompletableFuture<Void> recording = CompletableFuture.completedFuture(null);
+    /** The same for the first command buffer of the submission, after {@link #endPassLater}. */
+    private CompletableFuture<Void> recordingFirst = recording;
 
     void start() {
         if (!SECOND_THREAD) return;
@@ -63,17 +66,21 @@ final class SceneRecorder {
 
     private void addDraw(Command draw) {
         add(draw);
-        if (!isSettingAside && ++draws >= DRAWS_PER_GROUP && recording.isDone()) handOver();
+        if (!isSettingAside && ++draws >= DRAWS_PER_GROUP && isIdle()) handOver();
+    }
+
+    private boolean isIdle() {
+        return recording.isDone() && recordingFirst.isDone();
     }
 
     private void handOver() {
         if (thread == null) return;
-        recording.join();
         var group = commands;
         var to = submissions.commands();
         commands = new ArrayList<>(group.size());
         draws = 0;
-        recording = CompletableFuture.runAsync(() -> record(group, to), thread);
+        // If something fails, everything after it fails as well, and so does whoever waits for it.
+        recording = recording.thenRunAsync(() -> record(group, to), thread);
     }
 
     private static void record(List<Command> commands, VkCommandBuffer to) {
@@ -85,12 +92,36 @@ final class SceneRecorder {
         }
     }
 
-    /** Returns once everything is in the command buffer, except for what was set aside. */
+    /** Returns once everything is in the current command buffer, except for what was set aside. */
     void finish() {
         recording.join();
         record(commands, submissions.commands());
         commands.clear();
         draws = 0;
+    }
+
+    /** The same for both command buffers of the submission. */
+    void finishAll() {
+        finish();
+        recordingFirst.join();
+    }
+
+    /**
+     * Has the thread end the pass and the command buffer, if it is still busy with them, so that nobody has to wait. What
+     * follows has to go into the next command buffer of the submission.
+     *
+     * @return false if this has done nothing, because everything is recorded or there is no thread
+     */
+    boolean endPassLater() {
+        if (thread == null || isSettingAside || recording.isDone()) return false;
+        add((to, stack) -> {
+            vkCmdEndRendering(to);
+            check(vkEndCommandBuffer(to));
+        });
+        handOver();
+        recordingFirst = recording;
+        recording = CompletableFuture.completedFuture(null);
+        return true;
     }
 
     /** Whether the following commands are to wait for {@link #addLate}. */

@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanRenderer.recorder;
 import static org.lwjgl.vulkan.VK13.*;
 
 import dev.kxnar.bta.pacing.TickSlicer;
@@ -62,7 +63,7 @@ final class Submissions {
         return number;
     }
 
-    /** From 0 to {@link #COUNT}. The GPU is done with whatever had the same index before. */
+    /** At least 0 and less than {@link #COUNT}. The GPU is done with whatever had the same index before. */
     int index() {
         return (int) (number % COUNT);
     }
@@ -72,7 +73,7 @@ final class Submissions {
     }
 
     VkCommandBuffer commands() {
-        return current().commands;
+        return current().commands();
     }
 
     /** Runs a task when the GPU is done with everything that has been recorded until now. */
@@ -156,13 +157,14 @@ final class Submissions {
         RenderPasses.end();
         TextureCopies.recordAll();
         BufferCopies.finish();
+        recorder.finishAll();
         current().end();
         return current();
     }
 
     private static void submit(Submission submission, boolean waitsForImage, long whenDrawn) {
         try (var stack = MemoryStack.stackPush()) {
-            var info = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(stack.pointers(submission.commands));
+            var info = VkSubmitInfo.calloc(stack).sType$Default().pCommandBuffers(submission.parts(stack));
             if (waitsForImage) {
                 int stages = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
                 info.pWaitSemaphores(stack.longs(submission.imageIsFreeSemaphore))

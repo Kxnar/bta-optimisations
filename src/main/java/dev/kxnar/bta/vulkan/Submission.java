@@ -5,6 +5,7 @@ import static org.lwjgl.vulkan.VK13.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
@@ -19,7 +20,13 @@ final class Submission {
 
     private static final long TIMEOUT_NANOS = 10_000_000_000L;
 
-    final VkCommandBuffer commands;
+    /**
+     * The second one is only used if the game goes on while the {@link SceneRecorder} is still busy with the first, see
+     * {@link RenderPasses#leaveFor}. The GPU gets both at once, in this order.
+     */
+    private final VkCommandBuffer first, second;
+
+    private boolean hasSecondPart;
     /** Data that the game writes and the GPU reads, and how much of the space is taken. */
     final GpuBuffer uploads;
 
@@ -39,9 +46,23 @@ final class Submission {
     private boolean isSent;
 
     Submission(MemoryStack stack) {
+        first = createCommandBuffer(stack);
+        second = createCommandBuffer(stack);
+
         var out = stack.mallocLong(1);
-        // Another thread may still be sending off the last submission while the game records this one. So they cannot
-        // share a pool.
+        check(vkCreateFence(gpu.device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, out));
+        fence = out.get(0);
+        gpu.whenClosed(() -> vkDestroyFence(gpu.device, fence, null));
+        imageIsFreeSemaphore = gpu.createSemaphore(stack);
+        gpu.whenClosed(() -> vkDestroySemaphore(gpu.device, imageIsFreeSemaphore, null));
+        uploads = gpu.memory.createMapped(UPLOAD_BYTES);
+        gpu.whenClosed(uploads::free);
+        times = PROFILE && gpu.clockMask != 0 ? new FrameTimes(stack) : null;
+    }
+
+    /** With a pool of its own, because only one thread at a time may use a pool with all that is in it. */
+    private static VkCommandBuffer createCommandBuffer(MemoryStack stack) {
+        var out = stack.mallocLong(1);
         var poolInfo = VkCommandPoolCreateInfo.calloc(stack)
                 .sType$Default()
                 .queueFamilyIndex(gpu.queueFamily)
@@ -55,21 +76,37 @@ final class Submission {
                 .commandBufferCount(1);
         var buffer = stack.mallocPointer(1);
         check(vkAllocateCommandBuffers(gpu.device, info, buffer));
-        commands = new VkCommandBuffer(buffer.get(0), gpu.device);
+        return new VkCommandBuffer(buffer.get(0), gpu.device);
+    }
 
-        check(vkCreateFence(gpu.device, VkFenceCreateInfo.calloc(stack).sType$Default(), null, out));
-        fence = out.get(0);
-        gpu.whenClosed(() -> vkDestroyFence(gpu.device, fence, null));
-        imageIsFreeSemaphore = gpu.createSemaphore(stack);
-        gpu.whenClosed(() -> vkDestroySemaphore(gpu.device, imageIsFreeSemaphore, null));
-        uploads = gpu.memory.createMapped(UPLOAD_BYTES);
-        gpu.whenClosed(uploads::free);
-        times = PROFILE && gpu.clockMask != 0 ? new FrameTimes(stack) : null;
+    /** Where to record what comes next. */
+    VkCommandBuffer commands() {
+        return hasSecondPart ? second : first;
+    }
+
+    boolean hasSecondPart() {
+        return hasSecondPart;
+    }
+
+    /** Everything from now on goes into the second command buffer. Whoever records the first has to end it. */
+    void beginSecondPart() {
+        begin(second);
+        hasSecondPart = true;
+    }
+
+    PointerBuffer parts(MemoryStack stack) {
+        return hasSecondPart ? stack.pointers(first, second) : stack.pointers(first);
     }
 
     /** Has to be {@link #recycle}d before. */
     void begin() {
         used = 0;
+        hasSecondPart = false;
+        begin(first);
+        if (times != null) times.begin(first);
+    }
+
+    private static void begin(VkCommandBuffer commands) {
         try (var stack = MemoryStack.stackPush()) {
             var info = VkCommandBufferBeginInfo.calloc(stack)
                     .sType$Default()
@@ -77,12 +114,11 @@ final class Submission {
             check(vkResetCommandBuffer(commands, 0));
             check(vkBeginCommandBuffer(commands, info));
         }
-        if (times != null) times.begin(commands);
     }
 
     void end() {
-        if (times != null) times.end(commands);
-        check(vkEndCommandBuffer(commands));
+        if (times != null) times.end(commands());
+        check(vkEndCommandBuffer(commands()));
     }
 
     void markSent() {
