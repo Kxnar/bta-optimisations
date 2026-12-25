@@ -151,6 +151,7 @@ Compare two versions of the mod by keeping a copy of the older JAR. A single pai
 | `--reopen 3` | Reopen the save three times and compare blocks, entities and block entities across 121 columns. |
 | `--pairs 8` | Take eight pictures twice, with and without the shortcuts of the Vulkan renderer, and compare them. |
 | `--tour` | Take pictures of the menus. |
+| `--furnaces 60` | Time 60 furnaces and blast furnaces, and print checksums of what they made. They have to be the same as in stock BTA. |
 | `--hurry` | Quit while terrain is still loading. |
 | `--parts`, `--stacks`, `--heap-use` | Report how long each part of a frame took, stacks for frames over 8 ms and heap usage. |
 | `--shared` | Allow several runs at once. Use for correctness checks, not measurements. |

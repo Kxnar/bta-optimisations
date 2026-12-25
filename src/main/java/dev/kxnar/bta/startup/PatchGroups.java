@@ -37,6 +37,7 @@ final class PatchGroups {
             Set.of("ChunkHooksMixin$Section", "RandomTicksMixin"),
             Set.of("AtlasStitchMixin", "AtlasIconSizeMixin", "AtlasReloadMixin"),
             Set.of("PlainCollisionShapeMixin", "MovementSweepMixin"),
+            Set.of("KeptRecipesMixin$Lists", "KeptRecipesMixin$Changes"),
             Set.of(
                     "SlicedTickMixin",
                     "FrameStartMixin",

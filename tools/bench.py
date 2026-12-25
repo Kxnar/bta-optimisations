@@ -52,6 +52,7 @@ def parser():
     g.add_argument('--jumps', type=int, default=1, metavar='N', help='go far away and wait for the terrain, this many times')
     g.add_argument('--reopen', type=int, default=0, metavar='N', help='quit to the title and open the world again this many times, and check that saving and loading changed nothing')
     g.add_argument('--pairs', type=int, default=0, metavar='N', help='instead: take this many pictures twice, with and without the shortcuts of the Vulkan renderer, and compare them')
+    g.add_argument('--furnaces', type=int, default=0, metavar='N', help='first, time this many furnaces, and print a checksum of what they made')
     g.add_argument('--tour', action='store_true', help='instead: take pictures of menus')
 
     g = p.add_argument_group('the game')
@@ -121,7 +122,8 @@ def bench_flags(args, folder):
     """What Options.java reads."""
     options = dict(
         title=args.title, warm=args.warm, still=args.still, fly=args.fly, glide=args.glide, jumps=args.jumps,
-        reopen=args.reopen, pairs=args.pairs, tour=args.tour, play=args.play,
+        reopen=args.reopen, pairs=args.pairs, tour=args.tour, furnaces=args.furnaces,
+        play=args.play,
         rd=args.rd, seed=args.seed, world=args.world, dim=args.dim, time=args.time, open='Bench' if args.open else '',
         speed=args.speed, hz=args.hz, vsync=args.vsync, look=args.look, swing=args.swing, hurry=args.hurry,
         kit=args.kit, resize=args.resize, reload=args.reload, limit=args.limit,
