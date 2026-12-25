@@ -1,13 +1,15 @@
 package dev.kxnar.bta.mesh;
 
-import java.util.*;
+import java.util.AbstractList;
+import java.util.Collections;
+import java.util.Iterator;
 import net.minecraft.client.render.terrain.ChunkRenderer;
 
 /** BTA's dirty list, reduced to its size. Membership is kept per column. */
 public final class PendingSections extends AbstractList<ChunkRenderer> {
-    private final Meshes meshes;
+    private final MeshScheduler meshes;
 
-    public PendingSections(Meshes meshes) {
+    public PendingSections(MeshScheduler meshes) {
         this.meshes = meshes;
     }
 

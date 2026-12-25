@@ -1,11 +1,16 @@
 package fixture;
 
-import java.util.*;
+import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeSet;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.NextTickListEntry;
-import net.minecraft.core.block.*;
+import net.minecraft.core.block.Block;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.World;
-import net.minecraft.core.world.pos.*;
+import net.minecraft.core.world.pos.TilePos;
+import net.minecraft.core.world.pos.TilePosc;
 
 /** Observe the exact deadline callback order, including a callback that queues itself again. */
 public final class ScheduleTrial {
@@ -21,7 +26,7 @@ public final class ScheduleTrial {
             trace.data.writeInt(pos.x());
             trace.data.writeInt(pos.y());
             trace.data.writeInt(pos.z());
-        } catch (java.io.IOException e) {
+        } catch (IOException e) {
             throw new AssertionError(e);
         }
         if (enqueue) {

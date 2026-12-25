@@ -2,9 +2,15 @@ package dev.kxnar.bta;
 
 import static org.objectweb.asm.Opcodes.*;
 
-import java.util.*;
-import org.objectweb.asm.*;
-import org.objectweb.asm.tree.*;
+import dev.kxnar.bta.startup.ModCompatibility;
+import dev.kxnar.bta.startup.OpenGlCallRewriter;
+import java.lang.reflect.InvocationTargetException;
+import java.util.List;
+import java.util.Set;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 
 /** What the startup check makes of another mod's classes, and the OpenGL classes that mods call. */
 final class CompatTests {
@@ -31,9 +37,9 @@ final class CompatTests {
 
     static void run() throws Exception {
         String world = "net.minecraft.core.world.World", call = "Lnet/minecraft/A;b()V";
-        var mods = new Compat();
-        mods.changes.addAll(Compat.changes("a", change(mixin(world), "Inject", "tick()V", null)));
-        mods.changes.addAll(Compat.changes(
+        var mods = new ModCompatibility();
+        mods.changes.addAll(ModCompatibility.changes("a", change(mixin(world), "Inject", "tick()V", null)));
+        mods.changes.addAll(ModCompatibility.changes(
                 "b", change(mixin(world), "Redirect", "Lnet/minecraft/core/world/World;save(Z)V", call)));
         assert mods.changes.size() == 2;
         assert mods.changes.get(0).owner().equals("net/minecraft/core/world/World")
@@ -53,31 +59,31 @@ final class CompatTests {
         overwrite
                 .visitMethod(ACC_PUBLIC, "load", "()V", null, null)
                 .visitAnnotation("Lorg/spongepowered/asm/mixin/Overwrite;", false);
-        mods.changes.addAll(Compat.changes("c", overwrite));
+        mods.changes.addAll(ModCompatibility.changes("c", overwrite));
         assert "c".equals(mods.clash(change(mixin(world), "Inject", "load", null)));
         assert "*"
-                .equals(Compat.changes("d", change(mixin(world), "Inject", "/^set.*/", null))
+                .equals(ModCompatibility.changes("d", change(mixin(world), "Inject", "/^set.*/", null))
                         .get(0)
                         .method());
-        assert Compat.contains(new byte[] {1, 2, 3, 4}, new byte[] {3, 4})
-                && !Compat.contains(new byte[] {1, 2, 3}, new byte[] {3, 4});
+        assert ModCompatibility.contains(new byte[] {1, 2, 3, 4}, new byte[] {3, 4})
+                && !ModCompatibility.contains(new byte[] {1, 2, 3}, new byte[] {3, 4});
 
         // Load the rewritten binding for real. Its initializer would look for a driver.
-        if (VulkanCalls.known().isEmpty()) return;
         int served = 0;
         for (String name : List.of("GL11", "GL11C", "GL14", "GL15C", "GL20", "GL30", "GL41", "GL46")) {
             var node = new ClassNode();
             try (var in = CompatTests.class.getResourceAsStream("/org/lwjgl/opengl/" + name + ".class")) {
                 new ClassReader(in).accept(node, ClassReader.SKIP_FRAMES);
             }
-            VulkanCalls.bridge(node);
+            OpenGlCallRewriter.bridge(node);
             for (var method : node.methods) {
                 if (!method.name.startsWith("gl")) continue;
                 assert (method.access & ACC_NATIVE) == 0;
                 boolean goes = false;
                 for (var op : method.instructions)
-                    if (op instanceof MethodInsnNode m && m.owner.equals("dev/kxnar/bta/vk/Commands")) goes = true;
-                assert goes == VulkanCalls.supports(method.name, method.desc);
+                    if (op instanceof MethodInsnNode m && m.owner.equals("dev/kxnar/bta/vulkan/OpenGlOnVulkan"))
+                        goes = true;
+                assert goes == OpenGlCallRewriter.supports(method.name, method.desc);
                 if (goes) served++;
             }
             var out = new ClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS) {
@@ -97,7 +103,7 @@ final class CompatTests {
             try {
                 type.getMethod("glLineWidth", float.class).invoke(null, 1f);
                 throw new AssertionError("missing function accepted");
-            } catch (java.lang.reflect.InvocationTargetException e) {
+            } catch (InvocationTargetException e) {
                 assert e.getCause() instanceof UnsupportedOperationException;
             }
         }
@@ -107,7 +113,8 @@ final class CompatTests {
                 "glBlendFuncSeparate(IIII)V",
                 "glGetIntegerv(I[I)V",
                 "glReadPixels(IIIIIILjava/nio/ByteBuffer;)V"))
-            assert VulkanCalls.supports(need.substring(0, need.indexOf('(')), need.substring(need.indexOf('('))) : need;
+            assert OpenGlCallRewriter.supports(need.substring(0, need.indexOf('(')), need.substring(need.indexOf('(')))
+                    : need;
         System.out.println("Mod examination and " + served + " bridged OpenGL functions passed");
     }
 }

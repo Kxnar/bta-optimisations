@@ -1,9 +1,19 @@
 package dev.kxnar.bta;
 
+import dev.kxnar.bta.texture.AtlasPixelCache;
 import java.awt.image.BufferedImage;
-import java.io.*;
-import java.nio.file.*;
-import java.util.*;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Random;
 import javax.imageio.ImageIO;
 
 final class AtlasTests {
@@ -16,7 +26,7 @@ final class AtlasTests {
         }
     }
 
-    private static BufferedImage read(AtlasPixels session, byte[] encoded) throws IOException {
+    private static BufferedImage read(AtlasPixelCache session, byte[] encoded) throws IOException {
         var stream = new ByteArrayInputStream(encoded) {
             int closes;
 
@@ -50,9 +60,9 @@ final class AtlasTests {
     static void run() throws Exception {
         var game = Files.createTempDirectory("atlas-test-");
         try {
-            assert AtlasPixels.supported();
+            assert AtlasPixelCache.supported();
             Path file = game.resolve(".bta-optimisations/atlas-v1.bin");
-            var cold = new AtlasPixels(game);
+            var cold = new AtlasPixelCache(game);
             List<byte[]> samples = new ArrayList<>();
             for (int type : new int[] {
                 BufferedImage.TYPE_INT_ARGB,
@@ -72,7 +82,7 @@ final class AtlasTests {
             assert !Files.exists(file);
             cold.finish(true);
             var published = Files.readAllBytes(file);
-            var warm = new AtlasPixels(game);
+            var warm = new AtlasPixelCache(game);
             Collections.reverse(samples);
             for (var sample : samples) check(read(warm, sample), sample);
             assert decodes == samples.size();
@@ -87,15 +97,15 @@ final class AtlasTests {
             corrupt[corrupt.length / 2] ^= 7;
             for (var broken : List.of(corrupt, new byte[0], Arrays.copyOf(published, published.length - 1))) {
                 Files.write(file, broken);
-                var fallback = new AtlasPixels(game);
+                var fallback = new AtlasPixelCache(game);
                 int before = decodes;
                 check(read(fallback, samples.get(0)), samples.get(0));
                 assert decodes == before + 1;
                 fallback.finish(true);
-                check(read(new AtlasPixels(game), samples.get(0)), samples.get(0));
+                check(read(new AtlasPixelCache(game), samples.get(0)), samples.get(0));
                 assert decodes == before + 1;
             }
-            var only = new AtlasPixels(game);
+            var only = new AtlasPixelCache(game);
             var bytes = samples.get(0);
             int before = decodes;
             check(
@@ -116,7 +126,7 @@ final class AtlasTests {
             var sentinel = Files.writeString(game.resolve("untouched"), "test");
             Files.delete(file);
             Files.createSymbolicLink(file, sentinel);
-            var link = new AtlasPixels(game);
+            var link = new AtlasPixelCache(game);
             check(read(link, bytes), bytes);
             link.finish(true);
             assert Files.isSymbolicLink(file) && Files.readString(sentinel).equals("test");
@@ -129,7 +139,7 @@ final class AtlasTests {
                 assert expected.getMessage().equals("simulated");
             }
             before = decodes;
-            check(AtlasPixels.read(new ByteArrayInputStream(bytes), AtlasTests::original), bytes);
+            check(AtlasPixelCache.read(new ByteArrayInputStream(bytes), AtlasTests::original), bytes);
             assert decodes == before + 1;
             System.out.println(
                     "Cold and warm pixels, replacement, failed reload, corruption, symlinks and image lifetime passed");

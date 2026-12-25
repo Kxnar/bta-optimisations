@@ -1,7 +1,13 @@
 package dev.kxnar.bta;
 
-import java.io.*;
-import java.util.*;
+import dev.kxnar.bta.mesh.BufferSpaceAllocator;
+import dev.kxnar.bta.save.RegionOutput;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.util.Arrays;
+import java.util.Random;
+import java.util.TreeMap;
 import java.util.zip.DeflaterOutputStream;
 
 final class StreamTests {
@@ -35,7 +41,7 @@ final class StreamTests {
         }
         // Never hands out the same range twice, and merges every gap it gets back.
         for (int unit : new int[] {16, 28}) {
-            var space = new dev.kxnar.bta.mesh.Space(unit);
+            var space = new BufferSpaceAllocator(unit);
             var live = new TreeMap<Long, Long>();
             long used = 0;
             for (int test = 0; test < 200000; test++) {

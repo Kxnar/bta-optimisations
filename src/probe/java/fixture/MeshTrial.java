@@ -1,8 +1,10 @@
 package fixture;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import java.util.Random;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.terrain.*;
+import net.minecraft.client.render.terrain.ChunkRendererMultiDraw;
+import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.chunk.ChunkSection;
 import org.lwjgl.opengl.GL41;
@@ -20,8 +22,8 @@ public final class MeshTrial {
 
     static void measure(Minecraft mc) {
         var terrain = (TerrainRendererMultiDraw) mc.terrainRenderer;
-        var renderer = (ChunkRendererMultiDraw) terrain.createChunkRenderer(
-                mc.currentWorld, new it.unimi.dsi.fastutil.objects.ObjectArrayList<>(), -16, 96, 0, 16);
+        var renderer = (ChunkRendererMultiDraw)
+                terrain.createChunkRenderer(mc.currentWorld, new ObjectArrayList<>(), -16, 96, 0, 16);
         ChunkSection section = mc.currentWorld.getChunkFromChunkCoords(-1, 0).getSection(6);
         short[] saved = section.blocks;
         byte[] illumination = section.lightData;

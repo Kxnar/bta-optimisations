@@ -1,0 +1,24 @@
+package dev.kxnar.bta.mixin.lighting;
+
+import dev.kxnar.bta.lighting.SharedLightPages;
+import net.minecraft.core.enums.LightLayer;
+import net.minecraft.core.world.chunk.ChunkSection;
+import net.minecraft.core.world.pos.ChunkSectionTilePosc;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(value = ChunkSection.class, remap = false)
+abstract class LightStorageMixin implements SharedLightPages.Writable {
+    @Inject(method = "setLightLevel", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$light(LightLayer layer, ChunkSectionTilePosc pos, int value, CallbackInfo ci) {
+        if (SharedLightPages.unchanged((ChunkSection) (Object) this, layer, value)) ci.cancel();
+    }
+
+    @Inject(method = "setChunkSectionData", at = @At("HEAD"), allow = 1)
+    private void opt$detach(CallbackInfoReturnable<Integer> cir) {
+        SharedLightPages.write((ChunkSection) (Object) this);
+    }
+}

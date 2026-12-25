@@ -3,7 +3,8 @@ package fixture;
 import java.util.List;
 import java.util.Set;
 import org.objectweb.asm.tree.ClassNode;
-import org.spongepowered.asm.mixin.extensibility.*;
+import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
+import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
 /** Keep block read instrumentation out of ordinary workloads. */
 public final class ProbeConfig implements IMixinConfigPlugin {

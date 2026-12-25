@@ -1,8 +1,10 @@
 package fixture;
 
 import java.io.IOException;
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.StringJoiner;
 
 /** Attribution only. Never included in production or ordinary timing runs. */
 public final class DrainTrace {

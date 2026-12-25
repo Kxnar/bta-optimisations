@@ -1,6 +1,7 @@
 package bench;
 
-import java.util.*;
+import java.util.Arrays;
+import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.option.GameSettings;
 

@@ -1,6 +1,9 @@
 package bench;
 
-import java.util.*;
+import java.lang.management.ManagementFactory;
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.Locale;
 
 /** What the game thread did in the slowest frames. Times include whatever a part calls. */
 public final class Parts {
@@ -77,12 +80,12 @@ public final class Parts {
     }
 
     private static final long[] sliced = new long[2];
-    private static final java.lang.reflect.Field[] SLICES = new java.lang.reflect.Field[2];
+    private static final Field[] SLICES = new Field[2];
 
     static {
         if (ON)
             try {
-                var c = Class.forName("dev.kxnar.bta.Slices");
+                var c = Class.forName("dev.kxnar.bta.pacing.TickSlicer");
                 SLICES[0] = c.getField("total");
                 SLICES[1] = c.getField("starts");
             } catch (ReflectiveOperationException e) {
@@ -101,8 +104,7 @@ public final class Parts {
     static void frame(int n) {
         if (!ON) return;
         long all = 0;
-        for (var gc : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans())
-            all += gc.getCollectionTime();
+        for (var gc : ManagementFactory.getGarbageCollectorMXBeans()) all += gc.getCollectionTime();
         spent[GC] = (all - collected) * 1_000_000;
         // Of a tick, what is done between frames, and how much of it at once after its start.
         for (int i = 0; i < 2; i++) {

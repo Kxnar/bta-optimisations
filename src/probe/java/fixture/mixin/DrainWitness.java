@@ -3,7 +3,8 @@ package fixture.mixin;
 import fixture.DrainTrace;
 import net.minecraft.client.render.RenderGlobal;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = RenderGlobal.class, remap = false)

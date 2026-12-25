@@ -1,14 +1,18 @@
 package dev.kxnar.bta.vk;
 
-import java.util.*;
+import dev.kxnar.bta.vulkan.PipelineHistory;
+import dev.kxnar.bta.vulkan.ShaderProgram;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Random;
 
 /** What is remembered of a pipeline has to come back from the disk as it was. */
 public final class RecipesTests {
     public static void run() {
         var random = new Random(84);
-        var all = new ArrayList<Recipes.Recipe>();
-        for (int i = 0; i < Recipes.MOST; i++)
-            all.add(new Recipes.Recipe(
+        var all = new ArrayList<PipelineHistory.Recipe>();
+        for (int i = 0; i < PipelineHistory.MOST; i++)
+            all.add(new PipelineHistory.Recipe(
                     random.nextLong(),
                     random.nextInt(),
                     random.nextInt(),
@@ -28,10 +32,12 @@ public final class RecipesTests {
                     random.nextLong(),
                     random.nextInt(),
                     random.nextBoolean()));
-        byte[] page = Recipes.write(all);
-        if (page.length != Recipes.MOST * Recipes.BYTES || !Recipes.read(page).equals(all))
-            throw new AssertionError("recipes changed on disk");
-        if (!Recipes.read(Arrays.copyOf(page, page.length - 1)).isEmpty()) throw new AssertionError("torn page");
-        if (Program.hash("a") == Program.hash("b") || Program.hash("") == 0) throw new AssertionError("identity");
+        byte[] page = PipelineHistory.write(all);
+        if (page.length != PipelineHistory.MOST * PipelineHistory.BYTES
+                || !PipelineHistory.read(page).equals(all)) throw new AssertionError("recipes changed on disk");
+        if (!PipelineHistory.read(Arrays.copyOf(page, page.length - 1)).isEmpty())
+            throw new AssertionError("torn page");
+        if (ShaderProgram.hash("a") == ShaderProgram.hash("b") || ShaderProgram.hash("") == 0)
+            throw new AssertionError("identity");
     }
 }

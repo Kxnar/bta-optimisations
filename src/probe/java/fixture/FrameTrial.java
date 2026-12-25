@@ -1,6 +1,7 @@
 package fixture;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.dynamictexture.DynamicTextureCustom;
 

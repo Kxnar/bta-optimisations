@@ -1,14 +1,35 @@
 package fixture;
 
+import com.sun.management.ThreadMXBean;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.management.ManagementFactory;
 import java.lang.reflect.Field;
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.Lock;
+import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.ScreenMainMenu;
 import net.minecraft.client.player.controller.PlayerControllerSP;
+import net.minecraft.client.util.helper.ScreenShot;
+import net.minecraft.core.player.gamemode.Gamemodes;
 import net.minecraft.core.world.chunk.ChunkLoaderRegionAsync;
 import net.minecraft.core.world.settings.WorldConfiguration;
-import net.minecraft.core.world.type.*;
+import net.minecraft.core.world.type.WorldTypeGroups;
+import net.minecraft.core.world.type.WorldTypes;
+import org.lwjgl.BufferUtils;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.opengl.GL41;
 
 public final class Scenario {
     private static final boolean terrain = Boolean.getBoolean("fixture.overworld");
@@ -18,8 +39,7 @@ public final class Scenario {
     private static final int steadyFrames = Integer.getInteger("fixture.steadyFrames", 4096);
     private static int stableStart, stableTicks, dirtySamples;
     private static long begin, allocated;
-    private static final com.sun.management.ThreadMXBean bean =
-            (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+    private static final ThreadMXBean bean = (ThreadMXBean) ManagementFactory.getThreadMXBean();
     private static boolean reopen;
     private static final int distance = Integer.getInteger("fixture.distance", 8);
     private static final int scale = Math.max(1, (distance * distance + 63) / 64);
@@ -28,7 +48,7 @@ public final class Scenario {
 
     private static final ClassValue<Map<String, Field>> fields = new ClassValue<>() {
         protected Map<String, Field> computeValue(Class<?> type) {
-            return new java.util.concurrent.ConcurrentHashMap<>();
+            return new ConcurrentHashMap<>();
         }
     };
 
@@ -60,7 +80,7 @@ public final class Scenario {
         }
     }
 
-    private static java.util.concurrent.locks.Lock writeLock;
+    private static Lock writeLock;
     private static Queue<?> writes;
 
     static boolean writesIdle() throws Exception {
@@ -69,7 +89,7 @@ public final class Scenario {
             Field queue = ChunkLoaderRegionAsync.class.getDeclaredField("chunksToSave");
             lock.setAccessible(true);
             queue.setAccessible(true);
-            writeLock = (java.util.concurrent.locks.Lock) lock.get(null);
+            writeLock = (Lock) lock.get(null);
             writes = (Queue<?>) queue.get(null);
         }
         if (!writeLock.tryLock()) return false;
@@ -105,22 +125,22 @@ public final class Scenario {
                         int w = mc.gameWindow.getWidthPixels(), h = mc.gameWindow.getHeightPixels();
                         if (w != (menuFrames == 70 ? 960 : 854) || h != (menuFrames == 70 ? 540 : 480))
                             throw new AssertionError("window resize " + w + "x" + h);
-                        var data = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
-                        org.lwjgl.opengl.GL41.glReadPixels(0, 0, w, h, 6408, 5121, data);
-                        try (var stream = new java.io.FileOutputStream("menu-" + w + ".rgba")) {
+                        var data = BufferUtils.createByteBuffer(w * h * 4);
+                        GL41.glReadPixels(0, 0, w, h, 6408, 5121, data);
+                        try (var stream = new FileOutputStream("menu-" + w + ".rgba")) {
                             while (data.hasRemaining()) stream.getChannel().write(data);
                         }
                         System.out.println("FIXTURE menu resize=" + w + "x" + h);
                         if (w == 854) {
-                            var file = new java.io.File("screenshots");
-                            net.minecraft.client.util.helper.ScreenShot.saveScreenshot(mc, mc.getMinecraftDir(), w, h);
+                            var file = new File("screenshots");
+                            ScreenShot.saveScreenshot(mc, mc.getMinecraftDir(), w, h);
                             for (int attempt = 0; attempt < 12; attempt++) {
-                                org.lwjgl.opengl.GL41.glFinish();
-                                if (net.minecraft.client.util.helper.ScreenShot.tickScreenShot() != null) break;
+                                GL41.glFinish();
+                                if (ScreenShot.tickScreenShot() != null) break;
                             }
                             var names = file.listFiles((dir, name) -> name.endsWith(".png"));
                             if (names == null || names.length != 1) throw new AssertionError("screenshot missing");
-                            var shot = javax.imageio.ImageIO.read(names[0]);
+                            var shot = ImageIO.read(names[0]);
                             for (int row = 0; row < h; row++)
                                 for (int col = 0; col < w; col++) {
                                     int index = ((h - 1 - row) * w + col) * 4;
@@ -142,17 +162,16 @@ public final class Scenario {
                     throw new IllegalStateException("Not a disposable world");
                 reopen = Boolean.getBoolean("fixture.reopen");
                 System.out.println("FIXTURE title ms="
-                        + java.lang.management.ManagementFactory.getRuntimeMXBean()
-                                .getUptime());
+                        + ManagementFactory.getRuntimeMXBean().getUptime());
                 if (Boolean.getBoolean("fixture.atlasTrial")) {
                     new Checks().atlas();
                     for (int pass = 0; pass < 4; ++pass) {
                         List<Throwable> errors = new ArrayList<>();
-                        org.lwjgl.opengl.GL41.glFinish();
+                        GL41.glFinish();
                         long t = System.nanoTime();
                         long bytes = bean.getCurrentThreadAllocatedBytes();
                         mc.textureManager.refreshTextures(errors);
-                        org.lwjgl.opengl.GL41.glFinish();
+                        GL41.glFinish();
                         long dt = System.nanoTime() - t;
                         long used = bean.getCurrentThreadAllocatedBytes() - bytes;
                         if (!errors.isEmpty()) throw new AssertionError(errors.toString());
@@ -187,7 +206,7 @@ public final class Scenario {
                     WorldConfiguration config = new WorldConfiguration();
                     config.setWorldName("Trial");
                     if (RenderRoute.ENABLED) {
-                        config.setGamemode(net.minecraft.core.player.gamemode.Gamemodes.CREATIVE);
+                        config.setGamemode(Gamemodes.CREATIVE);
                         System.out.println("FIXTURE route mode=creative");
                     }
                     config.setNumericSeed(Long.getLong("fixture.seed", 12345L));
@@ -223,8 +242,7 @@ public final class Scenario {
                 allocated = bean.getCurrentThreadAllocatedBytes();
                 if (Travel.ENABLED) RenderRoute.window(1);
                 begin = System.nanoTime();
-                if (Boolean.getBoolean("fixture.jitProfile"))
-                    System.out.println("JIT begin=" + java.time.Instant.now());
+                if (Boolean.getBoolean("fixture.jitProfile")) System.out.println("JIT begin=" + Instant.now());
                 if (!steady && !RenderRoute.ENABLED && TerrainTimers.ENABLED) TerrainTimers.start();
                 return;
             }
@@ -248,7 +266,7 @@ public final class Scenario {
             boolean drained = dirty.isEmpty()
                     && queued == 0
                     && light == 0
-                    && ((java.util.concurrent.atomic.AtomicBoolean) field(worker, "sleeping")).get()
+                    && ((AtomicBoolean) field(worker, "sleeping")).get()
                     && ((Thread) worker).getState() == Thread.State.TIMED_WAITING
                     && !pending(provider)
                     && writesIdle();
@@ -383,7 +401,7 @@ public final class Scenario {
                 if (Boolean.getBoolean("fixture.verify")) LookupRace.verify(mc);
                 if (Boolean.getBoolean("fixture.terrainViews")) TerrainViews.run(mc);
                 if (terrain && Boolean.getBoolean("fixture.verify"))
-                    System.out.println("FIXTURE OpenGL43=" + org.lwjgl.opengl.GL.getCapabilities().OpenGL43);
+                    System.out.println("FIXTURE OpenGL43=" + GL.getCapabilities().OpenGL43);
                 if (terrain && Boolean.getBoolean("fixture.verify")) TerrainRace.check(mc);
                 if (terrain && Boolean.getBoolean("fixture.verify")) TerrainStages.run(mc);
                 if (Boolean.getBoolean("fixture.population")) TerrainCheck.population(mc);

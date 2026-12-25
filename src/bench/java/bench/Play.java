@@ -1,20 +1,40 @@
 package bench;
 
-import com.mojang.nbt.tags.*;
-import java.nio.*;
-import java.util.*;
+import com.mojang.nbt.tags.CompoundTag;
+import com.mojang.nbt.tags.ListTag;
+import com.mojang.nbt.tags.Tag;
+import java.nio.ByteBuffer;
+import java.nio.IntBuffer;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.Queue;
+import java.util.StringJoiner;
+import java.util.TreeMap;
 import java.util.concurrent.Semaphore;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.*;
+import net.minecraft.client.gui.ButtonElement;
+import net.minecraft.client.gui.ScreenConnectFailed;
+import net.minecraft.client.gui.ScreenConnecting;
+import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.gui.ScreenPause;
 import net.minecraft.client.gui.container.ScreenContainerAbstract;
-import net.minecraft.core.block.*;
+import net.minecraft.client.player.controller.PlayerControllerSP;
+import net.minecraft.client.render.OpenGLHelper;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.block.entity.TileEntityChest;
 import net.minecraft.core.entity.EntityItem;
-import net.minecraft.core.item.*;
+import net.minecraft.core.item.Item;
+import net.minecraft.core.item.ItemStack;
+import net.minecraft.core.item.Items;
+import net.minecraft.core.lang.I18n;
 import net.minecraft.core.player.gamemode.Gamemodes;
+import net.minecraft.core.util.helper.DamageType;
+import net.minecraft.core.util.phys.HitResult;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.settings.WorldConfiguration;
 import org.lwjgl.input.Keyboard;
+import org.lwjgl.input.Mouse;
 
 /**
  * Plays with Better With Backpacks the way a person does. Keys and clicks enter
@@ -47,13 +67,13 @@ public final class Play {
     }
 
     public static void pollMouse(IntBuffer at, ByteBuffer to) {
-        boolean held = org.lwjgl.input.Mouse.isGrabbed();
+        boolean held = Mouse.isGrabbed();
         at.put(0, held ? 0 : cx).put(1, held ? 0 : cy).put(2, 0);
         for (int i = 0; i < Math.min(buttons.length, to.capacity()); i++) to.put(i, (byte) (buttons[i] ? 1 : 0));
     }
 
     public static void readMouse(ByteBuffer to) {
-        boolean held = org.lwjgl.input.Mouse.isGrabbed();
+        boolean held = Mouse.isGrabbed();
         for (long[] e; to.remaining() >= 22 && (e = CLICKS.poll()) != null; )
             to.put((byte) e[0])
                     .put((byte) e[1])
@@ -81,7 +101,7 @@ public final class Play {
             if (!(mc.currentScreen instanceof ScreenMainMenu)) return;
             started = true;
             System.out.println("BENCH display " + mc.gameWindow.getWidthPixels() + "x" + mc.gameWindow.getHeightPixels()
-                    + " renderer=" + net.minecraft.client.render.OpenGLHelper.renderer);
+                    + " renderer=" + OpenGLHelper.renderer);
             var t = new Thread(Play::run, "Player");
             t.setDaemon(true);
             t.start();
@@ -231,7 +251,7 @@ public final class Play {
     }
 
     private static void press(String label) {
-        String text = net.minecraft.core.lang.I18n.getInstance().translateKey(label);
+        String text = I18n.getInstance().translateKey(label);
         for (Object o : mc.currentScreen.buttons)
             if (o instanceof ButtonElement b && text.equals(b.displayString)) {
                 cursor(b.xPosition + 20, b.yPosition + 8);
@@ -359,7 +379,7 @@ public final class Play {
 
     private static void start(String name) {
         main(() -> {
-            mc.playerController = new net.minecraft.client.player.controller.PlayerControllerSP(mc);
+            mc.playerController = new PlayerControllerSP(mc);
             mc.startWorld(name);
             mc.displayScreen(null);
         });
@@ -371,7 +391,7 @@ public final class Play {
         look(yaw, 30);
         var hit = mc.objectMouseOver;
         System.out.println("AIM "
-                + (hit instanceof net.minecraft.core.util.phys.HitResult.Tile t
+                + (hit instanceof HitResult.Tile t
                         ? mc.currentWorld.getBlockType(t.tilePos).getKey() + " at " + t.tilePos.x() + " "
                                 + t.tilePos.y() + " " + t.tilePos.z() + " facing " + mc.thePlayer.yRot + " "
                                 + mc.thePlayer.xRot + " bench=" + mc.currentWorld.getBlockId(x + 2, Y + 1, z)
@@ -524,7 +544,7 @@ public final class Play {
         tell("fetched");
 
         // Dying drops it, and the next life finds it.
-        main(() -> mc.thePlayer.hurt(null, 1000, net.minecraft.core.util.helper.DamageType.GENERIC));
+        main(() -> mc.thePlayer.hurt(null, 1000, DamageType.GENERIC));
         await("death", 200, () -> screen().equals("ScreenGameOver"));
         step(30);
         press("gui.game_over.button.respawn");
@@ -640,8 +660,7 @@ public final class Play {
     }
 
     private static void join() {
-        main(() -> mc.displayScreen(
-                new net.minecraft.client.gui.ScreenConnecting(mc, "127.0.0.1", Integer.getInteger("bench.port"))));
+        main(() -> mc.displayScreen(new ScreenConnecting(mc, "127.0.0.1", Integer.getInteger("bench.port"))));
         await("server", 1200, () -> mc.currentWorld != null && mc.thePlayer != null);
         ready();
     }
@@ -667,7 +686,7 @@ public final class Play {
             backpack("diamond");
             shift(mine(i));
             step(20);
-            boolean out = mc.currentScreen instanceof net.minecraft.client.gui.ScreenConnectFailed;
+            boolean out = mc.currentScreen instanceof ScreenConnectFailed;
             System.out.println("PLAY move " + i + (out ? " disconnected" : " accepted"));
             if (!out) {
                 tell("moved " + i);

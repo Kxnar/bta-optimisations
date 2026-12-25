@@ -1,6 +1,11 @@
 package dev.kxnar.bta;
 
-import java.util.*;
+import dev.kxnar.bta.worldgen.BaseTerrain;
+import dev.kxnar.bta.worldgen.PerlinNoise;
+import dev.kxnar.bta.worldgen.SingleThreadRandom;
+import dev.kxnar.bta.worldgen.SurfaceGenerator;
+import java.util.Arrays;
+import java.util.Random;
 
 final class DiceTests {
     static void run() {
@@ -8,7 +13,7 @@ final class DiceTests {
         for (int i = 0; i < 200; i++) {
             long seed = i == 0 ? Long.MIN_VALUE : i == 1 ? -1 : seeds.nextLong();
             var stock = new Random(seed);
-            var dice = new Dice(seed);
+            var dice = new SingleThreadRandom(seed);
             for (int j = 0; j < 2000; j++) {
                 int bound = seeds.nextInt(300) + 1, y = seeds.nextInt(12);
                 switch (seeds.nextInt(8)) {
@@ -49,14 +54,14 @@ final class DiceTests {
                     for (int k = 0; k < ahead; k++) state = back(state);
                     long seed = state ^ 0x5deece66dL;
                     var stock = new Random(seed);
-                    var dice = new Dice(seed);
+                    var dice = new SingleThreadRandom(seed);
                     var floor = new BaseTerrain.FloorRandom(seed);
                     var slow = new BaseTerrain.FloorRandom(seed);
                     for (int k = 0; k < 12; k++) assert dice.reaches(5, 6) == (5 >= 6 - stock.nextInt(3));
                     assert dice.nextInt() == stock.nextInt();
                     for (int count : new int[] {0, 1, 4, 7, 8, 16}) {
                         var stepped = new Random(seed);
-                        var skipped = new Dice(seed);
+                        var skipped = new SingleThreadRandom(seed);
                         for (int k = 0; k < count; k++) stepped.nextInt(3);
                         skipped.skip(count);
                         assert skipped.nextInt() == stepped.nextInt();
@@ -93,15 +98,16 @@ final class DiceTests {
             int bottom = random.nextInt(3) * 16, top = bottom + (random.nextBoolean() ? 127 : 200);
             int basalt = random.nextInt(25) - 12, granite = random.nextInt(25) - 12, lime = random.nextInt(25) - 12;
             long seed = random.nextLong();
-            var slow = new Dice(seed);
-            var fast = new Dice(seed);
+            var slow = new SingleThreadRandom(seed);
+            var fast = new SingleThreadRandom(seed);
             for (int y = top; y >= bottom; ) {
                 all++;
-                long sure = SurfaceFast.sure(glacier, tundra, y, bottom, a, b, c, basalt, granite, lime, 1, 2, 3, 4);
+                long sure =
+                        SurfaceGenerator.sure(glacier, tundra, y, bottom, a, b, c, basalt, granite, lime, 1, 2, 3, 4);
                 if (sure == 0) {
-                    assert SurfaceFast.pickStone(
+                    assert SurfaceGenerator.pickStone(
                                     glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, slow)
-                            == SurfaceFast.pickStone(
+                            == SurfaceGenerator.pickStone(
                                     glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, fast);
                     y--;
                     continue;
@@ -110,7 +116,7 @@ final class DiceTests {
                 assert low <= y;
                 fast.skip(((int) sure & 15) * (y - low + 1));
                 for (; y >= low; y--, certain++)
-                    assert SurfaceFast.pickStone(
+                    assert SurfaceGenerator.pickStone(
                                     glacier, tundra, y, bottom, top, a, b, c, basalt, granite, lime, 1, 2, 3, 4, slow)
                             == (stone == 0 ? -1 : stone);
             }
@@ -205,7 +211,7 @@ final class DiceTests {
             int wide = shape == 0 ? 5 : 16,
                     high = shape == 0 ? 33 : shape == 1 ? 1 : 16,
                     deep = shape == 0 ? 5 : shape == 1 ? 16 : 1;
-            var made = PerlinFast.addRegion(
+            var made = PerlinNoise.addRegion(
                     p,
                     xo,
                     yo,
@@ -273,14 +279,14 @@ final class DiceTests {
         for (double scale : new double[] {684.412, 20, 1.3, 0.04}) {
             var main = new double[5 * 33 * 5];
             for (int i = 0; i < main.length; i++) main[i] = random.nextGaussian() * 20;
-            var all = PerlinFast.addRegion(
+            var all = PerlinNoise.addRegion(
                     p, 3.1, 4.7, 5.9, false, false, false, null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
-            PerlinFast.choose(main);
+            PerlinNoise.choose(main);
             for (boolean high : new boolean[] {false, true}) {
-                PerlinFast.only(high);
-                var some = PerlinFast.addRegion(
+                PerlinNoise.only(high);
+                var some = PerlinNoise.addRegion(
                         p, 3.1, 4.7, 5.9, false, false, false, null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
-                PerlinFast.all();
+                PerlinNoise.all();
                 int left = 0;
                 for (int i = 0; i < main.length; i++) {
                     double mix = (main[i] / 10.0 + 1.0) / 2.0;

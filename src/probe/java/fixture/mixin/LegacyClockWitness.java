@@ -1,8 +1,10 @@
 package fixture.mixin;
 
 import fixture.LegacyClock;
-import org.spongepowered.asm.mixin.*;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 
 /** Only the pinned LegacyUI fixture sees the controlled sample time. */
 @Pseudo

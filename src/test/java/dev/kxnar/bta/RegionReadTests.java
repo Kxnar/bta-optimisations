@@ -1,8 +1,15 @@
 package dev.kxnar.bta;
 
-import java.io.*;
-import java.util.*;
-import java.util.zip.*;
+import dev.kxnar.bta.save.RegionInput;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.InflaterInputStream;
 
 final class RegionReadTests {
     private static byte[] compress(byte[] input) throws IOException {

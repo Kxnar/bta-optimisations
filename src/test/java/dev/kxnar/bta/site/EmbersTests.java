@@ -1,6 +1,10 @@
 package dev.kxnar.bta.site;
 
-import java.util.*;
+import dev.kxnar.bta.lighting.ColumnLightSolver;
+import dev.kxnar.bta.lighting.UnlitLava;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.Random;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.lighting.LightingEngineLegacy;
@@ -24,7 +28,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
             int x1 = x + random.nextInt(2), y1 = y + random.nextInt(2), z1 = z + random.nextInt(2);
             var real = new LightUpdate(LightLayer.Block, b[1], b[2], b[3], b[4], b[5], b[6]);
             boolean joined = real.expandToContain(x, y, z, x1, y1, z1);
-            assert Embers.grow(b, 1, x, y, z, x1, y1, z1) == joined;
+            assert UnlitLava.grow(b, 1, x, y, z, x1, y1, z1) == joined;
             assert Arrays.equals(b, new int[] {0, real.minX, real.minY, real.minZ, real.maxX, real.maxY, real.maxZ});
             if (joined) grown++;
         }
@@ -37,7 +41,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
     private static final int AIR = 0, STONE = 1, LAVA = 2, LAMP = 3, MIST = 4;
 
     private static void lakes(Random random) throws Exception {
-        var flood = new Flood();
+        var flood = new ColumnLightSolver();
         var loss = new byte[0x4000];
         var glow = new byte[0x4000];
         Arrays.fill(loss, (byte) 1);
@@ -50,7 +54,7 @@ public abstract class EmbersTests extends LightingEngineLegacy {
         long[] cold = new long[258 * SIDE], hot = new long[258 * SIDE];
         set(flood, "cold", cold);
         set(flood, "hot", hot);
-        var kindle = Flood.class.getDeclaredMethod("kindle", int.class);
+        var kindle = ColumnLightSolver.class.getDeclaredMethod("kindle", int.class);
         kindle.setAccessible(true);
         int stayed = 0, woken = 0;
         for (int round = 0; round < 40; round++) {

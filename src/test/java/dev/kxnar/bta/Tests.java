@@ -1,9 +1,29 @@
 package dev.kxnar.bta;
 
+import dev.kxnar.bta.audio.PcmPages;
+import dev.kxnar.bta.entity.MovingEntityGrid;
+import dev.kxnar.bta.entity.ParticleList;
+import dev.kxnar.bta.mesh.DrawEntries;
+import dev.kxnar.bta.mesh.TerrainViewTests;
+import dev.kxnar.bta.save.FreeSectorIndex;
+import dev.kxnar.bta.save.SaveQueue;
+import dev.kxnar.bta.site.EmbersTests;
+import dev.kxnar.bta.site.LoadTests;
+import dev.kxnar.bta.site.OrderTests;
+import dev.kxnar.bta.texture.PixelCopy;
+import dev.kxnar.bta.vk.RecipesTests;
+import dev.kxnar.bta.world.PortalRange;
+import dev.kxnar.bta.world.StableTickArea;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.awt.image.BufferedImage;
-import java.nio.*;
-import java.util.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedList;
+import java.util.List;
+import java.util.Queue;
+import java.util.Random;
 
 public final class Tests {
     static void fill(LongOpenHashSet set, int x, int z) {
@@ -16,7 +36,7 @@ public final class Tests {
         VulkanAudit.run();
         EngineTests.run();
         VisibilityTests.run();
-        dev.kxnar.bta.mesh.TerrainViewTests.run();
+        TerrainViewTests.run();
         LifecycleTests.run();
         NeonLifecycleTests.run();
         byte[] scratch = PcmPages.packet(8192);
@@ -53,9 +73,9 @@ public final class Tests {
         ArchiveTest.run();
         AtlasTests.run();
         StreamTests.run();
-        dev.kxnar.bta.site.OrderTests.run();
-        dev.kxnar.bta.site.LoadTests.run();
-        dev.kxnar.bta.site.EmbersTests.run();
+        OrderTests.run();
+        LoadTests.run();
+        EmbersTests.run();
         RegionReadTests.run();
         NbtScratchTests.run();
         CompressionPageTests.run();
@@ -67,30 +87,30 @@ public final class Tests {
         WireTests.run();
         CompatTests.run();
         PaceTests.run();
-        dev.kxnar.bta.vk.RecipesTests.run();
+        RecipesTests.run();
         var ranges = new Random(971);
         for (int i = 0; i < 300000; i++) {
             double x = ranges.nextInt(64000000) - 32000000;
             double a = x - (i % 5 == 0 ? 0 : ranges.nextDouble() * 20);
             double b = x + (i % 3 == 0 ? 0 : ranges.nextDouble() * 20);
-            int mask = ItemGrid.coverage(a, b);
-            assert (mask & ItemGrid.coverage(a, a)) != 0;
-            assert (mask & ItemGrid.coverage(b, b)) != 0;
-            assert (mask & ItemGrid.coverage(x, x)) != 0;
-            assert (ItemGrid.coverage(a, x) & ItemGrid.coverage(x, b)) != 0;
+            int mask = MovingEntityGrid.coverage(a, b);
+            assert (mask & MovingEntityGrid.coverage(a, a)) != 0;
+            assert (mask & MovingEntityGrid.coverage(b, b)) != 0;
+            assert (mask & MovingEntityGrid.coverage(x, x)) != 0;
+            assert (MovingEntityGrid.coverage(a, x) & MovingEntityGrid.coverage(x, b)) != 0;
         }
-        assert ItemGrid.coverage(-.001, 0) == 32769;
-        assert ItemGrid.coverage(15.25, 17) == 32771;
-        assert ItemGrid.coverage(-16, -2) == 32767;
-        assert ItemGrid.coverage(0, 1) == 3;
-        assert ItemGrid.coverage(0.5, 0.5) == 1;
-        assert ItemGrid.coverage(0, 16) == 65535;
-        assert ItemGrid.coverage(0, Double.NaN) == 65535;
-        assert ItemGrid.coverage(1, -1) == 65535;
-        assert ItemGrid.coverage(-Double.MAX_VALUE, Double.MAX_VALUE) == 65535;
+        assert MovingEntityGrid.coverage(-.001, 0) == 32769;
+        assert MovingEntityGrid.coverage(15.25, 17) == 32771;
+        assert MovingEntityGrid.coverage(-16, -2) == 32767;
+        assert MovingEntityGrid.coverage(0, 1) == 3;
+        assert MovingEntityGrid.coverage(0.5, 0.5) == 1;
+        assert MovingEntityGrid.coverage(0, 16) == 65535;
+        assert MovingEntityGrid.coverage(0, Double.NaN) == 65535;
+        assert MovingEntityGrid.coverage(1, -1) == 65535;
+        assert MovingEntityGrid.coverage(-Double.MAX_VALUE, Double.MAX_VALUE) == 65535;
         System.out.println("Conservative moving-item cells and 300,000 signed intervals passed");
         Random r = new Random(12345);
-        Sectors sectors = new Sectors(32);
+        FreeSectorIndex sectors = new FreeSectorIndex(32);
         ArrayList<Boolean> regular = new ArrayList<>();
         for (int i = 0; i < 50000; i++) {
             if (i % 19 == 0) {
@@ -138,13 +158,13 @@ public final class Tests {
             for (int i = 0; i < 157; i++) for (int j = 0; j < 109; j++) image.setRGB(i, j, r.nextInt());
             var crop = image.getSubimage(7, 4, 113, 82);
             ByteBuffer output = ByteBuffer.allocateDirect(4 * 157 * 109).order(order);
-            Pixels.write(crop, output);
+            PixelCopy.write(crop, output);
             output.order(ByteOrder.BIG_ENDIAN);
             for (int j = 0; j < 82; j++)
                 for (int i = 0; i < 113; i++) assert output.getInt() == Integer.rotateLeft(crop.getRGB(i, j), 8);
             assert !output.hasRemaining();
         }
-        StableCentre centre = new StableCentre();
+        StableTickArea centre = new StableTickArea();
         LongOpenHashSet stock = new LongOpenHashSet(), cached = new LongOpenHashSet();
         int x = 0, z = 0, hits = 0;
         for (int i = 0; i < 5000; i++) {

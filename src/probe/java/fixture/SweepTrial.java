@@ -1,15 +1,20 @@
 package fixture;
 
 import java.nio.ByteBuffer;
-import java.security.*;
-import java.util.*;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Random;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.block.*;
-import net.minecraft.core.entity.*;
-import net.minecraft.core.entity.vehicle.*;
-import net.minecraft.core.world.chunk.*;
+import net.minecraft.core.block.Block;
+import net.minecraft.core.block.Blocks;
+import net.minecraft.core.entity.EntityItem;
+import net.minecraft.core.entity.vehicle.EntityBoat;
+import net.minecraft.core.entity.vehicle.EntityMinecart;
+import net.minecraft.core.world.chunk.ChunkSection;
 import net.minecraft.core.world.data.ChunkUnsignedByteArray;
-import org.joml.primitives.*;
+import org.joml.primitives.AABBd;
 
 final class SweepTrial {
     private record Restore(ChunkSection part, short[] blocks, ChunkUnsignedByteArray data) {

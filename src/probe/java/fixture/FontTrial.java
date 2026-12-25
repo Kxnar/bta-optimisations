@@ -1,10 +1,13 @@
 package fixture;
 
 import java.nio.ByteBuffer;
-import java.security.*;
-import java.util.*;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.render.font.*;
+import net.minecraft.client.render.font.FontDefault;
+import net.minecraft.client.render.font.FontFile;
+import net.minecraft.client.render.font.Fonts;
 import net.minecraft.core.util.helper.MathHelper;
 
 final class FontTrial {

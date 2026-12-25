@@ -2,15 +2,21 @@ package fixture;
 
 import com.mojang.nbt.tags.CompoundTag;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import java.io.*;
-import java.security.*;
-import java.util.*;
+import java.io.DataOutputStream;
+import java.io.OutputStream;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.IdentityHashMap;
+import java.util.Random;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.entity.Entity;
 import net.minecraft.core.entity.EntityItem;
 import net.minecraft.core.entity.vehicle.EntityBoat;
 import net.minecraft.core.entity.vehicle.EntityMinecart;
-import net.minecraft.core.item.*;
+import net.minecraft.core.item.ItemStack;
+import net.minecraft.core.item.Items;
 import net.minecraft.core.world.chunk.ChunkSection;
 import org.joml.primitives.AABBd;
 

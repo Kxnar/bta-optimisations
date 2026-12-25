@@ -1,11 +1,16 @@
 package fixture;
 
-import java.util.*;
-import java.util.concurrent.*;
+import java.util.Arrays;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.world.chunk.Chunk;
-import net.minecraft.core.world.generate.chunk.perlin.overworld.*;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkGeneratorOverworld;
+import net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGeneratorOverworld;
 
 /** Model priority and worker calls on the same generator, without publishing any chunk. */
 final class TerrainRace {

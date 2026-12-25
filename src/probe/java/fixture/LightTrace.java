@@ -1,10 +1,17 @@
 package fixture;
 
+import java.lang.reflect.Field;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.enums.LightLayer;
 import net.minecraft.core.world.World;
-import net.minecraft.core.world.lighting.*;
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.lighting.LightingEngine;
+import net.minecraft.core.world.lighting.LightingEngineLegacy;
+import org.lwjgl.opengl.GL41;
 
 /** Pop one box at a time so a wall-clock checkpoint cannot hide transient differences. */
 final class LightTrace {
@@ -22,12 +29,12 @@ final class LightTrace {
         List<?> dirty = (List<?>) Scenario.field(mc.renderGlobal, "dirtyChunks");
         int[] keys = {-16, -6, 0, 15};
         for (int pass = 0; pass < 4; pass++) {
-            var hash = java.security.MessageDigest.getInstance("SHA-256");
+            var hash = MessageDigest.getInstance("SHA-256");
             if (!dirty.isEmpty()
                     || engine.pendingUpdates() != 0
                     || world.getLightingEngine().pendingUpdates() != 0)
                 throw new AssertionError("backlog before light trial");
-            org.lwjgl.opengl.GL41.glFinish();
+            GL41.glFinish();
             long start = System.nanoTime(), deadline = start + 20_000_000_000L;
             for (int repeat = 0; repeat < 6; repeat++)
                 for (int x : keys)
@@ -48,7 +55,7 @@ final class LightTrace {
                 if (++rebuilds > 4096 || System.nanoTime() > deadline) throw new AssertionError("dirty mesh timeout");
                 mc.renderGlobal.updateDirtyChunks(mc.activeCamera);
             }
-            org.lwjgl.opengl.GL41.glFinish();
+            GL41.glFinish();
             long elapsed = System.nanoTime() - start;
             if (rebuilds == 0 || world.getLightingEngine().pendingUpdates() != 0 || engine.pendingUpdates() != 0)
                 throw new AssertionError("missing work or light left over");
@@ -57,19 +64,18 @@ final class LightTrace {
                     for (int z = -30; z < 30; z++)
                         for (int y = 80; y < 112; y++) hash.update((byte) world.getSavedLightValue(layer, x, y, z));
             System.out.println("LIGHTWORK " + pass + " " + elapsed + " "
-                    + java.util.HexFormat.of().formatHex(hash.digest()) + " rebuildPasses=" + rebuilds);
+                    + HexFormat.of().formatHex(hash.digest()) + " rebuildPasses=" + rebuilds);
         }
     }
 
     private static void isolatePages(World world) throws Exception {
-        if (!world.getLightingEngine().getClass().getName().equals("dev.kxnar.bta.LocalLighting")
+        if (!world.getLightingEngine().getClass().getName().equals("dev.kxnar.bta.lighting.LiveLightingEngine")
                 || Boolean.getBoolean("btaopt.disable.sharedLight")
                 || Boolean.getBoolean("btaopt.disable.LightStorageMixin")) return;
-        var chunk = new net.minecraft.core.world.chunk.Chunk(world, 0, 0);
-        var accept = Class.forName("dev.kxnar.bta.SharedLight").getMethod("accept", chunk.getClass());
+        var chunk = new Chunk(world, 0, 0);
+        var accept = Class.forName("dev.kxnar.bta.lighting.SharedLightPages").getMethod("accept", chunk.getClass());
         for (int fill : new int[] {0, 240}) {
-            for (int i = 0; i < 4; i++)
-                java.util.Arrays.fill(chunk.getSection(i).lightData = new byte[4096], (byte) fill);
+            for (int i = 0; i < 4; i++) Arrays.fill(chunk.getSection(i).lightData = new byte[4096], (byte) fill);
             accept.invoke(null, chunk);
             var shared = chunk.getSection(0).lightData;
             for (int i = 1; i < 4; i++)
@@ -103,7 +109,7 @@ final class LightTrace {
         var type = Class.forName("net.minecraft.core.world.lighting.LightingEngineLegacy$LightUpdate");
         var apply = type.getDeclaredMethod("performLightUpdate", LightingEngine.class, World.class);
         apply.setAccessible(true);
-        var bounds = new java.lang.reflect.Field[6];
+        var bounds = new Field[6];
         String[] names = {"minX", "minY", "minZ", "maxX", "maxY", "maxZ"};
         for (int i = 0; i < bounds.length; i++) {
             bounds[i] = type.getDeclaredField(names[i]);

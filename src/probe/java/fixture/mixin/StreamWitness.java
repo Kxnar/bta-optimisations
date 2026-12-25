@@ -1,5 +1,6 @@
 package fixture.mixin;
 
+import com.llamalad7.mixinextras.sugar.Local;
 import fixture.StreamAudit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.entity.Entity;
@@ -7,8 +8,11 @@ import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.provider.ChunkProviderThreaded;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
-import org.spongepowered.asm.mixin.injection.callback.*;
+import org.spongepowered.asm.mixin.Pseudo;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 abstract class StreamWitness {
     @Mixin(value = Minecraft.class, remap = false)
@@ -32,8 +36,8 @@ abstract class StreamWitness {
         }
     }
 
-    @org.spongepowered.asm.mixin.Pseudo
-    @Mixin(targets = "dev.kxnar.bta.StreamProvider", remap = false)
+    @Pseudo
+    @Mixin(targets = "dev.kxnar.bta.world.ChunkStreamer", remap = false)
     abstract static class Stage {
         @Inject(
                 method = "rebuildClear",
@@ -54,10 +58,10 @@ abstract class StreamWitness {
                 at =
                         @At(
                                 value = "INVOKE",
-                                target = "Ldev/kxnar/bta/SharedLight;accept(Lnet/minecraft/core/world/chunk/Chunk;)V"),
+                                target =
+                                        "Ldev/kxnar/bta/lighting/SharedLightPages;accept(Lnet/minecraft/core/world/chunk/Chunk;)V"),
                 allow = 1)
-        private void prior(CallbackInfo ci, @com.llamalad7.mixinextras.sugar.Local(ordinal = 0) Chunk c)
-                throws Exception {
+        private void prior(CallbackInfo ci, @Local(ordinal = 0) Chunk c) throws Exception {
             StreamAudit.stage(c, true);
         }
 
@@ -69,8 +73,7 @@ abstract class StreamWitness {
                                 target = "Ldev/kxnar/bta/ColumnStage$Slot;btaopt$plan(Ldev/kxnar/bta/ColumnStage;)V",
                                 shift = At.Shift.AFTER),
                 allow = 1)
-        private void next(CallbackInfo ci, @com.llamalad7.mixinextras.sugar.Local(ordinal = 0) Chunk c)
-                throws Exception {
+        private void next(CallbackInfo ci, @Local(ordinal = 0) Chunk c) throws Exception {
             StreamAudit.stage(c, false);
         }
     }

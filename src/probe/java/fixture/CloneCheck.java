@@ -8,7 +8,9 @@ import net.minecraft.core.block.Blocks;
 import net.minecraft.core.net.command.CommandSource;
 import net.minecraft.core.net.command.commands.CommandClone;
 import net.minecraft.core.net.command.commands.CommandClone.*;
-import net.minecraft.core.net.command.helpers.*;
+import net.minecraft.core.net.command.helpers.BlockInput;
+import net.minecraft.core.net.command.helpers.IntegerCoordinate;
+import net.minecraft.core.net.command.helpers.IntegerCoordinates;
 import net.minecraft.core.net.command.util.CommandHelper;
 import net.minecraft.core.world.World;
 

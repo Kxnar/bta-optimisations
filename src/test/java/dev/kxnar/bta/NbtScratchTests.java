@@ -1,8 +1,19 @@
 package dev.kxnar.bta;
 
-import com.mojang.nbt.tags.*;
-import java.io.*;
-import java.util.*;
+import com.mojang.nbt.tags.DoubleArrayTag;
+import com.mojang.nbt.tags.ShortArrayTag;
+import dev.kxnar.bta.save.NbtLightPages;
+import dev.kxnar.bta.save.NbtScratch;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutput;
+import java.io.DataOutputStream;
+import java.io.EOFException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Random;
 
 final class NbtScratchTests {
     private static byte[] stock(Object tag) throws Exception {
@@ -21,7 +32,7 @@ final class NbtScratchTests {
                 raw[i * 2] = (byte) pair;
                 raw[i * 2 + 1] = (byte) (pair >>> 8);
             }
-            LightPages.separate(raw, sky, block);
+            NbtLightPages.separate(raw, sky, block);
             for (int i = 0; i < 2048; i++) {
                 assert ((sky[i] & 15) << 4 | (block[i] & 15)) == (raw[2 * i] & 255);
                 assert ((sky[i] & 240) | ((block[i] & 240) >>> 4)) == (raw[2 * i + 1] & 255);

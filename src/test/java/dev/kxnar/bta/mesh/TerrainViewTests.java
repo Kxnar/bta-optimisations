@@ -1,7 +1,14 @@
 package dev.kxnar.bta.mesh;
 
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+import java.util.Set;
 import org.joml.Matrix4f;
+import org.joml.Vector4f;
 
 /** The packed search against one that asks every question the plain way. */
 public final class TerrainViewTests {
@@ -20,8 +27,8 @@ public final class TerrainViewTests {
                 y += random.nextFloat();
                 z += random.nextFloat();
             }
-            assert Facing.visible(x, y, z, low, high)
-                    == Facing.visible(
+            assert QuadFacing.visible(x, y, z, low, high)
+                    == QuadFacing.visible(
                             x,
                             y,
                             z,
@@ -37,14 +44,14 @@ public final class TerrainViewTests {
             int ys = world % 3 == 0 ? 16 : 8,
                     firstX = random.nextInt(4000) - 2000,
                     firstZ = random.nextInt(4000) - 2000;
-            var view = new TerrainView();
+            var view = new VisibleSections();
             assert view.all;
             view.all = false;
-            view.store(new Packet.Store() {
+            view.store(new MeshPacket.Store() {
                 int at;
 
                 @Override
-                public int put(Packet packet) {
+                public int put(MeshPacket packet) {
                     return at++;
                 }
 
@@ -149,7 +156,7 @@ public final class TerrainViewTests {
     private static boolean seen(Matrix4f clip, double x, double y, double z) {
         for (int i = 0; i < 125; i++) {
             var p = clip.transform(
-                    new org.joml.Vector4f((float) x + i % 5 * 4, (float) y + i / 5 % 5 * 4, (float) z + i / 25 * 4, 1));
+                    new Vector4f((float) x + i % 5 * 4, (float) y + i / 5 % 5 * 4, (float) z + i / 25 * 4, 1));
             if (Math.abs(p.x) < p.w && Math.abs(p.y) < p.w && Math.abs(p.z) < p.w) return true;
         }
         return false;
@@ -160,7 +167,7 @@ public final class TerrainViewTests {
     }
 
     private static void fill(
-            TerrainView view,
+            VisibleSections view,
             Map<Integer, Section> sections,
             Random random,
             int firstX,
@@ -173,12 +180,12 @@ public final class TerrainViewTests {
                     if (random.nextFloat() > part) continue;
                     int slot = slot(x, y, z, ys);
                     long openings = switch (random.nextInt(4)) {
-                        case 0, 1 -> Openings.ALL;
-                        case 2 -> random.nextLong() & Openings.ALL;
-                        default -> random.nextLong() & random.nextLong() & Openings.ALL;
+                        case 0, 1 -> SectionOpenings.ALL;
+                        case 2 -> random.nextLong() & SectionOpenings.ALL;
+                        default -> random.nextLong() & random.nextLong() & SectionOpenings.ALL;
                     };
                     boolean loose = random.nextInt(40) == 0;
-                    Packet solid = random.nextInt(3) == 0 ? null : packet(random, loose),
+                    MeshPacket solid = random.nextInt(3) == 0 ? null : packet(random, loose),
                             water = random.nextInt(6) == 0 ? packet(random, false) : null;
                     view.show(slot, x * 16, y * 16, z * 16, new SectionMesh(solid, water, null, openings));
                     if (solid != null) row(view, slot, x * 16, y * 16, z * 16, solid);
@@ -187,48 +194,48 @@ public final class TerrainViewTests {
                 }
     }
 
-    private static Packet packet(Random random, boolean loose) {
+    private static MeshPacket packet(Random random, boolean loose) {
         int[] starts = null;
         int quads = 1 + random.nextInt(500);
         if (random.nextInt(3) != 0) {
-            starts = new int[2 * Facing.COUNT + 1];
+            starts = new int[2 * QuadFacing.COUNT + 1];
             int limit = random.nextInt(50) == 0 ? 70_000 : random.nextInt(3) * 200, holes = random.nextInt(2);
-            for (int i = 0; i < 2 * Facing.COUNT; i++)
-                starts[i + 1] = starts[i] + (i < Facing.COUNT || holes == 1 ? random.nextInt(limit + 1) : 0);
-            quads = starts[2 * Facing.COUNT];
+            for (int i = 0; i < 2 * QuadFacing.COUNT; i++)
+                starts[i + 1] = starts[i] + (i < QuadFacing.COUNT || holes == 1 ? random.nextInt(limit + 1) : 0);
+            quads = starts[2 * QuadFacing.COUNT];
         }
         byte[] box = loose
                 ? new byte[] {-2, 0, 0, 16, 16, 16}
                 : new byte[] {(byte) random.nextInt(8), 0, 1, (byte) (9 + random.nextInt(8)), 16, 16};
-        return new Packet(null, 16, quads, random.nextBoolean() ? Packet.TABLE : 0, starts, box, false, false);
+        return new MeshPacket(null, 16, quads, random.nextBoolean() ? MeshPacket.TABLE : 0, starts, box, false, false);
     }
 
     /** What is packed into a row has to give the packet back. */
-    private static void row(TerrainView view, int slot, int x, int y, int z, Packet packet) {
+    private static void row(VisibleSections view, int slot, int x, int y, int z, MeshPacket packet) {
         int[] rows = view.rows;
-        int o = TerrainView.FIRST + slot * TerrainView.ROW,
-                kind = rows[o + TerrainView.BOX + 1] >>> TerrainView.KIND & 3;
+        int o = VisibleSections.FIRST + slot * VisibleSections.ROW,
+                kind = rows[o + VisibleSections.BOX + 1] >>> VisibleSections.KIND & 3;
         assert rows[o] == x && rows[o + 1] == y && rows[o + 2] == z;
-        assert rows[o + TerrainView.AT] == (view.address[slot * 2] | packet.flags)
-                && rows[o + TerrainView.QUADS] == packet.quads;
-        assert rows[o + TerrainView.BOX + 1] < 0;
+        assert rows[o + VisibleSections.AT] == (view.address[slot * 2] | packet.flags)
+                && rows[o + VisibleSections.QUADS] == packet.quads;
+        assert rows[o + VisibleSections.BOX + 1] < 0;
         for (int i = 0; i < 6; i++)
-            assert (byte) (rows[o + TerrainView.BOX + (i >> 2)] >>> (i & 3) * 8) == packet.box[i];
+            assert (byte) (rows[o + VisibleSections.BOX + (i >> 2)] >>> (i & 3) * 8) == packet.box[i];
         if (packet.starts == null) {
-            assert kind == TerrainView.WHOLE;
+            assert kind == VisibleSections.WHOLE;
             return;
         }
         boolean wide = packet.quads > 65535, holes = false;
         int empty = 0;
-        for (int i = 0; i < 2 * Facing.COUNT; i++) {
+        for (int i = 0; i < 2 * QuadFacing.COUNT; i++) {
             int count = packet.starts[i + 1] - packet.starts[i];
-            holes |= i >= Facing.COUNT && count != 0;
+            holes |= i >= QuadFacing.COUNT && count != 0;
             if (count == 0) empty |= 1 << i;
             if (packet.quads < 65536)
-                assert (rows[o + TerrainView.RUNS + (i >> 1)] >>> (i & 1) * 16 & 0xffff) == packet.starts[i];
+                assert (rows[o + VisibleSections.RUNS + (i >> 1)] >>> (i & 1) * 16 & 0xffff) == packet.starts[i];
         }
-        if (!wide) assert rows[o + TerrainView.EMPTY] == (packet.quads | empty << 16);
-        assert kind == (wide ? TerrainView.LONG : holes ? TerrainView.BOTH : TerrainView.FULL);
+        if (!wide) assert rows[o + VisibleSections.EMPTY] == (packet.quads | empty << 16);
+        assert kind == (wide ? VisibleSections.LONG : holes ? VisibleSections.BOTH : VisibleSections.FULL);
     }
 
     /** Slots with geometry that light can reach the eye from. Planes are moved outwards by this many blocks. */

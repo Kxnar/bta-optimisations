@@ -1,8 +1,15 @@
 package dev.kxnar.bta;
 
 import com.mojang.nbt.NbtIo;
-import java.io.*;
-import java.util.*;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.DataInputStream;
+import java.io.EOFException;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.BitSet;
+import java.util.List;
 import java.util.zip.InflaterInputStream;
 import net.minecraft.core.world.chunk.reader.ChunkReaderVersion3;
 

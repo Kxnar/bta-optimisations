@@ -2,12 +2,15 @@ package fixture;
 
 import java.awt.image.BufferedImage;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.security.MessageDigest;
-import java.util.*;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.render.dynamictexture.DynamicTextureCustom;
-import net.minecraft.core.block.*;
+import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.pos.TilePos;
 import org.lwjgl.BufferUtils;
 import org.lwjgl.opengl.GL41;
@@ -116,7 +119,7 @@ final class AngleCheck {
             Checks.settle(mc);
             GL41.glReadPixels(0, 0, width, height, GL41.GL_RGBA, GL41.GL_UNSIGNED_BYTE, pixels.clear());
             if (Boolean.getBoolean("fixture.capturePan")) {
-                try (var stream = new java.io.FileOutputStream("pan-" + i + ".rgba")) {
+                try (var stream = new FileOutputStream("pan-" + i + ".rgba")) {
                     var data = pixels.duplicate();
                     while (data.hasRemaining()) stream.getChannel().write(data);
                 }

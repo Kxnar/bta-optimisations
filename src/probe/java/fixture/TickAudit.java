@@ -1,9 +1,14 @@
 package fixture;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import java.io.*;
-import java.lang.reflect.*;
-import java.security.*;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.HexFormat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.world.World;

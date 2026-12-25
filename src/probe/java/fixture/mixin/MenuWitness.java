@@ -1,9 +1,12 @@
 package fixture.mixin;
 
+import fixture.Lifecycle;
 import fixture.QuitTrial;
-import net.minecraft.client.gui.*;
+import net.minecraft.client.gui.ScreenMainMenu;
+import net.minecraft.client.gui.ScreenPause;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(
@@ -18,6 +21,6 @@ abstract class MenuWitness {
     @Inject(method = "render", at = @At("RETURN"))
     private void fixture$rendered(CallbackInfo ci) {
         QuitTrial.rendered(this);
-        fixture.Lifecycle.menu(this);
+        Lifecycle.menu(this);
     }
 }

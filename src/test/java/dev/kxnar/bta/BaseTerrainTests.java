@@ -1,6 +1,8 @@
 package dev.kxnar.bta;
 
-import java.util.*;
+import dev.kxnar.bta.worldgen.BaseTerrain;
+import java.util.Arrays;
+import java.util.Random;
 
 final class BaseTerrainTests {
     static void run() {
