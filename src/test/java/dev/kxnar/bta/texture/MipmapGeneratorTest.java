@@ -22,7 +22,7 @@ class MipmapGeneratorTest {
                             : (0xFF000000 | random.nextInt()));
         }
         for (boolean smooth : new boolean[] {true, false}) {
-            byte[] got = MipmapGenerator.buildPyramid(source, w, h, levels, smooth);
+            byte[] got = MipmapGenerator.build(source, w, h, levels, smooth);
             assertArrayEquals(originalPyramid(source, w, h, levels, smooth), got, "smooth=" + smooth);
         }
     }
@@ -64,10 +64,9 @@ class MipmapGeneratorTest {
                     if (level == 0) c = data[w * y + x];
                     else if (smooth) {
                         int x1 = x << 1, y1 = y << 1;
-                        c = MipmapGenerator.blendColor(
-                                MipmapGenerator.blendColor(data[prevW * y1 + x1], data[prevW * y1 + x1 + 1]),
-                                MipmapGenerator.blendColor(
-                                        data[prevW * (y1 + 1) + x1], data[prevW * (y1 + 1) + x1 + 1]));
+                        c = MipmapGenerator.blend(
+                                MipmapGenerator.blend(data[prevW * y1 + x1], data[prevW * y1 + x1 + 1]),
+                                MipmapGenerator.blend(data[prevW * (y1 + 1) + x1], data[prevW * (y1 + 1) + x1 + 1]));
                     } else c = data[prevW * (y << 1) + (x << 1)];
                     next[y * nw + x] = c;
                 }

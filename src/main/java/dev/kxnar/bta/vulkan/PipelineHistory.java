@@ -1,7 +1,6 @@
 package dev.kxnar.bta.vulkan;
 
 import dev.kxnar.bta.cache.CacheFile;
-import dev.kxnar.bta.startup.StartupCacheLoader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -47,13 +46,11 @@ public final class PipelineHistory {
     private static void open() {
         if (open) return;
         open = true;
-        var dir = StartupCacheLoader.gameDirOrNull();
-        if (OFF || dir == null) return;
+        if (OFF) return;
         // A state may only be possible with what this device has.
         String device = VulkanDevice.gpu.name + "/" + VulkanDevice.gpu.local + VulkanDevice.gpu.bounds
                 + VulkanDevice.gpu.probes + VulkanDevice.gpu.logic + Swapchain.DIRECT;
-        file = new CacheFile(
-                dir, "pipelines-", 0, 1, MOST * BYTES, "recipes-1", device.getBytes(StandardCharsets.UTF_8));
+        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-1", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
         if (page != null) known.addAll(read(page));
     }

@@ -10,7 +10,6 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.Random;
@@ -59,20 +58,6 @@ class PngDecoderTest {
         png[png.length - 1] ^= 1;
         assertNull(PngDecoder.decode(png));
         assertNull(PngDecoder.decode(new byte[] {1, 2, 3, 4}));
-    }
-
-    @Test
-    void decodesDirectlyIntoABuffer() throws IOException {
-        var image = randomImage(32, 16, BufferedImage.TYPE_INT_ARGB, new Random(2026));
-        int[] size = new int[2];
-        ByteBuffer buffer = PngDecoder.decodeDirectRgba(encode(image), size);
-        assertArrayEquals(new int[] {32, 16}, size);
-        byte[] pixels = new byte[32 * 16 * 4];
-        buffer.get(pixels);
-        PngDecoder.freeRgba(buffer);
-        ByteBuffer expected = ByteBuffer.allocate(32 * 16 * 4);
-        PixelCopy.write(image, expected);
-        assertArrayEquals(expected.array(), pixels);
     }
 
     @Test

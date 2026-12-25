@@ -72,7 +72,6 @@ import org.spongepowered.asm.mixin.Pseudo;
             "net.minecraft.client.util.helper.Textures",
             "org.useless.dragonfly.models.entity.mojang.StaticEntityModelMojang",
             "org.useless.dragonfly.models.entity.mojang.StaticEntityModelMojang$TessellatorEntity",
-            "dev.kxnar.bta.texture.MenuBackgroundPixels",
             "dev.kxnar.bta.texture.MipmapGenerator",
             "dev.kxnar.bta.texture.TextureUploads"
         })

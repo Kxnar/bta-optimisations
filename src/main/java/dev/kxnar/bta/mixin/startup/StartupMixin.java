@@ -1,8 +1,9 @@
 package dev.kxnar.bta.mixin.startup;
 
+import dev.kxnar.bta.cache.CacheFile;
 import dev.kxnar.bta.startup.ClassPreloader;
-import dev.kxnar.bta.startup.StartupCacheLoader;
 import dev.kxnar.bta.startup.WarmUpWorld;
+import dev.kxnar.bta.texture.AtlasPixelCache;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,12 +15,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class StartupMixin {
     @Inject(method = "startGame", at = @At("HEAD"), allow = 1)
     private void opt$startBegin(CallbackInfo ci) {
-        StartupCacheLoader.begin(StartupCacheLoader.gameDirOrNull());
+        CacheFile.removeOldFiles();
+        AtlasPixelCache.preload();
     }
 
     @Inject(method = "startGame", at = @At("RETURN"), allow = 1)
     private void opt$startEnd(CallbackInfo ci) {
-        StartupCacheLoader.end();
         WarmUpWorld.begin();
         ClassPreloader.begin();
     }

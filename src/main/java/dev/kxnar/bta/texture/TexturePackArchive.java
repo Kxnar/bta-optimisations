@@ -1,5 +1,6 @@
 package dev.kxnar.bta.texture;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.FileSystem;
@@ -8,53 +9,59 @@ import java.nio.file.FileSystems;
 import java.nio.file.Path;
 import java.util.Map;
 
-/** One private zip directory per outer recursive enumeration. Never cache paths or images. */
-public final class TexturePackArchive implements AutoCloseable {
+/**
+ * Keeps the archive with BTA's textures open while BTA looks for images in it. BTA opens and closes it for each
+ * folder, and every time all of its directory has to be read.
+ */
+public final class TexturePackArchive implements Closeable {
     private static final ThreadLocal<TexturePackArchive> CURRENT = new ThreadLocal<>();
-    private static final AutoCloseable NOOP = () -> {};
-    private final TexturePackArchive previous = CURRENT.get();
-    private FileSystem archive;
-    private String root;
 
-    public TexturePackArchive() {
+    private FileSystem files;
+    /** Where the archive is, as in the first half of {@code file:/folder/bta.jar!/assets}. */
+    private String location;
+
+    private TexturePackArchive() {
         CURRENT.set(this);
     }
 
-    /** Reuse an active outer walk if present, otherwise open a new scope. */
-    public static AutoCloseable join() {
-        return CURRENT.get() != null ? NOOP : new TexturePackArchive();
+    /** From now on until the result is closed. If this thread has begun already, that one counts. */
+    public static Closeable begin() {
+        return CURRENT.get() != null ? () -> {} : new TexturePackArchive();
     }
 
+    /** In place of {@link FileSystems#newFileSystem(URI, Map)}. */
     public static FileSystem open(URI uri, Map<String, ?> options) throws IOException {
-        TexturePackArchive walk = CURRENT.get();
-        String raw = uri.getRawSchemeSpecificPart();
-        int end = raw.indexOf("!/");
-        if (walk != null && end > 0 && raw.startsWith("file:") && options.isEmpty()) {
-            String key = raw.substring(0, end);
-            if (key.equals(walk.root)) return walk.archive;
-            if (walk.archive == null) {
-                // Keep stock behaviour if another caller already owns the URI.
-                try {
-                    FileSystems.getFileSystem(uri);
-                } catch (FileSystemNotFoundException absent) {
-                    // Path overload does not leave a registered FS between recursive calls.
-                    walk.archive = FileSystems.newFileSystem(Path.of(URI.create(key)), options);
-                    walk.root = key;
-                    return walk.archive;
-                }
-            }
+        var archive = CURRENT.get();
+        String text = uri.getRawSchemeSpecificPart();
+        int end = text.indexOf("!/");
+        if (archive == null || end < 0 || !text.startsWith("file:") || !options.isEmpty())
+            return FileSystems.newFileSystem(uri, options);
+        String location = text.substring(0, end);
+        if (location.equals(archive.location)) return archive.files;
+        if (archive.files != null || isOpen(uri)) return FileSystems.newFileSystem(uri, options);
+        archive.location = location;
+        return archive.files = FileSystems.newFileSystem(Path.of(URI.create(location)), options);
+    }
+
+    /** Whether somebody else has it open, in which case Java refuses to open it by its URI. BTA handles that. */
+    private static boolean isOpen(URI uri) {
+        try {
+            FileSystems.getFileSystem(uri);
+            return true;
+        } catch (FileSystemNotFoundException no) {
+            return false;
         }
-        return FileSystems.newFileSystem(uri, options);
     }
 
-    public static void release(FileSystem files) throws IOException {
-        TexturePackArchive walk = CURRENT.get();
-        if (walk == null || files != walk.archive) files.close();
+    /** In place of {@code files.close()}. */
+    public static void close(FileSystem files) throws IOException {
+        var archive = CURRENT.get();
+        if (archive == null || files != archive.files) files.close();
     }
 
+    @Override
     public void close() throws IOException {
-        if (previous == null) CURRENT.remove();
-        else CURRENT.set(previous);
-        if (archive != null) archive.close();
+        CURRENT.remove();
+        if (files != null) files.close();
     }
 }

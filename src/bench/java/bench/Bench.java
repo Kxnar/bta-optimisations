@@ -74,6 +74,9 @@ public final class Bench {
     private static final boolean TOUR = Boolean.getBoolean("bench.tour");
 
     private static final boolean SHOTS = Boolean.getBoolean("bench.shots") || PAIRS > 0 || TOUR;
+    /** Print a checksum of all textures on the title screen. */
+    private static final boolean TEXTURES = Boolean.getBoolean("bench.textures");
+
     private static final long LIMIT = Long.getLong("bench.limit", 240) * 1_000_000_000L;
 
     /** Write all loaded blocks and light to this file at the end. */
@@ -632,6 +635,7 @@ public final class Bench {
                         + minecraft.gameWindow.getHeightPixels() + " renderer=" + OpenGLHelper.renderer);
                 System.out.println(
                         "BENCH title ms=" + ManagementFactory.getRuntimeMXBean().getUptime());
+                if (TEXTURES) Textures.print(minecraft);
             }
             if (TOUR && now - phase >= TITLE / 2 && n == 0) {
                 n = 1;

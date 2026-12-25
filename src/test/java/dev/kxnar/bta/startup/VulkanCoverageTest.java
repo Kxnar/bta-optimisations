@@ -65,8 +65,7 @@ class VulkanCoverageTest {
                         targets.add(key.toString().replace('.', '/'));
         }
         // The client archive cannot expose GL calls introduced by our texture helpers.
-        for (String helper :
-                List.of("texture/MenuBackgroundPixels", "texture/MipmapGenerator", "texture/TextureUploads")) {
+        for (String helper : List.of("texture/MipmapGenerator", "texture/TextureUploads")) {
             ClassNode type = read(loader.getResourceAsStream("dev/kxnar/bta/" + helper + ".class"));
             if (!targets.contains(type.name)) fail("Missing Vulkan target " + type.name);
             OpenGlCallRewriter.lower(type);

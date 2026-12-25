@@ -3,14 +3,19 @@ package dev.kxnar.bta.audio;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/** Decoder-owned fragments. Null means no output, which differs from a zero-length decode. */
+/**
+ * Collects the packets of a decoded sound and joins them once at the end. In this library, null means that there
+ * was no sound at all, which is not the same as a sound without content.
+ */
 public final class PcmPages {
     private static final ThreadLocal<byte[]> PACKET = new ThreadLocal<>();
 
-    // The pinned decoder always calls trimArray. That returns a detached
-    // array or null (even on an exact fit), so no scratch reference escapes.
+    /**
+     * An array for the decoder to put a packet into, all zeros. It always copies what it needs out of it, so each
+     * thread can use the same one again. The call to this is added by {@link PacketBufferRewriter}.
+     */
     public static byte[] packet(int length) {
-        if (length < 0 || length > 262144) return new byte[length];
+        if (length < 0 || length > 256 << 10) return new byte[length];
         byte[] bytes = PACKET.get();
         if (bytes == null || bytes.length != length) PACKET.set(bytes = new byte[length]);
         else Arrays.fill(bytes, (byte) 0);

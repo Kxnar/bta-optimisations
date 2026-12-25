@@ -81,7 +81,6 @@
     "audio.SoundThreadMixin$Inbox",
     "audio.SoundPreloadMixin",
     "texture.MenuBackgroundImageMixin",
-    "texture.MenuBackgroundUploadMixin",
     "texture.ColorizerMixin$Table",
     "texture.ColorizerMixin$Single",
     "audio.VorbisDecoderMixin",

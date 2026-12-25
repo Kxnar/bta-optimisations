@@ -2,217 +2,133 @@ package dev.kxnar.bta.texture;
 
 import dev.kxnar.bta.cache.CacheFile;
 import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferInt;
-import java.awt.image.SinglePixelPackedSampleModel;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.IntBuffer;
-import java.nio.file.Path;
 import net.fabricmc.loader.api.FabricLoader;
 import org.lwjgl.opengl.GL41;
 
 /**
- * Bit-exact linear mipmap generator with persistent content-addressed RGBA pyramid cache.
- * Preserves stock artifact repair order, exact blendColor integer math, and GL uploads.
+ * Smaller versions of a texture for blocks that are far away, each half as wide and high as the one before. Has
+ * the same pixels as {@code Texture.generateMipmaps}, but goes through them line by line, and keeps the result
+ * for the next session. The atlas has a million pixels.
  */
 public final class MipmapGenerator {
-    private static final int MAX_PYRAMID = 12 << 20;
+    private static final int MAX_LEVELS = 8;
 
     private MipmapGenerator() {}
 
-    public static boolean generate(
-            int textureType, ByteBuffer buffer, BufferedImage image, int levels, boolean smooth) {
-        if (image == null
-                || image.getClass() != BufferedImage.class
-                || image.getType() != BufferedImage.TYPE_INT_ARGB
-                || levels < 0
-                || levels > 8) return false;
+    /**
+     * Uploads the image and all smaller versions to the texture that is bound.
+     *
+     * @param buffer for the upload, with space for the image
+     * @param smooth whether to mix four pixels to one, or just take the first
+     * @return false if nothing was done
+     */
+    public static boolean generate(ByteBuffer buffer, BufferedImage image, int levels, boolean smooth) {
         int width = image.getWidth(), height = image.getHeight();
-        if (width <= 0 || height <= 0 || (width >> levels) <= 0 || (height >> levels) <= 0) return false;
-        int count = width * height;
-        var raster = image.getRaster();
-        if (!(raster.getDataBuffer() instanceof DataBufferInt db)
-                || db.getNumBanks() != 1
-                || db.getOffset() != 0
-                || db.getData().length < count
-                || !(raster.getSampleModel() instanceof SinglePixelPackedSampleModel sp)
-                || sp.getScanlineStride() != width
-                || raster.getSampleModelTranslateX() != 0
-                || raster.getSampleModelTranslateY() != 0) return false;
-        if (buffer.capacity() < count * 4) return false;
-        int totalBytes = pyramidBytes(width, height, levels);
-        if (totalBytes <= 0 || totalBytes > MAX_PYRAMID) return false;
+        int[] argb = Picture.pixelsOf(image);
+        if (argb == null || levels < 0 || levels > MAX_LEVELS) return false;
+        if (width >> levels == 0 || height >> levels == 0 || buffer.capacity() < argb.length * 4) return false;
 
-        int[] src = db.getData();
-        Path gameDir = gameDirOrNull();
-        CacheFile cache = gameDir != null
-                ? CacheFile.forInts(
-                        gameDir,
-                        "menu-",
-                        24,
-                        6,
-                        MAX_PYRAMID,
-                        "mip1/" + width + "x" + height + "/" + levels + "/" + smooth,
-                        src,
-                        count)
-                : null;
-        byte[] pyramid = cache != null ? cache.read() : null;
-        if (pyramid == null || pyramid.length != totalBytes) {
-            pyramid = buildPyramid(src, width, height, levels, smooth);
-            if (cache != null) cache.writeAsync(pyramid);
+        String format = "mipmaps-1/" + width + "x" + height + "/" + levels + "/" + smooth;
+        var file = new CacheFile(FabricLoader.getInstance().getGameDir(), CacheFile.Kind.MIPMAPS, format, argb);
+        byte[] rgba = file.read();
+        if (rgba == null) {
+            rgba = build(argb, width, height, levels, smooth);
+            file.writeAsync(rgba);
         }
-        uploadPyramid(textureType, buffer, pyramid, width, height, levels);
+
+        for (int level = 0, at = 0; level <= levels; level++) {
+            int levelWidth = width >> level, levelHeight = height >> level, size = levelWidth * levelHeight * 4;
+            buffer.clear().put(rgba, at, size).flip();
+            at += size;
+            GL41.glTexImage2D(
+                    GL41.GL_TEXTURE_2D,
+                    level,
+                    GL41.GL_RGBA,
+                    levelWidth,
+                    levelHeight,
+                    0,
+                    GL41.GL_RGBA,
+                    GL41.GL_UNSIGNED_BYTE,
+                    buffer);
+            GL41.glTexParameteri(GL41.GL_TEXTURE_2D, GL41.GL_TEXTURE_MAX_LEVEL, level);
+            GL41.glTexParameteri(GL41.GL_TEXTURE_2D, GL41.GL_TEXTURE_MIN_FILTER, GL41.GL_NEAREST_MIPMAP_LINEAR);
+        }
         return true;
     }
 
-    static int pyramidBytes(int width, int height, int levels) {
-        long total = 0;
-        int w = width, h = height;
+    /** All versions one after the other, with four bytes per pixel as OpenGL wants them. */
+    static byte[] build(int[] argb, int width, int height, int levels, boolean smooth) {
+        int pixels = 0;
+        for (int level = 0; level <= levels; level++) pixels += (width >> level) * (height >> level);
+        var rgba = ByteBuffer.allocate(pixels * 4);
+        int[] current = argb.clone();
+        for (int level = levels; level > 0; level--) colourTransparentPixels(current, width, height, 1 << level);
         for (int level = 0; level <= levels; level++) {
-            total += (long) w * h * 4L;
-            w >>>= 1;
-            h >>>= 1;
+            if (level > 0) current = halve(current, width >> level - 1, width >> level, height >> level, smooth);
+            Picture.writeRgba(current, rgba);
+            rgba.position(rgba.position() + current.length * 4);
         }
-        return total > Integer.MAX_VALUE ? -1 : (int) total;
+        return rgba.array();
     }
 
-    public static byte[] buildPyramid(int[] src, int width, int height, int levels, boolean smooth) {
-        int count = width * height;
-        int[] data = new int[count];
-        System.arraycopy(src, 0, data, 0, count);
-
-        // Exact stock artifact repair: outer level = levels..1, tile (x,y), inner scan i then j.
-        for (int level = levels; level > 0; --level) {
-            int lod = 1 << level;
-            int tilesX = width / lod;
-            int tilesY = height / lod;
-            for (int x = 0; x < tilesX; ++x) {
-                int bx = x * lod;
-                for (int y = 0; y < tilesY; ++y) {
-                    int by = y * lod;
-                    boolean found = false;
-                    int rgb = 0;
-                    search:
-                    for (int i = 0; i < lod; ++i) {
-                        int col = bx + i;
-                        for (int j = 0; j < lod; ++j) {
-                            int color = data[(by + j) * width + col];
-                            if ((color >>> 24) > 0) {
-                                rgb = color & 0xFFFFFF;
-                                found = true;
-                                break search;
-                            }
-                        }
-                    }
-                    if (!found) continue;
-                    for (int j = 0; j < lod; ++j) {
-                        int row = (by + j) * width + bx;
-                        for (int i = 0; i < lod; ++i) {
-                            int idx = row + i;
-                            if ((data[idx] >>> 24) == 0) data[idx] = rgb;
-                        }
-                    }
-                }
+    /**
+     * Transparent pixels have a colour too, and it shows at the edges once they are mixed with others. So in each
+     * square of this size they get the colour of the first pixel that can be seen, going down column by column.
+     */
+    private static void colourTransparentPixels(int[] argb, int width, int height, int size) {
+        for (int top = 0; top + size <= height; top += size)
+            for (int left = 0; left + size <= width; left += size) {
+                int visible = firstVisible(argb, width, left, top, size);
+                if (visible == 0) continue;
+                int colour = visible & 0xFFFFFF;
+                for (int y = top; y < top + size; y++)
+                    for (int i = y * width + left, end = i + size; i < end; i++)
+                        if (argb[i] >>> 24 == 0) argb[i] = colour;
             }
-        }
-
-        byte[] pyramid = new byte[pyramidBytes(width, height, levels)];
-        IntBuffer dst = ByteBuffer.wrap(pyramid).order(ByteOrder.BIG_ENDIAN).asIntBuffer();
-        int dstPos = 0;
-
-        int prevWidth = width;
-        int curWidth = width;
-        int curHeight = height;
-        int[] cur = data;
-        for (int level = 0; level <= levels; ++level) {
-            if (level > 0) {
-                int[] next = new int[curWidth * curHeight];
-                if (smooth) {
-                    for (int y = 0; y < curHeight; ++y) {
-                        int row0 = (y << 1) * prevWidth;
-                        int row1 = row0 + prevWidth;
-                        int outRow = y * curWidth;
-                        for (int x = 0; x < curWidth; ++x) {
-                            int x1 = x << 1;
-                            int c0 = cur[row0 + x1];
-                            int c1 = cur[row0 + x1 + 1];
-                            int c2 = cur[row1 + x1];
-                            int c3 = cur[row1 + x1 + 1];
-                            next[outRow + x] = blendColor(blendColor(c0, c1), blendColor(c2, c3));
-                        }
-                    }
-                } else {
-                    for (int y = 0; y < curHeight; ++y) {
-                        int row0 = (y << 1) * prevWidth;
-                        int outRow = y * curWidth;
-                        for (int x = 0; x < curWidth; ++x) {
-                            next[outRow + x] = cur[row0 + (x << 1)];
-                        }
-                    }
-                }
-                cur = next;
-            }
-            int len = cur.length;
-            for (int i = 0; i < len; ++i) {
-                dst.put(dstPos++, Integer.rotateLeft(cur[i], 8));
-            }
-            prevWidth = curWidth;
-            curWidth >>>= 1;
-            curHeight >>>= 1;
-        }
-        return pyramid;
     }
 
-    private static void uploadPyramid(
-            int textureType, ByteBuffer buffer, byte[] pyramid, int width, int height, int levels) {
-        int off = 0;
-        int w = width, h = height;
-        for (int level = 0; level <= levels; ++level) {
-            int len = w * h * 4;
-            buffer.position(0).limit(buffer.capacity());
-            buffer.put(pyramid, off, len);
-            buffer.flip();
-            GL41.glTexImage2D(textureType, level, 6408, w, h, 0, 6408, 5121, buffer);
-            GL41.glTexParameteri(textureType, 33085, level);
-            GL41.glTexParameteri(textureType, 10241, 9986);
-            off += len;
-            w >>>= 1;
-            h >>>= 1;
-        }
+    /** 0 if all pixels of the square are transparent. */
+    private static int firstVisible(int[] argb, int width, int left, int top, int size) {
+        for (int x = left; x < left + size; x++)
+            for (int y = top; y < top + size; y++) {
+                int pixel = argb[y * width + x];
+                if (pixel >>> 24 != 0) return pixel;
+            }
+        return 0;
     }
 
-    public static int blendColor(int color0, int color1) {
-        int alpha0 = color0 >>> 24;
-        int alpha1 = color1 >>> 24;
-        int alphaAvg = (alpha0 + alpha1) / 2;
-        if (alpha0 == 0 && alpha1 == 0) {
-            alpha0 = 1;
-            alpha1 = 1;
-        } else {
-            if (alpha0 == 0) {
-                color0 = color1;
-                alphaAvg /= 2;
-            }
+    private static int[] halve(int[] from, int fromWidth, int width, int height, boolean smooth) {
+        int[] to = new int[width * height];
+        for (int y = 0; y < height; y++) {
+            int upper = 2 * y * fromWidth, lower = upper + fromWidth;
+            for (int x = 0; x < width; x++, upper += 2, lower += 2)
+                to[y * width + x] = smooth
+                        ? blend(blend(from[upper], from[upper + 1]), blend(from[lower], from[lower + 1]))
+                        : from[upper];
+        }
+        return to;
+    }
+
+    /** {@code Texture.blendColor}: the average of two pixels, where a transparent one has little influence. */
+    static int blend(int first, int second) {
+        int alpha1 = first >>> 24, alpha2 = second >>> 24;
+        int alpha = (alpha1 + alpha2) / 2;
+        if (alpha1 == 0 && alpha2 == 0) alpha1 = alpha2 = 1;
+        else {
             if (alpha1 == 0) {
-                color1 = color0;
-                alphaAvg /= 2;
+                first = second;
+                alpha /= 2;
+            }
+            if (alpha2 == 0) {
+                second = first;
+                alpha /= 2;
             }
         }
-        int r0 = (color0 >> 16 & 0xFF) * alpha0;
-        int g0 = (color0 >> 8 & 0xFF) * alpha0;
-        int b0 = (color0 & 0xFF) * alpha0;
-        int r1 = (color1 >> 16 & 0xFF) * alpha1;
-        int g1 = (color1 >> 8 & 0xFF) * alpha1;
-        int b1 = (color1 & 0xFF) * alpha1;
-        int sum = alpha0 + alpha1;
-        return alphaAvg << 24 | ((r0 + r1) / sum) << 16 | ((g0 + g1) / sum) << 8 | ((b0 + b1) / sum);
-    }
-
-    private static Path gameDirOrNull() {
-        try {
-            return FabricLoader.getInstance().getGameDir();
-        } catch (Throwable ignored) {
-            return null;
-        }
+        int sum = alpha1 + alpha2;
+        int red = ((first >> 16 & 0xFF) * alpha1 + (second >> 16 & 0xFF) * alpha2) / sum;
+        int green = ((first >> 8 & 0xFF) * alpha1 + (second >> 8 & 0xFF) * alpha2) / sum;
+        int blue = ((first & 0xFF) * alpha1 + (second & 0xFF) * alpha2) / sum;
+        return alpha << 24 | red << 16 | green << 8 | blue;
     }
 }

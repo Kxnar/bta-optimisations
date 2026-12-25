@@ -1,7 +1,6 @@
 package dev.kxnar.bta.texture;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,10 +48,10 @@ class TexturePackArchiveTest {
     @Test
     void staysOpenUntilTheWalkEnds() throws IOException {
         FileSystem original;
-        try (var walk = new TexturePackArchive()) {
+        try (var walk = TexturePackArchive.begin()) {
             original = TexturePackArchive.open(uri, Map.of());
             assertTrue(Files.exists(original.getPath("/textures/first.png")));
-            TexturePackArchive.release(original);
+            TexturePackArchive.close(original);
             assertTrue(original.isOpen());
             assertSame(original, TexturePackArchive.open(uri, Map.of()));
         }
@@ -60,15 +59,11 @@ class TexturePackArchiveTest {
     }
 
     @Test
-    void aWalkInsideAnotherOpensItsOwn() throws IOException {
-        try (var walk = new TexturePackArchive()) {
+    void aWalkInsideAnotherSharesItsArchive() throws IOException {
+        try (var walk = TexturePackArchive.begin()) {
             FileSystem original = TexturePackArchive.open(uri, Map.of());
-            TexturePackArchive.release(original);
-            try (var nested = new TexturePackArchive()) {
-                FileSystem inner = TexturePackArchive.open(uri, Map.of());
-                assertNotSame(original, inner);
-                assertTrue(Files.exists(inner.getPath("/textures/first.png")));
-                TexturePackArchive.release(inner);
+            try (var nested = TexturePackArchive.begin()) {
+                assertSame(original, TexturePackArchive.open(uri, Map.of()));
             }
             assertTrue(original.isOpen());
         }
@@ -76,11 +71,11 @@ class TexturePackArchiveTest {
 
     @Test
     void theNextWalkSeesAChangedFile() throws IOException {
-        try (var walk = new TexturePackArchive()) {
-            TexturePackArchive.release(TexturePackArchive.open(uri, Map.of()));
+        try (var walk = TexturePackArchive.begin()) {
+            TexturePackArchive.close(TexturePackArchive.open(uri, Map.of()));
         }
         replace(archive, "second.png");
-        try (var walk = new TexturePackArchive()) {
+        try (var walk = TexturePackArchive.begin()) {
             FileSystem next = TexturePackArchive.open(uri, Map.of());
             assertTrue(Files.exists(next.getPath("/textures/second.png")));
             assertFalse(Files.exists(next.getPath("/textures/first.png")));
@@ -90,7 +85,7 @@ class TexturePackArchiveTest {
     @Test
     void failsLikeJavaIfItIsAlreadyOpen() throws IOException {
         try (var mounted = FileSystems.newFileSystem(uri, Map.of());
-                var walk = new TexturePackArchive()) {
+                var walk = TexturePackArchive.begin()) {
             assertThrows(FileSystemAlreadyExistsException.class, () -> TexturePackArchive.open(uri, Map.of()));
             assertTrue(mounted.isOpen());
         }
@@ -99,7 +94,7 @@ class TexturePackArchiveTest {
     @Test
     void failsLikeJavaIfItIsGone() throws IOException {
         Files.delete(archive);
-        try (var walk = new TexturePackArchive()) {
+        try (var walk = TexturePackArchive.begin()) {
             assertThrows(NoSuchFileException.class, () -> TexturePackArchive.open(uri, Map.of()));
         }
     }
@@ -107,7 +102,7 @@ class TexturePackArchiveTest {
     @Test
     void outsideOfAWalkItClosesAtOnce() throws IOException {
         FileSystem ordinary = TexturePackArchive.open(uri, Map.of());
-        TexturePackArchive.release(ordinary);
+        TexturePackArchive.close(ordinary);
         assertFalse(ordinary.isOpen());
     }
 }
