@@ -12,7 +12,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
-/** LWJGL's OpenGL classes as other mods see them while Vulkan is in use. */
+/** LWJGL's OpenGL classes as the game and other mods see them while Vulkan is in use. */
 class OpenGlCallRewriterTest {
     @Test
     void everyFunctionGoesToVulkanOrSaysThatItCannot() throws Exception {
@@ -22,7 +22,7 @@ class OpenGlCallRewriterTest {
             try (var in = OpenGlCallRewriterTest.class.getResourceAsStream("/org/lwjgl/opengl/" + name + ".class")) {
                 new ClassReader(in).accept(node, ClassReader.SKIP_FRAMES);
             }
-            OpenGlCallRewriter.bridge(node);
+            OpenGlCallRewriter.sendToVulkan(node);
             for (var method : node.methods) {
                 if (!method.name.startsWith("gl")) continue;
                 assertTrue((method.access & ACC_NATIVE) == 0);

@@ -10,7 +10,6 @@ import net.minecraft.core.world.generate.chunk.perlin.TerrainGenerator;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.TerrainGeneratorOverworld;
 import net.minecraft.core.world.type.WorldType;
 import net.minecraft.core.world.type.WorldTypes;
-import org.joml.Math;
 
 /**
  * The ground before there are caves, soil and ores: stone, the sea and bedrock. Gives the same blocks as BTA's

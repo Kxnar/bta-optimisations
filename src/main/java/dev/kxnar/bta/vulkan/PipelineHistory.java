@@ -9,11 +9,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 /**
- * Which pipelines earlier sessions drew with. A driver takes milliseconds to
- * make one, so the first name tag or bow in view used to hold up a frame. What
- * is known here is made while the world opens instead.
+ * Which pipelines earlier sessions drew with. A driver takes milliseconds to make one, so the first name tag or bow in
+ * view would hold up a frame. {@link PipelineLibrary} makes what is known here while the world opens instead.
  *
- * Programs are told apart by their source, as handles and numbers change.
+ * <p>Programs are told apart by a hash of their sources, because their numbers differ from session to session.
  */
 public final class PipelineHistory {
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.recipes");
@@ -21,7 +20,7 @@ public final class PipelineHistory {
     public static final int MOST = 192;
 
     /** Size of one entry on disk. */
-    public static final int BYTES = 76;
+    public static final int BYTES = 68;
 
     /** Bits of an entry on disk. */
     private static final int DEPTH_WRITE = 1, DEPTH_BIAS = 2, PULLS_VERTICES = 4, ONLY_BACKGROUND = 8;
@@ -45,8 +44,8 @@ public final class PipelineHistory {
         if (OFF) return;
         // A state may only be possible with what this device has.
         String device = VulkanDevice.gpu.name + "/" + VulkanDevice.gpu.local + VulkanDevice.gpu.bounds
-                + VulkanDevice.gpu.probes + VulkanDevice.gpu.logic + Swapchain.DIRECT;
-        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-2", device.getBytes(StandardCharsets.UTF_8));
+                + VulkanDevice.gpu.probes + VulkanDevice.gpu.logic;
+        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-3", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
         if (page != null) known.addAll(read(page));
     }
@@ -92,7 +91,6 @@ public final class PipelineHistory {
                     .putInt(s.features())
                     .putLong(s.vertexFormats())
                     .putLong(s.vertexStrides())
-                    .putLong(s.vertexOffsets())
                     .putInt(flags);
         }
         return out.array();
@@ -107,7 +105,7 @@ public final class PipelineHistory {
             int topology = in.getInt(), cullFace = in.getInt(), frontFace = in.getInt(), depthCompare = in.getInt();
             int colorMask = in.getInt(), blendSource = in.getInt(), blendDestination = in.getInt();
             int features = in.getInt();
-            long formats = in.getLong(), strides = in.getLong(), offsets = in.getLong();
+            long formats = in.getLong(), strides = in.getLong();
             int flags = in.getInt();
             var state = new PipelineState(
                     colorFormat,
@@ -124,7 +122,6 @@ public final class PipelineHistory {
                     formats,
                     strides,
                     (flags & PULLS_VERTICES) != 0,
-                    offsets,
                     features,
                     (flags & ONLY_BACKGROUND) != 0);
             all.add(new Recipe(shader, state));

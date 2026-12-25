@@ -1,6 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
-import static dev.kxnar.bta.vulkan.VulkanDevice.*;
+import static dev.kxnar.bta.vulkan.VulkanDevice.check;
+import static dev.kxnar.bta.vulkan.VulkanDevice.need;
 import static org.lwjgl.vulkan.KHRSurface.*;
 import static org.lwjgl.vulkan.KHRSwapchain.*;
 import static org.lwjgl.vulkan.VK13.*;
@@ -8,320 +9,274 @@ import static org.lwjgl.vulkan.VK13.*;
 import dev.kxnar.bta.pacing.LoadingScreenHold;
 import java.util.concurrent.locks.LockSupport;
 import org.lwjgl.system.MemoryStack;
-import org.lwjgl.vulkan.VkImageBlit;
 import org.lwjgl.vulkan.VkImageFormatProperties;
-import org.lwjgl.vulkan.VkImageViewCreateInfo;
 import org.lwjgl.vulkan.VkPresentInfoKHR;
+import org.lwjgl.vulkan.VkQueue;
 import org.lwjgl.vulkan.VkSurfaceCapabilitiesKHR;
 import org.lwjgl.vulkan.VkSurfaceFormatKHR;
 import org.lwjgl.vulkan.VkSwapchainCreateInfoKHR;
 
-/** The images of the GLFW window. Acquire semaphores belong to submission
- * slots, render-finished semaphores to swapchain images. */
+/**
+ * The images that the window shows one after the other. Draws go straight to them. They belong to the window system,
+ * which lends them out one at a time, and new ones are needed whenever the window or a setting changes.
+ */
 final class Swapchain {
-    static final boolean DIRECT = !Boolean.getBoolean("btaopt.disable.swapTarget");
-    private final VulkanDevice v;
-    private long chain;
-    private long[] images, finished;
-    private VulkanTexture[] targets;
-    private int acquired = -1;
-    long direct, stale;
+    private static final int NONE = -1;
+    private static final long LONGEST_WAIT = 5_000_000_000L;
+
+    private final VulkanDevice device;
+    /** VkSwapchainKHR, or 0. */
+    private long handle;
+
+    private VulkanTexture[] images;
+    /** For each image a semaphore that says when all draws are done, so that it can be shown. */
+    private long[] drawn;
+    /** The image that is being drawn to. */
+    private int acquired = NONE;
+
     private int width, height;
-    private boolean vsync, outdated;
+    private boolean vsync;
+    /** It still works, or did until now, but no longer fits the window. */
+    private boolean outdated;
+    /** Pictures shown so far. */
     long presents;
 
-    boolean invalid() {
-        return chain == 0 || outdated;
+    Swapchain(VulkanDevice device) {
+        this.device = device;
     }
 
-    Swapchain(VulkanDevice v) {
-        this.v = v;
+    boolean isOutdated() {
+        return handle == 0 || outdated;
     }
 
-    void complete() {
-        if (v.flight == null || !v.flight.pending()) return;
-        int r = v.flight.collect();
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-            outdated = true;
-            return;
+    /** The image for the next frame. The last one is used again if it was not shown. */
+    VulkanTexture acquire(int width, int height) {
+        collectPresent();
+        boolean suits = fits(width, height);
+        if (suits && acquired != NONE) return images[acquired];
+        try (var stack = MemoryStack.stackPush()) {
+            if ((suits || create(stack, width, height)) && acquireNext(stack)) return images[acquired];
         }
-        if (r == VK_SUBOPTIMAL_KHR) outdated = true;
-        else check(r);
+        // The window has another size by now, but the game does not know yet. Nobody will see this frame.
+        var substitute = new VulkanTexture();
+        substitute.allocate(width, height, VK_FORMAT_R8G8B8A8_UNORM, false);
+        return substitute;
+    }
+
+    private boolean fits(int width, int height) {
+        return !isOutdated()
+                && this.width == width
+                && this.height == height
+                && vsync == VulkanWindow.vsync
+                && GammaCurve.readable == (GammaCurve.able && GammaCurve.wanted);
+    }
+
+    private boolean acquireNext(MemoryStack stack) {
+        var index = stack.ints(0);
+        int result = vkAcquireNextImageKHR(device.dev, handle, LONGEST_WAIT, device.slot.acquire, 0, index);
+        if (result == VK_ERROR_OUT_OF_DATE_KHR) {
+            outdated = true;
+            return false;
+        }
+        if (result == VK_SUBOPTIMAL_KHR) outdated = true;
+        else check(result);
+        acquired = index.get(0);
+        images[acquired].layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        device.waitAcquire = true;
+        return true;
+    }
+
+    /**
+     * Sends off the frame and shows it.
+     * @param image from {@link #acquire}, or null if nothing has been drawn
+     * @param onOtherThread leaves that to {@link FrameSubmitter}. {@link #collectPresent} gets the result.
+     * @return false if there was nothing to show
+     */
+    boolean present(VulkanTexture image, boolean onOtherThread) {
+        // An image of a frame that was not shown can still be there without one of this frame.
+        if (acquired == NONE || image == null) {
+            if (image != null) image.release();
+            return false;
+        }
+        need(image == images[acquired], "another image was acquired");
+        if (LoadingScreenHold.down()) {
+            device.send(0);
+            device.begin();
+            return true;
+        }
+        image.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+        int index = acquired;
+        long chain = handle, isDrawn = drawn[index];
+        acquired = NONE;
+        if (onOtherThread) {
+            device.sendOnOtherThread(isDrawn, () -> present(device.queue, chain, index, isDrawn));
+        } else {
+            device.send(isDrawn);
+            count(present(device.queue, chain, index, isDrawn));
+        }
+        device.begin();
+        return true;
+    }
+
+    private static int present(VkQueue queue, long chain, int image, long isDrawn) {
+        try (var stack = MemoryStack.stackPush()) {
+            var info = VkPresentInfoKHR.calloc(stack)
+                    .sType$Default()
+                    .pWaitSemaphores(stack.longs(isDrawn))
+                    .swapchainCount(1)
+                    .pSwapchains(stack.longs(chain))
+                    .pImageIndices(stack.ints(image));
+            return vkQueuePresentKHR(queue, info);
+        }
+    }
+
+    private void count(int result) {
         presents++;
-        direct++;
+        if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR) outdated = true;
+        else check(result);
+    }
+
+    /** Waits until the other thread has shown the last frame. */
+    void collectPresent() {
+        if (device.flight != null && device.flight.pending()) count(device.flight.collect());
     }
 
     void close() {
-        complete();
-        if (chain == 0) return;
-        check(vkDeviceWaitIdle(v.dev));
-        if (targets != null)
-            for (var texture : targets) if (texture != null) vkDestroyImageView(v.dev, texture.target, null);
-        targets = null;
-        acquired = -1;
-        if (finished != null) for (long sem : finished) vkDestroySemaphore(v.dev, sem, null);
-        vkDestroySwapchainKHR(v.dev, chain, null);
-        finished = null;
-        chain = 0;
+        collectPresent();
+        if (handle == 0) return;
+        check(vkDeviceWaitIdle(device.dev));
+        for (var image : images) vkDestroyImageView(device.dev, image.target, null);
+        for (long semaphore : drawn) vkDestroySemaphore(device.dev, semaphore, null);
+        vkDestroySwapchainKHR(device.dev, handle, null);
+        images = null;
+        drawn = null;
+        acquired = NONE;
+        handle = 0;
     }
 
-    private boolean create(MemoryStack stack, int w, int h, boolean limit) {
+    // ---- Making new ones.
+
+    /** @return false if the window does not have this size, or none at all */
+    private boolean create(MemoryStack stack, int width, int height) {
         close();
-        var caps = VkSurfaceCapabilitiesKHR.malloc(stack);
-        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(v.physical, v.surface, caps));
-        // On Wayland the images decide how large the window is.
-        boolean free = caps.currentExtent().width() == -1;
-        if (!free && (caps.currentExtent().width() == 0 || caps.currentExtent().height() == 0)) {
-            // A minimized Win32 surface cannot present. Bound stale-frame
-            // allocations while still returning to the game loop for ticks and input.
+        var surface = VkSurfaceCapabilitiesKHR.malloc(stack);
+        check(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physical, device.surface, surface));
+        var size = surface.currentExtent();
+        if (size.width() == 0 || size.height() == 0) {
+            // Minimised on Windows. Nothing waits for the screen then, so this keeps the game from running wild.
             LockSupport.parkNanos(16_000_000L);
             return false;
         }
-        if (free
-                ? w < caps.minImageExtent().width()
-                        || h < caps.minImageExtent().height()
-                        || w > caps.maxImageExtent().width()
-                        || h > caps.maxImageExtent().height()
-                : caps.currentExtent().width() != w || caps.currentExtent().height() != h) return false;
-        int usage = DIRECT
-                ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-                        | VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                        | VK_IMAGE_USAGE_TRANSFER_DST_BIT
-                : VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-        GammaCurve.able = DIRECT && v.local && (caps.supportedUsageFlags() & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
-        GammaCurve.readable = GammaCurve.able && GammaCurve.wanted;
-        if (GammaCurve.readable) {
-            usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
-            // Before GFX10, AMD's hardware compresses a colour buffer in a way that it cannot keep up while
-            // the image is read. Going back and forth costs more than the pass that this saves. Images that
-            // could be storage images are never compressed.
-            int plain = usage | VK_IMAGE_USAGE_STORAGE_BIT;
-            if (v.amd
-                    && (caps.supportedUsageFlags() & VK_IMAGE_USAGE_STORAGE_BIT) != 0
-                    && vkGetPhysicalDeviceImageFormatProperties(
-                                    v.physical,
-                                    VK_FORMAT_B8G8R8A8_UNORM,
-                                    VK_IMAGE_TYPE_2D,
-                                    VK_IMAGE_TILING_OPTIMAL,
-                                    plain,
-                                    0,
-                                    VkImageFormatProperties.malloc(stack))
-                            == VK_SUCCESS) usage = plain;
-        }
+        if (!allows(surface, width, height)) return false;
+        requireFormat(stack);
+        int usage = usage(stack, surface);
         need(
-                (caps.supportedUsageFlags() & usage) == usage
-                        && (caps.supportedCompositeAlpha() & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0
-                        && caps.currentTransform() == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
-                "unsupported surface");
-        var count = stack.ints(0);
-        check(vkGetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, count, null));
-        var formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
-        check(vkGetPhysicalDeviceSurfaceFormatsKHR(v.physical, v.surface, count, formats));
-        boolean found = false;
-        for (var fmt : formats)
-            if (fmt.format() == VK_FORMAT_B8G8R8A8_UNORM && fmt.colorSpace() == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-                found = true;
-        need(found, "BGRA8 surface required");
-        int mode = VK_PRESENT_MODE_FIFO_KHR;
-        if (!limit) {
-            check(vkGetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, count, null));
-            var modes = stack.mallocInt(count.get(0));
-            check(vkGetPhysicalDeviceSurfacePresentModesKHR(v.physical, v.surface, count, modes));
-            for (int i = 0; i < modes.capacity(); i++) {
-                if (modes.get(i) == VK_PRESENT_MODE_MAILBOX_KHR) mode = VK_PRESENT_MODE_MAILBOX_KHR;
-                if (modes.get(i) == VK_PRESENT_MODE_IMMEDIATE_KHR) {
-                    mode = VK_PRESENT_MODE_IMMEDIATE_KHR;
-                    break;
-                }
-            }
-        }
-        // One to show, and one for each frame that Device.queue lets the game be ahead.
-        int n = Math.max(limit ? 3 : v.frames.length + 1, caps.minImageCount());
-        if (caps.maxImageCount() != 0) n = Math.min(n, caps.maxImageCount());
+                (surface.supportedUsageFlags() & usage) == usage
+                        && (surface.supportedCompositeAlpha() & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) != 0
+                        && surface.currentTransform() == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
+                "the window does not support what the renderer needs");
+        boolean vsync = VulkanWindow.vsync;
+        // One to show, and one for each frame that VulkanDevice.queue lets the game be ahead.
+        int count = Math.max(vsync ? 3 : device.frames.length + 1, surface.minImageCount());
+        if (surface.maxImageCount() != 0) count = Math.min(count, surface.maxImageCount());
+        int mode = vsync ? VK_PRESENT_MODE_FIFO_KHR : modeWithoutVsync(stack);
         var info = VkSwapchainCreateInfoKHR.calloc(stack)
                 .sType$Default()
-                .surface(v.surface)
-                .minImageCount(n)
+                .surface(device.surface)
+                .minImageCount(count)
                 .imageFormat(VK_FORMAT_B8G8R8A8_UNORM)
                 .imageColorSpace(VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
-                .imageExtent(e -> e.set(w, h))
+                .imageExtent(extent -> extent.set(width, height))
                 .imageArrayLayers(1)
                 .imageUsage(usage)
-                .preTransform(caps.currentTransform())
+                .preTransform(surface.currentTransform())
                 .compositeAlpha(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
                 .presentMode(mode)
                 .clipped(true);
         var out = stack.mallocLong(1);
-        check(vkCreateSwapchainKHR(v.dev, info, null, out));
-        chain = out.get(0);
-        check(vkGetSwapchainImagesKHR(v.dev, chain, count, null));
-        var handles = stack.mallocLong(count.get(0));
-        check(vkGetSwapchainImagesKHR(v.dev, chain, count, handles));
-        images = new long[count.get(0)];
-        finished = new long[images.length];
-        if (DIRECT) targets = new VulkanTexture[images.length];
-        for (int i = 0; i < images.length; i++) {
-            images[i] = handles.get(i);
-            finished[i] = v.semaphore(stack);
-            if (DIRECT) {
-                var texture = new VulkanTexture();
-                texture.id = images[i];
-                texture.w = w;
-                texture.h = h;
-                texture.levels = 1;
-                texture.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-                texture.format = VK_FORMAT_B8G8R8A8_UNORM;
-                texture.surface = true;
-                var vi = VkImageViewCreateInfo.calloc(stack)
-                        .sType$Default()
-                        .image(texture.id)
-                        .format(texture.format)
-                        .viewType(VK_IMAGE_VIEW_TYPE_2D);
-                vi.subresourceRange().set(texture.aspect, 0, 1, 0, 1);
-                check(vkCreateImageView(v.dev, vi, null, out));
-                texture.target = texture.view = out.get(0);
-                targets[i] = texture;
-            }
-        }
-        width = w;
-        height = h;
-        vsync = limit;
+        check(vkCreateSwapchainKHR(device.dev, info, null, out));
+        handle = out.get(0);
+        findImages(stack, width, height);
+        this.width = width;
+        this.height = height;
+        this.vsync = vsync;
         outdated = false;
-        System.out.println("VK_SWAPCHAIN " + w + "x" + h + " images=" + images.length + " mode=" + mode);
+        System.out.println("[BTA Optimisations] Vulkan window " + width + "x" + height + ", " + images.length
+                + " images, present mode " + mode);
         return true;
     }
 
-    private boolean acquire(MemoryStack stack, int w, int h) {
-        complete();
-        boolean limit = OpenGlOnVulkan.sync;
-        if ((chain == 0
-                        || w != width
-                        || h != height
-                        || limit != vsync
-                        || outdated
-                        || GammaCurve.able && GammaCurve.wanted != GammaCurve.readable)
-                && !create(stack, w, h, limit)) return false;
-        var index = stack.ints(0);
-        long acquire = v.slot.acquire;
-        long start = PROFILE ? System.nanoTime() : 0;
-        int r = vkAcquireNextImageKHR(v.dev, chain, 5_000_000_000L, acquire, 0, index);
-        if (PROFILE) v.acquireNs += System.nanoTime() - start;
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-            close();
-            return false;
-        }
-        if (r == VK_SUBOPTIMAL_KHR) outdated = true;
-        else check(r);
-        acquired = index.get(0);
-        v.waitAcquire = true;
-        return true;
+    private static boolean allows(VkSurfaceCapabilitiesKHR surface, int width, int height) {
+        var size = surface.currentExtent();
+        // On Wayland the images decide how large the window is.
+        boolean anySize = size.width() == -1;
+        if (!anySize) return size.width() == width && size.height() == height;
+        var least = surface.minImageExtent();
+        var most = surface.maxImageExtent();
+        return width >= least.width() && height >= least.height() && width <= most.width() && height <= most.height();
     }
 
-    VulkanTexture target(int w, int h) {
-        // The last frame was not shown, so this one may have its image.
-        if (acquired >= 0) {
-            if (w == width
-                    && h == height
-                    && !outdated
-                    && OpenGlOnVulkan.sync == vsync
-                    && GammaCurve.readable == (GammaCurve.able && GammaCurve.wanted)) return targets[acquired];
-            close();
+    private void requireFormat(MemoryStack stack) {
+        var count = stack.ints(0);
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, device.surface, count, null));
+        var formats = VkSurfaceFormatKHR.malloc(count.get(0), stack);
+        check(vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical, device.surface, count, formats));
+        for (var format : formats) {
+            if (format.format() == VK_FORMAT_B8G8R8A8_UNORM && format.colorSpace() == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+                return;
         }
-        try (var stack = MemoryStack.stackPush()) {
-            if (acquire(stack, w, h)) {
-                VulkanTexture texture = targets[acquired];
-                texture.layout = VK_IMAGE_LAYOUT_UNDEFINED;
-                return texture;
-            }
-            // The native surface already changed size. Finish executing this
-            // frame at BTA's old size while waiting for the resize callback.
-            stale++;
-            VulkanTexture old = new VulkanTexture();
-            old.allocate(w, h, VK_FORMAT_R8G8B8A8_UNORM, false);
-            return old;
-        }
+        throw new IllegalStateException("the window has no images with 8 bits per channel");
     }
 
-    private void blit(MemoryStack stack, VulkanTexture target, int width, int height, int i) {
-        long image = images[i];
-        target.layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        v.barrier(
-                image,
-                VK_IMAGE_ASPECT_COLOR_BIT,
+    /** What the images are for, as VkImageUsageFlags. */
+    private int usage(MemoryStack stack, VkSurfaceCapabilitiesKHR surface) {
+        int supported = surface.supportedUsageFlags();
+        int usage =
+                VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        GammaCurve.able = device.local && (supported & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
+        GammaCurve.readable = GammaCurve.able && GammaCurve.wanted;
+        if (!GammaCurve.readable) return usage;
+        usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+        // Before GFX10, AMD's hardware compresses a colour buffer in a way that it cannot keep up while the image is
+        // read. Going back and forth costs more than the pass that this saves. Images that could be storage images
+        // are never compressed.
+        int uncompressed = usage | VK_IMAGE_USAGE_STORAGE_BIT;
+        if (!device.amd || (supported & VK_IMAGE_USAGE_STORAGE_BIT) == 0) return usage;
+        int result = vkGetPhysicalDeviceImageFormatProperties(
+                device.physical,
+                VK_FORMAT_B8G8R8A8_UNORM,
+                VK_IMAGE_TYPE_2D,
+                VK_IMAGE_TILING_OPTIMAL,
+                uncompressed,
                 0,
-                1,
-                VK_IMAGE_LAYOUT_UNDEFINED,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        var region = VkImageBlit.calloc(1, stack);
-        var blit = region.get(0);
-        blit.srcSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
-        blit.dstSubresource().set(VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1);
-        blit.srcOffsets(0).set(0, target.h, 0);
-        blit.srcOffsets(1).set(target.w, 0, 1);
-        blit.dstOffsets(1).set(width, height, 1);
-        vkCmdBlitImage(
-                v.cmd,
-                target.id,
-                VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                image,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                region,
-                VK_FILTER_NEAREST);
-        v.barrier(
-                image,
-                VK_IMAGE_ASPECT_COLOR_BIT,
-                0,
-                1,
-                VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+                VkImageFormatProperties.malloc(stack));
+        return result == VK_SUCCESS ? uncompressed : usage;
     }
 
-    boolean present(MemoryStack stack, VulkanTexture target, int width, int height, boolean parallel) {
-        if (DIRECT) {
-            // A frame that nothing was drawn in has no target, but the image of a hidden one may be left.
-            if (acquired < 0 || target == null) {
-                if (target != null) target.release();
-                return false;
-            }
-            need(target == targets[acquired], "present target changed");
-            if (LoadingScreenHold.down()) {
-                v.send(0);
-                v.begin();
-                return true;
-            }
-            target.layout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-        } else {
-            if (!acquire(stack, width, height)) return false;
-            blit(stack, target, width, height, acquired);
+    /** Showing each frame at once is best. Otherwise a newer frame may replace one that waits for the screen. */
+    private int modeWithoutVsync(MemoryStack stack) {
+        var count = stack.ints(0);
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, device.surface, count, null));
+        var modes = stack.mallocInt(count.get(0));
+        check(vkGetPhysicalDeviceSurfacePresentModesKHR(device.physical, device.surface, count, modes));
+        int best = VK_PRESENT_MODE_FIFO_KHR;
+        for (int i = 0; i < modes.capacity(); i++) {
+            if (modes.get(i) == VK_PRESENT_MODE_IMMEDIATE_KHR) return VK_PRESENT_MODE_IMMEDIATE_KHR;
+            if (modes.get(i) == VK_PRESENT_MODE_MAILBOX_KHR) best = VK_PRESENT_MODE_MAILBOX_KHR;
         }
-        int i = acquired;
-        acquired = -1;
-        if (parallel) {
-            v.send(finished[i], chain, i);
-            v.begin();
-            return true;
+        return best;
+    }
+
+    private void findImages(MemoryStack stack, int width, int height) {
+        var count = stack.ints(0);
+        check(vkGetSwapchainImagesKHR(device.dev, handle, count, null));
+        var handles = stack.mallocLong(count.get(0));
+        check(vkGetSwapchainImagesKHR(device.dev, handle, count, handles));
+        images = new VulkanTexture[handles.capacity()];
+        drawn = new long[handles.capacity()];
+        for (int i = 0; i < images.length; i++) {
+            images[i] = VulkanTexture.ofWindow(stack, handles.get(i), width, height);
+            drawn[i] = device.semaphore(stack);
         }
-        v.send(finished[i]);
-        var info = VkPresentInfoKHR.calloc(stack)
-                .sType$Default()
-                .pWaitSemaphores(stack.longs(finished[i]))
-                .swapchainCount(1)
-                .pSwapchains(stack.longs(chain))
-                .pImageIndices(stack.ints(i));
-        long start = PROFILE ? System.nanoTime() : 0;
-        int r = vkQueuePresentKHR(v.queue, info);
-        if (PROFILE) {
-            v.presentNs += System.nanoTime() - start;
-        }
-        v.begin();
-        if (r == VK_ERROR_OUT_OF_DATE_KHR) {
-            close();
-            return false;
-        }
-        if (r == VK_SUBOPTIMAL_KHR) outdated = true;
-        else check(r);
-        presents++;
-        if (DIRECT) direct++;
-        return true;
     }
 }

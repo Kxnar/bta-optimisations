@@ -9,7 +9,7 @@ clients then open each other's saves. With --server, they also join a server, wh
 import argparse, os, re, shutil, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from bench import isolate, launch, parser, split_client
+from bench import VULKAN_END, VULKAN_START, isolate, launch, parser, split_client
 from project import ROOT
 
 PORT = 25699
@@ -100,7 +100,7 @@ def main():
         renderer = split_client(client)[1]
         if status or 'BENCH complete' not in text:
             failed.append(f'{script} {client}: exit {status}, {game}/game.log')
-        if renderer == 'vk' and not re.search(r'VULKAN_EXIT presents=[1-9]', text) or (renderer == 'gl' or client == 'stock') and 'VULKAN_ONLY' in text:
+        if renderer == 'vk' and not re.search(VULKAN_END, text) or (renderer == 'gl' or client == 'stock') and VULKAN_START in text:
             failed.append(f'{script} {client}: wrong renderer, {game}/game.log')
         for line in text.splitlines():
             if '[BTA Optimisations]' in line and 'Verified' not in line:

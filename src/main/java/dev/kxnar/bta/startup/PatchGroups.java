@@ -57,12 +57,12 @@ final class PatchGroups {
     static final String VULKAN_PACKAGE = "vulkan.";
 
     static final List<String> VULKAN = List.of(
-            "ClientOpenGlMixin",
-            "OtherModsOpenGlMixin",
+            "VulkanWindowMixin",
+            "OpenGlToVulkanMixin",
+            "VideoMemoryMixin",
             "PostProcessingMixin",
             "DebugHudMixin",
-            "DebugHudMixin$Info",
-            "MaterialUniformsMixin",
+            "VignetteMixin",
             "BackgroundLastMixin",
             "CloudsMixin",
             "SeparateFacesMixin$Scene",
@@ -71,7 +71,7 @@ final class PatchGroups {
             "TerrainMixin");
     /** Without one of these there can be no picture. */
     static final List<String> VULKAN_ESSENTIAL =
-            List.of("ClientOpenGlMixin", "OtherModsOpenGlMixin", "PostProcessingMixin", "TerrainMixin");
+            List.of("VulkanWindowMixin", "OpenGlToVulkanMixin", "PostProcessingMixin", "TerrainMixin");
     /** Measures the parts of a frame, for the option vkProfile. */
     static final List<String> VULKAN_PROFILE = List.of("FrameTimesMixin", "FrameTimesMixin$Name");
 

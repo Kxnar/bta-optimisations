@@ -11,9 +11,9 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.nio.ByteBuffer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
+import java.util.function.Supplier;
 import net.minecraft.client.render.OpenGLHelper;
 import org.lwjgl.glfw.GLFWVulkan;
 import org.lwjgl.system.MemoryStack;
@@ -55,7 +55,6 @@ import org.lwjgl.vulkan.VkSubmitInfo;
 /** Single Vulkan queue, two independently fenced upload rings. Resources die
  * after the frame that last referenced them, even on a live atlas rebuild. */
 final class VulkanDevice {
-    static final int START = SmallStreamCache.BYTES;
     static final int M = 1 << 20;
 
     static void check(int r) {
@@ -79,15 +78,6 @@ final class VulkanDevice {
     long timeMask, measured, deviceNs, acquireNs, submitNs, presentNs, overflows, syncs;
     int highWater;
 
-    String stats() {
-        return " ring_flush=" + overflows + " syncs=" + syncs + " ring_peak=" + highWater
-                + " cached_stages=" + ShaderCache.hits + " compiled_stages=" + ShaderCache.misses
-                + " reuse_bytes="
-                + Arrays.stream(frames).mapToLong(f -> f.streams.saved).sum()
-                + " samples=" + measured + " gpu_ns=" + deviceNs + " acquire_ns=" + acquireNs
-                + " submit_ns=" + submitNs + " present_ns=" + presentNs;
-    }
-
     String name;
     int[] types;
     long[] heaps;
@@ -103,7 +93,6 @@ final class VulkanDevice {
         long fence, acquire;
         boolean busy;
         int used;
-        final SmallStreamCache streams = new SmallStreamCache();
         final List<Runnable> retired = new ArrayList<>();
         /** Space in the terrain buffer that this frame was the last to use. */
         final LongArrayList freed = new LongArrayList();
@@ -118,7 +107,6 @@ final class VulkanDevice {
     boolean local, amd, mesa, discrete, indirectCount, subgroupVote;
 
     VulkanTexture color, depth;
-    long lastPipeline;
 
     /** Whether pipelines may use a logic operation. */
     boolean logic;
@@ -291,11 +279,11 @@ final class VulkanDevice {
             }
         }
         if (FrameSubmitter.ACTIVE) {
-            flight = new FrameSubmitter(queue);
+            flight = new FrameSubmitter();
             cleanup.push(flight::close);
         }
         begin();
-        System.out.println("VULKAN_ONLY api=none device=" + name + " queue=" + family + " frames=" + frames.length);
+        System.out.println("[BTA Optimisations] Vulkan renderer on " + name);
     }
 
     long semaphore(MemoryStack stack) {
@@ -368,14 +356,14 @@ final class VulkanDevice {
     Buffer direct(int length) {
         int both = type(-1, HOST | LOCAL);
         // Without resizable BAR only 256 MB are mapped, and drivers need some of that.
-        boolean mapped = both >= 0 && heaps[both] >= (1L << 30) && !Boolean.getBoolean("btaopt.stageTerrain");
+        boolean mapped = both >= 0 && heaps[both] >= (1L << 30);
         return buffer(length, mapped ? HOST | LOCAL : LOCAL);
     }
 
     // Small buffers shared with the CPU. Prefer device-local host-visible memory
     // when a large BAR/UMA heap is available (e.g. integrated AMD GPUs).
-    Buffer drawBuffer(int length, String option) {
-        return buffer(length, HOST, !discrete || Boolean.getBoolean(option));
+    Buffer drawBuffer(int length) {
+        return buffer(length, HOST, !discrete);
     }
 
     private Buffer buffer(int length, int flags) {
@@ -418,8 +406,6 @@ final class VulkanDevice {
             if (preferLocal) {
                 int mapped = type(r.memoryTypeBits(), HOST | LOCAL);
                 if (mapped >= 0 && heaps[mapped] >= (1L << 30)) selected = mapped;
-                System.out.println("VK_DRAW_BUFFER bytes=" + length + " local="
-                        + (selected >= 0 && (types[selected] & LOCAL) != 0));
             }
             buffer.memory = allocate(stack, buffer.size, selected, apart);
             check(vkBindBufferMemory(dev, buffer.id, buffer.memory, 0));
@@ -509,7 +495,7 @@ final class VulkanDevice {
         long now = System.nanoTime(), took = Math.min(now - started, 50_000_000);
         started = now;
         pace += (took - pace) / 16;
-        return OpenGlOnVulkan.sync || pace > 3_000_000 ? 2 : pace > 2_250_000 ? 3 : 4;
+        return VulkanWindow.vsync || pace > 3_000_000 ? 2 : pace > 2_250_000 ? 3 : 4;
     }
 
     private void await(Slot frame) {
@@ -519,7 +505,7 @@ final class VulkanDevice {
         t = System.nanoTime() - t;
         waitNs += t;
         // With vsync this also waits for the screen.
-        if (!discrete && !OpenGlOnVulkan.sync) WorkerLimit.waitedForGpu(t);
+        if (!discrete && !VulkanWindow.vsync) WorkerLimit.waitedForGpu(t);
     }
 
     void begin() {
@@ -534,9 +520,9 @@ final class VulkanDevice {
         }
         for (var free : slot.retired) free.run();
         slot.retired.clear();
-        OpenGlOnVulkan.ground.reclaim(slot);
+        VulkanRenderer.terrain.reclaim(slot);
         slot.grouped = false;
-        slot.used = START;
+        slot.used = 0;
         cmd = slot.cmd;
         try (var stack = MemoryStack.stackPush()) {
             check(vkResetCommandBuffer(cmd, 0));
@@ -546,7 +532,6 @@ final class VulkanDevice {
                             .sType$Default()
                             .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT)));
         }
-        lastPipeline = 0;
         if (slot.timestamps != 0)
             try (var stack = MemoryStack.stackPush()) {
                 var first = visibility(stack);
@@ -556,7 +541,7 @@ final class VulkanDevice {
     }
 
     void endPass() {
-        OpenGlOnVulkan.pipe.stream.drain();
+        VulkanRenderer.recorder.finish();
         if (rendering) {
             vkCmdEndRendering(cmd);
             rendering = false;
@@ -575,46 +560,54 @@ final class VulkanDevice {
                 .sType$Default()
                 .pCommandBuffers(visibility != null ? stack.pointers(visibility, cmd) : stack.pointers(cmd));
         if (acquire != 0) {
-            int mask = VK_PIPELINE_STAGE_TRANSFER_BIT
-                    | (Swapchain.DIRECT ? VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT : 0);
+            int mask = VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
             info.pWaitSemaphores(stack.longs(acquire)).waitSemaphoreCount(1).pWaitDstStageMask(stack.ints(mask));
         }
         if (signal != 0) info.pSignalSemaphores(stack.longs(signal));
         check(vkQueueSubmit(queue, info, fence));
     }
 
+    /** Sends off everything recorded so far. The caller has to {@link #begin} the next submission. */
     void send(long signal) {
-        send(signal, 0, -1);
+        endCommands();
+        var compute = slot.grouped ? slot.visibility : null;
+        try (var stack = MemoryStack.stackPush()) {
+            submit(stack, queue, cmd, compute, waitAcquire ? slot.acquire : 0, signal, slot.fence);
+        }
+        sent();
     }
 
-    void send(long signal, long chain, int index) {
-        if (flight != null && flight.pending()) OpenGlOnVulkan.swap.complete();
-        OpenGlOnVulkan.pipe.finishBackground();
+    /** The same on another thread, which also does the second job. */
+    void sendOnOtherThread(long signal, Supplier<Integer> afterwards) {
+        endCommands();
+        var commands = cmd;
+        var compute = slot.grouped ? slot.visibility : null;
+        long wait = waitAcquire ? slot.acquire : 0, fence = slot.fence;
+        flight.start(() -> {
+            try (var stack = MemoryStack.stackPush()) {
+                submit(stack, queue, commands, compute, wait, signal, fence);
+            }
+            return afterwards.get();
+        });
+        sent();
+    }
+
+    private void sent() {
+        waitAcquire = false;
+        slot.busy = true;
+        sent++;
+    }
+
+    private void endCommands() {
+        VulkanWindow.swapchain.collectPresent();
+        LateBackground.finish();
         endPass();
-        copies();
-        OpenGlOnVulkan.settle();
+        recordTextureCopies();
+        BufferCopies.finish();
         if (slot.timestamps != 0) vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, slot.timestamps, 1);
         highWater = Math.max(highWater, slot.used);
         check(vkEndCommandBuffer(cmd));
-        try (var stack = MemoryStack.stackPush()) {
-            if (slot.grouped) check(vkEndCommandBuffer(slot.visibility));
-            if (chain != 0) flight.offer(slot, waitAcquire, signal, chain, index);
-            else {
-                long start = PROFILE ? System.nanoTime() : 0;
-                submit(
-                        stack,
-                        queue,
-                        cmd,
-                        slot.grouped ? slot.visibility : null,
-                        waitAcquire ? slot.acquire : 0,
-                        signal,
-                        slot.fence);
-                if (PROFILE) submitNs += System.nanoTime() - start;
-            }
-            waitAcquire = false;
-        }
-        slot.busy = true;
-        sent++;
+        if (slot.grouped) check(vkEndCommandBuffer(slot.visibility));
     }
 
     void sync() {
@@ -669,25 +662,25 @@ final class VulkanDevice {
     }
 
     /** Textures with copies that have yet to be recorded. */
-    final List<VulkanTexture> filling = new ArrayList<>();
+    final List<VulkanTexture> texturesWithCopies = new ArrayList<>();
 
-    void copies() {
-        if (filling.isEmpty()) return;
+    void recordTextureCopies() {
+        if (texturesWithCopies.isEmpty()) return;
         endPass();
-        for (var texture : filling) texture.fill();
-        filling.clear();
+        for (var texture : texturesWithCopies) texture.recordCopies();
+        texturesWithCopies.clear();
     }
 
     /** Flush all queued texture copies and transition them to shader-read in one barrier before a pass starts. */
     void finishUploads() {
-        if (filling.isEmpty()) return;
+        if (texturesWithCopies.isEmpty()) return;
         endPass();
         try (var stack = MemoryStack.stackPush()) {
-            int n = filling.size(), count = 0;
+            int n = texturesWithCopies.size(), count = 0;
             var barriers = VkImageMemoryBarrier.calloc(n, stack);
             for (int i = 0; i < n; i++) {
-                var texture = filling.get(i);
-                if (!texture.fill()) continue;
+                var texture = texturesWithCopies.get(i);
+                if (!texture.recordCopies()) continue;
                 var b = barriers.get(count++)
                         .sType$Default()
                         .image(texture.id)
@@ -699,9 +692,9 @@ final class VulkanDevice {
                         .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
                 b.subresourceRange().set(texture.aspect, 0, texture.levels, 0, 1);
                 texture.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-                texture.loose = false;
+                texture.unorderedCopy = false;
             }
-            filling.clear();
+            texturesWithCopies.clear();
             if (count > 0) {
                 barriers.limit(count);
                 vkCmdPipelineBarrier(
@@ -724,7 +717,7 @@ final class VulkanDevice {
 
     void barrier(long image, int aspect, int mip, int count, int layers, int old, int layout) {
         endPass();
-        copies();
+        recordTextureCopies();
         try (var stack = MemoryStack.stackPush()) {
             var buffer = VkImageMemoryBarrier.calloc(1, stack);
             var e = buffer.get(0)
@@ -746,7 +739,7 @@ final class VulkanDevice {
 
     void bufferBarrier() {
         endPass();
-        copies();
+        recordTextureCopies();
         try (var stack = MemoryStack.stackPush()) {
             var buffer = VkMemoryBarrier.calloc(1, stack);
             buffer.get(0)

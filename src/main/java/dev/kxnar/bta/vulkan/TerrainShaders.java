@@ -32,7 +32,7 @@ final class TerrainShaders {
     private static volatile boolean linked;
 
     static boolean greedyReady() {
-        return linked && !OFF && GREEDY && Swapchain.DIRECT;
+        return linked && !OFF && GREEDY;
     }
 
     static String digest(String text) {
@@ -46,22 +46,22 @@ final class TerrainShaders {
 
     /** A program that shares the texture units of BTA's, or null. */
     static ShaderProgram link(MemoryStack stack, ShaderProgram program) {
-        if (OFF || !Swapchain.DIRECT || program.stages.size() != 2) return null;
+        if (OFF || program.stages.size() != 2) return null;
         for (var stage : program.stages)
-            if (!digest(stage.text).equals(stage.kind == 35633 ? VERTEX : FRAGMENT)) return null;
-        var g = new ShaderProgram(program.units);
+            if (!digest(stage.source).equals(stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT)) return null;
+        var g = new ShaderProgram(program.textureUnits);
         g.name = "ground";
-        g.bytes = SIZE;
-        g.samplers = program.samplers;
+        g.uniformBytes = SIZE;
+        g.textureCount = program.textureCount;
         String head = "#version 450\n" + BLOCK;
         String images = "";
         for (String name : new String[] {"colortex", "lighttex", "emissivetex", "colormasktex"})
-            images += "layout(binding=" + (program.locations.get(name) - 4096 + 4) + ") uniform sampler2D " + name
-                    + ";\n";
-        g.pulled = ShaderCache.module(stack, head + VERTICES, shaderc_vertex_shader, "ground");
-        g.pixels = head + images + PIXELS;
-        g.modules[1] = ShaderCache.module(stack, g.pixels, shaderc_fragment_shader, "ground");
-        g.identity = ShaderProgram.hash(head + VERTICES + g.pixels);
+            images += "layout(binding=" + program.textureBinding(name) + ") uniform sampler2D " + name + ";\n";
+        g.packetModule = ShaderCache.module(stack, head + VERTICES, shaderc_vertex_shader, "ground");
+        g.fragmentSource = head + images + PIXELS;
+        g.modules[ShaderProgram.FRAGMENT] =
+                ShaderCache.module(stack, g.fragmentSource, shaderc_fragment_shader, "ground");
+        g.identity = ShaderProgram.hash(head + VERTICES + g.fragmentSource);
         linked = true;
         return g;
     }
@@ -114,8 +114,8 @@ final class TerrainShaders {
                 || proj.m12() != 0
                 || proj.m30() != 0
                 || proj.m31() != 0) return false;
-        ByteBuffer from = program.data, to = g.data;
-        var at = program.locations;
+        ByteBuffer from = program.uniforms, to = g.uniforms;
+        var at = program.uniformLocations;
         int diffuse = at.get("lightSourceDiffuse1"),
                 ambient = at.get("lightModelAmbient"),
                 color = at.get("uColor"),
@@ -129,10 +129,10 @@ final class TerrainShaders {
             turn.set(cells).mul(model).setTranslation(0, 0, 0);
             if (!rigid()) return false;
         }
-        var fogBlock = OpenGlOnVulkan.blocks[program.bindings[1]];
-        if (fogBlock == null || fogBlock.shadow == null) return false;
-        int fog = OpenGlOnVulkan.blockAt[program.bindings[1]];
-        ByteBuffer f = fogBlock.shadow;
+        var fogBlock = OpenGlState.uniformBuffers[program.blockSlots[1]];
+        if (fogBlock == null || fogBlock.contents == null) return false;
+        int fog = OpenGlState.uniformOffsets[program.blockSlots[1]];
+        ByteBuffer f = fogBlock.contents;
 
         product.set(proj).mul(part.set(GLRenderer.viewM4f()));
         if (!identity) product.mul(part.set(model));
@@ -178,7 +178,7 @@ final class TerrainShaders {
         fogMode = f.getInt(fog + 16);
         fullLight = lStr == 1f;
         to.putFloat(176, from.getFloat(at.get("uAlphaTest"))).putInt(180, fogMode);
-        to.putInt(184, OpenGlOnVulkan.ground.compactAt()).putInt(188, OpenGlOnVulkan.ground.countAt());
+        to.putInt(184, VulkanRenderer.terrain.compactAt()).putInt(188, VulkanRenderer.terrain.countAt());
         // Precompute directional lighting for all 6 axis-aligned normals (-X,+X,-Y,+Y,-Z,+Z).
         for (int face = 0; face < 6; face++) {
             float d1 = face < 2
@@ -194,18 +194,18 @@ final class TerrainShaders {
                     .putFloat(off + 8, tb * java.lang.Math.max(0f, java.lang.Math.min(1f, ab + add)))
                     .putFloat(off + 12, 0f);
         }
-        int cols = OpenGlOnVulkan.ground.atlasCols(), rows = OpenGlOnVulkan.ground.atlasRows();
+        int cols = VulkanRenderer.terrain.atlasCols(), rows = VulkanRenderer.terrain.atlasRows();
         to.putFloat(288, cols)
                 .putFloat(292, rows)
                 .putFloat(296, cols > 0 ? 1f / cols : 0f)
                 .putFloat(300, rows > 0 ? 1f / rows : 0f);
-        to.putInt(304, OpenGlOnVulkan.ground.waterCompactAt())
-                .putInt(308, OpenGlOnVulkan.ground.waterCountAt())
+        to.putInt(304, VulkanRenderer.terrain.waterCompactAt())
+                .putInt(308, VulkanRenderer.terrain.waterCountAt())
                 .putInt(312, 0)
                 .putInt(316, 0);
-        OpenGlOnVulkan.ground.region(to, 320, camera);
+        VulkanRenderer.terrain.region(to, 320, camera);
         opaque = ta == 1 && to.getFloat(176) <= 0.25f;
-        g.dirty = true;
+        g.uniformsChanged = true;
         return true;
     }
 

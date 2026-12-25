@@ -1,7 +1,7 @@
 package dev.kxnar.bta.mixin.vulkan;
 
 import dev.kxnar.bta.vulkan.FrameSubmitter;
-import dev.kxnar.bta.vulkan.OpenGlOnVulkan;
+import dev.kxnar.bta.vulkan.VulkanWindow;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Screen;
 import net.minecraft.client.option.GameSettings;
@@ -39,6 +39,6 @@ abstract class FrameSubmitMixin {
     private void opt$submit(CallbackInfo ci) {
         boolean limited = GameSettings.ENABLE_VSYNC.value || GameSettings.CUSTOM_FPS_LIMIT.value != 0;
         if (currentWorld == null || currentScreen != null || skipRenderWorld || limited) return;
-        if (FrameSubmitter.useful((Minecraft) (Object) this)) OpenGlOnVulkan.submitFrame();
+        if (FrameSubmitter.isUseful((Minecraft) (Object) this)) VulkanWindow.presentEarly();
     }
 }

@@ -15,6 +15,11 @@ MODES = {
     'vk': ['-Dbtaopt.renderer=vulkan'],
 }
 
+# What the mod prints when its Vulkan renderer starts, opens the window, and closes.
+VULKAN_START = 'Vulkan renderer on '
+VULKAN_WINDOW = 'Vulkan window '
+VULKAN_END = r'Vulkan closed after [1-9]\d* pictures'
+
 
 def split_client(client):
     jar, sep, mode = client.rpartition(':')
@@ -204,7 +209,7 @@ def main():
         for line in text.splitlines():
             if 'BENCH' in line and 'progress' not in line:
                 print(line[line.index('BENCH'):], flush=True)
-            elif 'VULKAN_ONLY ' in line or 'VK_SWAPCHAIN ' in line:
+            elif VULKAN_START in line or VULKAN_WINDOW in line:
                 print(line, flush=True)
         validate(client, game, text, status, args)
 
@@ -213,16 +218,15 @@ def validate(client, game, text, status, args):
     if status or 'BENCH complete' not in text or 'BENCH fill TIMEOUT' in text:
         raise SystemExit(f'INCOMPLETE (exit {status}) {game}/game.log')
     mode = split_client(client)[1]
-    if mode == 'vk' and ('VULKAN_ONLY ' not in text or 'VK_SWAPCHAIN ' not in text
-                         or not re.search(r'VULKAN_EXIT presents=[1-9]\d* ', text)):
+    if mode == 'vk' and (VULKAN_START not in text or VULKAN_WINDOW not in text or not re.search(VULKAN_END, text)):
         raise SystemExit(f'Vulkan unavailable: {game}/game.log')
-    if (mode == 'gl' or client == 'stock') and 'VULKAN_ONLY ' in text:
+    if (mode == 'gl' or client == 'stock') and VULKAN_START in text:
         raise SystemExit(f'Unexpected Vulkan renderer: {game}/game.log')
     reopened = re.findall(r'BENCH reopened .*', text)
     if len(reopened) != args.reopen or any(not re.search(r' saving=0 loading=0 contents=0 unexplained=0$', line.rstrip()) for line in reopened):
         raise SystemExit(f'Reopening changed the world: {game}/game.log')
     if not args.resize:
-        sizes = re.findall(r'VK_SWAPCHAIN (\d+x\d+) ', text)
+        sizes = re.findall(VULKAN_WINDOW + r'(\d+x\d+),', text)
         if (sizes and sizes[-1] != args.size) or f'BENCH display {args.size} ' not in text:
             raise SystemExit(f'Unexpected resolution: {game}/game.log')
 

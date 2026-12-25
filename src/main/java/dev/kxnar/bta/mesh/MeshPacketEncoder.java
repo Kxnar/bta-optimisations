@@ -45,7 +45,7 @@ final class MeshPacketEncoder {
     private int[] bNext = new int[1024], cNext = new int[1024], qPlane = new int[1024];
     private boolean[] consumed = new boolean[1024];
     private int cTick;
-    private AtlasTransparency holes;
+    private AtlasTransparency atlas;
     private final int[] slots = new int[2048], stamps = new int[2048];
     private int stamp;
     private byte[] faces = new byte[1024];
@@ -94,7 +94,7 @@ final class MeshPacketEncoder {
 
     /** 0 for a quad that hides everything behind it. */
     private int behind(float u0, float v0, float u1, float v1) {
-        return holes != null && holes.none(u0, v0, u1, v1) ? 0 : QuadFacing.COUNT;
+        return atlas != null && !atlas.holes.anyIn(u0, v0, u1, v1) ? 0 : QuadFacing.COUNT;
     }
 
     /** Turns counts per facing in {@link #next} into starts, and leaves next pointing at each run. */
@@ -117,7 +117,7 @@ final class MeshPacketEncoder {
         int n = lane.size() / 168;
         PaddedSection section = lane.section();
         PaddedSection.Shape[] shapes = section.shapes();
-        holes = AtlasTransparency.current;
+        atlas = AtlasTransparency.current;
         int header = 16 + (shapes.length - 1) * 6 * 64;
         room(header + n * 8 + 8);
         ByteBuffer out = words;
@@ -150,7 +150,7 @@ final class MeshPacketEncoder {
                 faces[s << 3 | f] = (byte) (QuadFacing.RANK[QuadFacing.of(this.shape)] + behind(u0, v0, u1, v1));
                 int cell = tileCell(u0, v0, u1, v1);
                 if (cell != 0) bits |= 4096 | (cell >>> 8) << 16;
-                int glow = holes == null || holes.hasEmissive(u0, v0, u1, v1) ? 1 << 24 : 0;
+                int glow = atlas == null || atlas.glow.anyIn(u0, v0, u1, v1) ? 1 << 24 : 0;
                 int nf = normalFace(face.nx(), face.ny(), face.nz());
                 int normal = (face.nx() & 255) | (face.ny() & 255) << 8 | (face.nz() & 255) << 16 | glow | nf << 25;
                 for (int i = 0; i < 4; i++) {
@@ -201,7 +201,7 @@ final class MeshPacketEncoder {
         int n = in.remaining() / 168;
         if (in.remaining() % 168 != 0 || in.position() != 0) throw new IllegalArgumentException("not a list of quads");
         count(n);
-        holes = AtlasTransparency.current;
+        atlas = AtlasTransparency.current;
         in.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(source, 0, n * QUAD);
         if (++stamp == 0) {
             Arrays.fill(stamps, 0);
@@ -519,8 +519,8 @@ final class MeshPacketEncoder {
         ranks[at] = sort ? (byte) (QuadFacing.RANK[facing] + behind(u0, v0, u1, v1)) : 0;
         int cell = tileCell(u0, v0, u1, v1);
         tGreedy[at] = cell != 0 ? greedyInfo(c, facing, u0, v0, u1, v1, cell) : 0;
-        int f = (holes == null || holes.hasEmissive(u0, v0, u1, v1) ? 1 : 0)
-                | (tinted && (holes == null || holes.hasMask(u0, v0, u1, v1)) ? 2 : 0)
+        int f = (atlas == null || atlas.glow.anyIn(u0, v0, u1, v1) ? 1 : 0)
+                | (tinted && (atlas == null || atlas.mask.anyIn(u0, v0, u1, v1)) ? 2 : 0)
                 | (normalFace((byte) (c[3] >> 24), (byte) c[4], (byte) (c[4] >> 8)) << 4)
                 | cell;
         tflags[at] = f;
@@ -530,8 +530,8 @@ final class MeshPacketEncoder {
 
     /** Returns 128 | tx<<8 | ty<<16 if UVs lie strictly within one atlas tile cell (tx<64, ty<32), else 0. */
     private int tileCell(float u0, float v0, float u1, float v1) {
-        if (holes == null || holes.cols <= 0 || holes.rows <= 0 || !(u1 > u0 && v1 > v0)) return 0;
-        int cols = holes.cols, rows = holes.rows;
+        if (atlas == null || atlas.columns <= 0 || atlas.rows <= 0 || !(u1 > u0 && v1 > v0)) return 0;
+        int cols = atlas.columns, rows = atlas.rows;
         int tx0 = (int) Math.floor(u0 * cols + 1e-4f), tx1 = (int) Math.floor(u1 * cols - 1e-4f);
         int ty0 = (int) Math.floor(v0 * rows + 1e-4f), ty1 = (int) Math.floor(v1 * rows - 1e-4f);
         if (tx0 == tx1 && ty0 == ty1 && tx0 >= 0 && tx0 < cols && ty0 >= 0 && ty0 < rows && tx0 < 64 && ty0 < 32)
@@ -550,10 +550,10 @@ final class MeshPacketEncoder {
         if (facing == QuadFacing.OTHER || !(u1 > u0 && v1 > v0)) return 0;
         int tx = cell >>> 8 & 255, ty = cell >>> 16 & 255;
         // Merged quads repeat across a full array layer; require full-tile UVs.
-        if (Math.abs(u0 * holes.cols - tx) > 1e-3f
-                || Math.abs(u1 * holes.cols - (tx + 1)) > 1e-3f
-                || Math.abs(v0 * holes.rows - ty) > 1e-3f
-                || Math.abs(v1 * holes.rows - (ty + 1)) > 1e-3f) return 0;
+        if (Math.abs(u0 * atlas.columns - tx) > 1e-3f
+                || Math.abs(u1 * atlas.columns - (tx + 1)) > 1e-3f
+                || Math.abs(v0 * atlas.rows - ty) > 1e-3f
+                || Math.abs(v1 * atlas.rows - (ty + 1)) > 1e-3f) return 0;
         int axis = facing >> 1, uAxis = axis == 0 ? 1 : 0, vAxis = axis == 2 ? 1 : 2;
         int k00 = -1, k10 = -1, k01 = -1, k11 = -1;
         int plane = c[axis];

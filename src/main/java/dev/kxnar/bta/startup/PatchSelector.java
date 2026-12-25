@@ -99,8 +99,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {
-        if (mixin.endsWith(".ClientOpenGlMixin")) OpenGlCallRewriter.lower(node);
-        else if (mixin.endsWith(".OtherModsOpenGlMixin")) OpenGlCallRewriter.bridge(node);
+        if (mixin.endsWith(".OpenGlToVulkanMixin")) OpenGlCallRewriter.sendToVulkan(node);
     }
 
     @Override

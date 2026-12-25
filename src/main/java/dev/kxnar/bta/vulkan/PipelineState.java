@@ -20,13 +20,11 @@ import static org.lwjgl.vulkan.VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
  * @param depthCompare VkCompareOp, or {@link #NO_DEPTH_TEST}
  * @param colorMask channels to write, as VkColorComponentFlags
  * @param blendSource OpenGL blend factor, {@link #NO_BLENDING}, or {@link #LOGIC_OPERATION} plus a VkLogicOp.
- *     A separate factor for alpha is stored, plus one, above bit 10.
+ *     See {@link #blendFactors}.
  * @param blendDestination like blendSource
  * @param depthBias whether glPolygonOffset applies
  * @param vertexFormats a VkFormat per location
  * @param vertexStrides bytes between vertices per location, plus {@link #PER_INSTANCE}
- * @param vertexOffsets for attributes that share the buffer of the location before them, where they are in a vertex.
- *     0 starts a new buffer.
  * @param pullsVertices the vertex shader reads a storage buffer by itself, and there are no vertex attributes
  * @param features what the fragment shader does. See {@link ShaderFeatures}.
  * @param onlyBackground draws only where nothing has been drawn yet
@@ -46,7 +44,6 @@ public record PipelineState(
         long vertexFormats,
         long vertexStrides,
         boolean pullsVertices,
-        long vertexOffsets,
         int features,
         boolean onlyBackground) {
 
@@ -56,6 +53,26 @@ public record PipelineState(
     static final int ALL_CHANNELS = 0b1111;
     /** Bit of a stride for attributes that advance once per instance. */
     static final int PER_INSTANCE = 128;
+
+    /** Where a separate factor for alpha begins. OpenGL's factors are all smaller than this. */
+    private static final int ALPHA_SHIFT = 10;
+
+    /** Puts the blend factors for colour and alpha into one number. It is the one for colour if both are the same. */
+    static int blendFactors(int color, int alpha) {
+        return color == alpha ? color : color | (alpha + 1) << ALPHA_SHIFT;
+    }
+
+    static boolean hasSeparateAlpha(int factors) {
+        return factors >> ALPHA_SHIFT != 0;
+    }
+
+    static int colorFactor(int factors) {
+        return factors & (1 << ALPHA_SHIFT) - 1;
+    }
+
+    static int alphaFactor(int factors) {
+        return hasSeparateAlpha(factors) ? (factors >> ALPHA_SHIFT) - 1 : factors;
+    }
 
     /** Packs one byte per shader location. */
     static long perLocation(int... values) {
@@ -88,7 +105,6 @@ public record PipelineState(
                 vertexFormats,
                 vertexStrides,
                 pullsVertices,
-                vertexOffsets,
                 features | more,
                 onlyBackground);
     }
@@ -127,7 +143,7 @@ public record PipelineState(
         private boolean depthWrite = true;
         private int colorMask = ALL_CHANNELS;
         private int blendSource = NO_BLENDING, blendDestination = NO_BLENDING;
-        private long vertexFormats, vertexStrides, vertexOffsets;
+        private long vertexFormats, vertexStrides;
         private boolean pullsVertices;
         private int features;
         private boolean onlyBackground;
@@ -182,7 +198,6 @@ public record PipelineState(
         Builder vertices(VertexLayout layout) {
             vertexFormats = layout.formats();
             vertexStrides = layout.strides();
-            vertexOffsets = layout.offsets();
             return this;
         }
 
@@ -217,12 +232,11 @@ public record PipelineState(
                     vertexFormats,
                     vertexStrides,
                     pullsVertices,
-                    vertexOffsets,
                     features,
                     onlyBackground);
         }
     }
 
-    /** Formats, strides and offsets of the vertex attributes, each packed by {@link #perLocation}. */
-    record VertexLayout(long formats, long strides, long offsets) {}
+    /** Formats and strides of the vertex attributes, each packed by {@link #perLocation}. */
+    record VertexLayout(long formats, long strides) {}
 }

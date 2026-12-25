@@ -37,22 +37,19 @@ public final class CloudRenderer {
     private static final int[] list = new int[5];
     private static long meshes;
 
-    static void prewarm() {
-        link();
-    }
-
-    private static boolean link() {
-        ShaderProgram p = OpenGlOnVulkan.programs.get(Shaders.CLOUDS.id());
-        if (p == null || p.modules[0] == 0) return false;
+    static boolean link() {
+        ShaderProgram p = OpenGlState.programs.get(Shaders.CLOUDS.id());
+        if (p == null || p.modules[ShaderProgram.VERTEX] == 0) return false;
         if (p == source) return known;
         source = p;
         release();
-        known = p.stages.size() == 2 && Swapchain.DIRECT;
+        known = p.stages.size() == 2;
         for (var stage : p.stages)
-            known &= TerrainShaders.digest(stage.text).equals(stage.kind == 35633 ? VERTEX : FRAGMENT);
+            known &= TerrainShaders.digest(stage.source)
+                    .equals(stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT);
         if (!known) return false;
         int[] units = new int[8];
-        units[0] = p.units[p.locations.get("colortex") - 4096];
+        units[0] = p.textureUnits[p.uniformLocations.get("colortex") - ShaderProgram.FIRST_TEXTURE];
         try (var stack = MemoryStack.stackPush()) {
             layer = program(stack, units, "#define LAYER\n");
             walls = program(stack, units, "");
@@ -63,19 +60,20 @@ public final class CloudRenderer {
     private static ShaderProgram program(MemoryStack stack, int[] units, String define) {
         var program = new ShaderProgram(units);
         program.name = "clouds";
-        program.bytes = SIZE;
-        program.samplers = 1;
-        program.pulled = ShaderCache.module(
+        program.uniformBytes = SIZE;
+        program.textureCount = 1;
+        program.packetModule = ShaderCache.module(
                 stack, "#version 450\n" + define + BLOCK + VERTICES, shaderc_vertex_shader, "clouds");
-        program.pixels = "#version 450\n" + define + BLOCK + PIXELS;
-        program.modules[1] = ShaderCache.module(stack, program.pixels, shaderc_fragment_shader, "clouds");
+        program.fragmentSource = "#version 450\n" + define + BLOCK + PIXELS;
+        program.modules[ShaderProgram.FRAGMENT] =
+                ShaderCache.module(stack, program.fragmentSource, shaderc_fragment_shader, "clouds");
         return program;
     }
 
     static void release() {
         for (var program : new ShaderProgram[] {layer, walls})
             if (program != null) {
-                OpenGlOnVulkan.pipe.drop(program);
+                VulkanRenderer.pipelines.drop(program);
                 program.release();
             }
         layer = walls = null;
@@ -89,17 +87,14 @@ public final class CloudRenderer {
      */
     public static boolean draw(float x, float z, int reach, boolean above) {
         if (PictureComparison.withoutShortcuts() || !link()) return false;
-        var image = OpenGlOnVulkan.images.get(OpenGlOnVulkan.textures[layer.units[0]]);
+        var image = OpenGlState.textureOfUnit(layer.textureUnits[0]);
         if (image == null
                 || image.id == 0
-                || image.w != CELLS
-                || image.h != CELLS
-                || image.levels != 1 && image.min >= 9984
-                || image.min == 9729
-                || image.mag != 9728
-                || image.u != 10497
-                || image.v != 10497) return false;
-        if (source.data.getInt(source.locations.get("isEyeInLiquid")) != 0) return true;
+                || image.width != CELLS
+                || image.height != CELLS
+                || !image.isSampledExactly()
+                || !image.repeats()) return false;
+        if (source.uniforms.getInt(source.uniformLocations.get("isEyeInLiquid")) != 0) return true;
         float test = GLRenderer.getAlphaTest();
         int ix = (int) Math.floor(x), iz = (int) Math.floor(z);
         if (image != texture || image.version != version || test != cut) {
@@ -107,17 +102,17 @@ public final class CloudRenderer {
             radius = -1;
         }
         if (ix != cellX || iz != cellZ || reach != radius) build(ix, iz, reach);
-        fill(layer.data, x - ix, z - iz, ix & CELLS - 1, iz & CELLS - 1, reach, test);
-        walls.data.put(0, layer.data, 0, SIZE);
-        layer.dirty = walls.dirty = true;
-        boolean cull = OpenGlOnVulkan.cull;
-        OpenGlOnVulkan.cull = false;
+        fill(layer.uniforms, x - ix, z - iz, ix & CELLS - 1, iz & CELLS - 1, reach, test);
+        walls.uniforms.put(0, layer.uniforms, 0, SIZE);
+        layer.uniformsChanged = walls.uniformsChanged = true;
+        boolean cull = OpenGlState.culling;
+        OpenGlState.culling = false;
         long arena = gpu.slot.arena.id;
         list[0] = 6;
         list[1] = 1;
         list[2] = list[3] = 0;
         list[4] = above ? 1 : 0;
-        OpenGlOnVulkan.pipe.packets(layer, arena, list, 1, -1);
+        VulkanRenderer.draws.drawQuads(layer, arena, list, 1, 0);
         if (count > 0) {
             // Leave room for everything the draw itself needs, so that the words stay in this submission.
             gpu.ensure(count * 4 + 4096);
@@ -126,14 +121,18 @@ public final class CloudRenderer {
             for (int i = 0; i < count; i++) out.putInt(at + 4 * i, mesh[i]);
             list[0] = 6 * count;
             list[4] = 2 + (at >> 2);
-            OpenGlOnVulkan.pipe.packets(walls, gpu.slot.arena.id, list, 1, -1);
+            VulkanRenderer.draws.drawQuads(walls, gpu.slot.arena.id, list, 1, 0);
         }
-        OpenGlOnVulkan.cull = cull;
+        OpenGlState.culling = cull;
         return true;
     }
 
     private static void read(VulkanTexture image, float test) {
-        if (image.cover == null || !(test > 0f && test <= 1f) || !image.cover.fillSolid(solid)) {
+        if (image.opacity != null && image.opacity.isBinary && test > 0 && test <= 1) {
+            for (int i = 0; i < CELLS * CELLS; i++) {
+                solid[i] = (byte) (image.opacity.isHole(i % CELLS, i / CELLS) ? 0 : 1);
+            }
+        } else {
             var pixels = ByteBuffer.allocateDirect(4 * CELLS * CELLS);
             image.read(0, 0, 0, CELLS, CELLS, pixels);
             for (int i = 0; i < CELLS * CELLS; i++)

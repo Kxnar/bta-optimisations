@@ -7,7 +7,6 @@ import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.terrain.TerrainRendererMultiDraw;
 import net.minecraft.core.util.helper.MathHelper;
-import org.joml.Math;
 import org.joml.Vector3d;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;

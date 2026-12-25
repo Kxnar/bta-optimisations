@@ -96,7 +96,7 @@ public final class MeshPacket {
         /** The view now has this many columns. */
         default void expect(int columns) {}
         /** What the block atlas looks like now, or null if it does not matter. */
-        default AtlasTransparency holes() {
+        default AtlasTransparency atlasTransparency() {
             return null;
         }
         /** Whether the renderer can draw tiled greedy-meshed quads. */

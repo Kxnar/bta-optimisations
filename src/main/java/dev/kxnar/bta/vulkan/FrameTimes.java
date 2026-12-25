@@ -34,17 +34,17 @@ public final class FrameTimes {
 
     public static void enter(String name) {
         if (gpu.slot == null) return;
-        long now = System.nanoTime(), drawn = OpenGlOnVulkan.draws - drawsBefore;
+        long now = System.nanoTime(), drawn = VulkanRenderer.draws.count - drawsBefore;
         current.cpu += now - since;
         current.draws += drawn;
         since = now;
-        drawsBefore = OpenGlOnVulkan.draws;
+        drawsBefore = VulkanRenderer.draws.count;
         current = sections.computeIfAbsent(name, key -> new Section());
 
         // While the last frame is on its way there is none to write to.
         boolean recording = gpu.flight == null || !gpu.flight.pending();
-        // Sections of the background only reach the GPU later, see DrawPipelines.finishBackground.
-        if (OpenGlOnVulkan.pipe.isAside()) return;
+        // Sections of the background only reach the GPU later, see LateBackground.
+        if (LateBackground.isAside()) return;
         if (recording && gpu.slot.timestamps != 0) gpu.slot.times.stamp(current, drawn > 0);
     }
 
@@ -55,7 +55,7 @@ public final class FrameTimes {
             return;
         }
         if (stamps == QUERIES) return;
-        OpenGlOnVulkan.pipe.stream.stamp(gpu.slot.timestamps, FRAME_QUERIES + stamps);
+        VulkanRenderer.recorder.timestamp(gpu.slot.timestamps, FRAME_QUERIES + stamps);
         stamped[stamps++] = section;
     }
 
