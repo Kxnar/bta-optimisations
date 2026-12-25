@@ -170,9 +170,8 @@ public final class ChunkMemoryPool {
             return new Chunk(world, x, z);
         var chunk = (Chunk) take(CHUNKS);
         if (chunk == null) return new Chunk(world, x, z);
-        ((ChunkHooks) (Object) chunk).btaopt$world(world);
-        ((ChunkHooks) (Object) chunk).btaopt$reset();
-        ((RandomTickBands) (Object) chunk).btaopt$resetBands();
+        ChunkHooks.of(chunk).btaopt$setWorld(world);
+        ChunkHooks.of(chunk).btaopt$reset();
         chunk.pos.set(x, z);
         chunk.isLoaded = false;
         chunk.ticksOnUnload = -1L;
@@ -276,7 +275,7 @@ public final class ChunkMemoryPool {
         }
         if (!chunk.tileEntityMap.isEmpty()) chunk.tileEntityMap.clear();
         if (chunk.tickList != null && !chunk.tickList.isEmpty()) chunk.tickList.clear();
-        ((ChunkHooks) (Object) chunk).btaopt$world(null);
+        ChunkHooks.of(chunk).btaopt$setWorld(null);
         if (reusable) put(CHUNKS, chunk);
     }
 
@@ -444,7 +443,7 @@ public final class ChunkMemoryPool {
         else if (item instanceof byte[] a) Arrays.fill(a, AUDIT_BYTE);
         else if (item instanceof double[] a) Arrays.fill(a, Double.NaN);
         else if (item instanceof Chunk chunk) {
-            ((ChunkHooks) (Object) chunk).btaopt$world(null);
+            ChunkHooks.of(chunk).btaopt$setWorld(null);
             chunk.pos.set(Integer.MIN_VALUE, Integer.MIN_VALUE);
             Arrays.fill(chunk.heightMap, AUDIT_SHORT);
             Arrays.fill(chunk.temperature, Double.NaN);

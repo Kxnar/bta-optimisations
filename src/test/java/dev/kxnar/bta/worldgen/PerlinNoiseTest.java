@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.lang.reflect.Field;
 import java.util.Random;
 import net.minecraft.core.world.noise.ImprovedPerlinNoise;
+import net.minecraft.core.world.noise.ImprovedPerlinNoise.LegacyNoiseType;
 import org.junit.jupiter.api.Test;
 
 /** Our noise against BTA's, bit for bit. */
@@ -14,9 +15,10 @@ class PerlinNoiseTest {
     void addsTheSameNoiseAsBta() throws Exception {
         Field permutation = ImprovedPerlinNoise.class.getDeclaredField("p");
         permutation.setAccessible(true);
-        for (var type : ImprovedPerlinNoise.LegacyNoiseType.values()) {
+        for (var type : LegacyNoiseType.values()) {
             var original = new ImprovedPerlinNoise(new Random(777L + type.ordinal()), type);
             int[] p = (int[]) permutation.get(original);
+            var ours = new PerlinNoise(p, original.xo, original.yo, original.zo, type);
             double[][] coords = {
                 {0, 0, 0},
                 {-17.25, 3.5, 42.125},
@@ -35,25 +37,7 @@ class PerlinNoiseTest {
                         var random = new Random(13);
                         for (int i = 0; i < n; i++) expected[i] = actual[i] = random.nextDouble() - 0.5;
                         original.addRegion(expected, c[0], c[1], c[2], d[0], d[1], d[2], scale, 2 * scale, scale, 1.5);
-                        PerlinNoise.addRegion(
-                                p,
-                                original.xo,
-                                original.yo,
-                                original.zo,
-                                type.handleEdgeCaseY,
-                                type.handleEdgeCaseZ,
-                                type.doFarLands,
-                                actual,
-                                c[0],
-                                c[1],
-                                c[2],
-                                d[0],
-                                d[1],
-                                d[2],
-                                scale,
-                                2 * scale,
-                                scale,
-                                1.5);
+                        ours.addRegion(actual, c[0], c[1], c[2], d[0], d[1], d[2], scale, 2 * scale, scale, 1.5);
                         for (int i = 0; i < n; i++) {
                             if (Double.doubleToRawLongBits(expected[i]) != Double.doubleToRawLongBits(actual[i])) {
                                 fail("Perlin drift type=" + type + " i=" + i + " expected=" + expected[i] + " actual="
@@ -102,25 +86,11 @@ class PerlinNoiseTest {
             int wide = shape == 0 ? 5 : 16,
                     high = shape == 0 ? 33 : shape == 1 ? 1 : 16,
                     deep = shape == 0 ? 5 : shape == 1 ? 16 : 1;
-            var made = PerlinNoise.addRegion(
-                    p,
-                    xo,
-                    yo,
-                    zo,
-                    true,
-                    true,
-                    round % 5 == 0,
-                    null,
-                    x,
-                    y,
-                    z,
-                    wide,
-                    high,
-                    deep,
-                    scale,
-                    scale,
-                    scale,
-                    amplitude);
+            // The first of these two rounds as BTA does by default. Within this range there is no difference.
+            var type = round % 5 == 0 ? LegacyNoiseType.DEFAULT : LegacyNoiseType.BETA;
+            if (shape == 2) type = LegacyNoiseType.DEFAULT;
+            var made = new PerlinNoise(p, xo, yo, zo, type)
+                    .addRegion(null, x, y, z, wide, high, deep, scale, scale, scale, amplitude);
             int i = 0;
             for (int xi = 0; xi < wide; xi++)
                 for (int zi = 0; zi < (shape == 2 ? high : deep); zi++) {
@@ -170,14 +140,13 @@ class PerlinNoiseTest {
         for (double scale : new double[] {684.412, 20, 1.3, 0.04}) {
             var main = new double[5 * 33 * 5];
             for (int i = 0; i < main.length; i++) main[i] = random.nextGaussian() * 20;
-            var all = PerlinNoise.addRegion(
-                    p, 3.1, 4.7, 5.9, false, false, false, null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
-            PerlinNoise.choose(main);
+            var noise = new PerlinNoise(p, 3.1, 4.7, 5.9, LegacyNoiseType.ALPHA);
+            var all = noise.addRegion(null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
+            PerlinNoise.noteUnneeded(main);
             for (boolean high : new boolean[] {false, true}) {
-                PerlinNoise.only(high);
-                var some = PerlinNoise.addRegion(
-                        p, 3.1, 4.7, 5.9, false, false, false, null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
-                PerlinNoise.all();
+                PerlinNoise.skipUnneeded(high);
+                var some = noise.addRegion(null, 40, 0, -72, 5, 33, 5, scale, scale, scale, 2);
+                PerlinNoise.skipNothing();
                 int left = 0;
                 for (int i = 0; i < main.length; i++) {
                     double mix = (main[i] / 10.0 + 1.0) / 2.0;

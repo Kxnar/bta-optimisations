@@ -1,5 +1,9 @@
 package dev.kxnar.bta.world;
 
+import net.minecraft.core.world.chunk.Chunk;
+import net.minecraft.core.world.chunk.ChunkSection;
+import net.minecraft.core.world.pos.ChunkTilePos;
+
 /**
  * How {@code ChunkSection.blocks} is laid out: 16 x 16 x 16 cells, each a short with the block id in its low
  * bits. The array is null for a section of air.
@@ -20,5 +24,19 @@ public final class BlockCells {
 
     public static int id(short[] blocks, int index) {
         return blocks == null ? 0 : blocks[index] & ID_MASK;
+    }
+
+    /** What {@code chunk.getBlockID} returns, without making an object for the position. */
+    public static int id(Chunk chunk, int x, int y, int z) {
+        ChunkSection section = chunk.getSection(y >> 4);
+        if (section.getClass() != ChunkSection.class) return chunk.getBlockID(x, y, z);
+        return id(section.blocks, index(x, y, z));
+    }
+
+    /** The same for {@code chunk.getBlockData}. */
+    public static int data(Chunk chunk, int x, int y, int z) {
+        ChunkSection section = chunk.getSection(y >> 4);
+        if (section.getClass() != ChunkSection.class) return chunk.getBlockData(new ChunkTilePos(x, y, z));
+        return section.blocks == null || section.data == null ? 0 : section.data.get(x, y & 15, z);
     }
 }

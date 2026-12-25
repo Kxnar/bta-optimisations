@@ -1,5 +1,8 @@
 package dev.kxnar.bta.mixin.worldgen;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.ChunkDecoratorOverworld;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.b173.ChunkDecoratorOverworldB173;
 import net.minecraft.core.world.generate.chunk.perlin.overworld.retro.ChunkDecoratorOverworldRetro;
@@ -10,19 +13,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Reuse WorldFeatureDungeon instances per decorator. Constructing one allocates a full
- * WeightedRandomBag of loot stacks, CompoundTags and Randoms even though ~99.9% of calls fail
- * the room check without touching loot.
+ * BTA tries to place a dungeon eight times in every column, and makes a new object with a list of all loot for each
+ * try. Nearly all of them end up in solid stone and never look at it. The object has no memory, so one will do.
  */
 @Mixin(
         value = {ChunkDecoratorOverworld.class, ChunkDecoratorOverworldB173.class, ChunkDecoratorOverworldRetro.class},
         remap = false)
 abstract class DungeonMixin {
+    /** One for each combination of walls and floor. */
     @Unique
-    private final WorldFeatureDungeon[] opt$dungeons = new WorldFeatureDungeon[6];
-
-    @Unique
-    private int opt$dungeonCount;
+    private final List<WorldFeatureDungeon> opt$dungeons = new ArrayList<>();
 
     @Redirect(
             method = "decorate",
@@ -31,18 +31,13 @@ abstract class DungeonMixin {
                             value = "NEW",
                             target =
                                     "(IILjava/lang/String;)Lnet/minecraft/core/world/generate/feature/WorldFeatureDungeon;"))
-    private WorldFeatureDungeon opt$dungeon(int walls, int floor, String mob) {
-        if (mob == null) {
-            for (int i = 0; i < opt$dungeonCount; i++) {
-                WorldFeatureDungeon dungeon = opt$dungeons[i];
-                if (dungeon.blockIdWalls == walls && dungeon.blockIdFloor == floor) return dungeon;
-            }
-            if (opt$dungeonCount < opt$dungeons.length) {
-                WorldFeatureDungeon dungeon = new WorldFeatureDungeon(walls, floor, null);
-                opt$dungeons[opt$dungeonCount++] = dungeon;
-                return dungeon;
-            }
-        }
-        return new WorldFeatureDungeon(walls, floor, mob);
+    private WorldFeatureDungeon opt$reuse(int walls, int floor, String mob) {
+        for (var dungeon : opt$dungeons)
+            if (dungeon.blockIdWalls == walls
+                    && dungeon.blockIdFloor == floor
+                    && Objects.equals(dungeon.mobOverride, mob)) return dungeon;
+        var dungeon = new WorldFeatureDungeon(walls, floor, mob);
+        opt$dungeons.add(dungeon);
+        return dungeon;
     }
 }

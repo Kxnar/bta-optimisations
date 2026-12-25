@@ -3,7 +3,6 @@ package dev.kxnar.bta.lighting;
 import dev.kxnar.bta.mesh.MeshScheduler;
 import dev.kxnar.bta.pacing.TickSlicer;
 import dev.kxnar.bta.world.BlockCells;
-import dev.kxnar.bta.world.BlockCursor;
 import dev.kxnar.bta.world.ChunkStreamer;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.enums.LightLayer;
@@ -156,8 +155,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
 
     /** The light a block should have, for one whose neighbours are all in the same column. */
     private int levelInside(Chunk chunk, LightLayer layer, int x, int y, int z) {
-        int id = Blocks.getBlock(BlockCursor.blockLocal(chunk, x & 15, y, z & 15))
-                .id();
+        int id = Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15)).id();
         int opacity = Math.max(1, Blocks.lightBlock[id]);
         boolean sky = layer == LightLayer.Sky;
         int source = !sky ? Blocks.lightEmission[id] : y >= chunk.heightMap[(z & 15) << 4 | x & 15] ? 15 : 0;
@@ -198,8 +196,8 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
             if (sky) {
                 if (y >= chunk.heightMap[(z & 15) << 4 | (x & 15)]) expected = 15;
             } else {
-                int id = Blocks.getBlock(BlockCursor.blockLocal(chunk, x & 15, y, z & 15))
-                        .id();
+                int id =
+                        Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15)).id();
                 expected = Math.max(expected, Blocks.lightEmission[id]);
             }
             level = readLight(chunk, layer, x, y, z);
@@ -243,8 +241,7 @@ public final class LiveLightingEngine extends LightingEngineLegacy {
 
     /** Whether light from a neighbour makes a block brighter than it is. */
     private static boolean brightens(Chunk chunk, int x, int y, int z, int neighbour, int light) {
-        int id = Blocks.getBlock(BlockCursor.blockLocal(chunk, x & 15, y, z & 15))
-                .id();
+        int id = Blocks.getBlock(BlockCells.id(chunk, x & 15, y, z & 15)).id();
         return Math.max(Blocks.lightEmission[id], neighbour - Math.max(1, Blocks.lightBlock[id])) > light;
     }
 

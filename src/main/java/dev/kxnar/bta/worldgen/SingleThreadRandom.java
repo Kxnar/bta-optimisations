@@ -3,11 +3,11 @@ package dev.kxnar.bta.worldgen;
 import java.util.Random;
 
 /**
- * java.util.Random for one thread. The same numbers, without the atomic
- * exchange that every single draw costs there.
+ * java.util.Random for a single thread. It draws the same numbers, without what each draw costs there to be safe
+ * with several threads.
  */
 public final class SingleThreadRandom extends Random {
-    private static final long MULTIPLIER = 0x5deece66dL, MASK = (1L << 48) - 1;
+    private static final long MULTIPLIER = 0x5deece66dL, ADD = 11, MASK = (1L << 48) - 1;
     private long state;
 
     public SingleThreadRandom(long seed) {
@@ -23,7 +23,7 @@ public final class SingleThreadRandom extends Random {
 
     @Override
     protected int next(int bits) {
-        state = state * MULTIPLIER + 0xb & MASK;
+        state = state * MULTIPLIER + ADD & MASK;
         return (int) (state >>> 48 - bits);
     }
 
@@ -47,27 +47,35 @@ public final class SingleThreadRandom extends Random {
         return bits;
     }
 
-    private static final long MULTIPLIER2 = MULTIPLIER * MULTIPLIER, ADD2 = 0xb * (MULTIPLIER + 1);
+    // What takes a state two and four draws further in one step.
+    private static final long MULTIPLIER2 = MULTIPLIER * MULTIPLIER, ADD2 = ADD * (MULTIPLIER + 1);
     private static final long MULTIPLIER4 = MULTIPLIER2 * MULTIPLIER2, ADD4 = ADD2 * (MULTIPLIER2 + 1);
-    /** Every bit of a state that a number drawn again does not have to have set. */
-    private static final long LOOSE = ~(0x3fffffffL << 18);
+    /** The highest 29 of the 31 bits that a draw uses. A draw that is rejected has all of them set. */
+    private static final long HIGHEST_BITS = 0x1fffffffL << 19;
 
-    /** Like {@code count} calls of nextInt(3). Four independent streams, since each draw waits for the one before. */
-    public void skip(int count) {
-        long last = state,
-                a = last * MULTIPLIER + 0xb,
-                b = last * MULTIPLIER2 + ADD2,
-                c = b * MULTIPLIER + 0xb,
-                d = last * MULTIPLIER4 + ADD4;
+    /**
+     * The same as {@code count} calls of nextInt(bound), for a bound up to 5.
+     *
+     * <p>One could jump ahead in a single step if Java did not reject a draw every now and then, so each draw
+     * has to be looked at. That can still be four at a time, because no draw waits for the one before it.
+     */
+    public void skip(int count, int bound) {
+        long before = state;
+        long a = before * MULTIPLIER + ADD, b = before * MULTIPLIER2 + ADD2;
+        long c = b * MULTIPLIER + ADD, d = before * MULTIPLIER4 + ADD4;
         for (; count >= 4; count -= 4) {
-            if ((a | LOOSE) == -1 || (b | LOOSE) == -1 || (c | LOOSE) == -1 || (d | LOOSE) == -1) break;
-            last = d;
+            if (mayBeRejected(a) || mayBeRejected(b) || mayBeRejected(c) || mayBeRejected(d)) break;
+            before = d;
             a = a * MULTIPLIER4 + ADD4;
             b = b * MULTIPLIER4 + ADD4;
             c = c * MULTIPLIER4 + ADD4;
             d = d * MULTIPLIER4 + ADD4;
         }
-        state = last & MASK;
-        for (; count > 0; count--) draw();
+        state = before & MASK;
+        for (; count > 0; count--) nextInt(bound);
+    }
+
+    private static boolean mayBeRejected(long state) {
+        return (state & HIGHEST_BITS) == HIGHEST_BITS;
     }
 }

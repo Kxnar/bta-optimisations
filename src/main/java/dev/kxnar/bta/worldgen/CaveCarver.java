@@ -82,34 +82,33 @@ public final class CaveCarver {
     }
 
     /** Does what {@code feature.generate} would do, or calls that if anything about it is unusual. */
-    static void generate(LargeFeature feature, WorkerWorld world, int chunkX, int chunkZ, ChunkGeneratorResult result) {
+    public static void generate(
+            LargeFeature feature, WorkerWorld world, int chunkX, int chunkZ, ChunkGeneratorResult result) {
         CaveCarver caves = world.pipeline.caves;
         if (feature.getClass() != CavesLargeFeature.class
                 || !(feature instanceof HeightRange range)
-                || !(result instanceof BaseTerrain.Destination target)
                 || feature.getRadiusChunk() != RADIUS
                 || !Arrays.equals(caves.oceanBlocks, world.getWorldType().getOceanBlockIds())) {
             feature.generate(world, chunkX, chunkZ, result);
             return;
         }
-        var expected = AUDIT ? originalResult(feature, world, chunkX, chunkZ, target) : null;
+        ChunkGeneratorResult expected = AUDIT ? copy(result) : null;
         var heights = new Heights(range.btaopt$minY(), range.btaopt$maxY());
-        caves.new Column(world, chunkX, chunkZ, target, heights).run();
-        if (expected != null && !expected.btaopt$exact(target.btaopt$blocks(), target.btaopt$counts()))
-            throw new AssertionError("caves diverged at " + chunkX + "," + chunkZ);
+        caves.new Column(world, chunkX, chunkZ, GeneratedBlocks.of(result), heights).run();
+        if (AUDIT) {
+            feature.generate(world, chunkX, chunkZ, expected);
+            if (!GeneratedBlocks.of(expected).btaopt$sameAs(GeneratedBlocks.of(result)))
+                throw new AssertionError("different caves at " + chunkX + "," + chunkZ);
+        }
     }
 
-    /** What BTA makes of a copy. */
-    private static BaseTerrain.Destination originalResult(
-            LargeFeature feature, WorkerWorld world, int chunkX, int chunkZ, BaseTerrain.Destination target) {
-        var blocks = new short[16][];
-        for (int i = 0; i < 16; i++)
-            if (target.btaopt$blocks()[i] != null) blocks[i] = target.btaopt$blocks()[i].clone();
+    private static ChunkGeneratorResult copy(ChunkGeneratorResult result) {
+        var original = GeneratedBlocks.of(result);
+        var blocks = original.btaopt$blocks().clone();
+        for (int i = 0; i < 16; i++) if (blocks[i] != null) blocks[i] = blocks[i].clone();
         var copy = new ChunkGeneratorResult();
-        ((BaseTerrain.Destination) copy)
-                .btaopt$install(blocks, target.btaopt$counts().clone());
-        feature.generate(world, chunkX, chunkZ, copy);
-        return (BaseTerrain.Destination) copy;
+        GeneratedBlocks.of(copy).btaopt$set(blocks, original.btaopt$counts());
+        return copy;
     }
 
     /** The tunnels that start in a column. Same arithmetic and random numbers as in BTA. */
@@ -154,7 +153,7 @@ public final class CaveCarver {
         /** For each section, one of the constants above. */
         final byte[] ocean = new byte[16];
 
-        Column(WorkerWorld world, int chunkX, int chunkZ, BaseTerrain.Destination target, Heights heights) {
+        Column(WorkerWorld world, int chunkX, int chunkZ, GeneratedBlocks target, Heights heights) {
             this.world = world;
             this.chunkX = chunkX;
             this.chunkZ = chunkZ;

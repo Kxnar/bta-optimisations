@@ -1,40 +1,45 @@
 package dev.kxnar.bta.world;
 
-/** One conservative bit for each four consecutive 16 by 16 planes. */
-public interface RandomTickBands {
-    long btaopt$bands();
+/**
+ * Where in a column random ticks can do anything. BTA draws random cells all over a column and looks
+ * whether the block there reacts, such as grass or leaves. Most columns have such blocks at only a few heights.
+ *
+ * <p>So a column is divided into 64 bands, each four blocks high, and a long has a bit for each. A bit may be
+ * set without need, but never missing. {@link ChunkHooks#btaopt$tickBands} keeps them.
+ */
+public final class RandomTickBands {
+    private RandomTickBands() {}
 
-    void btaopt$include(long bits);
+    /** For a column that nobody has looked through. */
+    public static final long UNKNOWN = -1L;
 
-    void btaopt$seed(long bits);
+    public static long bandOf(int y) {
+        return 1L << (y >> 2);
+    }
 
-    void btaopt$resetBands();
-
-    static int flags(short[] blocks, boolean[] ticks) {
+    /** The four bits of one section. */
+    public static int inSection(short[] blocks, boolean[] reacts) {
         if (blocks == null) return 0;
-        if (blocks.length != 4096) return 15;
-        int mask = 0;
-        for (int group = 0; group < 4; ++group) {
-            for (int i = group << 10, end = i + 1024; i < end; ++i) {
-                if (ticks[blocks[i] & BlockCells.ID_MASK]) {
-                    mask |= 1 << group;
+        int bands = 0;
+        for (int band = 0; band < 4; band++) {
+            for (int i = band << 10, end = i + 1024; i < end; i++) {
+                if (reacts[blocks[i] & BlockCells.ID_MASK]) {
+                    bands |= 1 << band;
                     break;
                 }
             }
         }
-        return mask;
+        return bands;
     }
 
-    /** 64-bit mask of every 4-layer band whose y can be reached by (val / 4096) & (15 + s * 16). */
-    static long sectionReach(int section) {
-        int yMask = 15 + (section << 4);
-        long bits = 0;
-        for (int b = 0; b < 64; b++) if (((b << 2) & ~yMask) == 0) bits |= 1L << b;
-        return bits;
-    }
-
-    /** Exact three steps of World.updateLCG = updateLCG * 3 + 1013904223. */
-    static int skip3(int lcg) {
-        return lcg * 27 + (1013904223 * 13);
+    /**
+     * The bands that the random ticks of a section can fall into. These are not only its own: BTA applies
+     * {@code 15 + section * 16} to the random height as a bit mask, so the lower sections get more ticks.
+     */
+    public static long reachableFrom(int section) {
+        int mask = 15 + section * 16;
+        long bands = 0;
+        for (int y = 0; y < 256; y += 4) if ((y & ~mask) == 0) bands |= bandOf(y);
+        return bands;
     }
 }

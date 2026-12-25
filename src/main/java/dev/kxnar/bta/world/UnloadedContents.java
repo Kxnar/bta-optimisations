@@ -1,7 +1,6 @@
 package dev.kxnar.bta.world;
 
 import com.mojang.nbt.tags.CompoundTag;
-import dev.kxnar.bta.worldgen.WorkerWorldHooks;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -36,7 +35,7 @@ final class UnloadedContents {
     };
 
     private final World world;
-    private final WorkerWorldHooks hooks;
+    private final WorldHooks hooks;
     /** Columns that were unloaded since the last call of {@link #remove}. */
     private final List<Chunk> columns = new ArrayList<>();
 
@@ -44,7 +43,7 @@ final class UnloadedContents {
 
     UnloadedContents(World world) {
         this.world = world;
-        hooks = (WorkerWorldHooks) world;
+        hooks = WorldHooks.of(world);
     }
 
     void add(Chunk column) {

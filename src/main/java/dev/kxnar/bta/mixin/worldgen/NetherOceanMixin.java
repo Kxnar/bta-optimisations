@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.worldgen;
 
+import dev.kxnar.bta.world.ChunkMemoryPool;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.generate.chunk.ChunkGeneratorResult;
@@ -11,7 +12,7 @@ import org.spongepowered.asm.mixin.Shadow;
 
 /**
  * BTA keeps what fluid the ocean of a column has until it is given another chunk. One from the
- * {@link dev.kxnar.bta.world.ChunkMemoryPool} can be the same object as last time, but somewhere else.
+ * {@link ChunkMemoryPool} can be the same object as last time, but somewhere else.
  */
 @Mixin(value = TerrainGeneratorNether.class, remap = false)
 abstract class NetherOceanMixin extends TerrainGeneratorLerp {

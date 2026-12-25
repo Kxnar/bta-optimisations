@@ -1,6 +1,6 @@
-package dev.kxnar.bta.mixin.worldgen;
+package dev.kxnar.bta.mixin.world;
 
-import dev.kxnar.bta.worldgen.WorkerWorldHooks;
+import dev.kxnar.bta.world.WorldHooks;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -11,8 +11,9 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
+/** Gives access to the fields in {@link WorldHooks}. */
 @Mixin(value = World.class, remap = false)
-abstract class WorkerWorldMixin implements WorkerWorldHooks {
+abstract class WorldHooksMixin implements WorldHooks {
     @Shadow
     @Final
     private Set<NextTickListEntry> immediatelyUpdatedPositions;

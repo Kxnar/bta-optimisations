@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.worldgen;
 
+import dev.kxnar.bta.worldgen.OreVeins;
 import dev.kxnar.bta.worldgen.WorkerWorld;
 import it.unimi.dsi.fastutil.ints.Int2IntArrayMap;
 import java.util.Random;
@@ -13,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+/** Veins of ore, and patches of dirt and gravel in the stone, see {@link OreVeins}. */
 @Mixin(value = WorldFeatureOre.class, remap = false)
 abstract class OreMixin {
     @Shadow
@@ -34,8 +36,8 @@ abstract class OreMixin {
             cancellable = true,
             allow = 1)
     private void opt$place(World world, Random random, TilePosc pos, CallbackInfoReturnable<Boolean> cir) {
-        if (!(world instanceof WorkerWorld site) || ((Object) this).getClass() != WorldFeatureOre.class) return;
-        site.placeVein(random, pos, minableBlockId, numberOfBlocks, variantMap);
+        if (!(world instanceof WorkerWorld worker) || ((Object) this).getClass() != WorldFeatureOre.class) return;
+        worker.oreVeins.place(random, pos, minableBlockId, numberOfBlocks, variantMap);
         cir.setReturnValue(true);
     }
 }

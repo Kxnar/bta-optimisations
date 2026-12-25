@@ -25,11 +25,11 @@ public final class UnlitLava {
     private static final int JOIN_WITH_LAST = 12, SIDE = 48, LAYER = SIDE * SIDE, MAX_LIGHT = 15;
 
     public static byte[] of(Chunk chunk) {
-        return ((ChunkHooks) (Object) chunk).btaopt$embers();
+        return ChunkHooks.of(chunk).btaopt$unlitLava();
     }
 
     private static void set(Chunk chunk, byte[] light) {
-        ((ChunkHooks) (Object) chunk).btaopt$embers(light);
+        ChunkHooks.of(chunk).btaopt$setUnlitLava(light);
     }
 
     static boolean isUnlit(byte[] light, int cell) {

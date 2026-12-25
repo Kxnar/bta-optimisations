@@ -1,22 +1,37 @@
 package dev.kxnar.bta.world;
 
 import net.minecraft.core.world.World;
+import net.minecraft.core.world.chunk.Chunk;
 
-/** Mixed into Chunk. */
+/** What we keep in each of BTA's {@link Chunk}s. */
 public interface ChunkHooks {
-    void btaopt$world(World world);
-    /** Bumped on every block change, on whichever thread owns the chunk. */
+    static ChunkHooks of(Chunk chunk) {
+        return (ChunkHooks) (Object) chunk;
+    }
+
+    /** Moves the column into another world. */
+    void btaopt$setWorld(World world);
+
+    /** Grows with every block that changes, on whichever thread owns the column. */
     int btaopt$edits();
 
-    void btaopt$edited();
-    /** No block in this column reacts to being loaded. */
-    void btaopt$quiet(boolean value);
+    void btaopt$countEdit();
 
-    boolean btaopt$quiet();
-    /** See {@link dev.kxnar.bta.lighting.UnlitLava}, or null. */
-    byte[] btaopt$embers();
+    /** Whether no block of this column does anything when it is loaded. */
+    boolean btaopt$ignoresLoading();
 
-    void btaopt$embers(byte[] light);
-    /** Reset per-column mixin state when a pooled Chunk is reused. */
+    void btaopt$setIgnoresLoading(boolean value);
+
+    /** See {@link RandomTickBands}. */
+    long btaopt$tickBands();
+
+    void btaopt$setTickBands(long bands);
+
+    /** See {@link dev.kxnar.bta.lighting.UnlitLava}. Null if there is none. */
+    byte[] btaopt$unlitLava();
+
+    void btaopt$setUnlitLava(byte[] light);
+
+    /** Forgets everything here, for a column that is used again somewhere else. */
     void btaopt$reset();
 }

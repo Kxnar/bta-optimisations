@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
+/** Tells {@link CaveCarver} between which heights caves start. */
 @Mixin(value = CavesLargeFeature.class, remap = false)
 abstract class CavesMixin implements CaveCarver.HeightRange {
     @Shadow

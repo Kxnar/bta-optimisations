@@ -9,7 +9,10 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
-/** Loading a column calls onChunkLoad on each of its blocks, and nearly all of them do nothing. */
+/**
+ * Loading a column tells each of its blocks, and nearly all of them do nothing. A column that has none that would
+ * is skipped.
+ */
 @Mixin(value = ChunkSection.class, remap = false)
 abstract class SectionLoadMixin {
     @Shadow
@@ -20,7 +23,7 @@ abstract class SectionLoadMixin {
             method = "onLoad",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/chunk/ChunkSection;isEmpty()Z"),
             allow = 1)
-    private boolean opt$quiet(ChunkSection section) {
-        return ((ChunkHooks) (Object) chunk).btaopt$quiet() || section.isEmpty();
+    private boolean opt$nothingToTell(ChunkSection section) {
+        return ChunkHooks.of(chunk).btaopt$ignoresLoading() || section.isEmpty();
     }
 }
