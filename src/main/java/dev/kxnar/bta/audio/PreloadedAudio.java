@@ -1,6 +1,7 @@
 package dev.kxnar.bta.audio;
 
 import dev.kxnar.bta.cache.CacheFile;
+import dev.kxnar.bta.startup.Audit;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
@@ -68,10 +69,7 @@ public final class PreloadedAudio {
                 cache.writeAsync(sound.audioData);
             return sound;
         }
-        if (Boolean.getBoolean("btaopt.audit")) {
-            if (!Arrays.equals(ready, codec.readAll().audioData)) throw new AssertionError("cached PCM mismatch");
-            System.out.println("AUDIT prepared PCM=" + ready.length);
-        }
+        if (Audit.ON) Audit.check("saved sounds", Arrays.equals(ready, codec.readAll().audioData));
         return new SoundBuffer(ready, codec.getAudioFormat());
     }
 }

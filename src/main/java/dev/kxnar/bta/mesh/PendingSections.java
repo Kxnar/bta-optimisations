@@ -5,7 +5,10 @@ import java.util.Collections;
 import java.util.Iterator;
 import net.minecraft.client.render.terrain.ChunkRenderer;
 
-/** BTA's dirty list, reduced to its size. Membership is kept per column. */
+/**
+ * Stands in for BTA's list of dirty sections. BTA only adds to it and shows its size, and {@link MeshScheduler} keeps
+ * track by itself.
+ */
 public final class PendingSections extends AbstractList<ChunkRenderer> {
     private final MeshScheduler meshes;
 

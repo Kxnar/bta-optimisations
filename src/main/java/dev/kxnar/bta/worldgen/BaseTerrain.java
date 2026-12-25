@@ -1,5 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import net.minecraft.core.block.Blocks;
@@ -26,7 +27,6 @@ import net.minecraft.core.world.type.WorldTypes;
  * </ul>
  */
 public final class BaseTerrain {
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
 
     private static final int CELL_HEIGHT = 8, BLOCKS_PER_CELL = 4 * CELL_HEIGHT * 4;
     /** Interpolating between corners that are at least this far from 0 cannot get to the other side by rounding. */
@@ -95,10 +95,9 @@ public final class BaseTerrain {
         var terrain = new BaseTerrain(layout, density);
         var result = new ChunkGeneratorResult();
         GeneratedBlocks.of(result).btaopt$set(terrain.blocks, terrain.counts);
-        if (AUDIT) {
+        if (Audit.ON) {
             var original = generator.generateTerrain(chunk, density);
-            if (!GeneratedBlocks.of(original).btaopt$sameAs(GeneratedBlocks.of(result)))
-                throw new AssertionError("different terrain at " + chunk.pos.x + "," + chunk.pos.z);
+            Audit.check("base terrain", GeneratedBlocks.of(original).btaopt$sameAs(GeneratedBlocks.of(result)));
         }
         return result;
     }

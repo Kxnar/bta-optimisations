@@ -7,7 +7,7 @@ import java.util.function.ToDoubleFunction;
  * Mesh jobs with the nearest one first, as a binary min-heap by {@link MeshJob#distance}. Unlike
  * {@link java.util.PriorityQueue} it removes any job without a search, because each job knows its place.
  *
- * <p>Not safe for several threads. {@link MeshScheduler} guards it with its lock.
+ * <p>Not safe for several threads. {@link MeshJobs} guards it with its lock.
  */
 final class MeshJobQueue {
     private MeshJob[] heap = new MeshJob[256];
@@ -55,7 +55,7 @@ final class MeshJobQueue {
 
     void cancelAll() {
         for (int i = 0; i < size; i++) {
-            heap[i].cancelled = true;
+            heap[i].isCancelled = true;
             heap[i].queueIndex = -1;
             heap[i] = null;
         }

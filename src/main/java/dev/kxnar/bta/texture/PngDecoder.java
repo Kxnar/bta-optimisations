@@ -1,5 +1,6 @@
 package dev.kxnar.bta.texture;
 
+import dev.kxnar.bta.startup.Audit;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -20,7 +21,6 @@ import org.lwjgl.system.MemoryUtil;
  * to Java: then {@link #decode} returns null.
  */
 public final class PngDecoder {
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     private static final int MAX_BYTES = 1 << 20, MAX_PIXELS = 1 << 19;
 
     private static final long SIGNATURE = 0x89504E470D0A1A0AL;
@@ -73,7 +73,7 @@ public final class PngDecoder {
             var pixels = rgba.order(ByteOrder.BIG_ENDIAN).asIntBuffer();
             for (int i = 0; i < argb.length; i++) argb[i] = Integer.rotateRight(pixels.get(i), 8);
             var picture = new Picture(width.get(0), height.get(0), argb);
-            if (AUDIT) compareWithJava(png, picture);
+            if (Audit.ON) compareWithJava(png, picture);
             return picture;
         } finally {
             if (rgba != null) STBImage.stbi_image_free(rgba);
@@ -110,8 +110,9 @@ public final class PngDecoder {
     private static void compareWithJava(byte[] png, Picture picture) {
         try {
             var expected = Picture.copyOf(ImageIO.read(new ByteArrayInputStream(png)));
-            if (picture.width() != expected.width() || !Arrays.equals(picture.argb(), expected.argb()))
-                throw new AssertionError("STB decodes an image differently");
+            Audit.check(
+                    "decoded pictures",
+                    picture.width() == expected.width() && Arrays.equals(picture.argb(), expected.argb()));
         } catch (IOException e) {
             throw new AssertionError(e);
         }

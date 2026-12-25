@@ -5,28 +5,32 @@ import java.util.Arrays;
 import java.util.Objects;
 
 /**
- * Only the two private ParticleEngine arrays use this list. During a tick, the live prefix
- * and suffix are separated by the removed entries. Moving forward copies each survivor
- * at most once. The six list operations used by the pinned engine see changes immediately,
- * even when a particle creates another particle or evicts an earlier one at the cap.
+ * A list for BTA's {@code ParticleEngine}, which goes through all particles in each tick and removes the dead ones as it
+ * goes. An ordinary list moves everything behind a removed entry forward each time.
+ *
+ * <p>This one leaves a gap in the array where the last entry was removed. The next removal only moves the entries
+ * between the two, so in one pass each of them moves once at most. {@link #compact} closes the gap.
+ *
+ * <p>Only the methods that the {@code ParticleEngine} calls know about the gap.
  */
 public final class ParticleList<T> extends ObjectArrayList<T> {
-    private int split, gap;
+    /** Where the gap is and how long, if there is one. The entry with the index gapStart comes after it. */
+    private int gapStart, gap;
 
     @Override
     public T get(int index) {
         Objects.checkIndex(index, size);
-        return a[index < split ? index : index + gap];
+        return a[index < gapStart ? index : index + gap];
     }
 
     @Override
     public T remove(int index) {
         Objects.checkIndex(index, size);
-        if (index < split) compact();
-        if (gap != 0 && index != split) System.arraycopy(a, split + gap, a, split, index - split);
+        if (index < gapStart) compact();
+        if (gap != 0 && index != gapStart) System.arraycopy(a, gapStart + gap, a, gapStart, index - gapStart);
         T old = a[index + gap];
         a[index + gap] = null;
-        split = index;
+        gapStart = index;
         gap++;
         size--;
         return old;
@@ -34,9 +38,9 @@ public final class ParticleList<T> extends ObjectArrayList<T> {
 
     public void compact() {
         if (gap == 0) return;
-        System.arraycopy(a, split + gap, a, split, size - split);
+        System.arraycopy(a, gapStart + gap, a, gapStart, size - gapStart);
         Arrays.fill(a, size, size + gap, null);
-        split = gap = 0;
+        gapStart = gap = 0;
     }
 
     @Override
@@ -48,6 +52,6 @@ public final class ParticleList<T> extends ObjectArrayList<T> {
     @Override
     public void clear() {
         Arrays.fill(a, 0, size + gap, null);
-        split = gap = size = 0;
+        gapStart = gap = size = 0;
     }
 }

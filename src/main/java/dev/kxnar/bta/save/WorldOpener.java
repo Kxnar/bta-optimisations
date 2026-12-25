@@ -1,11 +1,10 @@
 package dev.kxnar.bta.save;
 
 import com.mojang.nbt.tags.CompoundTag;
-import java.util.concurrent.ArrayBlockingQueue;
+import dev.kxnar.bta.threads.HelperThread;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.save.LevelStorageClientSP;
@@ -20,16 +19,7 @@ import net.minecraft.core.world.settings.WorldConfiguration;
  * other things. It then takes the results instead of reading the files itself ({@code WorldOpenMixin}).
  */
 public final class WorldOpener {
-    private static final ThreadPoolExecutor READERS =
-            new ThreadPoolExecutor(2, 2, 3, TimeUnit.SECONDS, new ArrayBlockingQueue<>(2), task -> {
-                var thread = new Thread(null, task, "BTA session metadata", 0, false);
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    static {
-        READERS.allowCoreThreadTimeOut(true);
-    }
+    private static final ThreadPoolExecutor READERS = HelperThread.createPool("BTA world files", 2);
 
     /** What the world that this thread is constructing may take. */
     private static final ThreadLocal<WorldOpener> OPENING = new ThreadLocal<>();

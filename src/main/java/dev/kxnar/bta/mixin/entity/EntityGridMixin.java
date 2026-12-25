@@ -25,10 +25,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(value = ChunkSection.class, remap = false)
 abstract class EntityGridMixin {
-    /** Below this, looking at all of them is faster than a grid. */
-    @Unique
-    private static final int FEW_BOATS = 8, FEW_ITEMS = 48;
-
     @Shadow
     public List<Entity> entities;
 
@@ -44,15 +40,14 @@ abstract class EntityGridMixin {
 
     @Inject(method = "getCollidableEntitiesWithin", at = @At("HEAD"), cancellable = true, allow = 1)
     private void opt$boats(AABBdc box, List<Entity> out, CallbackInfo ci) {
-        if (collidableEntities.size() < FEW_BOATS
-                || box == null
+        if (box == null
                 || box.getClass() != AABBd.class
                 || out == null
                 || out.getClass() != ObjectArrayList.class
                 || chunk.world.getClass() != WorldClient.class
                 || ((Object) this).getClass() != ChunkSection.class) return;
-        if (opt$boats == null) opt$boats = MovingEntityGrid.build(collidableEntities, true);
-        if (opt$boats != null && opt$boats.query(collidableEntities, (AABBd) box, out, false, null)) ci.cancel();
+        if (opt$boats == null) opt$boats = MovingEntityGrid.ofBoats(collidableEntities);
+        if (opt$boats != null && opt$boats.find(collidableEntities, (AABBd) box, out, false, null)) ci.cancel();
     }
 
     @Inject(
@@ -84,7 +79,7 @@ abstract class EntityGridMixin {
                 && box.getClass() == AABBd.class
                 && out != null
                 && out.getClass() == ObjectArrayList.class
-                && opt$items.query(entities, (AABBd) box, out, false, exclude)) ci.cancel();
+                && opt$items.find(entities, (AABBd) box, out, false, exclude)) ci.cancel();
     }
 
     @Inject(
@@ -94,14 +89,13 @@ abstract class EntityGridMixin {
             allow = 1)
     private void opt$items(Class<?> type, AABBdc box, List<Entity> out, CallbackInfo ci) {
         if (type != EntityItem.class
-                || entities.size() < FEW_ITEMS
                 || box == null
                 || box.getClass() != AABBd.class
                 || out == null
                 || out.getClass() != ObjectArrayList.class
                 || chunk.world.getClass() != WorldClient.class
                 || ((Object) this).getClass() != ChunkSection.class) return;
-        if (opt$items == null) opt$items = MovingEntityGrid.build(entities);
-        if (opt$items != null && opt$items.query(entities, (AABBd) box, out, true, null)) ci.cancel();
+        if (opt$items == null) opt$items = MovingEntityGrid.ofItems(entities);
+        if (opt$items != null && opt$items.find(entities, (AABBd) box, out, true, null)) ci.cancel();
     }
 }

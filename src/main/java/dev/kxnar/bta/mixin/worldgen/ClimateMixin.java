@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.worldgen;
 
 import com.llamalad7.mixinextras.sugar.Local;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import dev.kxnar.bta.worldgen.WorkerWorld;
 import java.util.Arrays;
@@ -24,9 +25,6 @@ abstract class ClimateMixin {
     @Shadow
     @Final
     protected World world;
-
-    @Unique
-    private static final boolean opt$AUDIT = Boolean.getBoolean("btaopt.audit");
 
     /** The last biome that {@link #opt$idOf} was asked for, and its id. */
     @Unique
@@ -120,10 +118,10 @@ abstract class ClimateMixin {
                             provider.lookupBiome(temperatures[i], humidities[i], altitude, varieties[i]);
                 }
         }
-        if (opt$AUDIT) {
+        if (Audit.ON) {
             Biome[] original = provider.getBiomes(
                     null, temperatures.clone(), humidities.clone(), varieties.clone(), x, y, z, sizeX, sizeY, sizeZ);
-            if (!Arrays.equals(original, out)) throw new AssertionError("different biomes at " + x + "," + z);
+            Audit.check("biomes", Arrays.equals(original, out));
         }
         return out;
     }

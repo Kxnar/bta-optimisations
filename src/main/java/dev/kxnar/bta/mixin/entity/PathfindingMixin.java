@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.entity;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.world.WorldSource;
@@ -25,12 +26,6 @@ abstract class PathfindingMixin {
     @Unique
     private Chunk opt$last;
 
-    @Unique
-    private static final boolean opt$auditPath = Boolean.getBoolean("btaopt.audit");
-
-    @Unique
-    private static int opt$pathCells;
-
     @Redirect(
             method = "isFree",
             at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/WorldSource;getBlockId(III)I"),
@@ -49,10 +44,7 @@ abstract class PathfindingMixin {
         if (part.getClass() != ChunkSection.class) return source.getBlockId(x, y, z);
         int value = Blocks.getBlock(BlockCells.id(part.blocks, BlockCells.index(x, y, z)))
                 .id();
-        if (opt$auditPath) {
-            if (source.getBlockId(x, y, z) != value) throw new AssertionError("path cell mismatch");
-            if (++opt$pathCells == 10000) System.out.println("AUDIT path cells=10000");
-        }
+        if (Audit.ON) Audit.check("blocks on paths", source.getBlockId(x, y, z) == value);
         return value;
     }
 }

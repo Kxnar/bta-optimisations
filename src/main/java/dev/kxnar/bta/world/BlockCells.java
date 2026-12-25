@@ -26,17 +26,17 @@ public final class BlockCells {
         return blocks == null ? 0 : blocks[index] & ID_MASK;
     }
 
-    /** What {@code chunk.getBlockID} returns, without making an object for the position. */
+    /** The block id at this place in the world, which has to be in this column. */
     public static int id(Chunk chunk, int x, int y, int z) {
         ChunkSection section = chunk.getSection(y >> 4);
-        if (section.getClass() != ChunkSection.class) return chunk.getBlockID(x, y, z);
+        if (section.getClass() != ChunkSection.class) return chunk.getBlockID(x & 15, y, z & 15);
         return id(section.blocks, index(x, y, z));
     }
 
-    /** The same for {@code chunk.getBlockData}. */
+    /** The block data at this place in the world, which has to be in this column. */
     public static int data(Chunk chunk, int x, int y, int z) {
         ChunkSection section = chunk.getSection(y >> 4);
-        if (section.getClass() != ChunkSection.class) return chunk.getBlockData(new ChunkTilePos(x, y, z));
-        return section.blocks == null || section.data == null ? 0 : section.data.get(x, y & 15, z);
+        if (section.getClass() != ChunkSection.class) return chunk.getBlockData(new ChunkTilePos(x & 15, y, z & 15));
+        return section.blocks == null || section.data == null ? 0 : section.data.get(x & 15, y & 15, z & 15);
     }
 }

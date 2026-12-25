@@ -1,10 +1,9 @@
 package dev.kxnar.bta.save;
 
-import java.util.concurrent.LinkedBlockingQueue;
+import dev.kxnar.bta.threads.HelperThread;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -22,12 +21,7 @@ public final class BackgroundWrites {
     private final Semaphore slots = new Semaphore(CAPACITY, true);
 
     private final AtomicReference<Throwable> failure = new AtomicReference<>();
-    private final ThreadPoolExecutor worker =
-            new ThreadPoolExecutor(0, 1, 3, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
-                var t = new Thread(null, task, "BTA region close", 0L, false);
-                t.setDaemon(true);
-                return t;
-            });
+    private final ThreadPoolExecutor worker = HelperThread.createPool("BTA background writes", 1);
 
     /** Waits if there are too many already. */
     public void submit(Write write) {

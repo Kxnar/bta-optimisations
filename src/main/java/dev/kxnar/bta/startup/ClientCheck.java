@@ -1,5 +1,6 @@
 package dev.kxnar.bta.startup;
 
+import dev.kxnar.bta.threads.HelperThread;
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
@@ -17,7 +18,7 @@ import java.util.concurrent.FutureTask;
  *
  * {@code targets.properties} has the SHA-256 of every class that a patch changes or relies on. Prism
  * merges BTA with the original Beta client into one jar, so this looks at the classes and not at the jar.
- * {@code build.py} writes that file.
+ * {@code ./gradlew hashClient} writes that file.
  */
 final class ClientCheck {
     private static final int THREADS = 4;
@@ -41,9 +42,7 @@ final class ClientCheck {
             List<String> part = paths.subList(from, Math.min(classCount, from + step));
             var check = new FutureTask<>(() -> firstDifferent(part, hashes));
             parts.add(check);
-            var thread = new Thread(null, check, "BTA startup check", 0L, false);
-            thread.setDaemon(true);
-            thread.start();
+            HelperThread.factory("BTA startup check").newThread(check).start();
         }
     }
 

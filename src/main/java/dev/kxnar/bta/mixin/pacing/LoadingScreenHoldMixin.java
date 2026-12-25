@@ -18,6 +18,6 @@ abstract class LoadingScreenHoldMixin {
             at = @At(value = "INVOKE", target = "Lorg/lwjgl/glfw/GLFW;glfwSwapBuffers(J)V"),
             allow = 1)
     private boolean opt$show(long window) {
-        return RendererChoice.DIRECT || !LoadingScreenHold.down();
+        return RendererChoice.VULKAN || !LoadingScreenHold.down();
     }
 }

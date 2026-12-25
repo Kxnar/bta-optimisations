@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.startup.Audit;
 import java.nio.ByteBuffer;
 import java.util.BitSet;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
@@ -15,12 +16,14 @@ import net.minecraft.core.world.pos.TilePos;
  * section as outdated afterwards, so a mesh with half of a change in it is always followed by another one.
  */
 public final class SectionMesher {
-    /** In BTA's order. */
+    /** BTA's two passes. */
     private static final int SOLID = 0, TRANSLUCENT = 1;
 
-    final SectionQuadBuilder quads = new SectionQuadBuilder();
+    private final SectionCells cells = new SectionCells();
     private final TessellatorTerrainImpl vertices = new TessellatorTerrainImpl(1 << 18);
-    private final MeshPacketEncoder encoder = RendererChoice.DIRECT ? new MeshPacketEncoder() : null;
+    final BoxDrawer boxes = new BoxDrawer(cells, vertices);
+    private final TilePos position = new TilePos();
+    private final MeshPacketEncoder encoder = RendererChoice.VULKAN ? new MeshPacketEncoder() : null;
 
     /**
      * @param near the nine columns around the section, by z and then x
@@ -28,42 +31,69 @@ public final class SectionMesher {
      * @param onWorker whether this is not the game thread. Then the result can be {@link SectionMesh#RETRY}.
      */
     public SectionMesh build(MeshScratch scratch, World world, Chunk[] near, int x, int y, int z, boolean onWorker) {
-        boolean hasQuads = quads.load(near, x, y, z);
-        if (quads.needsGameThread && onWorker) return SectionMesh.RETRY;
-        long openings = quads.openings();
-        if (!hasQuads) return SectionMesh.empty(quads.blockEntities(), openings);
+        cells.survey(near[4].getSection(y >> 4));
+        if (cells.needsGameThread() && onWorker) return SectionMesh.RETRY;
+        var blockEntities = cells.blockEntities();
+        long openings = cells.openings();
+        if (cells.isEmpty()) return SectionMesh.empty(blockEntities, openings);
+
         scratch.near = near;
         scratch.cx = x >> 4;
         scratch.cz = z >> 4;
         try {
             var reach =
                     new ChunkCache(world, new TilePos(x - 1, y - 1, z - 1), new TilePos(x + 17, y + 17, z + 17), false);
-            quads.bind(reach);
+            cells.load(near, reach, x, y, z);
+            // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks.
+            int regionX = x & ~511, regionZ = z & ~511;
+            vertices.setTranslation(-regionX, 0, -regionZ);
+            boxes.start(reach, -regionX, -regionZ);
             return new SectionMesh(
-                    quads.hasPass(SOLID) ? build(SOLID, x, y, z) : null,
-                    quads.hasPass(TRANSLUCENT) ? build(TRANSLUCENT, x, y, z) : null,
-                    quads.blockEntities(),
+                    cells.hasPass(SOLID) ? build(SOLID, reach) : null,
+                    cells.hasPass(TRANSLUCENT) ? build(TRANSLUCENT, reach) : null,
+                    blockEntities,
                     openings);
         } finally {
-            quads.bind(null);
+            boxes.stop();
             scratch.near = null;
         }
     }
 
-    private MeshPacket build(int pass, int x, int y, int z) {
+    private MeshPacket build(int pass, ChunkCache world) {
         vertices.drawing = false;
         vertices.startDrawingQuads();
-        // As in ChunkRendererMultiDraw, positions are relative to a region of 512 by 512 blocks.
-        vertices.setTranslation(-(x & ~511), 0, -(z & ~511));
-        quads.render(pass, vertices);
-        vertices.setTranslation(0, 0, 0);
+        drawBlocks(pass, world);
         vertices.drawing = false;
         var made = vertices.data.getBuffer().flip();
         if (!made.hasRemaining()) return null;
         if (encoder == null) return copy(made);
-        var packet = encoder.encode(made, x & 511, y, z & 511, pass == SOLID);
-        if (RendererChoice.AUDIT) compare(packet, made);
+        var packet = encoder.encode(made, cells.x & 511, cells.y, cells.z & 511, pass == SOLID);
+        if (Audit.ON) compare(packet, made);
         return packet;
+    }
+
+    /** One pass of {@code ChunkRendererMultiDraw.rebuild}, in the same order. */
+    private void drawBlocks(int pass, ChunkCache world) {
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    int cell = cells.cell(cells.x + x, cells.y + y, cells.z + z);
+                    var block = cells.facts[cells.ids[cell]];
+                    if (block.pass != pass) continue;
+                    // Deep inside stone or water there is nothing to see.
+                    boolean isHidden = cells.isBuried(cell) || cells.isInsideFluid(cell);
+                    if (isHidden && !Audit.ON) continue;
+                    int before = vertices.data.vertexCount;
+                    vertices.setLightmapCoord2i(15, 15);
+                    vertices.setColor4i(255, 255, 255, 255);
+                    vertices.setTextureUV(0.0, 0.0);
+                    vertices.setShade1i(255);
+                    block.model.render(vertices, world, position.set(cells.x + x, cells.y + y, cells.z + z));
+                    if (isHidden && vertices.data.vertexCount != before)
+                        throw new AssertionError("a hidden block was drawn at " + position);
+                }
+            }
+        }
     }
 
     /** For OpenGL, which draws BTA's vertices as they are. */

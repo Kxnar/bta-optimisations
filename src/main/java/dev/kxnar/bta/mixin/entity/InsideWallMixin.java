@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.entity;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import net.minecraft.client.world.WorldClient;
@@ -34,9 +35,6 @@ abstract class InsideWallMixin {
     public abstract float getHeadHeight();
 
     @Unique
-    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
-
-    @Unique
     private static boolean opt$comparing;
 
     @Unique
@@ -68,10 +66,10 @@ abstract class InsideWallMixin {
             in = !opt$isAir(provider, cx, cy, cz)
                     && world.shouldBlockSuffocateEntities(new TilePos(cx, cy, cz), ((Entity) (Object) this).getClass());
         }
-        if (opt$audit) {
+        if (Audit.ON) {
             opt$comparing = true;
             try {
-                if (((Entity) (Object) this).isInWall() != in) throw new AssertionError("wall differs");
+                Audit.check("entities in walls", ((Entity) (Object) this).isInWall() == in);
             } finally {
                 opt$comparing = false;
             }

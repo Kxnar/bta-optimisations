@@ -3,8 +3,8 @@ package dev.kxnar.bta.vulkan;
 import static dev.kxnar.bta.vulkan.VulkanDevice.*;
 import static org.lwjgl.vulkan.VK13.*;
 
-import dev.kxnar.bta.mesh.RendererChoice;
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.threads.WorkerLimit;
 import java.nio.ByteBuffer;
 import java.util.function.Supplier;
@@ -97,7 +97,7 @@ final class Submissions {
      * @param alignment what the result has to be a multiple of. A power of two.
      */
     int reserve(int bytes, int alignment) {
-        if (RendererChoice.AUDIT && TickSlicer.onTickThread()) throw new AssertionError("drawing from a tick");
+        if (Audit.ON && TickSlicer.onTickThread()) throw new AssertionError("drawing from a tick");
         ensure(bytes + alignment);
         var submission = current();
         int start = (submission.used + alignment - 1) & -alignment;

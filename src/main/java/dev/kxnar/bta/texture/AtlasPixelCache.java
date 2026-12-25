@@ -1,6 +1,7 @@
 package dev.kxnar.bta.texture;
 
 import dev.kxnar.bta.cache.CacheFile;
+import dev.kxnar.bta.startup.Audit;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
@@ -29,8 +30,6 @@ public final class AtlasPixelCache {
     private static final int MAX_FILE = 128 << 10, MAX_PIXELS = 256 * 1024;
     /** For all of them together, which is what {@link CacheFile.Kind#ATLAS} allows. */
     private static final int MAX_BYTES = 16 << 20;
-
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
 
     /** The cache for the reload that is going on. */
     private static final ThreadLocal<AtlasPixelCache> CURRENT = new ThreadLocal<>();
@@ -143,7 +142,7 @@ public final class AtlasPixelCache {
         var source = new Source(png);
         var picture = used.get(source);
         if (picture == null) picture = saved.get(source);
-        if (AUDIT && picture != null) compare(picture, original.read(new ByteArrayInputStream(png)));
+        if (Audit.ON && picture != null) compare(picture, original.read(new ByteArrayInputStream(png)));
         if (picture == null && useStb) picture = PngDecoder.decode(png);
         if (picture == null) {
             var image = original.read(new ByteArrayInputStream(png));
@@ -164,15 +163,15 @@ public final class AtlasPixelCache {
     }
 
     private static void compare(Picture picture, BufferedImage image) {
-        if (!Arrays.equals(picture.argb(), Picture.copyOf(image).argb()))
-            throw new AssertionError("cached image differs");
+        Audit.check(
+                "saved pictures",
+                Arrays.equals(picture.argb(), Picture.copyOf(image).argb()));
     }
 
     // ---- The file: how many there are, then for each the two sizes, the PNG file and the pixels.
 
     /** The reload is done. Keeps what it needed for the next session, unless something went wrong. */
     public void finish(boolean success) {
-        if (AUDIT) System.out.println("AUDIT atlas images=" + used.size() + " from disk=" + saved.size());
         if (!success || used.keySet().equals(saved.keySet())) return;
         var out = ByteBuffer.allocate(usedBytes);
         out.putInt(used.size());

@@ -110,12 +110,6 @@ final class SoundThreadMixin {
         protected List<CommandObject> commandQueue;
 
         @Unique
-        private static final boolean opt$AUDIT = Boolean.getBoolean("btaopt.audit");
-
-        @Unique
-        private int opt$moved;
-
-        @Unique
         private final Queue<CommandObject> opt$inbox = new ConcurrentLinkedQueue<>();
 
         @Inject(method = "CommandQueue", at = @At("HEAD"), cancellable = true, allow = 1)
@@ -128,10 +122,7 @@ final class SoundThreadMixin {
             }
             synchronized (SoundSystemConfig.THREAD_SYNC) {
                 if (commandQueue != null)
-                    for (CommandObject next; (next = opt$inbox.poll()) != null; ) {
-                        commandQueue.add(next);
-                        if (opt$AUDIT && ++opt$moved == 1024) java.lang.System.out.println("AUDIT sound commands=1024");
-                    }
+                    for (CommandObject next; (next = opt$inbox.poll()) != null; ) commandQueue.add(next);
             }
         }
     }

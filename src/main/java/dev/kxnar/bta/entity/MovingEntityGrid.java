@@ -1,6 +1,7 @@
 package dev.kxnar.bta.entity;
 
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.entity.Entity;
@@ -9,11 +10,17 @@ import net.minecraft.core.entity.vehicle.EntityBoat;
 import org.joml.primitives.AABBd;
 
 /**
- * One-block cells on each axis, addressed modulo 16 blocks. Aliases add candidates
- * but never remove them. Set bit positions are the original section list indexes.
+ * Finds the items or the boats of a chunk section that touch a box, without looking at all of them.
+ *
+ * <p>Each axis is divided into cells that are one block long. There are only 16 of them, and block 16 is in cell 0
+ * again. For each cell there is a set of the entities whose boxes reach into it. An entity can only touch a box if it
+ * shares a cell with it on every axis, so few are left to look at. The sets have one bit for each entity, by its
+ * position in the list of the section. This is why the results come in BTA's order.
  */
 public final class MovingEntityGrid {
+    /** What {@code EntityGridMemberMixin} adds to items and boats. */
     public interface Member {
+        /** From now on it tells the grid when it moves. False if it is in another one already. */
         boolean btaopt$attach(MovingEntityGrid grid, int index);
 
         void btaopt$detach(MovingEntityGrid grid);
@@ -23,41 +30,68 @@ public final class MovingEntityGrid {
         void btaopt$moved();
     }
 
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
-    private final long[] masks;
-    private final long[] axes, moving, others;
-    private final List<Entity> source;
+    private static final int FEWEST_BOATS = 8, FEWEST_ITEMS = 48, MOST_ENTITIES = 2048;
+    /** For each of the three axes. */
+    private static final int CELLS = 16;
+
+    private static final int ALL_CELLS = (1 << CELLS) - 1;
+    /** Further out the cells of a float are no longer exact. */
+    private static final double FAR = 1 << 25;
+
     private final Thread owner = Thread.currentThread();
-    private volatile boolean escaped;
-    private int checks, mixed;
-    private long emptyMask;
-    private long revision, emptyRevision = -1;
-    private boolean emptyItemsOnly;
+    /** The list of the section that this was made from, which must not change. */
+    private final List<Entity> entities;
+    /** The cells of each entity as a set of 48 bits: 16 for x, then 16 for y and 16 for z. */
+    private final long[] cellsOf;
+    /** How many longs a set of entities has. */
+    private final int words;
+    /** The set of entities in each of the 48 cells. First come the 48 cells for entities 0 to 63, and so on. */
+    private final long[] inCell;
+    /** Entities that are being moved right now, whose cells are not known. */
+    private final long[] moving;
+    /** Entities without a place in the grid, for searches that want all kinds. */
+    private final long[] others;
+
+    /** Something went wrong, so nobody may rely on it anymore. */
+    private volatile boolean isBroken;
+
+    /** Changes with every move into another cell. */
+    private long version;
+
+    // The last search that found no entity in the cells. Until something moves, the same goes for any part of them.
+    private long emptyCells, emptyVersion = -1;
+    private boolean emptyOnlyItems;
 
     private MovingEntityGrid(List<Entity> entities) {
-        source = entities;
-        masks = new long[entities.size()];
-        moving = new long[(masks.length + 63) / 64];
-        axes = new long[moving.length * 48];
-        others = new long[moving.length];
+        this.entities = entities;
+        cellsOf = new long[entities.size()];
+        words = (cellsOf.length + 63) / 64;
+        moving = new long[words];
+        others = new long[words];
+        inCell = new long[words * 3 * CELLS];
     }
 
-    public static MovingEntityGrid build(List<Entity> entities) {
-        return build(entities, false);
+    /** Null if the list is too short to be worth it, or has something unexpected in it. */
+    public static MovingEntityGrid ofBoats(List<Entity> entities) {
+        return build(entities, EntityBoat.class, FEWEST_BOATS);
     }
 
-    public static MovingEntityGrid build(List<Entity> entities, boolean boats) {
-        if (entities.getClass() != ArrayList.class || entities.size() < (boats ? 8 : 48) || entities.size() > 2048)
+    /** The same for items. This list can have other entities, too. */
+    public static MovingEntityGrid ofItems(List<Entity> entities) {
+        return build(entities, EntityItem.class, FEWEST_ITEMS);
+    }
+
+    private static MovingEntityGrid build(List<Entity> entities, Class<?> type, int fewest) {
+        if (entities.getClass() != ArrayList.class || entities.size() < fewest || entities.size() > MOST_ENTITIES)
             return null;
         var grid = new MovingEntityGrid(entities);
-        for (int i = 0; i < entities.size(); ++i) {
-            Entity entity = entities.get(i);
-            if (!boats && entity != null && !(entity instanceof EntityItem)) {
+        for (int i = 0; i < entities.size(); i++) {
+            var entity = entities.get(i);
+            boolean isOther = type == EntityItem.class && entity != null && !(entity instanceof EntityItem);
+            if (isOther) {
                 grid.others[i >>> 6] |= 1L << i;
-                continue;
-            }
-            if (entity == null
-                    || entity.getClass() != (boats ? EntityBoat.class : EntityItem.class)
+            } else if (entity == null
+                    || entity.getClass() != type
                     || !(entity instanceof Member member)
                     || !member.btaopt$attach(grid, i)) {
                 grid.drop();
@@ -67,99 +101,113 @@ public final class MovingEntityGrid {
         return grid;
     }
 
+    /** Lets go of the entities. Call this before the list changes. */
     public void drop() {
-        for (int i = 0; i < source.size(); i++) if (source.get(i) instanceof Member member) member.btaopt$detach(this);
-        escaped = true;
+        for (var entity : entities) if (entity instanceof Member member) member.btaopt$detach(this);
+        isBroken = true;
     }
 
-    public static int coverage(double lo, double hi) {
-        if (!(lo <= hi && lo >= -33554432 && hi <= 33554432)) return 65535;
-        int a = (int) Math.floor(lo), b = (int) Math.floor(hi);
-        if (b - a >= 15) return 65535;
-        int bits = ((1 << (b - a + 1)) - 1) << (a & 15);
-        return (bits | bits >>> 16) & 65535;
-    }
+    // ---- From the entities.
 
-    private static long mask(int x, int y, int z) {
-        return x | (long) y << 16 | (long) z << 32;
-    }
-
+    /** This entity starts to move. Until {@link #moved}, every search looks at it. */
     public void moving(int index) {
-        // Include a moving object even when a nested callback examines a transient box.
-        if (TickSlicer.logicalThread() != owner) {
-            escaped = true;
-            return;
-        }
-        revision++;
+        if (!isOnOwnThread()) return;
+        version++;
         moving[index >>> 6] |= 1L << index;
     }
 
-    public void locate(int index, AABBd box) {
-        if (TickSlicer.logicalThread() != owner) {
-            escaped = true;
-            return;
-        }
+    public void moved(int index, AABBd box) {
+        if (!isOnOwnThread()) return;
         int word = index >>> 6;
         long bit = 1L << index;
-        long cells = mask(coverage(box.minX, box.maxX), coverage(box.minY, box.maxY), coverage(box.minZ, box.maxZ));
-        long change = masks[index] ^ cells;
-        if (change != 0 || (moving[word] & bit) != 0) revision++;
-        while (change != 0) {
-            axes[48 * word + Long.numberOfTrailingZeros(change)] ^= bit;
-            change &= change - 1;
+        long cells = cellsIn(box), changed = cellsOf[index] ^ cells;
+        if (changed != 0 || (moving[word] & bit) != 0) version++;
+        for (; changed != 0; changed &= changed - 1) {
+            inCell[word * 3 * CELLS + Long.numberOfTrailingZeros(changed)] ^= bit;
         }
-        masks[index] = cells;
+        cellsOf[index] = cells;
         moving[word] &= ~bit;
     }
 
-    private long union(int base, int mask) {
-        long bits = 0;
-        while (mask != 0) {
-            bits |= axes[base + Integer.numberOfTrailingZeros(mask)];
-            mask &= mask - 1;
-        }
-        return bits;
+    private boolean isOnOwnThread() {
+        if (TickSlicer.logicalThread() == owner) return true;
+        isBroken = true;
+        return false;
     }
 
-    public boolean query(List<Entity> entities, AABBd box, List<Entity> out, boolean itemsOnly, Entity exclude) {
-        if (escaped || source != entities || source.size() != masks.length || TickSlicer.logicalThread() != owner)
-            return false;
-        int x = coverage(box.minX, box.maxX), y = coverage(box.minY, box.maxY), z = coverage(box.minZ, box.maxZ);
-        int start = out.size();
-        long mask = mask(x, y, z);
-        // Cache a proof that no occupied cells overlap. A miss on exact
-        // coordinates within occupied cells cannot be reused after motion.
-        if (emptyRevision != revision || emptyItemsOnly != itemsOnly || (mask & ~emptyMask) != 0) {
-            long candidates = 0;
-            for (int word = 0; word < moving.length; word++) {
-                int base = word * 48;
-                long bits = union(base, x) & union(base + 16, y) & union(base + 32, z) | moving[word];
-                if (!itemsOnly) bits |= others[word];
-                candidates |= bits;
-                while (bits != 0) {
-                    Entity entity = source.get((word << 6) + Long.numberOfTrailingZeros(bits));
-                    if (entity != exclude && entity.bb.intersectsAABB(box)) out.add(entity);
-                    bits &= bits - 1;
-                }
-            }
-            if (candidates == 0) {
-                emptyMask = mask;
-                emptyItemsOnly = itemsOnly;
-                emptyRevision = revision;
-            }
+    // ---- Cells.
+
+    private static long cellsIn(AABBd box) {
+        return cellsBetween(box.minX, box.maxX)
+                | (long) cellsBetween(box.minY, box.maxY) << CELLS
+                | (long) cellsBetween(box.minZ, box.maxZ) << 2 * CELLS;
+    }
+
+    /** The cells on one axis that a box reaches into, as a set of 16 bits. */
+    static int cellsBetween(double low, double high) {
+        if (!(low <= high && low >= -FAR && high <= FAR)) return ALL_CELLS;
+        int first = (int) Math.floor(low), last = (int) Math.floor(high);
+        if (last - first >= CELLS - 1) return ALL_CELLS;
+        int bits = ((1 << last - first + 1) - 1) << (first & CELLS - 1);
+        // What is beyond cell 15 goes on at cell 0.
+        return (bits | bits >>> CELLS) & ALL_CELLS;
+    }
+
+    /** All entities in at least one of these cells of an axis, as one long of the set. */
+    private long inAnyOf(long cells, int axis, int word) {
+        long found = 0;
+        int start = word * 3 * CELLS + axis * CELLS;
+        for (int left = (int) (cells >>> axis * CELLS) & ALL_CELLS; left != 0; left &= left - 1) {
+            found |= inCell[start + Integer.numberOfTrailingZeros(left)];
         }
-        if (AUDIT) {
-            for (Entity entity : source) {
-                if (entity != exclude
-                        && (!itemsOnly || entity instanceof EntityItem)
-                        && entity.bb.intersectsAABB(box)
-                        && (start == out.size() || out.get(start++) != entity))
-                    throw new AssertionError("item query order");
+        return found;
+    }
+
+    // ---- Searching.
+
+    /**
+     * Adds the entities that touch the box to the result.
+     *
+     * @param list has to be the one that this was made from
+     * @param onlyItems whether to leave out everything but items
+     * @param except is left out, or null
+     * @return false if nothing was added, because BTA has to search
+     */
+    public boolean find(List<Entity> list, AABBd box, List<Entity> result, boolean onlyItems, Entity except) {
+        if (isBroken || list != entities || list.size() != cellsOf.length || TickSlicer.logicalThread() != owner)
+            return false;
+        int before = result.size();
+        long cells = cellsIn(box);
+        boolean isKnownToBeEmpty = emptyVersion == version && emptyOnlyItems == onlyItems && (cells & ~emptyCells) == 0;
+        if (!isKnownToBeEmpty && !search(box, cells, result, onlyItems, except)) {
+            emptyCells = cells;
+            emptyOnlyItems = onlyItems;
+            emptyVersion = version;
+        }
+        if (Audit.ON) {
+            var expected = new ArrayList<Entity>();
+            for (var entity : entities) {
+                if (entity != except && (!onlyItems || entity instanceof EntityItem) && entity.bb.intersectsAABB(box))
+                    expected.add(entity);
             }
-            if (start != out.size()) throw new AssertionError("extra item");
-            if (itemsOnly && ++checks == 256) System.out.println("AUDIT exact item queries=256");
-            if (!itemsOnly && ++mixed == 256) System.out.println("AUDIT exact mixed queries=256");
+            Audit.check("entities near others", expected.equals(result.subList(before, result.size())));
         }
         return true;
+    }
+
+    /** Whether there is any entity in the cells, even if it does not touch the box. */
+    private boolean search(AABBd box, long cells, List<Entity> result, boolean onlyItems, Entity except) {
+        boolean hasAny = false;
+        for (int word = 0; word < words; word++) {
+            long near = inAnyOf(cells, 0, word) & inAnyOf(cells, 1, word) & inAnyOf(cells, 2, word);
+            near |= moving[word];
+            if (!onlyItems) near |= others[word];
+            hasAny |= near != 0;
+            for (; near != 0; near &= near - 1) {
+                var entity = entities.get(word * 64 + Long.numberOfTrailingZeros(near));
+                if (entity != except && entity.bb.intersectsAABB(box)) result.add(entity);
+            }
+        }
+        return hasAny;
     }
 }

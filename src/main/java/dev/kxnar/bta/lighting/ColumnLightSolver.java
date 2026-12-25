@@ -1,5 +1,6 @@
 package dev.kxnar.bta.lighting;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import java.lang.invoke.MethodHandles;
@@ -34,7 +35,6 @@ public final class ColumnLightSolver {
     /** Everything in {@link #level} outside these cells is zero. */
     private int lowestLit = Integer.MAX_VALUE, highestLit = -1;
 
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     /** Reads eight levels at once. */
     private static final VarHandle EIGHT_BYTES =
             MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.nativeOrder());
@@ -121,7 +121,7 @@ public final class ColumnLightSolver {
         if (highestLit >= 0) Arrays.fill(level, lowestLit, highestLit + 1, (byte) 0);
         lowestLit = Integer.MAX_VALUE;
         highestLit = -1;
-        if (AUDIT)
+        if (Audit.ON)
             for (byte value : level) if (value != 0) throw new AssertionError("light left over from another column");
     }
 

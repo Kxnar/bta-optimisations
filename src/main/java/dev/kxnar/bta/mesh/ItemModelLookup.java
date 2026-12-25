@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mesh;
 
+import dev.kxnar.bta.startup.Audit;
 import java.util.AbstractMap;
 import java.util.Arrays;
 import java.util.Map;
@@ -8,7 +9,6 @@ import net.minecraft.core.item.Item;
 
 /** Only the item dispatcher's private map. Index live associations, never a stack or its variant. */
 public final class ItemModelLookup extends AbstractMap<Object, Object> {
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
 
     private static final class Page {
         final Item[] keys = new Item[256];
@@ -17,7 +17,6 @@ public final class ItemModelLookup extends AbstractMap<Object, Object> {
 
     private final Map<Object, Object> live;
     private Page[] pages = new Page[128];
-    private int hits;
 
     public ItemModelLookup(Map<Object, Object> live) {
         this.live = live;
@@ -42,10 +41,7 @@ public final class ItemModelLookup extends AbstractMap<Object, Object> {
             Page page = pages[item.id >>> 8];
             if (page != null && page.keys[item.id & 255] == key) {
                 Object result = page.values[item.id & 255];
-                if (AUDIT) {
-                    if (result != live.getOrDefault(key, missing)) throw new AssertionError("item model drift");
-                    if (++hits == 1000) System.out.println("AUDIT exact item models=1000");
-                }
+                if (Audit.ON) Audit.check("models of items", result == live.getOrDefault(key, missing));
                 return result;
             }
         }

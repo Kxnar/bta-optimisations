@@ -1,5 +1,6 @@
 package dev.kxnar.bta.mixin.entity;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.ChunkStreamer;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
@@ -37,12 +38,6 @@ abstract class MobSpawningMixin {
     @Unique
     private static final ChunkPos[] opt$window = new ChunkPos[17 * 17];
 
-    @Unique
-    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
-
-    @Unique
-    private static int opt$corners;
-
     /**
      * BTA has just asked whether this column is loaded, so the {@link ChunkStreamer} still knows it. If the
      * biome is not known yet, BTA's code has to work it out.
@@ -69,10 +64,7 @@ abstract class MobSpawningMixin {
                     int id = section.biome[(pos.y() & 8) << 5];
                     Biome biome = id < 0 ? null : Registries.BIOMES.getItemByNumericId(id);
                     if (biome != null) {
-                        if (opt$audit) {
-                            if (biome != world.getBlockBiome(pos)) throw new AssertionError("spawn biome drift");
-                            if (++opt$corners == 256) System.out.println("AUDIT spawn corners=256");
-                        }
+                        if (Audit.ON) Audit.check("biomes for mobs", biome == world.getBlockBiome(pos));
                         return biome;
                     }
                 }

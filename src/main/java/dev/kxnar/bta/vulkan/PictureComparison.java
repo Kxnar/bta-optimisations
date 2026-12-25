@@ -1,5 +1,7 @@
 package dev.kxnar.bta.vulkan;
 
+import dev.kxnar.bta.startup.Audit;
+
 /**
  * Lets the benchmark option --pairs take two pictures of the same moment, one drawn with our shortcuts and one
  * without them. They have to be the same.
@@ -7,7 +9,7 @@ package dev.kxnar.bta.vulkan;
 public final class PictureComparison {
     private PictureComparison() {}
 
-    private static final boolean possible = Boolean.getBoolean("btaopt.audit") || Boolean.getBoolean("btaopt.pairs");
+    private static final boolean possible = Audit.ON || Boolean.getBoolean("btaopt.pairs");
 
     /** Whether to draw this frame with BTA's shaders, passes and order. */
     public static boolean withoutShortcuts() {

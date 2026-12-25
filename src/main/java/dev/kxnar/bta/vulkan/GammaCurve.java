@@ -4,7 +4,7 @@ import static dev.kxnar.bta.vulkan.OpenGlState.*;
 import static dev.kxnar.bta.vulkan.VulkanDevice.PROFILE;
 import static org.lwjgl.opengl.GL11.*;
 
-import dev.kxnar.bta.mesh.RendererChoice;
+import dev.kxnar.bta.startup.Audit;
 import java.util.Map;
 
 /**
@@ -94,7 +94,7 @@ public final class GammaCurve {
     public static void overlap(String reason) {
         if (!active) return;
         pause = PAUSE;
-        if ((PROFILE || RendererChoice.AUDIT) && !reason.equals(lastReason)) {
+        if ((PROFILE || Audit.ON) && !reason.equals(lastReason)) {
             System.out.println("Gamma goes back to BTA's pass for a while: " + reason);
             lastReason = reason;
         }

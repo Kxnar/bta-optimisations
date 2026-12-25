@@ -7,30 +7,31 @@ final class MeshJob {
     static final int SECTIONS = 16;
 
     final MeshColumn column;
-    /** The 3x3 columns around this one, by z and then x. Faces and light at the border depend on them. */
-    final Chunk[] neighbours = new Chunk[9];
-
+    /** Where the column was when the job was made. */
     final int x, z;
+    /** The 3x3 columns around this one, by z and then x. Faces and light at the border depend on them. */
+    final Chunk[] neighbours;
+
     /** The results by section. The thread that runs the job writes them. */
     final SectionMesh[] built = new SectionMesh[SECTIONS];
 
-    // The scheduler's lock guards these until a thread takes the job.
+    /** Nobody wants the result any more. */
+    volatile boolean isCancelled;
+
+    // Guarded by the lock of MeshJobs until a thread takes the job.
     /** One bit per section to build. */
     int sections;
+    /** A thread has begun with it. */
+    boolean isTaken;
     /** Place in the {@link MeshJobQueue}, or -1. */
     int queueIndex = -1;
-    /** A thread has begun with it. */
-    boolean taken;
-    /** It belongs to something that the player just did, and the frame waits for it. */
-    boolean urgent;
     /** Squared distance to the player, with a penalty behind their back. */
     double distance;
 
-    /** Nobody wants the result any more. */
-    volatile boolean cancelled;
-
-    MeshJob(MeshColumn column) {
+    MeshJob(MeshColumn column, Chunk[] neighbours, int sections) {
         this.column = column;
+        this.neighbours = neighbours;
+        this.sections = sections;
         x = column.x;
         z = column.z;
     }

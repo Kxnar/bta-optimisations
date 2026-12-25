@@ -1,5 +1,6 @@
 package dev.kxnar.bta.worldgen;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkMemoryPool;
 import java.util.ArrayList;
@@ -33,7 +34,6 @@ public final class CaveCarver {
         int btaopt$maxY();
     }
 
-    private static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
     /** How many columns away a tunnel can start. */
     static final int RADIUS = 8;
     /** Side of the table of start columns. More than any view needs, so columns seldom push each other out. */
@@ -92,13 +92,12 @@ public final class CaveCarver {
             feature.generate(world, chunkX, chunkZ, result);
             return;
         }
-        ChunkGeneratorResult expected = AUDIT ? copy(result) : null;
+        ChunkGeneratorResult expected = Audit.ON ? copy(result) : null;
         var heights = new Heights(range.btaopt$minY(), range.btaopt$maxY());
         caves.new Column(world, chunkX, chunkZ, GeneratedBlocks.of(result), heights).run();
-        if (AUDIT) {
+        if (Audit.ON) {
             feature.generate(world, chunkX, chunkZ, expected);
-            if (!GeneratedBlocks.of(expected).btaopt$sameAs(GeneratedBlocks.of(result)))
-                throw new AssertionError("different caves at " + chunkX + "," + chunkZ);
+            Audit.check("caves", GeneratedBlocks.of(expected).btaopt$sameAs(GeneratedBlocks.of(result)));
         }
     }
 

@@ -1,5 +1,6 @@
 package dev.kxnar.bta.save;
 
+import dev.kxnar.bta.threads.HelperThread;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.File;
@@ -8,10 +9,8 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import net.minecraft.core.world.save.LevelData;
 import net.minecraft.core.world.save.LevelStorage;
 import net.minecraft.core.world.save.mcregion.RegionFileCache;
@@ -32,16 +31,7 @@ public final class ChunkSnapshot extends OutputStream implements BackgroundWrite
     /** A chunk with more than this goes directly to its file. */
     private static final int LARGEST = 256 * 1024;
 
-    private static final ThreadPoolExecutor COMPRESSORS =
-            new ThreadPoolExecutor(2, 2, 3, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
-                var thread = new Thread(null, task, "BTA final deflate", 0L, false);
-                thread.setDaemon(true);
-                return thread;
-            });
-
-    static {
-        COMPRESSORS.allowCoreThreadTimeOut(true);
-    }
+    private static final ThreadPoolExecutor COMPRESSORS = HelperThread.createPool("BTA chunk compression", 2);
 
     private static final ThreadLocal<byte[]> BUFFER = ThreadLocal.withInitial(() -> new byte[LARGEST]);
     /** The one that this thread is filling. */

@@ -26,9 +26,6 @@ abstract class RegionWriteMixin {
     @Unique
     private static final ThreadLocal<byte[]> opt$region = ThreadLocal.withInitial(() -> new byte[opt$LARGEST + 5]);
 
-    @Unique
-    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
-
     /** After BTA has found a place in the file and moved there. */
     @Inject(
             method = "write(I[BI)V",
@@ -48,7 +45,6 @@ abstract class RegionWriteMixin {
         bytes[4] = 2;
         System.arraycopy(data, 0, bytes, 5, size);
         dataFile.write(bytes, 0, size + 5);
-        if (opt$audit && sector == 2) System.out.println("AUDIT contiguous region payload");
         ci.cancel();
     }
 }

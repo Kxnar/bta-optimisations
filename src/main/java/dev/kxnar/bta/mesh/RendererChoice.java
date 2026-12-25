@@ -1,10 +1,9 @@
 package dev.kxnar.bta.mesh;
 
+/** What the startup code has decided. */
 public final class RendererChoice {
     private RendererChoice() {}
 
-    public static final String REQUEST = System.getProperty("btaopt.renderer", "stock");
-    public static final boolean DIRECT = REQUEST.equals("vulkan") || REQUEST.equals("direct");
-    /** Depth pyramid rejection in the compute cull. Slower than frustum rejection on integrated GPUs, so opt in. */
-    public static final boolean AUDIT = Boolean.getBoolean("btaopt.audit");
+    /** Whether the game draws with Vulkan. Otherwise it draws with OpenGL, as BTA does. */
+    public static final boolean VULKAN = "vulkan".equals(System.getProperty("btaopt.renderer"));
 }

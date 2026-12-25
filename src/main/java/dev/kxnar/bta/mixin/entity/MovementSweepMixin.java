@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.entity;
 
 import dev.kxnar.bta.entity.PlainCollisionShape;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
 import dev.kxnar.bta.world.ChunkStreamer;
 import java.util.ArrayList;
@@ -31,9 +32,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(value = World.class, remap = false)
 abstract class MovementSweepMixin {
-    @Unique
-    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
-
     @Shadow
     @Final
     public List<AABBdc> collidingBoundingBoxes;
@@ -56,9 +54,6 @@ abstract class MovementSweepMixin {
 
     @Unique
     private boolean opt$comparing;
-
-    @Unique
-    private int opt$sweeps;
 
     @Unique
     private static AABBd opt$bounds(int id, Block<?> block) {
@@ -131,15 +126,14 @@ abstract class MovementSweepMixin {
                 AABBdc solid = other.getCollisionAABB();
                 if (solid != null && solid.intersectsAABB((AABBd) box)) found.add(solid);
             }
-        if (opt$audit) {
+        if (Audit.ON) {
             var mine = new ArrayList<>(found);
             opt$comparing = true;
             try {
-                if (!mine.equals(world.getCubes(entity, box))) throw new AssertionError("sweep differs");
+                Audit.check("boxes around moving entities", mine.equals(world.getCubes(entity, box)));
             } finally {
                 opt$comparing = false;
             }
-            if (++opt$sweeps == 5000) System.out.println("AUDIT exact sweeps=5000");
         }
         cir.setReturnValue(found);
     }

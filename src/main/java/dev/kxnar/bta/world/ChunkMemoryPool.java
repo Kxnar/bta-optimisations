@@ -4,6 +4,7 @@ import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.pacing.TickSlicer;
 import dev.kxnar.bta.save.SaveThread;
 import dev.kxnar.bta.save.WorldCloser;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.threads.WorkerPool;
 import dev.kxnar.bta.worldgen.ChunkPipeline;
 import dev.kxnar.bta.worldgen.Column;
@@ -39,8 +40,7 @@ import net.minecraft.core.world.data.ChunkUnsignedByteArray;
 public final class ChunkMemoryPool {
     private ChunkMemoryPool() {}
 
-    private static final boolean OFF = Boolean.getBoolean("btaopt.disable.stock"),
-            AUDIT = Boolean.getBoolean("btaopt.audit");
+    private static final boolean OFF = Boolean.getBoolean("btaopt.disable.stock");
     /** Not a block, light level or temperature that BTA would write. */
     private static final short AUDIT_SHORT = 0x2aaa;
 
@@ -127,7 +127,7 @@ public final class ChunkMemoryPool {
             if (!list.free.isEmpty()) found = list.free.remove(list.free.size() - 1);
             else list.allocatedCount++;
         }
-        if (AUDIT && found != null) auditUntouched(found);
+        if (Audit.ON && found != null) auditUntouched(found);
         return found;
     }
 
@@ -222,7 +222,7 @@ public final class ChunkMemoryPool {
 
     private static void put(FreeList list, Object item) {
         if (OFF) return;
-        if (AUDIT) markForAudit(item);
+        if (Audit.ON) markForAudit(item);
         synchronized (list) {
             // There may be more than were taken, because other code also makes some.
             list.inUse = Math.max(0, list.inUse - 1);
@@ -407,7 +407,7 @@ public final class ChunkMemoryPool {
             var made = new Object[count];
             for (int i = 0; i < count; i++) {
                 made[i] = list.allocate.get();
-                if (AUDIT) markForAudit(made[i]);
+                if (Audit.ON) markForAudit(made[i]);
             }
             synchronized (list) {
                 Collections.addAll(list.free, made);
