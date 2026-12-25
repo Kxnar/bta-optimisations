@@ -26,7 +26,7 @@ One rule stands above all of them: **the result has to be the same as in BTA**, 
 
 ## The folders
 
-Everything is in `src/main/java/dev/kxnar/bta`. Start with the class in bold.
+Everything is in `src/main/java/btaoptimisations`. Start with the class in bold.
 
 | Folder | What it does |
 |---|---|
@@ -43,7 +43,7 @@ Everything is in `src/main/java/dev/kxnar/bta`. Start with the class in bold.
 | `cache` | `CacheFile` keeps results between sessions. |
 | `mixin` | The patches, in folders with the same names as above. |
 
-`src/main/resources/dev/kxnar/bta/vulkan` has the shaders. `src/bench` is a second, separate mod that plays the game by itself for tests and measurements. `docs/history` has old reports and is not needed for anything.
+`src/main/resources/btaoptimisations/vulkan` has the shaders. `src/bench` is a second, separate mod that plays the game by itself for tests and measurements. `docs/history` has old reports and is not needed for anything.
 
 ## How patches work
 
@@ -148,4 +148,4 @@ Saves have BTA's format, without any addition.
 
 ## Is it still the same as BTA?
 
-`-Dbtaopt.audit=true` makes the mod work out each result twice, in our way and in BTA's, and stops with an error if they differ. When the game ends it prints how often each kind was compared. See [Audit.java](../src/main/java/dev/kxnar/bta/startup/Audit.java) and [CONTRIBUTING.md](../CONTRIBUTING.md) for how to run it.
+`-Dbtaopt.audit=true` makes the mod work out each result twice, in our way and in BTA's, and stops with an error if they differ. When the game ends it prints how often each kind was compared. See [Audit.java](../src/main/java/btaoptimisations/startup/Audit.java) and [CONTRIBUTING.md](../CONTRIBUTING.md) for how to run it.

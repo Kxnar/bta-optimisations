@@ -44,7 +44,9 @@ final class LeavingWorld extends Step {
     /** Our mod may be in the middle of a tick, and would finish it before it saves. The copies must be from after. */
     private static void finishTick() throws ReflectiveOperationException {
         try {
-            Class.forName("dev.kxnar.bta.pacing.TickSlicer").getMethod("finish").invoke(null);
+            Class.forName("btaoptimisations.pacing.TickSlicer")
+                    .getMethod("finish")
+                    .invoke(null);
         } catch (ClassNotFoundException notOurMod) {
             // BTA runs its ticks at once.
         }

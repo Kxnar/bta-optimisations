@@ -7,7 +7,7 @@ The mod changes exact places in BTA's code, so it only runs with the version tha
    - `build.gradle`: the paths and `expectedHashes`
    - `src/main/resources/fabric.mod.json`: `depends`
    - `PatchSelector`: the message for players with another version
-3. **Run `./gradlew hashClient`**, then `git diff src/main/resources/dev/kxnar/bta/startup/targets.properties`. It lists the classes of BTA that have changed, among those that the mod depends on.
+3. **Run `./gradlew hashClient`**, then `git diff src/main/resources/btaoptimisations/startup/targets.properties`. It lists the classes of BTA that have changed, among those that the mod depends on.
 4. **Compare each of them** with its old version. In IntelliJ IDEA, select both client JARs and choose *Compare With*. For each class, search the `mixin` folder for `ClassName.class`, and the rest of the mod for its name:
    - Does an injection still find its place? If not, the game stops at startup and names the mixin.
    - **Does our code still do what BTA does now?** Nothing can find that out for you. If BTA has changed a method of which we have a faster version, ours needs the same change.

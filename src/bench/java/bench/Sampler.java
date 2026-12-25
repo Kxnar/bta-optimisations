@@ -27,7 +27,7 @@ final class Sampler {
             return tick != null
                     && Arrays.stream(game)
                             .limit(8)
-                            .anyMatch(e -> e.getClassName().equals("dev.kxnar.bta.pacing.TickSlicer"));
+                            .anyMatch(e -> e.getClassName().equals("btaoptimisations.pacing.TickSlicer"));
         }
 
         String describe() {
