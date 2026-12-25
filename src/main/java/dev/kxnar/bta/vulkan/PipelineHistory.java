@@ -21,14 +21,10 @@ public final class PipelineHistory {
     public static final int MOST = 192;
 
     /** Size of one entry on disk. */
-    public static final int BYTES = 84;
+    public static final int BYTES = 76;
 
     /** Bits of an entry on disk. */
-    private static final int DEPTH_WRITE = 1,
-            DEPTH_BIAS = 2,
-            PULLS_VERTICES = 4,
-            NEUTRAL_POST = 8,
-            ONLY_BACKGROUND = 16;
+    private static final int DEPTH_WRITE = 1, DEPTH_BIAS = 2, PULLS_VERTICES = 4, ONLY_BACKGROUND = 8;
 
     /** A pipeline of the program whose sources have this identity. */
     public record Recipe(long shader, PipelineState state) {
@@ -50,7 +46,7 @@ public final class PipelineHistory {
         // A state may only be possible with what this device has.
         String device = VulkanDevice.gpu.name + "/" + VulkanDevice.gpu.local + VulkanDevice.gpu.bounds
                 + VulkanDevice.gpu.probes + VulkanDevice.gpu.logic + Swapchain.DIRECT;
-        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-1", device.getBytes(StandardCharsets.UTF_8));
+        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-2", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
         if (page != null) known.addAll(read(page));
     }
@@ -82,7 +78,6 @@ public final class PipelineHistory {
             int flags = (s.depthWrite() ? DEPTH_WRITE : 0)
                     | (s.depthBias() ? DEPTH_BIAS : 0)
                     | (s.pullsVertices() ? PULLS_VERTICES : 0)
-                    | (s.neutralPost() ? NEUTRAL_POST : 0)
                     | (s.onlyBackground() ? ONLY_BACKGROUND : 0);
             out.putLong(recipe.shader)
                     .putInt(s.colorFormat())
@@ -98,9 +93,7 @@ public final class PipelineHistory {
                     .putLong(s.vertexFormats())
                     .putLong(s.vertexStrides())
                     .putLong(s.vertexOffsets())
-                    .putInt(flags)
-                    // Unused.
-                    .putLong(0);
+                    .putInt(flags);
         }
         return out.array();
     }
@@ -116,7 +109,6 @@ public final class PipelineHistory {
             int features = in.getInt();
             long formats = in.getLong(), strides = in.getLong(), offsets = in.getLong();
             int flags = in.getInt();
-            in.getLong();
             var state = new PipelineState(
                     colorFormat,
                     depthFormat,
@@ -132,7 +124,6 @@ public final class PipelineHistory {
                     formats,
                     strides,
                     (flags & PULLS_VERTICES) != 0,
-                    (flags & NEUTRAL_POST) != 0,
                     offsets,
                     features,
                     (flags & ONLY_BACKGROUND) != 0);

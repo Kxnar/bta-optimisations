@@ -60,21 +60,20 @@ final class PatchGroups {
             "ClientOpenGlMixin",
             "OtherModsOpenGlMixin",
             "PostProcessingMixin",
-            "SkyMixin",
             "DebugHudMixin",
             "DebugHudMixin$Info",
-            "DebugHudMixin$Toasts",
             "MaterialUniformsMixin",
-            "SceneMixin",
-            "SceneMixin$Present",
-            "SceneMixin$Actors",
-            "SceneMixin$Particles",
+            "BackgroundLastMixin",
+            "CloudsMixin",
+            "SeparateFacesMixin$Scene",
+            "SeparateFacesMixin$Particles",
+            "FrameSubmitMixin",
             "TerrainMixin");
     /** Without one of these there can be no picture. */
     static final List<String> VULKAN_ESSENTIAL =
             List.of("ClientOpenGlMixin", "OtherModsOpenGlMixin", "PostProcessingMixin", "TerrainMixin");
-    /** Measures parts of a frame, for btaopt.vkProfile. */
-    static final List<String> VULKAN_PROFILE = List.of("SceneMixin$Update", "SceneMixin$Input", "SceneMixin$Marks");
+    /** Measures the parts of a frame, for the option vkProfile. */
+    static final List<String> VULKAN_PROFILE = List.of("FrameTimesMixin", "FrameTimesMixin$Name");
 
     /** Looks like part of a world, but belongs to building meshes. */
     private static final String CHUNK_CACHE = "net/minecraft/core/world/chunk/ChunkCache";

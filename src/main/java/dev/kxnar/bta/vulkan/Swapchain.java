@@ -312,7 +312,6 @@ final class Swapchain {
         int r = vkQueuePresentKHR(v.queue, info);
         if (PROFILE) {
             v.presentNs += System.nanoTime() - start;
-            if (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR) FrameStats.presented(System.nanoTime());
         }
         v.begin();
         if (r == VK_ERROR_OUT_OF_DATE_KHR) {

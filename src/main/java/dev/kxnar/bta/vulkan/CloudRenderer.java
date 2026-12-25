@@ -3,7 +3,6 @@ package dev.kxnar.bta.vulkan;
 import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
-import dev.kxnar.bta.mesh.RendererChoice;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import net.minecraft.client.render.renderer.GLRenderer;
@@ -89,9 +88,7 @@ public final class CloudRenderer {
      * @return false if BTA's own way has to be used
      */
     public static boolean draw(float x, float z, int reach, boolean above) {
-        if (VulkanDevice.PROFILE && FrameStats.without("clouds")
-                || RendererChoice.AUDIT && Boolean.getBoolean("btaopt.passes")
-                || !link()) return false;
+        if (PictureComparison.withoutShortcuts() || !link()) return false;
         var image = OpenGlOnVulkan.images.get(OpenGlOnVulkan.textures[layer.units[0]]);
         if (image == null
                 || image.id == 0

@@ -98,7 +98,7 @@ final class VulkanDevice {
         VkCommandBuffer cmd, visibility;
         boolean grouped;
         long timestamps;
-        final FrameStats stats = PROFILE ? new FrameStats() : null;
+        final FrameTimes times = PROFILE ? new FrameTimes() : null;
         Buffer arena;
         long fence, acquire;
         boolean busy;
@@ -273,7 +273,7 @@ final class VulkanDevice {
                             VkQueryPoolCreateInfo.calloc(stack)
                                     .sType$Default()
                                     .queryType(VK_QUERY_TYPE_TIMESTAMP)
-                                    .queryCount(2 + FrameStats.LIMIT),
+                                    .queryCount(FRAME_QUERIES + FrameTimes.QUERIES),
                             null,
                             out));
                     frame.timestamps = out.get(0);
@@ -479,14 +479,20 @@ final class VulkanDevice {
         return slot.visibility;
     }
 
+    /** Queries for the beginning and the end of a submission. Those of {@link FrameTimes} follow. */
+    static final int FRAME_QUERIES = 2;
+
+    long nanos(long from, long to) {
+        return Math.round((double) nsPerTick * (to - from & timeMask));
+    }
+
     private void sample(Slot frame) {
         if (frame.timestamps == 0) return;
         try (var stack = MemoryStack.stackPush()) {
             var pair = stack.mallocLong(2);
             check(vkGetQueryPoolResults(dev, frame.timestamps, 0, 2, pair, 8, VK_QUERY_RESULT_64_BIT));
-            long duration = Math.round((double) nsPerTick * ((pair.get(1) - pair.get(0)) & timeMask));
-            deviceNs += duration;
-            frame.stats.resolve(stack, frame.timestamps, duration);
+            deviceNs += nanos(pair.get(0), pair.get(1));
+            frame.times.collect(stack, frame.timestamps);
             measured++;
         }
     }
@@ -544,7 +550,7 @@ final class VulkanDevice {
         if (slot.timestamps != 0)
             try (var stack = MemoryStack.stackPush()) {
                 var first = visibility(stack);
-                vkCmdResetQueryPool(first, slot.timestamps, 0, 2 + FrameStats.LIMIT);
+                vkCmdResetQueryPool(first, slot.timestamps, 0, FRAME_QUERIES + FrameTimes.QUERIES);
                 vkCmdWriteTimestamp(first, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, slot.timestamps, 0);
             }
     }
@@ -583,7 +589,7 @@ final class VulkanDevice {
 
     void send(long signal, long chain, int index) {
         if (flight != null && flight.pending()) OpenGlOnVulkan.swap.complete();
-        OpenGlOnVulkan.pipe.behind();
+        OpenGlOnVulkan.pipe.finishBackground();
         endPass();
         copies();
         OpenGlOnVulkan.settle();

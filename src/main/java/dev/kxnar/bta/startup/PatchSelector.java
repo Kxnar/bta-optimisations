@@ -133,8 +133,9 @@ public final class PatchSelector implements IMixinConfigPlugin {
         }
         disableIncompleteGroups();
 
-        String sceneMod = sceneConflict(mods);
-        if (sceneMod != null) disable("SceneMixin", "the mod " + sceneMod + " adds to the scene");
+        // It may add something between the sky and the ground.
+        String sceneMod = mods.touches("net/minecraft/client/render/WorldRenderer", "renderWorld");
+        if (sceneMod != null) disable("BackgroundLastMixin", "the mod " + sceneMod + " adds to the scene");
         if (noVulkan == null) noVulkan = vulkanConflict(mods, ourMeshes);
         useVulkan = noVulkan == null;
 
@@ -190,22 +191,6 @@ public final class PatchSelector implements IMixinConfigPlugin {
                 "setDirty",
                 "updateDirtyChunks",
                 "cull");
-    }
-
-    /** With a mod that draws something extra, BTA's own code goes through the scene, also with Vulkan. */
-    private static String sceneConflict(ModCompatibility mods) {
-        String mod = mods.touches(
-                "net/minecraft/client/render/WorldRenderer",
-                "renderWorld",
-                "setupCamera",
-                "renderHand",
-                "renderPrecipitation");
-        if (mod != null) return mod;
-        for (String owner :
-                List.of("net/minecraft/client/render/RenderGlobal", "net/minecraft/client/render/ParticleEngine"))
-            for (var change : mods.changes)
-                if (change.owner().equals(owner) && change.method().matches("\\*|render.*")) return change.mod();
-        return null;
     }
 
     /** Why Vulkan cannot be used although the driver could, or null. */

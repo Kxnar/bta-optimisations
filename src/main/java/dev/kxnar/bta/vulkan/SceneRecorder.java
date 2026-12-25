@@ -151,7 +151,7 @@ final class SceneRecorder {
         p.reset();
     }
 
-    void aside(boolean on) {
+    void setAside(boolean on) {
         if (on == (home != null)) return;
         page.last = -1;
         if (on) {

@@ -4,7 +4,6 @@ import static dev.kxnar.bta.vulkan.OpenGlOnVulkan.*;
 
 import dev.kxnar.bta.mesh.RendererChoice;
 import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * BTA's gamma as the last step of every shader that draws to the window, in
@@ -24,7 +23,7 @@ public final class GammaCurve {
     static final String EXTENSION = "VK_KHR_dynamic_rendering_local_read";
     private static final boolean OFF = Boolean.getBoolean("btaopt.disable.curve");
     /** Frames that go on with BTA's pass after one that did not suit this. */
-    private static final int PAUSE = 200, MOST = Integer.getInteger("btaopt.curve.most", 40);
+    private static final int PAUSE = 200, MOST = 40;
 
     /** The window's images can be made to be read while they are drawn to, there is a use for that, and they are. */
     static boolean able, wanted, readable;
@@ -46,7 +45,6 @@ public final class GammaCurve {
         if (OFF || !able || !(gamma >= 0 && gamma <= 1)) return false;
         wanted = true;
         if (!readable) return false;
-        if (VulkanDevice.PROFILE && FrameStats.without("curve")) return false;
         if (!suits || pause > 0) {
             pause--;
             passes++;
@@ -91,17 +89,6 @@ public final class GammaCurve {
 
     static void read(ShaderProgram program, boolean several) {
         read++;
-        if (VulkanDevice.PROFILE && LIST) {
-            var texture = program.locations.containsKey("colortex") ? image(program, "colortex") : null;
-            String key = program.name + " " + program.alpha + " src=" + src + " dst=" + dst + " several=" + several
-                    + " apart=" + apart
-                    + (texture == null
-                            ? ""
-                            : " " + texture.w + "x" + texture.h + " binary="
-                                    + (texture.cover != null && texture.cover.binary) + " min=" + texture.min);
-            if (seen.merge(key, 1, Integer::sum) % 1000 == 1)
-                System.out.println("CURVE read " + key + " n=" + seen.get(key) + " frame=" + frames);
-        }
         if (++reads > MOST) overlap("many");
         // Glyphs stand side by side, and with this depth test only the face in front counts.
         if (several && !apart && !program.name.equals("font") && !(test && compare == 514)) overlap(program.name);
@@ -140,8 +127,6 @@ public final class GammaCurve {
     }
 
     private static final int MANY = 600, FEW = 36;
-    private static final boolean LIST = Boolean.getBoolean("btaopt.curve.list");
-    private static final TreeMap<String, Integer> seen = new TreeMap<>();
 
     /** What BTA's two passes do to a colour, including that the first one stores bytes. */
     static float map(float c) {

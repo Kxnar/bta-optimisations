@@ -833,12 +833,10 @@ public final class TerrainRenderer implements MeshPacket.Store {
     }
 
     private long finding, listing;
-    private static final boolean EVERY = VisibleSections.MAIN.all;
 
     private void search(boolean probing) {
         var view = VisibleSections.MAIN;
         long from = System.nanoTime();
-        if (VulkanDevice.PROFILE) view.all = EVERY != FrameStats.other("walls");
         view.update(projection, base, x, y, z, sealed);
         long found = System.nanoTime();
         turn++;
@@ -876,7 +874,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
     }
 
     private void solid(VkCommandBuffer cmd) {
-        boolean probing = PROBE && probe != 0 && !(VulkanDevice.PROFILE && FrameStats.without("probes"));
+        boolean probing = PROBE && probe != 0;
         search(probing);
         int needCmds = Math.max(solid.n + cut.n + hidden.n, water.n + folded.n);
         if (needCmds > room) {
@@ -1244,8 +1242,7 @@ public final class TerrainRenderer implements MeshPacket.Store {
         boolean depth = OpenGlOnVulkan.mask == 0
                 && OpenGlOnVulkan.test
                 && OpenGlOnVulkan.writeDepth
-                && OpenGlOnVulkan.compare == 515
-                && !(VulkanDevice.PROFILE && FrameStats.without("layers"));
+                && OpenGlOnVulkan.compare == 515;
         if (OpenGlOnVulkan.pipe.ground(depth ? FOLDED : WATER, camera)) return 1;
         VisibleSections.MAIN.settle();
         return OpenGlOnVulkan.ground.plain(1, camera);

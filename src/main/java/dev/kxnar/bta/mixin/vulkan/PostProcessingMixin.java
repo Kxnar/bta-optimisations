@@ -1,26 +1,22 @@
 package dev.kxnar.bta.mixin.vulkan;
 
-import static net.minecraft.client.render.shader.framebuffer.FrameBuffer.AttachmentType.*;
-
 import dev.kxnar.bta.vulkan.ColourGrade;
-import dev.kxnar.bta.vulkan.FrameStats;
-import dev.kxnar.bta.vulkan.GameFrame;
 import dev.kxnar.bta.vulkan.GammaCurve;
 import dev.kxnar.bta.vulkan.OpenGlOnVulkan;
+import dev.kxnar.bta.vulkan.PictureComparison;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.modelviewer.ScreenModelViewer;
 import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.LightmapHelper;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.client.render.renderer.State;
-import net.minecraft.client.render.shader.PhotoModeRenderer;
 import net.minecraft.client.render.shader.Shader;
-import net.minecraft.client.render.shader.ShaderHelper;
 import net.minecraft.client.render.shader.ShadersRenderer;
 import net.minecraft.client.render.shader.framebuffer.FrameBuffer;
 import net.minecraft.core.block.Blocks;
 import net.minecraft.core.enums.HumanArmorShape;
 import net.minecraft.core.world.weather.Weathers;
+import org.lwjgl.opengl.GL41;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -29,8 +25,18 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Frame targets are still owned by the live pack. Resolve the current
- * attachments every pass, including after resize, MSAA and shader reload. */
+/**
+ * Draws straight to the window when BTA's passes over the whole picture have nothing to do.
+ *
+ * <p>BTA draws the world into a framebuffer. A first pass takes it from there into a second framebuffer, with colour
+ * correction and effects, and the interface is drawn on top. A last pass brings that to the window, with gamma and
+ * colour blindness correction. With the usual settings, both only copy. Then draws to these framebuffers are
+ * redirected to the window's image and the passes are left out.
+ *
+ * <p>With colours=fast that also happens when there is only colour correction and gamma. The shaders that draw the
+ * world and the interface then do both, see {@link ColourGrade} and {@link GammaCurve}. BTA stores bytes after each
+ * pass, so rounding only once can end up a step or two away from its colours.
+ */
 @Mixin(value = ShadersRenderer.class, remap = false)
 abstract class PostProcessingMixin {
     @Shadow
@@ -44,196 +50,122 @@ abstract class PostProcessingMixin {
     @Shadow
     public int fbWidth, fbHeight, renderWidth, renderHeight;
 
-    @Shadow
-    public abstract void setupFramebuffer();
-
     @Unique
-    private boolean opt$supported() {
-        var type = ((Object) this).getClass();
-        return type == ShadersRenderer.class || type == PhotoModeRenderer.class;
+    private static final boolean opt$fastColours = "fast".equals(System.getProperty("btaopt.colours"));
+
+    /** Whether this frame leaves out the pass over the world, and the last one. Settings can change at any time. */
+    @Unique
+    private boolean opt$withoutWorldPass, opt$withoutLastPass;
+
+    @Inject(
+            method = "beginRenderGame",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/client/render/shader/ShadersRenderer;setupFramebuffer()V",
+                            shift = At.Shift.AFTER),
+            allow = 1)
+    private void opt$beginGame(float partialTick, CallbackInfo ci) {
+        opt$withoutLastPass = opt$canLeaveOutLastPass();
+        // The framebuffer's depth stays in use, as the window has none of the right kind and size.
+        if (opt$withoutLastPass) OpenGlOnVulkan.redirectGame(gameFrameBuffer.getId());
     }
 
-    // For comparison with BTA's own passes.
-    @Unique
-    private static final boolean opt$pairs = Boolean.getBoolean("btaopt.audit") || Boolean.getBoolean("btaopt.pairs");
-
-    @Unique
-    private static boolean opt$passes() {
-        return opt$pairs && Boolean.getBoolean("btaopt.passes");
+    @Inject(
+            method = "beginRenderWorld",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target = "Lnet/minecraft/client/render/shader/ShadersRenderer;setupFramebuffer()V",
+                            shift = At.Shift.AFTER),
+            allow = 1)
+    private void opt$beginWorld(float partialTick, CallbackInfo ci) {
+        opt$withoutWorldPass = opt$canLeaveOutWorldPass();
+        if (!opt$withoutWorldPass) return;
+        OpenGlOnVulkan.redirectWorld(worldFrameBuffer.getId(), gameFrameBuffer.getId());
+        ColourGrade.begin(mc.ppm.lerped, opt$seesRed());
     }
 
-    // BTA stores bytes after the world, after its colour correction and after
-    // gamma. Doing all three in the shaders that draw saves passes, but rounds
-    // less often and so ends up a step or two away from its colours.
-    @Unique
-    private static final boolean opt$merges = "fast".equals(System.getProperty("btaopt.colours"));
-
-    @Unique
-    private static boolean opt$merged() {
-        return opt$merges != FrameStats.other("colours");
-    }
-
-    // Without gamma or colour blindness correction BTA's last pass copies the
-    // game's image to the window. Draw to the window in the first place then.
-    // Curve does the same with gamma.
-    // Settings can change at any time, so this holds for one whole frame.
-    @Unique
-    private boolean opt$last;
-
-    @Unique
-    private void opt$destination() {
-        if (opt$last) {
-            gameFrameBuffer.bind();
-            // The window has no depth buffer of the right kind and size of its own.
-            OpenGlOnVulkan.redirectGame(gameFrameBuffer.getId());
-        } else if (finalShader.isEnabled()) gameFrameBuffer.bind();
-        else gameFrameBuffer.unbind();
-    }
-
-    @Inject(method = "beginRenderGame", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$game(float partialTick, CallbackInfo ci) {
-        if (!opt$supported()) return;
+    @Inject(method = "endRenderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$endWorld(float partialTick, CallbackInfo ci) {
+        if (!opt$withoutWorldPass) return;
         ci.cancel();
-        setupFramebuffer();
-        opt$last = !opt$passes()
-                && OpenGlOnVulkan.window(fbWidth, fbHeight)
-                && mc.currentWorld != null
-                && !mc.skipRenderWorld
-                && ((Object) this).getClass() == ShadersRenderer.class
-                && OpenGlOnVulkan.copies(finalShader.id())
-                && GameSettings.COLORBLINDNESS_FIX.value.ordinal() == 0
-                && (GameSettings.GAMMA.value == .5f
-                        || opt$merged() && GammaCurve.begin(GameSettings.GAMMA.value, opt$simple()));
-        opt$destination();
-        OpenGlOnVulkan.useProgram(0);
-        OpenGlOnVulkan.viewport(0, 0, fbWidth, fbHeight);
+        ColourGrade.end();
+        OpenGlOnVulkan.redirectWorld(-1, 0);
+        gameFrameBuffer.bind();
+        if (opt$withoutLastPass) {
+            // Going on with the world's depth buffer saves a change of targets. The interface expects an empty one.
+            OpenGlOnVulkan.shareDepth(worldFrameBuffer.getId());
+            GLRenderer.setDepthMask(true);
+            OpenGlOnVulkan.clear(GL41.GL_DEPTH_BUFFER_BIT);
+        }
+        opt$leaveStateOfPass();
+        LightmapHelper.instance.enableLightmapRendering();
     }
 
-    // Menus and rain draw many translucent faces on top of each other.
-    @Unique
-    private boolean opt$simple() {
-        var weather = mc.currentWorld.getCurrentWeather();
-        return mc.currentScreen == null && (weather == null || weather == Weathers.OVERWORLD_CLEAR);
-    }
-
-    @Inject(method = "beginRenderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$world(float partialTick, CallbackInfo ci) {
-        if (!opt$supported()) return;
+    @Inject(method = "endRenderGame", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$endGame(float partialTick, CallbackInfo ci) {
+        GammaCurve.end();
+        if (!opt$withoutLastPass) return;
         ci.cancel();
-        setupFramebuffer();
-        worldFrameBuffer.bind();
-        opt$corrected = opt$correct();
-        if (opt$corrected) {
-            OpenGlOnVulkan.redirectWorld(worldFrameBuffer.getId(), gameFrameBuffer.getId());
-            ColourGrade.begin(mc.ppm.lerped, opt$red());
-        }
-        OpenGlOnVulkan.viewport(0, 0, renderWidth, renderHeight);
-        OpenGlOnVulkan.useProgram(0);
+        OpenGlOnVulkan.redirectGame(-1);
+        gameFrameBuffer.unbind();
+        opt$leaveStateOfPass();
     }
 
+    /** As it is after BTA has drawn a rectangle over the whole picture. */
     @Unique
-    private boolean opt$corrected;
-
-    @Unique
-    private boolean opt$red() {
-        var helmet = mc.thePlayer.getItemInArmorSlot(HumanArmorShape.HEAD);
-        return helmet != null && helmet.itemID == Blocks.PUMPKIN_REDSTONE.id();
-    }
-
-    // The world's own pass only corrects colours unless one of these effects is on.
-    @Unique
-    private boolean opt$correct() {
-        return !opt$passes()
-                && ((Object) this).getClass() == ShadersRenderer.class
-                && OpenGlOnVulkan.window(renderWidth, renderHeight)
-                && renderWidth == fbWidth
-                && renderHeight == fbHeight
-                && OpenGlOnVulkan.corrects(postShader.id())
-                && !GameSettings.FXAA.value
-                && GameSettings.BLOOM.value == 0
-                && mc.thePlayer != null
-                && !(mc.currentScreen instanceof ScreenModelViewer)
-                // Less than a hundredth of a pixel, or nothing at all.
-                && (GameSettings.HEAT_HAZE.value == 0
-                        || mc.ppm.lerped.heatHaze < (opt$merged() ? .01f : Float.MIN_VALUE))
-                && (opt$merged() || ColourGrade.nothing(mc.ppm.lerped, opt$red()));
-    }
-
-    @Unique
-    private void opt$resolve(FrameBuffer input, Shader shader, float partialTick, boolean world) {
-        input.blit();
-        var output = input.getOutputBuffer();
-        if (shader.isEnabled()) {
-            shader.bind();
-            OpenGlOnVulkan.activeTexture(33984);
-            output.getAttachment(COLOR).bindForOutput();
-            shader.uniformInt("colortex0", 0);
-            if (world) {
-                OpenGlOnVulkan.activeTexture(33985);
-                output.getAttachment(DEPTH).bindForOutput();
-                shader.uniformInt("depthtex0", 1);
-                OpenGlOnVulkan.activeTexture(33984);
-                mc.ppm.enabled = true;
-            }
-            try {
-                ShaderHelper.setUniforms(mc, shader, partialTick);
-            } finally {
-                if (world) mc.ppm.enabled = false;
-            }
-        } else {
-            OpenGlOnVulkan.useProgram(0);
-            output.getAttachment(COLOR).bindForOutput();
-        }
-        if (world) opt$destination();
+    private void opt$leaveStateOfPass() {
         OpenGlOnVulkan.viewport(0, 0, fbWidth, fbHeight);
-        ShaderHelper.drawFullscreenRect();
-        if (world) LightmapHelper.instance.enableLightmapRendering();
-        OpenGlOnVulkan.useProgram(0);
-    }
-
-    // What drawing a fullscreen rectangle leaves behind.
-    @Unique
-    private static void opt$plain() {
         GLRenderer.disableState(State.BLEND);
         GLRenderer.disableState(State.DEPTH_TEST);
         GLRenderer.disableState(State.CULL_FACE);
         GLRenderer.disableState(State.SCISSOR_TEST);
+        OpenGlOnVulkan.useProgram(0);
     }
 
-    @Inject(method = "endRenderWorld", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$post(float partialTick, CallbackInfo ci) {
-        if (!opt$supported()) return;
-        ci.cancel();
-        if (opt$corrected) {
-            ColourGrade.end();
-            OpenGlOnVulkan.redirectWorld(-1, 0);
-            opt$destination();
-            if (opt$last) {
-                // Both are as large as the window. The interface expects an empty one.
-                OpenGlOnVulkan.shareDepth(worldFrameBuffer.getId());
-                GLRenderer.setDepthMask(true);
-                OpenGlOnVulkan.clear(256);
-            }
-            OpenGlOnVulkan.viewport(0, 0, fbWidth, fbHeight);
-            opt$plain();
-            LightmapHelper.instance.enableLightmapRendering();
-            OpenGlOnVulkan.useProgram(0);
-        } else opt$resolve(worldFrameBuffer, postShader, partialTick, true);
-        GameFrame.composites++;
+    @Unique
+    private boolean opt$canLeaveOutLastPass() {
+        if (!opt$isOrdinaryFrame() || !OpenGlOnVulkan.isLastPassOfBta(finalShader.id())) return false;
+        if (mc.currentWorld == null || mc.skipRenderWorld || GameSettings.COLORBLINDNESS_FIX.value.ordinal() != 0)
+            return false;
+        // The setting's middle leaves colours as they are.
+        if (GameSettings.GAMMA.value == .5f) return true;
+        return opt$fastColours && GammaCurve.begin(GameSettings.GAMMA.value, opt$hasFewTranslucentFaces());
     }
 
-    @Inject(method = "endRenderGame", at = @At("HEAD"), cancellable = true, allow = 1)
-    private void opt$final(float partialTick, CallbackInfo ci) {
-        if (!opt$supported()) return;
-        ci.cancel();
-        GammaCurve.end();
-        if (opt$last) {
-            OpenGlOnVulkan.redirectGame(-1);
-            gameFrameBuffer.unbind();
-            OpenGlOnVulkan.viewport(0, 0, fbWidth, fbHeight);
-            opt$plain();
-            OpenGlOnVulkan.useProgram(0);
-        } else opt$resolve(gameFrameBuffer, finalShader, partialTick, false);
-        GameFrame.finals++;
+    @Unique
+    private boolean opt$canLeaveOutWorldPass() {
+        if (!opt$isOrdinaryFrame() || !OpenGlOnVulkan.isWorldPassOfBta(postShader.id())) return false;
+        if (renderWidth != fbWidth || renderHeight != fbHeight) return false;
+        if (GameSettings.FXAA.value || GameSettings.BLOOM.value != 0) return false;
+        if (mc.thePlayer == null || mc.currentScreen instanceof ScreenModelViewer) return false;
+        if (GameSettings.HEAT_HAZE.value != 0) {
+            float haze = mc.ppm.lerped.heatHaze;
+            // The larger limit is less than a hundredth of a pixel.
+            if (opt$fastColours ? haze >= .01f : haze > 0) return false;
+        }
+        return opt$fastColours || ColourGrade.nothing(mc.ppm.lerped, opt$seesRed());
+    }
+
+    /** Neither photo mode, nor scaled to the window, nor a frame that is to be drawn in BTA's way for comparison. */
+    @Unique
+    private boolean opt$isOrdinaryFrame() {
+        return ((Object) this).getClass() == ShadersRenderer.class
+                && OpenGlOnVulkan.isWindowSize(fbWidth, fbHeight)
+                && !PictureComparison.withoutShortcuts();
+    }
+
+    /** Menus and rain draw many of them on top of each other. */
+    @Unique
+    private boolean opt$hasFewTranslucentFaces() {
+        var weather = mc.currentWorld.getCurrentWeather();
+        return mc.currentScreen == null && (weather == null || weather == Weathers.OVERWORLD_CLEAR);
+    }
+
+    @Unique
+    private boolean opt$seesRed() {
+        var helmet = mc.thePlayer.getItemInArmorSlot(HumanArmorShape.HEAD);
+        return helmet != null && helmet.itemID == Blocks.PUMPKIN_REDSTONE.id();
     }
 }

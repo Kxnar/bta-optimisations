@@ -3,7 +3,6 @@ package dev.kxnar.bta.vulkan;
 import static java.lang.Math.floor;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
-import dev.kxnar.bta.mesh.RendererChoice;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -102,7 +101,7 @@ final class TerrainShaders {
      * @return false if BTA's own shader has to be used
      */
     static boolean fill(ShaderProgram program, ShaderProgram g, int height, Vector3d camera) {
-        if (RendererChoice.AUDIT && Boolean.getBoolean("btaopt.passes")) return false;
+        if (PictureComparison.withoutShortcuts()) return false;
         Matrix4fc proj = GLRenderer.projectionM4f();
         // Distance follows from the pixel and w only in an ordinary perspective.
         if (proj.m23() != -1

@@ -90,7 +90,6 @@ final class PipelineBuilder {
     private static long module(MemoryStack stack, ShaderProgram program, PipelineState state, int stage) {
         if (stage == VERTEX && state.pullsVertices()) return program.pulled;
         if (stage == FRAGMENT && readsImage(state)) return program.reading(stack);
-        if (stage == FRAGMENT && state.neutralPost()) return program.neutral.module;
         return program.modules[stage];
     }
 

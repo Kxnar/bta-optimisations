@@ -28,7 +28,6 @@ import static org.lwjgl.vulkan.VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
  * @param vertexOffsets for attributes that share the buffer of the location before them, where they are in a vertex.
  *     0 starts a new buffer.
  * @param pullsVertices the vertex shader reads a storage buffer by itself, and there are no vertex attributes
- * @param neutralPost uses the shader from {@link NeutralPostShaders}
  * @param features what the fragment shader does. See {@link ShaderFeatures}.
  * @param onlyBackground draws only where nothing has been drawn yet
  */
@@ -47,7 +46,6 @@ public record PipelineState(
         long vertexFormats,
         long vertexStrides,
         boolean pullsVertices,
-        boolean neutralPost,
         long vertexOffsets,
         int features,
         boolean onlyBackground) {
@@ -90,7 +88,6 @@ public record PipelineState(
                 vertexFormats,
                 vertexStrides,
                 pullsVertices,
-                neutralPost,
                 vertexOffsets,
                 features | more,
                 onlyBackground);
@@ -220,7 +217,6 @@ public record PipelineState(
                     vertexFormats,
                     vertexStrides,
                     pullsVertices,
-                    false,
                     vertexOffsets,
                     features,
                     onlyBackground);

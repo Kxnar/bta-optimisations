@@ -30,6 +30,10 @@ public final class ShaderProgram {
             Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec4\\s+aColor;");
     private static final Pattern PLACE =
             Pattern.compile("layout\\s*\\(location\\s*=\\s*(\\d+)\\)\\s+in\\s+vec2\\s+aUV;");
+    /** Digests of BTA's own fragment shaders. */
+    private static final String GAMMA_PASS = "cea39ca3fa23f91b5abd3ac14fa6ce4a3dc05895eb0f3ed5cc28c7583b6d0959",
+            COLOUR_PASS = "b11307753918356349a748cb44c067db13230847efeabf7e2ef8a35fd7d8e967";
+
     static final String[] BLOCKS = {"Matrices", "FogState", "Bones"};
     static long compiler, options;
     final ArrayList<Stage> stages = new ArrayList<>();
@@ -37,7 +41,9 @@ public final class ShaderProgram {
     /** The vertex stage that reads terrain packets, in programs with terrain vertices. */
     long pulled;
 
-    NeutralPostShaders neutral;
+    /** Whether this is BTA's own last pass, or its pass that corrects the colours of the world. */
+    boolean gammaPass, colourPass;
+
     /** The fragment stage, and the variant for {@link GammaCurve#READ}. */
     String pixels;
 
@@ -216,7 +222,9 @@ public final class ShaderProgram {
                                 : slot == 1 ? shaderc_fragment_shader : shaderc_geometry_shader,
                         "bta");
                 if (slot == 1) {
-                    neutral = NeutralPostShaders.link(stack, this, stage.text, header + src);
+                    String digest = TerrainShaders.digest(stage.text);
+                    gammaPass = digest.equals(GAMMA_PASS);
+                    colourPass = digest.equals(COLOUR_PASS);
                     alpha = GammaCurve.alpha(stage.text);
                     if (src.contains("void btaFinish()")) pixels = header + src;
                 }
@@ -272,7 +280,6 @@ public final class ShaderProgram {
     void release() {
         if (ground != null) ground.release();
         if (reading != 0) vkDestroyShaderModule(gpu.dev, reading, null);
-        if (neutral != null) vkDestroyShaderModule(gpu.dev, neutral.module, null);
         if (pulled != 0) vkDestroyShaderModule(gpu.dev, pulled, null);
         for (long module : modules) if (module != 0) vkDestroyShaderModule(gpu.dev, module, null);
     }

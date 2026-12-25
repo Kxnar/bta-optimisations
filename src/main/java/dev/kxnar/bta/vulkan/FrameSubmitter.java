@@ -18,15 +18,12 @@ import org.lwjgl.vulkan.VkQueue;
  * The next window update must collect the receipt. No extra frame in flight.
  */
 public final class FrameSubmitter {
-    static final boolean ACTIVE = Swapchain.DIRECT
-            && !Boolean.getBoolean("btaopt.disable.frameFlight")
-            && !Boolean.getBoolean("btaopt.earlyPresent");
-    private static final boolean ALWAYS = Boolean.getBoolean("btaopt.alwaysFrameFlight");
+    static final boolean ACTIVE = Swapchain.DIRECT && !Boolean.getBoolean("btaopt.disable.frameFlight");
 
     // A short idle update provides little overlap. Avoid a worker wake
     // immediately followed by a wait unless a tick or lighting pass is due.
     public static boolean useful(Minecraft minecraft) {
-        if (!ACTIVE || ALWAYS) return true;
+        if (!ACTIVE) return false;
         // Without long ticks the next frame is begun at once, and would only wait for the worker.
         if (TickSlicer.enabled() && !minecraft.isMultiplayerWorld()) return false;
         return minecraft.timer.partialTicks >= 0.94f
@@ -123,8 +120,6 @@ public final class FrameSubmitter {
         if (PROFILE) {
             gpu.submitNs += submit;
             gpu.presentNs += present;
-            if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) FrameStats.presented(returned);
-            FrameStats.finish();
         }
         delivered++;
         return result;
