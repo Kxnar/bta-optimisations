@@ -10,7 +10,7 @@ import net.minecraft.core.util.debug.Debug;
  * A tick runs on a thread of its own, but never at the same time as the game thread. The two take turns:
  * the game thread hands over its turn in {@link #runSlice} and sleeps, and the tick gives it back at the next
  * {@link #yieldPoint} once its time is up. To the rest of the game, both are the game thread, see
- * {@link #logicalThread}. BTA's code calls {@link #yieldPoint} from the places listed in PausesMixin.
+ * {@link #logicalThread}. BTA's code calls {@link #yieldPoint} from the places listed in TickPausesMixin.
  *
  * {@link TickBacklog} decides when ticks begin, and {@link LateTickView} what to show of the world while one
  * is under way.

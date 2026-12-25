@@ -31,7 +31,8 @@ class StaticFieldRewriterTest {
         for (var method : PerThreadState.class.getDeclaredMethods())
             replacements.add(method.getName() + Type.getMethodDescriptor(method));
         for (String part : List.of("World", "Meshes"))
-            for (String target : ModCompatibility.targets(read("dev/kxnar/bta/mixin/worldgen/StaticsMixin$" + part))) {
+            for (String target :
+                    ModCompatibility.targets(read("dev/kxnar/bta/mixin/worldgen/StaticFieldsMixin$" + part))) {
                 ClassNode node = read(target);
                 assertTrue(StaticFieldRewriter.rewrite(node) > 0, target + " has nothing to replace");
                 for (var method : node.methods)

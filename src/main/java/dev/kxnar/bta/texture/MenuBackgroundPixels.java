@@ -14,7 +14,7 @@ import javax.imageio.ImageIO;
 import org.lwjgl.opengl.GL41;
 
 /**
- * Zero-copy RGBA bridge between BackgroundMixin and MenuBgMixin so 1024x512 menu
+ * Zero-copy RGBA bridge between MenuBackgroundImageMixin and MenuBackgroundUploadMixin so 1024x512 menu
  * backgrounds go straight from memory/disk cache or STB native RGBA to glTexImage2D
  * without BufferedImage allocation, ARGB<->RGBA conversion, or synchronous disk writes.
  */

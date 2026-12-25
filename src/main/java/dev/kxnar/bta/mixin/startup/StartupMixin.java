@@ -9,10 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/**
- * Starts pure read-only local disk cache preloads at the beginning of
- * Minecraft.startGame() and shuts down the preload executor on return.
- */
+/** Work that can be done in the background while the game starts, and before the player opens a world. */
 @Mixin(value = Minecraft.class, remap = false)
 abstract class StartupMixin {
     @Inject(method = "startGame", at = @At("HEAD"), allow = 1)

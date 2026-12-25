@@ -8,6 +8,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/** Another font has other widths. */
 @Mixin(
         value = {FontFile.class, FontMonospace.class},
         remap = false)

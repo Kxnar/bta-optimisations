@@ -18,6 +18,10 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
+/**
+ * The surface of water and lava. For each block BTA works out the height of the four corners twice, and the light
+ * of the same neighbours up to four times. {@link FluidCornerCache} remembers them for one block.
+ */
 @Mixin(value = BlockModelFluid.class, remap = false)
 abstract class FluidModelMixin {
     @Redirect(

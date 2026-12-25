@@ -17,16 +17,22 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
+/**
+ * Light and solidity of the blocks around a face, as {@code LightingCache} asks for them. While we build a
+ * section, {@link SectionQuadBuilder} has them in arrays.
+ */
 @Mixin(value = LightingCache.class, remap = false)
 abstract class ModelLightMixin {
     @Unique
-    private static final boolean opt$verifyModelLight = Boolean.getBoolean("btaopt.audit");
+    private static final boolean opt$audit = Boolean.getBoolean("btaopt.audit");
 
     @Unique
     private static int opt$combinedLights;
 
-    // A single section lookup can answer the light and interior-surface
-    // questions together. Keep BTA's full six-neighbour rule on a positive.
+    /**
+     * BTA looks at the block to see if it takes its light from its neighbours, as stairs do, and then looks up
+     * the light. For all other blocks both can be read from the section at once.
+     */
     @Redirect(
             method = "getLightIndex",
             at =
@@ -35,13 +41,13 @@ abstract class ModelLightMixin {
                             target =
                                     "Lnet/minecraft/core/world/WorldSource;getLightIndex(Lnet/minecraft/core/world/pos/TilePosc;I)B"),
             allow = 1)
-    private byte opt$combined(WorldSource world, TilePosc pos, int emission) {
+    private byte opt$light(WorldSource world, TilePosc pos, int emission) {
         SectionQuadBuilder builder = SectionQuadBuilder.current();
         if (builder != null) {
-            int fast = builder.lightIndex(world, pos, emission);
-            if (fast != Integer.MIN_VALUE) {
-                byte result = (byte) fast;
-                if (opt$verifyModelLight && result != world.getLightIndex(pos, emission))
+            int known = builder.lightIndex(world, pos, emission);
+            if (known != Integer.MIN_VALUE) {
+                byte result = (byte) known;
+                if (opt$audit && result != world.getLightIndex(pos, emission))
                     throw new AssertionError("mixed model light");
                 return result;
             }
@@ -60,7 +66,7 @@ abstract class ModelLightMixin {
                     if (!Blocks.getBlock(id).isLitInteriorSurface) {
                         byte light = part.lightData == null ? 0 : part.lightData[i];
                         byte result = LightIndexHelper.max(light, (byte) emission);
-                        if (opt$verifyModelLight) {
+                        if (opt$audit) {
                             if (result != world.getLightIndex(pos, emission)) throw new AssertionError("model light");
                             if (++opt$combinedLights == 10000) System.out.println("AUDIT combined model lights=10000");
                         }
@@ -71,6 +77,8 @@ abstract class ModelLightMixin {
         }
         return world.getLightIndex(pos, emission);
     }
+
+    // The next two only ask the block whether it is solid, so any block that is as solid will do.
 
     @Redirect(
             method = "getOpacity",
@@ -83,12 +91,12 @@ abstract class ModelLightMixin {
     private Block<?> opt$opacityBlock(WorldSource world, TilePosc pos) {
         SectionQuadBuilder builder = SectionQuadBuilder.current();
         if (builder != null) {
-            int fast = builder.solidAt(world, pos);
-            if (fast >= 0) {
-                Block<?> proxy = fast == 0 ? Blocks.AIR : Blocks.STONE;
-                if (opt$verifyModelLight
-                        && proxy.solid() != world.getBlockType(pos).solid()) throw new AssertionError("mixed opacity");
-                return proxy;
+            int known = builder.solidAt(world, pos);
+            if (known >= 0) {
+                Block<?> like = known == 0 ? Blocks.AIR : Blocks.STONE;
+                if (opt$audit && like.solid() != world.getBlockType(pos).solid())
+                    throw new AssertionError("mixed opacity");
+                return like;
             }
         }
         return world.getBlockType(pos);
@@ -105,14 +113,14 @@ abstract class ModelLightMixin {
     private Block<?> opt$brightnessBlock(WorldSource world, TilePosc pos) {
         SectionQuadBuilder builder = SectionQuadBuilder.current();
         if (builder != null) {
-            int fast = builder.solidAt(world, pos);
-            if (fast >= 0) {
-                Block<?> proxy = fast == 0 ? Blocks.AIR : Blocks.STONE;
-                if (opt$verifyModelLight
-                        && proxy.getAmbientOcclusionStrength(world, pos)
+            int known = builder.solidAt(world, pos);
+            if (known >= 0) {
+                Block<?> like = known == 0 ? Blocks.AIR : Blocks.STONE;
+                if (opt$audit
+                        && like.getAmbientOcclusionStrength(world, pos)
                                 != world.getBlockType(pos).getAmbientOcclusionStrength(world, pos))
                     throw new AssertionError("mixed brightness");
-                return proxy;
+                return like;
             }
         }
         return world.getBlockType(pos);

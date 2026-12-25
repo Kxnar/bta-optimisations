@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+/** Reads and writes arrays of numbers as a whole ({@link NbtArrayCodec}), not number by number. */
 @Mixin(
         value = {ShortArrayTag.class, DoubleArrayTag.class},
         remap = false)

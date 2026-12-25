@@ -28,12 +28,12 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  *   <li>The settings, and {@code btaopt.disable.NAME} for a single patch.
  * </ol>
  *
- * Patches are known by the name of their class without its package, as in {@code TickMixin} or
- * {@code PausesMixin$Worlds}. {@link PatchGroups} says which of them only work together.
+ * Patches are known by the name of their class without its package, as in {@code RandomTicksMixin} or
+ * {@code TickPausesMixin$Ticks}. {@link PatchGroups} says which of them only work together.
  */
 public final class PatchSelector implements IMixinConfigPlugin {
     private static final String MIXIN_FOLDER = "dev/kxnar/bta/mixin/";
-    /** An entry of btaopt.mixins.json, such as "world.TickMixin" or "pacing.PausesMixin$Worlds". */
+    /** An entry of btaopt.mixins.json, such as "world.RandomTicksMixin" or "pacing.TickPausesMixin$Ticks". */
     private static final Pattern MIXIN_ENTRY = Pattern.compile("\"(\\w+\\.\\w+Mixin(?:\\$\\w+)?)\"");
 
     /** Whether this is the BTA we know. If not, no patch applies. */
@@ -92,15 +92,15 @@ public final class PatchSelector implements IMixinConfigPlugin {
     /** Changes that Mixin has no annotation for. */
     @Override
     public void preApply(String target, ClassNode node, String mixin, IMixinInfo info) {
-        if (mixin.contains(".StaticsMixin$")) {
+        if (mixin.contains(".StaticFieldsMixin$")) {
             if (StaticFieldRewriter.rewrite(node) == 0) throw new IllegalStateException("No static state in " + target);
-        } else if (mixin.endsWith(".CodecMixin")) PacketBufferRewriter.rewrite(node);
+        } else if (mixin.endsWith(".VorbisDecoderMixin")) PacketBufferRewriter.rewrite(node);
     }
 
     @Override
     public void postApply(String target, ClassNode node, String mixin, IMixinInfo info) {
-        if (mixin.endsWith(".VulkanClient")) OpenGlCallRewriter.lower(node);
-        else if (mixin.endsWith(".GlBridge")) OpenGlCallRewriter.bridge(node);
+        if (mixin.endsWith(".ClientOpenGlMixin")) OpenGlCallRewriter.lower(node);
+        else if (mixin.endsWith(".OtherModsOpenGlMixin")) OpenGlCallRewriter.bridge(node);
     }
 
     @Override
@@ -134,7 +134,7 @@ public final class PatchSelector implements IMixinConfigPlugin {
         disableIncompleteGroups();
 
         String sceneMod = sceneConflict(mods);
-        if (sceneMod != null) disable("FrameScene", "the mod " + sceneMod + " adds to the scene");
+        if (sceneMod != null) disable("SceneMixin", "the mod " + sceneMod + " adds to the scene");
         if (noVulkan == null) noVulkan = vulkanConflict(mods, ourMeshes);
         useVulkan = noVulkan == null;
 
