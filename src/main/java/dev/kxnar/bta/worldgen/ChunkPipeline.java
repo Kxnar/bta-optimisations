@@ -227,7 +227,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
             runningJobs--;
             if (job == ColumnJob.SAVE) isSaving = false;
             if (urgent != null || isPaused || isClosed) jobEnded.signalAll();
-            if (isAbandoned && runningJobs == 0) forget();
+            if (isAbandoned && runningJobs == 0) forget(true);
         } finally {
             lock.unlock();
         }
@@ -722,25 +722,26 @@ public final class ChunkPipeline implements WorkerPool.Source {
         lock.lock();
         try {
             isClosed = isAbandoned = true;
-            if (runningJobs == 0) forget();
+            if (runningJobs == 0) forget(true);
         } finally {
             lock.unlock();
         }
     }
 
     /** Drops every column without saving. BTA does this when it leaves a world, before it closes it. */
-    public void forget() {
+    public void forget(boolean recycleChunks) {
         lock.lock();
         try {
             boolean wasPaused = isPaused;
             isPaused = true;
             awaitRunningJobs();
-            ChunkMemoryPool.retireAll(graph.all());
+            if (recycleChunks) ChunkMemoryPool.retireAll(graph.all());
             if (caves != null) {
                 caves.release();
                 caves = null;
             }
             graph.clear();
+            retired.clear();
             recycler.clear();
             pruneQueue.clear();
             isPaused = wasPaused;

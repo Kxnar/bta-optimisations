@@ -398,21 +398,30 @@ public final class ChunkMemoryPool {
     private static boolean collectWhenOpening;
     private static final WorkerPool.Source FILLER = (worker, kind) -> kind == WorkerPool.IDLE && fillSome();
 
-    private static boolean noWorldOpen = true;
+    /** A portal opens the destination before closing its predecessor. Don't keep the world itself alive here. */
+    static final class Session {}
 
-    public static synchronized void worldClosed() {
-        noWorldOpen = true;
-        startFilling();
+    private static Session current;
+
+    static synchronized boolean isCurrent(Session session) {
+        return current == session;
+    }
+
+    /** Whether the player has left the last open world for the title screen. */
+    static synchronized boolean worldClosed(Session session) {
+        if (current != session) return false;
+        current = null;
+        return true;
     }
 
     /** Lets idle workers fill the pool until a world opens. */
     public static synchronized void startFilling() {
-        if (!OFF && noWorldOpen) WorkerPool.join(FILLER);
+        if (!OFF && current == null) WorkerPool.join(FILLER);
     }
 
     /** Makes up to a megabyte of each kind. Returns false once there is enough of everything. */
     private static synchronized boolean fillSome() {
-        if (!noWorldOpen) return false;
+        if (current != null) return false;
         columns = columnsFor(GameSettings.RENDER_DISTANCE.value);
         boolean more = false;
         for (var list : FREE_LISTS) {
@@ -436,9 +445,9 @@ public final class ChunkMemoryPool {
     }
 
     /** To be called behind the loading screen, because it can take a tenth of a second. */
-    public static synchronized void worldOpening() {
+    static synchronized Session worldOpening() {
         WorkerPool.leave(FILLER);
-        noWorldOpen = false;
+        current = new Session();
         for (var list : FREE_LISTS)
             synchronized (list) {
                 list.inUse = 0;
@@ -446,6 +455,7 @@ public final class ChunkMemoryPool {
         // Java moves the new objects to where they stay for good now, and not while somebody is playing.
         if (collectWhenOpening) System.gc();
         collectWhenOpening = false;
+        return current;
     }
 
     public static void renderDistanceChanged(int distance) {

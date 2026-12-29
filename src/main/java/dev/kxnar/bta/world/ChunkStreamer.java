@@ -59,6 +59,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     }
 
     private final Thread gameThread = Thread.currentThread();
+    private final ChunkMemoryPool.Session poolSession;
     private final ChunkPipeline pipeline;
     private final UnloadedContents unloaded;
     private boolean worldEnded;
@@ -93,7 +94,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         super(world, storage, generator);
         WarmUpWorld.end();
         ClassPreloader.end();
-        ChunkMemoryPool.worldOpening();
+        poolSession = ChunkMemoryPool.worldOpening();
         pipeline = new ChunkPipeline(world, storage, SharedLightPages.sunlit());
         unloaded = new UnloadedContents(world);
         WorkerLimit.useAllWorkers();
@@ -472,7 +473,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         nearbyCount = loadedCount = 0;
         sortedPositions = null;
         forgetLast();
-        pipeline.forget();
+        // In a portal the next world needs memory before the old frame ends and its chunks can be reused.
+        pipeline.forget(ChunkMemoryPool.isCurrent(poolSession));
     }
 
     @Override
@@ -482,7 +484,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         super.close();
         pipeline.close();
         if (TRACE) printStats();
-        ChunkMemoryPool.worldClosed();
+        if (ChunkMemoryPool.worldClosed(poolSession)) ChunkMemoryPool.startFilling();
     }
 
     private void printStats() {
