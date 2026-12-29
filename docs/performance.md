@@ -123,6 +123,46 @@ Runs of the same build differ by up to 5%, so only the loading times are a real 
 | 60 furnaces | 0.26 ms | 0.04 ms |
 | 60 blast furnaces | 0.49 ms | 0.09 ms |
 
+## Windows Vulkan, 29 December 2026
+
+On an RTX 2080 Super, the visibility shader was updating draw lists in system memory. Keeping those small buffers in video memory reduced the GPU time for terrain from 1.073 to 0.118 ms per frame in a separate 12-chunk profile. Visibility tests stayed on. The game also clears a column's visibility data in one operation when the grid moves.
+
+These runs compare `4d0dddd` with both changes on an i9-10900K, NVIDIA driver 610.74 and Java 17.0.15. Each used a fresh world, seed 12345, a 2 GB heap, uncapped 1920 × 1080 Vulkan on a private Windows desktop and the default quality settings. The baseline and renderer-only runs were interleaved. The combined build ran afterwards. FPS and 1% lows are medians of three runs per build. The last column counts all frames longer than 16.67 ms across those runs.
+
+| Chunks | Phase | FPS before → after | 1% low before → after | Long frames before → after |
+|---:|---|---:|---:|---:|
+| 12 | Turning | 853 → 3,169 | 316 → 1,321 | 0 → 1 |
+| 12 | Flying | 915 → 2,801 | 307 → 882 | 0 → 0 |
+| 12 | Holding forward | 955 → 3,209 | 373 → 1,062 | 0 → 0 |
+| 12 | New world | 246 → 239 | 57 → 65 | 2 → 0 |
+| 12 | Teleport | 692 → 951 | 158 → 199 | 1 → 0 |
+| 24 | Turning | 806 → 1,648 | 224 → 832 | 8 → 0 |
+| 24 | Flying | 775 → 1,431 | 243 → 441 | 3 → 3 |
+| 24 | Holding forward | 789 → 1,610 | 390 → 714 | 0 → 0 |
+| 24 | New world | 227 → 213 | 53 → 60 | 13 → 21 |
+| 24 | Teleport | 471 → 596 | 112 → 157 | 4 → 2 |
+
+New-world and teleport phases run until the view fills, so their durations differ. At 24 chunks the median time to full view after a teleport fell from 3.21 to 2.62 s. Initial loading including the veil took 5.47 s, up from 5.20 s. At 12 chunks those loading times were 1.87 and 1.39 s respectively. One of the three 24-chunk loads accounted for 17 of the 21 long frames. The longest frame in the combined runs was 31.7 ms.
+
+In three more runs per distance with `-XX:+UseZGC`, the combined build had 5 long frames at 24 chunks, all during initial loading, down from 26 across all phases. At 12 chunks the count rose from 1 to 2 and the flight 1% low fell from 882 to 706 FPS. The mod leaves the choice of garbage collector to the launcher.
+
+Run this at both 12 and 24 chunks. The baseline needed the larger LWJGL stack on this driver to start Vulkan, so both builds used it. The mod now sets a 256 KiB default when probing Vulkan unless a size was already configured.
+
+```sh
+python tools/bench.py before.jar:vk after.jar:vk --rd 12 --warm 10 --still 5 --fly 8 --glide 5 --jumps 1 --flag=-Dorg.lwjgl.system.stackSize=256
+```
+
+## Arch Linux Vulkan, 29 December 2026
+
+The same changes were tested against `4d0dddd` on a Ryzen 7 5700U with integrated Radeon graphics (RADV Renoir). Both platforms were benchmarked before the portal memory fix. This GPU already used local mapped memory for draw lists. With Java 17, a 2 GB heap and the same 1080p settings, the median of three runs per build showed little difference in flight FPS.
+
+| Chunks | Flight FPS | Flight 1% low | New world including veil | Teleport to full view |
+|---:|---:|---:|---:|---:|
+| 12 | 366 → 369 | 132 → 140 | 5.59 → 6.07 s | 3.66 → 3.88 s |
+| 24 | 258 → 260 | 95 → 103 | 12.06 → 12.56 s | 14.77 → 16.69 s |
+
+At 24 chunks the number of frames over 16.67 ms during teleports fell from 18 to 5 across three runs, while initial loading rose from 86 to 91 such frames. The initial loading 1% low fell from 61 to 34 FPS. Runs interrupted by other GPU workloads were repeated. Background CPU load varied.
+
 ## Measuring
 
 [Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.

@@ -33,8 +33,6 @@ public final class VisibleSections {
     public MeshPacket[] solid = new MeshPacket[0], water = new MeshPacket[0];
     /** By slot: where the renderer has put them, in units of 16 bytes. */
     public int[] solidAddress = new int[0], waterAddress = new int[0];
-    /** By slot: whether it shows a section. */
-    private boolean[] isKnown = new boolean[0];
     /** Slots with geometry outside their section. The search does not know about that, so they are added at the end. */
     private final IntArrayList reachingOut = new IntArrayList();
 
@@ -83,7 +81,7 @@ public final class VisibleSections {
     /** BTA has made a new grid, which is empty. */
     void resize(int sizeX, int sizeY, int sizeZ) {
         takeBack();
-        for (int slot = 0; slot < solid.length; slot++) clear(slot);
+        for (int slot = 0; slot < solid.length; slot++) discardMeshes(slot);
         this.sizeX = sizeX;
         this.sizeY = sizeY;
         this.sizeZ = sizeZ;
@@ -94,7 +92,6 @@ public final class VisibleSections {
         water = new MeshPacket[slots];
         solidAddress = new int[slots];
         waterAddress = new int[slots];
-        isKnown = new boolean[slots];
         search = new SectionSearch(sizeX, sizeY, sizeZ);
         setLists();
         isOutdated = true;
@@ -117,19 +114,21 @@ public final class VisibleSections {
     }
 
     void clearColumn(int lowestSlot) {
-        for (int y = 0; y < sizeY; y++) clear(lowestSlot + y * sizeX);
+        takeBack();
+        for (int y = 0; y < sizeY; y++) discardMeshes(lowestSlot + y * sizeX);
+        search.clearColumn(lowestSlot);
+        isOutdated = true;
     }
 
-    /** Forgets a section. Until it gets a new mesh, it counts as transparent. */
-    void clear(int slot) {
-        takeBack();
-        if (!isKnown[slot]) return;
+    /** The caller replaces the search data for this section or its whole column. */
+    private void discardMeshes(int slot) {
+        if (reachesOut(solid[slot]) || reachesOut(water[slot])) reachingOut.rem(slot);
         solid[slot] = discard(solid[slot], solidAddress[slot]);
         water[slot] = discard(water[slot], waterAddress[slot]);
-        reachingOut.rem(slot);
-        search.describe(slot, SectionOpenings.ALL, false, false);
-        isKnown[slot] = false;
-        isOutdated = true;
+    }
+
+    private static boolean reachesOut(MeshPacket packet) {
+        return packet != null && !MeshBounds.areWithinSection(packet.bounds);
     }
 
     private MeshPacket discard(MeshPacket packet, int address) {
@@ -141,28 +140,28 @@ public final class VisibleSections {
 
     /** @param x,y,z the corner of the section in blocks */
     void show(int slot, int x, int y, int z, SectionMesh mesh) {
-        clear(slot);
+        takeBack();
+        discardMeshes(slot);
         table.setPosition(slot, x, y, z);
         if (mesh.solid != null) {
-            solidAddress[slot] = keep(slot, mesh.solid);
+            solidAddress[slot] = keep(mesh.solid);
             solid[slot] = mesh.solid.description();
             table.setSolid(slot, solidAddress[slot], solid[slot]);
         }
         if (mesh.translucent != null) {
-            waterAddress[slot] = keep(slot, mesh.translucent);
+            waterAddress[slot] = keep(mesh.translucent);
             water[slot] = mesh.translucent.description();
             waterTable.set(slot, x, y, z, waterAddress[slot], water[slot]);
         }
+        if (reachesOut(mesh.solid) || reachesOut(mesh.translucent)) reachingOut.add(slot);
         search.describe(slot, mesh.openings, mesh.solid != null, mesh.translucent != null);
-        isKnown[slot] = true;
         isOutdated = true;
     }
 
-    private int keep(int slot, MeshPacket packet) {
+    private int keep(MeshPacket packet) {
         int address = store == null ? 0 : store.put(packet);
         packet.release();
         packets++;
-        if (!MeshBounds.areWithinSection(packet.bounds) && !reachingOut.contains(slot)) reachingOut.add(slot);
         return address;
     }
 

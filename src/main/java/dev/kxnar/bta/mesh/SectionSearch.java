@@ -63,7 +63,7 @@ final class SectionSearch {
         frustum = new FrustumColumns(sizeX, sizeZ, layerCount);
         int columns = sizeX * sizeZ;
         contents = new char[columns * NUMBERS_PER_COLUMN];
-        for (int slot = 0; slot < columns * sizeY; slot++) describe(slot, SectionOpenings.ALL, false, false);
+        for (int column = 0; column < columns; column++) resetColumn(column);
         lowestSlots = new int[columns];
         contentsStarts = new int[columns];
         layerSets = new int[columns * SETS_PER_COLUMN];
@@ -81,6 +81,17 @@ final class SectionSearch {
                 contentsStarts[z * sizeX + x] = (gridZ * sizeX + gridX) * NUMBERS_PER_COLUMN;
             }
         }
+    }
+
+    /** A column that has left the view has no meshes and lets all lines of sight through. */
+    void clearColumn(int lowestSlot) {
+        resetColumn(lowestSlot / (sizeX * sizeY) * sizeX + lowestSlot % sizeX);
+    }
+
+    private void resetColumn(int column) {
+        int start = column * NUMBERS_PER_COLUMN;
+        Arrays.fill(contents, start, start + ANYTHING, (char) ((1 << sizeY) - 1));
+        contents[start + ANYTHING] = contents[start + SOLID] = contents[start + WATER] = 0;
     }
 
     /** Must be called for each new mesh. */

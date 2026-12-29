@@ -34,6 +34,7 @@
     "texture.AtlasReloadMixin",
     "texture.AtlasIconSizeMixin",
     "texture.DefaultPackMixin",
+    "texture.FullscreenShaderMixin",
     "texture.MipmapMixin",
     "texture.AnimationUnpackMixin",
     "texture.TextureFileMixin",

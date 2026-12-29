@@ -10,6 +10,7 @@ import static org.lwjgl.util.shaderc.Shaderc.shaderc_geometry_shader;
 import static org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader;
 import static org.lwjgl.vulkan.VK10.vkDestroyShaderModule;
 
+import dev.kxnar.bta.texture.ShaderSources;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -155,7 +156,7 @@ public final class ShaderProgram {
     /** What one stage hands to the next. */
     private static final Pattern VARYING = Pattern.compile("(?m)^(in|out) (vec[234]|float|int) (\\w+);");
 
-    /** SHA-256 of BTA's own fragment shaders, see {@link TerrainShaders#digest}. */
+    /** SHA-256 of BTA's own fragment shaders, see {@link ShaderSources#digest}. */
     private static final String LAST_PASS = "cea39ca3fa23f91b5abd3ac14fa6ce4a3dc05895eb0f3ed5cc28c7583b6d0959";
 
     private static final String WORLD_PASS = "b11307753918356349a748cb44c067db13230847efeabf7e2ef8a35fd7d8e967";
@@ -298,7 +299,7 @@ public final class ShaderProgram {
     }
 
     private void recognizeFragmentStage(String source) {
-        String digest = TerrainShaders.digest(source);
+        String digest = ShaderSources.digest(source);
         isLastPass = digest.equals(LAST_PASS);
         isWorldPass = digest.equals(WORLD_PASS);
         alphaParts = GammaCurve.alphaParts(digest);
