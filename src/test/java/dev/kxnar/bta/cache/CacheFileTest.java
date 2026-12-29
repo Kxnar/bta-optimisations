@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.kxnar.bta.LinkTestDirectory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -74,7 +75,9 @@ class CacheFileTest {
     }
 
     @Test
-    void doesNotFollowALink() throws IOException {
+    void doesNotFollowALink(@TempDir(factory = LinkTestDirectory.class) Path directory) throws IOException {
+        game = directory;
+        make();
         cache.write(RESULT);
         Path file = file(), original = game.resolve("original");
         Files.move(file, original);

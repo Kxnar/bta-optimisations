@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.kxnar.bta.LinkTestDirectory;
 import dev.kxnar.bta.cache.CacheFile;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -194,7 +195,9 @@ class AtlasPixelCacheTest {
     }
 
     @Test
-    void doesNotFollowALink() throws IOException {
+    void doesNotFollowALink(@TempDir(factory = LinkTestDirectory.class) Path directory) throws IOException {
+        game = directory;
+        place();
         byte[] sample = samples().get(0);
         fill(List.of(sample));
         Path elsewhere = Files.writeString(game.resolve("untouched"), "test");
