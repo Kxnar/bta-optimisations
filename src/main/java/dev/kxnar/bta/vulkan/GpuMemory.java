@@ -24,9 +24,12 @@ final class GpuMemory {
 
     /**
      * Without "resizable BAR", the game can only reach 256 MB of the memory of a graphics card, and drivers need some
-     * of that. So buffers that are both {@link #MAPPED} and {@link #LOCAL} do not come from a smaller heap than this.
+     * of that. Keep large meshes out of this small heap. The draw lists are small enough to share it even with four
+     * submissions in flight.
      */
     private static final long MIN_HEAP_FOR_BOTH = 1L << 30;
+
+    private static final int MAX_SMALL_DRAW_BUFFER = 2 * MEGABYTE;
 
     private static final boolean MAY_EXPORT = !Boolean.getBoolean("btaopt.disable.apart");
     private static final int MIN_EXPORTED_BYTES = 32 * MEGABYTE;
@@ -39,21 +42,19 @@ final class GpuMemory {
             | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT
             | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 
-    /** For each type of memory its properties, and the size of the heap that it comes from. */
-    private final int[] properties;
-
-    private final long[] heapSizes;
+    private final Types types;
 
     GpuMemory(MemoryStack stack) {
         var info = VkPhysicalDeviceMemoryProperties.malloc(stack);
         vkGetPhysicalDeviceMemoryProperties(gpu.physical, info);
-        properties = new int[info.memoryTypeCount()];
-        heapSizes = new long[properties.length];
+        int[] properties = new int[info.memoryTypeCount()];
+        long[] heapSizes = new long[properties.length];
         for (int type = 0; type < properties.length; type++) {
             properties[type] = info.memoryTypes(type).propertyFlags();
             heapSizes[type] =
                     info.memoryHeaps(info.memoryTypes(type).heapIndex()).size();
         }
+        types = new Types(properties, heapSizes);
     }
 
     // ---- Buffers.
@@ -73,9 +74,12 @@ final class GpuMemory {
         return create(length, MAPPED | LOCAL, LOCAL);
     }
 
-    /** A small buffer that the game writes once and the GPU reads once or more. */
+    /**
+     * The GPU both reads and changes the draw lists. Keeping them in video memory avoids a trip across the bus
+     * for the visibility shader's atomic operations.
+     */
     GpuBuffer createForDraws(int length) {
-        return create(length, gpu.isDiscrete ? MAPPED : MAPPED | LOCAL, MAPPED);
+        return create(length, MAPPED | LOCAL, MAPPED);
     }
 
     private GpuBuffer create(int length, int wanted, int needed) {
@@ -100,10 +104,13 @@ final class GpuMemory {
 
             var requirements = VkMemoryRequirements.malloc(stack);
             vkGetBufferMemoryRequirements(gpu.device, id, requirements);
-            int type = findType(requirements.memoryTypeBits(), wanted, needed);
-            long memory = allocate(stack, requirements.size(), type, isExportable);
+            int allowed = requirements.memoryTypeBits();
+            boolean forDraws = wanted == (MAPPED | LOCAL) && needed == MAPPED;
+            int fallback = forDraws ? types.systemMemory(allowed) : -1;
+            int type = types.find(allowed, wanted, needed, requirements.size());
+            long memory = allocate(stack, requirements.size(), type, isExportable, fallback);
             check(vkBindBufferMemory(gpu.device, id, memory, 0));
-            boolean isMapped = (wanted & properties[type] & MAPPED) == MAPPED;
+            boolean isMapped = (wanted & types.properties[type] & MAPPED) == MAPPED;
             return new GpuBuffer(id, length, memory, isMapped ? map(stack, memory, length) : null);
         }
     }
@@ -118,30 +125,44 @@ final class GpuMemory {
 
     /** Returns the VkDeviceMemory for an image. */
     long allocateForImage(MemoryStack stack, VkMemoryRequirements requirements) {
-        int type = findType(requirements.memoryTypeBits(), LOCAL, LOCAL);
-        return allocate(stack, requirements.size(), type, false);
+        int type = types.find(requirements.memoryTypeBits(), LOCAL, LOCAL, requirements.size());
+        return allocate(stack, requirements.size(), type, false, -1);
     }
 
     // ---- Both.
 
-    /** @param allowed bit n says whether the memory may have type n */
-    private int findType(int allowed, int wanted, int needed) {
-        boolean isBoth = wanted == (MAPPED | LOCAL);
-        int best = findType(allowed, wanted);
-        if (best >= 0 && !(isBoth && heapSizes[best] < MIN_HEAP_FOR_BOTH)) return best;
-        int other = findType(allowed, needed);
-        need(other >= 0, "the GPU has no suitable memory");
-        return other;
-    }
-
-    private int findType(int allowed, int wanted) {
-        for (int type = 0; type < properties.length; type++) {
-            if ((allowed >> type & 1) != 0 && (properties[type] & wanted) == wanted) return type;
+    /** For each memory type, its flags and the size of its heap. Bit n of allowed stands for type n. */
+    record Types(int[] properties, long[] heapSizes) {
+        int systemMemory(int allowed) {
+            return first(allowed, MAPPED, LOCAL);
         }
-        return -1;
+
+        int find(int allowed, int wanted, int needed, long bytes) {
+            int best = first(allowed, wanted, 0);
+            if (best >= 0) {
+                long heap = heapSizes[best];
+                if (wanted != (MAPPED | LOCAL) || heap >= MIN_HEAP_FOR_BOTH) return best;
+                if (needed == MAPPED) {
+                    // A draw buffer and its replacement can coexist for each of four submissions.
+                    if (bytes <= Math.min(MAX_SMALL_DRAW_BUFFER, heap / 32)) return best;
+                    int system = systemMemory(allowed);
+                    if (system >= 0) return system;
+                }
+            }
+            int other = first(allowed, needed, 0);
+            need(other >= 0, "the GPU has no suitable memory");
+            return other;
+        }
+
+        private int first(int allowed, int wanted, int excluded) {
+            for (int type = 0; type < properties.length; type++) {
+                if ((allowed >> type & 1) != 0 && (properties[type] & (wanted | excluded)) == wanted) return type;
+            }
+            return -1;
+        }
     }
 
-    private long allocate(MemoryStack stack, long size, int type, boolean isExportable) {
+    private long allocate(MemoryStack stack, long size, int type, boolean isExportable, int fallback) {
         var info = VkMemoryAllocateInfo.calloc(stack)
                 .sType$Default()
                 .allocationSize(size)
@@ -153,7 +174,12 @@ final class GpuMemory {
             info.pNext(export.address());
         }
         var out = stack.mallocLong(1);
-        check(vkAllocateMemory(gpu.device, info, null, out));
+        int result = vkAllocateMemory(gpu.device, info, null, out);
+        // Another program may already be using the small host-visible heap. System memory still works for draws.
+        if (result == VK_ERROR_OUT_OF_DEVICE_MEMORY && fallback >= 0 && fallback != type) {
+            result = vkAllocateMemory(gpu.device, info.memoryTypeIndex(fallback), null, out);
+        }
+        check(result);
         return out.get(0);
     }
 }

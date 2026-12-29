@@ -103,6 +103,39 @@ class VisibleSectionsTest {
         });
     }
 
+    @Test
+    void clearingAColumnDropsBothMeshesAndAllowsTheSlotsToBeReused() {
+        var view = new VisibleSections();
+        view.resize(5, 16, 5);
+        view.place(0, 0);
+        int bottom = (2 * 16) * 5 + 2;
+        int middle = bottom + 4 * 5;
+        var projection = new Matrix4f().perspective((float) Math.toRadians(70), 1.5f, 0.05f, 200);
+        var camera = new Matrix4f();
+        for (int y = 0; y < 16; y++) {
+            var mesh = new SectionMesh(TestWorld.packet(-2), TestWorld.packet(-2), null, 0);
+            view.show(bottom + y * 5, 32, y * 16, 32, mesh);
+        }
+        assertEquals(32, view.packets());
+        view.update(projection, camera, 40, 64, 40, false);
+        view.clearColumn(bottom);
+        view.clearColumn(bottom);
+        view.update(projection, camera, 40, 64, 40, false);
+        assertEquals(0, view.packets());
+        assertEquals(0, view.visible.count);
+        assertEquals(0, view.visibleSolid.count);
+        assertEquals(0, view.visibleWater.count);
+
+        view.show(middle, 32, 64, 32, new SectionMesh(null, TestWorld.packet(-2), null, SectionOpenings.ALL));
+        view.update(projection, camera, 40, 64, 40, false);
+        assertEquals(List.of(middle), listOf(view.visibleWater));
+        view.show(middle, 32, 64, 32, new SectionMesh(TestWorld.packet(0), null, null, SectionOpenings.ALL));
+        view.update(projection, camera, 40, 64, 40, false);
+        assertEquals(1, view.packets());
+        assertEquals(List.of(middle), listOf(view.visibleSolid));
+        assertEquals(0, view.visibleWater.count);
+    }
+
     // ---- Random worlds, and random views of them.
 
     private static void forEachLook(BiConsumer<TestWorld, Look> test) {

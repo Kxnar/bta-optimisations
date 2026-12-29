@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.lwjgl.system.Configuration;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.vulkan.VkApplicationInfo;
@@ -55,6 +56,9 @@ public final class VulkanSupport {
                 return "Vulkan did not get as far as a picture " + FailedStarts.count() + " times. Delete "
                         + FailedStarts.file() + " to try again";
             }
+            // VkInstance in LWJGL 3.3.3 enumerates all device extensions on its stack. More than 250 can
+            // overflow the default 64 KiB. Set this before the first MemoryStack is created.
+            if (Configuration.STACK_SIZE.get() == null) Configuration.STACK_SIZE.set(256);
             // Loads the native shader compiler.
             long compiler = Shaderc.shaderc_compiler_initialize();
             if (compiler == 0) return "the shader compiler does not start";
