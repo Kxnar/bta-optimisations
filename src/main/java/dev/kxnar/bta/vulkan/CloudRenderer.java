@@ -4,6 +4,7 @@ import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
+import dev.kxnar.bta.texture.ShaderSources;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
@@ -85,7 +86,7 @@ public final class CloudRenderer {
         if (program.stages.size() != 2) return false;
         for (var stage : program.stages) {
             String expected = stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT;
-            if (!TerrainShaders.digest(stage.source).equals(expected)) return false;
+            if (!ShaderSources.digest(stage.source).equals(expected)) return false;
         }
         return true;
     }

@@ -6,6 +6,7 @@ import static dev.kxnar.bta.vulkan.VulkanDevice.PROFILE;
 import static org.lwjgl.opengl.GL11.*;
 
 import dev.kxnar.bta.startup.Audit;
+import dev.kxnar.bta.texture.ShaderSources;
 import java.util.Map;
 
 /**
@@ -133,7 +134,7 @@ public final class GammaCurve {
     private static final int VERTEX = 1, TEXTURE = 2, LIGHT = 4;
 
     /**
-     * The digest of a fragment stage by {@link TerrainShaders#digest}, and the parts of its alpha.
+     * The digest of a fragment stage by {@link ShaderSources#digest}, and the parts of its alpha.
      *
      * <p>Yes, this recognises shaders by their fucking SHA-256. One that is not in here, such as a texture pack's, is
      * still drawn correctly, but only by blending in the shader.

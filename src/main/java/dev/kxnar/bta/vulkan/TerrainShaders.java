@@ -3,10 +3,7 @@ package dev.kxnar.bta.vulkan;
 import static org.lwjgl.util.shaderc.Shaderc.shaderc_fragment_shader;
 import static org.lwjgl.util.shaderc.Shaderc.shaderc_vertex_shader;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import dev.kxnar.bta.texture.ShaderSources;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.core.util.helper.Color;
 import org.joml.Matrix3f;
@@ -34,22 +31,12 @@ final class TerrainShaders {
     /** Of the uniform block in terrain.glsl: a matrix, nine vectors, and one vector per region. */
     private static final int UNIFORM_BYTES = 64 + 9 * 16 + TerrainRegions.MAX_REGIONS * 16;
 
-    /** SHA-256 of a shader, no matter which line breaks it has. */
-    static String digest(String source) {
-        try {
-            var bytes = source.replace("\r", "").strip().getBytes(StandardCharsets.UTF_8);
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
-    }
-
     /** Our program for this one of the game, or null if that is not the one we know. */
     static ShaderProgram replacementFor(MemoryStack stack, ShaderProgram original) {
         if (OFF || original.stages.size() != 2) return null;
         for (var stage : original.stages) {
             String expected = stage.index() == ShaderProgram.VERTEX ? VERTEX : FRAGMENT;
-            if (!digest(stage.source).equals(expected)) return null;
+            if (!ShaderSources.digest(stage.source).equals(expected)) return null;
         }
         var ours = new ShaderProgram(original.textureUnits);
         ours.name = "terrain";
