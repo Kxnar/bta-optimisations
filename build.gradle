@@ -211,6 +211,7 @@ def describeGame = tasks.register('describeGame') {
     def classpath = configurations.game
     inputs.files(classpath)
     inputs.property('paths', paths)
+    inputs.property('modVersion', project.version.toString())
     outputs.file(file)
     doLast {
         file.get().asFile.text = JsonOutput.prettyPrint(JsonOutput.toJson(paths + [

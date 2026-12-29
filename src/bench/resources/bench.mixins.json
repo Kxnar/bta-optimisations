@@ -9,6 +9,7 @@
     "ChunkWritesMixin",
     "CompiledFlag",
     "KeyboardAndMouseMixin",
+    "PortalReturnMixin",
     "ScreenshotMixin",
     "WindowMixin",
     "PartTimers$Draws",

@@ -37,6 +37,12 @@ final class OpeningWorld extends Step {
         game.displayScreen(null);
         System.out.printf(Locale.ROOT, "BENCH open s=%.3f%n", (System.nanoTime() - start) / 1e9);
         Camera.startHere();
+        if (Options.PORTAL_RETURN) {
+            // Away from the arrival portal, with disjoint source and scaled destination views.
+            Camera.x = 97.5;
+            Camera.z = 262.5;
+            Camera.look(0, 20);
+        }
     }
 
     static void open(String save) {

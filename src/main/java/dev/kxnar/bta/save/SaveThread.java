@@ -20,8 +20,19 @@ public final class SaveThread {
     private static Condition allCaptured;
     private static SaveQueue<Chunk> chunks;
     private static Queue<World> worlds;
+    private static volatile Throwable failure;
 
     private SaveThread() {}
+
+    /** BTA has one writer for the whole process. No later save can drain its queue if it dies. */
+    public static void failed(Throwable cause) {
+        failure = cause;
+    }
+
+    public static void checkFailure() {
+        Throwable cause = failure;
+        if (cause != null) throw new IllegalStateException("Chunk save thread failed", cause);
+    }
 
     public static void register(SaveQueue<Chunk> chunkQueue, Queue<World> worldQueue, Lock queueLock) {
         allCaptured = queueLock.newCondition();
@@ -39,9 +50,11 @@ public final class SaveThread {
      * until a chunk is written.
      */
     public static boolean hasToWrite(World world, int x, int z) {
+        checkFailure();
         if (lock == null || !chunks.mentions(x, z)) return false;
         lock.lock();
         try {
+            checkFailure();
             return chunks.pending(worlds, world, x, z);
         } finally {
             lock.unlock();
@@ -55,9 +68,11 @@ public final class SaveThread {
 
     /** Takes the lock if there is nothing to write and nobody else has it. */
     static boolean lockIfIdle() {
+        checkFailure();
         if (lock == null || !lock.tryLock()) return false;
-        if (chunks.isEmpty()) return true;
+        if (failure == null && chunks.isEmpty()) return true;
         lock.unlock();
+        checkFailure();
         return false;
     }
 
@@ -80,12 +95,14 @@ public final class SaveThread {
         lock.lock();
         try {
             while (!chunks.isEmpty()) {
+                checkFailure();
                 try {
                     allCaptured.await(1, TimeUnit.MILLISECONDS);
                 } catch (InterruptedException e) {
                     interrupted = true;
                 }
             }
+            checkFailure();
         } finally {
             lock.unlock();
             if (interrupted) Thread.currentThread().interrupt();

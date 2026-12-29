@@ -4,6 +4,7 @@
   vulkan   Loads, flies, jumps, quits and comes back. Meanwhile the mod works out everything twice, in its own way and
            in BTA's, and stops at the first difference.
   opengl   The same path with the other renderer and without the second calculation, as players have it.
+  portal   Checks that a block lookup during Nether travel does not move the source view.
   menus, menus-opengl
            Opens the debug screen, the inventory, the guidebook and so on, which must not crash.
   day, dusk, night
@@ -17,7 +18,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from project import OUT, ROOT, Game, gradle
+from project import OUT, ROOT, WINDOWS, Game, gradle
 
 PATH = '--rd 8 --warm 3 --still 1 --fly 3 --jumps 1 --reopen 1'
 MENUS = '--rd 6 --warm 2 --tour'
@@ -26,14 +27,15 @@ PICTURES = '--rd 10 --warm 3 --pairs 8 --option sound.music=0.0 --option musicTo
 CHECKS = {
     'vulkan': ('vk', PATH + ' --furnaces 20 --flag=-Dbtaopt.audit=true'),
     'opengl': ('gl', PATH),
+    'portal': ('vk', '--rd 8 --dim 1 --warm 1 --still 0 --fly 0 --jumps 0 --flag=-Dbench.portalReturn=true'),
     'menus': ('vk', MENUS + ' --flag=-Dbtaopt.audit=true'),
     'menus-opengl': ('gl', MENUS),
     'day': ('vk', PICTURES + ' --time 1000'),
     'dusk': ('vk', PICTURES + ' --time 12800'),
     'night': ('vk', PICTURES + ' --time 18000'),
 }
-# Each game needs about 3 GB of memory and several processors.
-AT_ONCE = max(1, min(3, (os.cpu_count() or 1)//5))
+# On Windows bench.py holds an exclusive lock, even for shared checks.
+AT_ONCE = 1 if WINDOWS else max(1, min(3, (os.cpu_count() or 1)//5))
 
 
 def run(name):

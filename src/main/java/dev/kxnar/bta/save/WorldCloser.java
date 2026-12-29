@@ -6,6 +6,7 @@ import java.io.DataOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.client.render.LoadingScreenRenderer;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.client.world.save.LevelStorageClientSP;
@@ -111,6 +112,7 @@ public final class WorldCloser {
 
     /** Instead of BTA saving a world that it is about to close. */
     public static void save(WorldClient world, ProgressListener progress) {
+        SaveThread.checkFailure();
         if (!isLeaving(world)
                 || LAST_SAVE.get() != null
                 || world.getClass() != WorldClient.class
@@ -182,6 +184,7 @@ public final class WorldCloser {
      */
     public static boolean saveChunks(
             World world, ChunkProvider provider, boolean immediate, ProgressListener progress) {
+        SaveThread.checkFailure();
         boolean last = immediate
                 && LAST_SAVE.get() == world
                 && provider instanceof ChunkStreamer
@@ -246,19 +249,21 @@ public final class WorldCloser {
 
     /** Returns once everything is written. Throws if that went wrong. */
     public static void await() {
+        SaveThread.checkFailure();
         Session session = detached;
         if (session != null && SAVING.get() == session) return;
         if (session != null && ChunkSnapshot.filling() == null) {
             boolean interrupted = false;
-            while (true) {
-                try {
-                    session.captured.await();
-                    break;
-                } catch (InterruptedException e) {
-                    interrupted = true;
-                }
-            }
             try {
+                while (session.captured.getCount() != 0) {
+                    SaveThread.checkFailure();
+                    try {
+                        session.captured.await(100, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException e) {
+                        interrupted = true;
+                    }
+                }
+                SaveThread.checkFailure();
                 unloadWhenCaptured();
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
@@ -268,6 +273,7 @@ public final class WorldCloser {
     }
 
     public static boolean isBusy() {
+        SaveThread.checkFailure();
         Session session = detached;
         return session != null && session.captured.getCount() != 0 || WRITES.isBusy();
     }

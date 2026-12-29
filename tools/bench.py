@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays the game by itself in one client after the other, and prints how fast each was.
 
-  bench.py stock ../build/libs/bta-optimisations-0.4.0.jar
+  bench.py stock ../build/libs/bta-optimisations-0.4.1.jar
   bench.py before.jar after.jar --rd 24 --still 5 --fly 20 --jumps 1
 
 A client is "stock" for BTA without the mod, or the jar of a version of the mod. JAR:gl and JAR:vk choose the renderer.
@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from project import OUT, ROOT, WINDOWS, Game, gradle
 
@@ -255,6 +256,8 @@ def check_log(client, log, text, status, args):
 
     if status or 'BENCH complete' not in text or 'BENCH fill TIMEOUT' in text:
         fail(f'The game did not finish (exit status {status})')
+    if '-Dbench.portalReturn=true' in args.flag and 'BENCH portal returned' not in text:
+        fail('Missing Nether portal return')
     if TERRAIN_MISSING in text:
         fail('The terrain has holes')
     if '-Dbtaopt.audit=true' in args.flag and client != 'stock' and COMPARED not in text:
@@ -338,7 +341,16 @@ def main():
         import msvcrt
         lock = open(Path(tempfile.gettempdir())/'bta-optimisations-bench.lock', 'a+b')
         lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        # Another checkout can be using the GPU. Wait for it as flock does on Linux.
+        deadline = time.monotonic() + 180
+        while True:
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except PermissionError:
+                if time.monotonic() >= deadline:
+                    raise SystemExit('Another BTA benchmark is still running.')
+                time.sleep(0.5)
     for client in args.clients:
         folder, text, status = launch(client, args)
         print('=====', client, folder, flush=True)

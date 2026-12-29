@@ -74,6 +74,7 @@ abstract class SaveQueueMixin {
             return;
         }
         try {
+            SaveThread.checkFailure();
             cir.setReturnValue(!chunksToSave.isEmpty());
         } finally {
             lockChunksToSave.unlock();

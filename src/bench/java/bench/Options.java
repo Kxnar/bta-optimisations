@@ -30,6 +30,7 @@ final class Options {
     static final String WORLD_TYPE = text("world");
 
     static final int DIMENSION = number("dim", 0);
+    static final boolean PORTAL_RETURN = isOn("portalReturn");
     static final int TIME_OF_DAY = number("time", 6000);
 
     // ---- How to do it.

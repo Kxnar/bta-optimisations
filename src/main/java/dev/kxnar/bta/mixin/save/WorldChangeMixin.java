@@ -1,10 +1,13 @@
 package dev.kxnar.bta.mixin.save;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.kxnar.bta.pacing.LoadingScreenHold;
 import dev.kxnar.bta.world.ChunkStreamer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.entity.player.PlayerLocal;
 import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.util.helper.DyeColor;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -26,6 +29,13 @@ abstract class WorldChangeMixin {
 
     @Shadow
     public volatile boolean isGamePaused;
+
+    @WrapMethod(method = "usePortal")
+    private void opt$portalTravel(int dimension, DyeColor colour, Operation<Void> original) {
+        if (currentWorld != null && currentWorld.getChunkProvider() instanceof ChunkStreamer source)
+            source.throughPortal(() -> original.call(dimension, colour));
+        else original.call(dimension, colour);
+    }
 
     @Inject(
             method = "run",

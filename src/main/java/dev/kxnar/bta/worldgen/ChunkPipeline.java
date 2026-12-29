@@ -10,6 +10,7 @@ import dev.kxnar.bta.lighting.ColumnLightSolver;
 import dev.kxnar.bta.lighting.SharedLightPages;
 import dev.kxnar.bta.lighting.UnlitLava;
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.save.SaveThread;
 import dev.kxnar.bta.threads.Worker;
 import dev.kxnar.bta.threads.WorkerPool;
 import dev.kxnar.bta.world.BlockCells;
@@ -168,7 +169,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
         Chunk toSave;
         lock.lock();
         try {
-            if (isPaused || isClosed) return false;
+            if (isPaused || isClosed || failure != null) return false;
             toSave = pollSave(kind);
             if (toSave != null) {
                 isSaving = true;
@@ -188,11 +189,12 @@ public final class ChunkPipeline implements WorkerPool.Source {
         try {
             if (toSave != null) work.save(toSave);
             else work.run(job, column, worker);
+            jobNanos[job.ordinal()].add(System.nanoTime() - start);
+            jobCount[job.ordinal()].increment();
         } catch (Throwable thrown) {
             fail(thrown);
         } finally {
-            jobNanos[job.ordinal()].add(System.nanoTime() - start);
-            jobCount[job.ordinal()].increment();
+            // LongAdder and logging can both allocate. Even a failed job must release the save barrier.
             jobEnded(job);
         }
         return true;
@@ -237,19 +239,21 @@ public final class ChunkPipeline implements WorkerPool.Source {
     }
 
     private void fail(Throwable thrown) {
-        System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR, "Column pipeline failed", thrown);
+        // Even acquiring a contended lock can require an allocation.
+        if (failure == null) failure = thrown;
         lock.lock();
         try {
-            if (failure == null) failure = thrown;
             jobEnded.signalAll();
         } finally {
             lock.unlock();
         }
+        System.getLogger("BTA Optimisations").log(System.Logger.Level.ERROR, "Column pipeline failed", thrown);
     }
 
     /** Lets the game crash with the exception of the worker. Otherwise it would wait for columns forever. */
     private void throwIfFailed() {
         if (failure != null) throw new IllegalStateException("Chunk generation failed", failure);
+        SaveThread.checkFailure();
     }
 
     // ---- For running jobs.
@@ -662,7 +666,21 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     /** Lock held, but not while waiting. Make sure that workers get no new jobs, or this never ends. */
     private void awaitRunningJobs() {
-        while (runningJobs != 0) jobEnded.awaitUninterruptibly();
+        boolean interrupted = false;
+        try {
+            while (runningJobs != 0) {
+                throwIfFailed();
+                try {
+                    // A failed save thread cannot signal this pipeline's condition.
+                    jobEnded.await(100, TimeUnit.MILLISECONDS);
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            throwIfFailed();
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     /** Lock held. Adds the columns that differ from the save and are not live. */

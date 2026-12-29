@@ -63,6 +63,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     private final ChunkPipeline pipeline;
     private final UnloadedContents unloaded;
     private boolean worldEnded;
+    private boolean leavingThroughPortal;
 
     /** Wider than any area that can be loaded, and a power of two for {@link #slot}. */
     private static final int NEARBY_WIDTH = 128;
@@ -252,6 +253,17 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
 
     // ---- Choosing which columns to load.
 
+    /** BTA moves the player to the destination coordinates before saving the source world. */
+    public void throughPortal(Runnable travel) {
+        boolean before = leavingThroughPortal;
+        leavingThroughPortal = true;
+        try {
+            travel.run();
+        } finally {
+            leavingThroughPortal = before;
+        }
+    }
+
     private void followPlayer() {
         if (worldEnded) return;
         if (!spawnSearchChunks.isEmpty()) {
@@ -260,6 +272,12 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
                 if (ChunkHooks.of(chunk).btaopt$edits() != spawnSearchEdits.get(chunk)) pipeline.adopt(chunk);
             spawnSearchChunks.clear();
             spawnSearchEdits.clear();
+        }
+        // A block lookup can still request its column. Keep the old view instead of generating a
+        // second view in this dimension around the coordinates of the other end of the portal.
+        if (leavingThroughPortal) {
+            pipeline.follow(area);
+            return;
         }
         var player = Minecraft.getMinecraft().thePlayer;
         int x = player == null ? 0 : (int) player.x >> 4, z = player == null ? 0 : (int) player.z >> 4;

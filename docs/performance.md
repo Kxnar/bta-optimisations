@@ -168,7 +168,7 @@ At 24 chunks the number of frames over 16.67 ms during teleports fell from 18 to
 [Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.
 
 ```sh
-python3 tools/bench.py stock build/libs/bta-optimisations-0.4.0.jar:vk
+python3 tools/bench.py stock build/libs/bta-optimisations-0.4.1.jar:vk
 ```
 
 Compare two versions of the mod by keeping a copy of the older JAR. A single pair says little, so repeat it a few times and alternate.

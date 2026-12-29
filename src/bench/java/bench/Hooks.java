@@ -13,6 +13,7 @@ public final class Hooks implements IMixinConfigPlugin {
     @Override
     public boolean shouldApplyMixin(String target, String mixin) {
         String name = mixin.substring(mixin.lastIndexOf('.') + 1);
+        if (name.equals("PortalReturnMixin")) return Options.PORTAL_RETURN;
         if (name.equals("KeyboardAndMouseMixin")) return !Options.SCRIPT.isEmpty();
         // Some of these are for classes of our mod, which other clients do not have.
         if (name.startsWith("PartTimers")) return Parts.ON && exists(target);
