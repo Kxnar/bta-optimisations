@@ -9,6 +9,7 @@
     "ChunkWritesMixin",
     "CompiledFlag",
     "KeyboardAndMouseMixin",
+    "NoClipboardMixin",
     "PortalReturnMixin",
     "ScreenshotMixin",
     "WindowMixin",
