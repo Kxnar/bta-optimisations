@@ -59,6 +59,26 @@ class MeshJobQueueTest {
     }
 
     @Test
+    void aPartlyUploadedColumnResumesBeforeTerrainAndCanStillBePromoted() {
+        var results = new MeshJobs.Results();
+        var paused = new MeshJob(COLUMN, null, 0xf0);
+        paused.isTaken = true;
+        var later = new MeshJob(COLUMN, null, 1);
+        var edit = new MeshJob(COLUMN, null, 2);
+        results.add(later);
+        results.resumeNext(paused);
+        results.promote(edit);
+        results.add(edit);
+        assertSame(edit, results.poll(false));
+        assertSame(paused, results.poll(false));
+        results.resumeNext(paused);
+        results.promote(paused);
+        assertSame(paused, results.poll(true));
+        assertSame(later, results.poll(false));
+        assertNull(results.poll(false));
+    }
+
+    @Test
     void givesTheNearestFirst() {
         var far = add(9);
         var near = add(1);

@@ -34,6 +34,10 @@ final class MeshJobs implements WorkerPool.Source {
             else terrain.add(job);
         }
 
+        void resumeNext(MeshJob job) {
+            (job.isUrgent ? edits : terrain).addFirst(job);
+        }
+
         void promote(MeshJob job) {
             if (job.isUrgent) return;
             job.isUrgent = true;
@@ -112,10 +116,12 @@ final class MeshJobs implements WorkerPool.Source {
         }
     }
 
-    void cancel(MeshJob job) {
-        job.isCancelled = true;
+    /** Cancels several jobs under one lock acquisition. */
+    void cancelAll(List<MeshJob> jobs) {
+        if (jobs.isEmpty()) return;
+        for (var job : jobs) job.isCancelled = true;
         synchronized (lock) {
-            if (!job.isTaken && !waiting.remove(job)) urgent.remove(job);
+            for (var job : jobs) if (!job.isTaken && !waiting.remove(job)) urgent.remove(job);
         }
     }
 
@@ -148,6 +154,13 @@ final class MeshJobs implements WorkerPool.Source {
     MeshJob takeFinished(boolean editsOnly) {
         synchronized (lock) {
             return finished.poll(editsOnly);
+        }
+    }
+
+    /** Returns a partly uploaded column to the front of its queue. An edit can still promote it. */
+    void resumeNext(MeshJob job) {
+        synchronized (lock) {
+            finished.resumeNext(job);
         }
     }
 

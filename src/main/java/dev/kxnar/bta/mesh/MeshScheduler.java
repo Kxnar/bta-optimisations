@@ -52,6 +52,8 @@ public final class MeshScheduler {
     private final ArrayList<MeshColumn> toCheck = new ArrayList<>();
     /** New jobs to hand over under one lock. */
     private final ArrayList<MeshJob> made = new ArrayList<>();
+
+    private final ArrayList<MeshJob> cancelled = new ArrayList<>();
     /** Columns with a change by the player, which this frame should show. */
     private final ArrayList<MeshColumn> edited = new ArrayList<>();
 
@@ -121,11 +123,17 @@ public final class MeshScheduler {
         VisibleSections.MAIN.takeBack();
         for (var column : grid.columns) {
             if (!grid.followBta(column)) continue;
-            cancelJob(column);
+            if (column.job != null) {
+                cancelled.add(column.job);
+                column.job = null;
+                unfinishedJobs--;
+            }
             VisibleSections.MAIN.clearColumn(column.lowestSlot);
             column.shown = 0;
             markDirty(column, grid.allSections());
         }
+        jobs.cancelAll(cancelled);
+        cancelled.clear();
         findCentre();
     }
 
@@ -322,7 +330,8 @@ public final class MeshScheduler {
     private double distanceTo(MeshJob job) {
         double dx = job.x * 16 + 8 - eyeX, dz = job.z * 16 + 8 - eyeZ;
         double distance = dx * dx + dz * dz;
-        boolean isInView = distance <= 32 * 32 || dx * lookX + dz * lookZ >= 0.5 * Math.sqrt(distance);
+        double dot = dx * lookX + dz * lookZ;
+        boolean isInView = distance <= 32 * 32 || dot >= 0 && dot * dot >= 0.25 * distance;
         return isInView ? distance : 4 * distance;
     }
 
@@ -357,34 +366,44 @@ public final class MeshScheduler {
     /** While waiting for edits, do not spend their budget uploading unrelated terrain. */
     private void showFinished(long limit, ChunkStreamer streamer, boolean editsOnly) {
         for (MeshJob job; (job = jobs.takeFinished(editsOnly)) != null; ) {
-            show(job, streamer);
+            show(job, streamer, limit);
             if (System.nanoTime() >= limit) break;
         }
     }
 
-    private void show(MeshJob job, ChunkStreamer streamer) {
+    private void show(MeshJob job, ChunkStreamer streamer, long limit) {
         var column = job.column;
         if (column.job != job) {
             job.releaseResults();
             return;
         }
-        column.job = null;
-        unfinishedJobs--;
         grid.raise(column);
+        int uploaded = 0;
         // rest & rest - 1 clears the lowest bit, so this visits each bit that is set.
         for (int rest = job.sections; rest != 0; rest &= rest - 1) {
             int y = Integer.numberOfTrailingZeros(rest), slot = grid.slot(column, y);
             var mesh = job.built[y];
-            if (mesh == null || mesh == SectionMesh.RETRY) mesh = jobs.build(MeshScratch.ofGameThread(), job, y, false);
+            job.built[y] = null;
+            boolean rebuild = mesh == null || mesh == SectionMesh.RETRY;
+            if (rebuild) mesh = jobs.build(MeshScratch.ofGameThread(), job, y, false);
             grid.view(slot).btaopt$show(mesh, streamer);
             VisibleSections.MAIN.show(slot, job.x << 4, y << 4, job.z << 4, mesh);
-            boolean hasChangedAgain = (column.dirty >> y & 1) != 0;
-            if (hasChangedAgain) continue;
-            grid.sections[slot].setDirty(false);
-            column.outdated &= ~(1 << y);
-            outdatedSections--;
+            column.shown |= 1 << y;
+            if ((column.dirty >> y & 1) == 0) {
+                grid.sections[slot].setDirty(false);
+                column.outdated &= ~(1 << y);
+                outdatedSections--;
+            }
+            uploaded++;
+            int remaining = rest & (rest - 1);
+            if (remaining != 0 && (rebuild || uploaded % 4 == 0) && System.nanoTime() >= limit) {
+                job.sections = remaining;
+                jobs.resumeNext(job);
+                return;
+            }
         }
-        column.shown |= job.sections;
+        column.job = null;
+        unfinishedJobs--;
         if (column.dirty == 0) return;
         addWaiting(column);
         needsScheduling = true;
@@ -416,13 +435,6 @@ public final class MeshScheduler {
     }
 
     // ---- Stopping.
-
-    private void cancelJob(MeshColumn column) {
-        if (column.job == null) return;
-        jobs.cancel(column.job);
-        column.job = null;
-        unfinishedJobs--;
-    }
 
     /** Stops every build. Work goes on with the next frame. */
     private void cancelAll() {

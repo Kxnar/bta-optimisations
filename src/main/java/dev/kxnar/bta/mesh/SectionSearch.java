@@ -98,10 +98,10 @@ final class SectionSearch {
     void describe(int slot, long openings, boolean hasSolid, boolean hasWater) {
         // Slots count x first, then y, then z.
         int row = slot / sizeX, column = row / sizeY * sizeX + slot % sizeX;
-        int contentsStart = column * NUMBERS_PER_COLUMN, bit = 1 << row % sizeY;
+        int contentsStart = column * NUMBERS_PER_COLUMN, bit = 1 << row % sizeY, clearBit = ~bit;
         for (int pair = 0; pair < SIDES * SIDES; pair++) {
-            boolean isConnected = (openings >>> pair & 1) != 0;
-            set(contentsStart + pair, bit, isConnected);
+            int mask = -((int) (openings >>> pair) & 1) & bit;
+            contents[contentsStart + pair] = (char) (contents[contentsStart + pair] & clearBit | mask);
         }
         set(contentsStart + ANYTHING, bit, hasSolid || hasWater);
         set(contentsStart + SOLID, bit, hasSolid);
