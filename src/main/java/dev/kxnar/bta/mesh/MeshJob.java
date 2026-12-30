@@ -23,6 +23,8 @@ final class MeshJob {
     int sections;
     /** A thread has begun with it. */
     boolean isTaken;
+    /** This frame should show the result before ordinary terrain. */
+    boolean isUrgent;
     /** Place in the {@link MeshJobQueue}, or -1. */
     int queueIndex = -1;
     /** Squared distance to the player, with a penalty behind their back. */

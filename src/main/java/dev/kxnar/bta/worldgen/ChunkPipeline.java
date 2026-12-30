@@ -164,6 +164,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     @Override
     public boolean work(Worker worker, int kind) {
+        if (kind == WorkerPool.URGENT && urgent == null) return false;
         Column column = null;
         ColumnJob job;
         Chunk toSave;
@@ -233,9 +234,9 @@ public final class ChunkPipeline implements WorkerPool.Source {
         } finally {
             lock.unlock();
         }
-        // The end of a job can make others possible.
+        // This worker will look for another job itself. One helper can pick up newly unblocked work.
         if (urgent != null) WorkerPool.wakeForUrgentJob();
-        else WorkerPool.wake();
+        else WorkerPool.wakeOne();
     }
 
     private void fail(Throwable thrown) {
@@ -308,15 +309,18 @@ public final class ChunkPipeline implements WorkerPool.Source {
         throwIfFailed();
         // Only this thread writes the area, so reading it needs no lock.
         boolean moved = !area.equals(graph.area());
-        boolean shouldPrune = !pruneQueue.isEmpty()
-                || needsPruning && (moved || System.nanoTime() - lastPrune >= PRUNE_INTERVAL_NANOS);
+        boolean shouldPrune =
+                !pruneQueue.isEmpty() || needsPruning && System.nanoTime() - lastPrune >= PRUNE_INTERVAL_NANOS;
         if (!moved && !shouldPrune && started) return;
         if (!started) lock.lock();
         else if (!lockBriefly()) return; // The next frame tries again.
         try {
             int before = graph.size();
             if (moved) moveTo(area);
-            if (shouldPrune && (!moved || graph.size() - before <= BIG_JUMP)) prune();
+            // A tick and the renderer can both follow the player in the teleport frame. Wait until the next
+            // tick to scan the old area, when some of its live columns will actually be free to drop.
+            if (moved && graph.size() - before > BIG_JUMP) lastPrune = System.nanoTime();
+            else if (shouldPrune) prune();
         } finally {
             lock.unlock();
         }
@@ -329,14 +333,8 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     /** Lock held. */
     private void moveTo(LoadArea area) {
-        graph.setArea(area);
         ChunkMemoryPool.renderDistanceChanged(area.radius() - 1);
-        if (area.hasPlayer()) {
-            graph.ensureSquare(area.playerX(), area.playerZ(), area.radius() + TERRAIN_RING);
-            if (area.gridX() != area.playerX() || area.gridZ() != area.playerZ())
-                graph.ensureSquare(area.gridX(), area.gridZ(), area.radius() + TERRAIN_RING);
-        }
-        if (area.hasCentre()) graph.ensureSquare(area.centreX(), area.centreZ(), LoadArea.CENTRE_RADIUS + TERRAIN_RING);
+        graph.setArea(area);
         needsPruning = true;
     }
 
@@ -621,11 +619,13 @@ public final class ChunkPipeline implements WorkerPool.Source {
     public void saveLater(Chunk chunk) {
         lock.lock();
         try {
+            boolean wake = !isSaving && saves.size() == 0;
             saves.addUnlessWaiting(chunk);
+            if (!wake || saves.size() == 0) return;
         } finally {
             lock.unlock();
         }
-        WorkerPool.wake();
+        WorkerPool.wakeOne();
     }
 
     /**

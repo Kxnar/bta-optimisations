@@ -26,6 +26,36 @@ public final class ColumnLightSolver {
     /** What to add to a cell to get to its neighbour: west, east, north, south, down and up. */
     private static final int[] NEIGHBOUR_STEPS = {-1, 1, -SIDE, SIDE, -LAYER, LAYER};
 
+    /** Shared immutable block opacity/emission tables, built once lazily so solvers do not allocate 32 KB each. */
+    private static final class BlockTables {
+        final byte[] loss = new byte[BlockCells.ID_COUNT];
+        final byte[] emission = new byte[BlockCells.ID_COUNT];
+        final int minEmissiveId;
+
+        BlockTables() {
+            int[] opacity = Blocks.lightBlock, emit = Blocks.lightEmission;
+            int minEmit = Integer.MAX_VALUE;
+            int limit = Math.min(BlockCells.ID_COUNT, opacity.length);
+            for (int id = 0; id < limit; id++) {
+                loss[id] = (byte) Math.max(1, Math.min(15, opacity[id]));
+                int e = Math.max(0, Math.min(15, emit[id]));
+                emission[id] = (byte) e;
+                if (e != 0 && id < minEmit) minEmit = id;
+            }
+            minEmissiveId = minEmit;
+        }
+    }
+
+    private static volatile BlockTables sharedTables;
+    private static final int[] EMPTY_SOURCES = new int[0];
+    private static final ThreadLocal<int[]> SOURCE_SCRATCH = ThreadLocal.withInitial(() -> new int[256]);
+
+    private static BlockTables tables() {
+        BlockTables t = sharedTables;
+        if (t == null) sharedTables = t = new BlockTables();
+        return t;
+    }
+
     /** By block id: how many levels light loses when it enters the block, from 1 to 15. */
     byte[] lossById;
 
@@ -34,8 +64,11 @@ public final class ColumnLightSolver {
 
     /** By cell. All zero between two uses. */
     final byte[] level = new byte[LAYER * 256];
-    /** The first and last cell that was given a level. */
-    private int lowestLit = Integer.MAX_VALUE, highestLit = -1;
+    /** The first and last cell that was given a level, and how many cells were pushed since last clear. */
+    private int lowestLit = Integer.MAX_VALUE, highestLit = -1, pushedCount;
+
+    /** Min and max height in the centre 16 x 16 column, computed during {@link #spreadDaylight}. */
+    private int centreMinHeight, centreMaxHeight;
 
     /** Reads eight bytes at any index as one long. If it is 0, so are all eight. */
     private static final VarHandle EIGHT_BYTES =
@@ -67,31 +100,33 @@ public final class ColumnLightSolver {
     }
 
     private void readBlockTables() {
-        int[] opacity = Blocks.lightBlock, emission = Blocks.lightEmission;
-        lossById = new byte[BlockCells.ID_COUNT];
-        emissionById = new byte[BlockCells.ID_COUNT];
-        for (int id = 0; id < BlockCells.ID_COUNT && id < opacity.length; id++) {
-            lossById[id] = (byte) Math.max(1, Math.min(15, opacity[id]));
-            emissionById[id] = (byte) Math.max(0, Math.min(15, emission[id]));
-        }
+        BlockTables t = tables();
+        lossById = t.loss;
+        emissionById = t.emission;
     }
 
     /** The blocks that give off light, each as {@code y << 8 | z << 4 | x}, from the lowest to the highest. */
     public static int[] findLightSources(Chunk chunk) {
-        int[] emission = Blocks.lightEmission;
-        int[] found = new int[64];
+        BlockTables t = tables();
+        byte[] emission = t.emission;
+        int minEmit = t.minEmissiveId;
+        int[] found = SOURCE_SCRATCH.get();
         int count = 0;
         for (int section = 0; section < 16; section++) {
             short[] ids = chunk.getSection(section).blocks;
             if (ids == null) continue;
+            int secBase = section << 12;
             for (int cell = 0; cell < 4096; cell++) {
-                int id = ids[cell];
-                if (id == 0 || emission[id & BlockCells.ID_MASK] == 0) continue;
-                if (count == found.length) found = Arrays.copyOf(found, count * 2);
-                found[count++] = section << 12 | cell;
+                int id = ids[cell] & BlockCells.ID_MASK;
+                if (id < minEmit || emission[id] == 0) continue;
+                if (count == found.length) {
+                    found = Arrays.copyOf(found, count * 2);
+                    SOURCE_SCRATCH.set(found);
+                }
+                found[count++] = secBase | cell;
             }
         }
-        return count == found.length ? found : Arrays.copyOf(found, count);
+        return count == 0 ? EMPTY_SOURCES : Arrays.copyOf(found, count);
     }
 
     int id(int cell) {
@@ -105,6 +140,7 @@ public final class ColumnLightSolver {
         level[cell] = (byte) value;
         if (cell < lowestLit) lowestLit = cell;
         if (cell > highestLit) highestLit = cell;
+        pushedCount++;
         int count = queueSizes[value];
         int[] list = queues[value];
         if (count == list.length) queues[value] = list = Arrays.copyOf(list, count * 2);
@@ -118,11 +154,27 @@ public final class ColumnLightSolver {
     }
 
     void clear() {
-        // Only the part that was used. The whole array is larger than the cache of a core, so clearing it would be
-        // slow.
-        if (highestLit >= 0) Arrays.fill(level, lowestLit, highestLit + 1, (byte) 0);
+        // When only a sparse set of cells was touched (common for block light), zeroing via the queues keeps writes in
+        // L1 instead of blasting tens of kilobytes of L2 with Arrays.fill.
+        if (highestLit >= 0) {
+            int span = highestLit - lowestLit + 1;
+            if (pushedCount * 16 < span) {
+                byte[] lvl = this.level;
+                int[][] qs = this.queues;
+                int[] sizes = this.queueSizes;
+                for (int q = 1; q < 16; q++) {
+                    int n = sizes[q];
+                    if (n == 0) continue;
+                    int[] list = qs[q];
+                    for (int i = 0; i < n; i++) lvl[list[i]] = 0;
+                }
+            } else {
+                Arrays.fill(level, lowestLit, highestLit + 1, (byte) 0);
+            }
+        }
         lowestLit = Integer.MAX_VALUE;
         highestLit = -1;
+        pushedCount = 0;
         if (Audit.ON)
             for (byte value : level) if (value != 0) throw new AssertionError("light left over from another column");
     }
@@ -158,17 +210,35 @@ public final class ColumnLightSolver {
 
     private void spreadDaylight(Chunk[] chunks) {
         int[] height = this.heights;
+        int minH = 255, maxH = 0;
         for (int chunkZ = 0; chunkZ < 3; chunkZ++)
             for (int chunkX = 0; chunkX < 3; chunkX++) {
                 short[] map = chunks[chunkZ * 3 + chunkX].heightMap;
-                for (int z = 0; z < 16; z++)
-                    for (int x = 0; x < 16; x++) height[(chunkZ * 16 + z) * SIDE + chunkX * 16 + x] = map[z << 4 | x];
+                boolean isCentre = chunkZ == 1 && chunkX == 1;
+                for (int z = 0; z < 16; z++) {
+                    int dst = (chunkZ * 16 + z) * SIDE + chunkX * 16;
+                    int src = z << 4;
+                    if (isCentre) {
+                        for (int x = 0; x < 16; x++) {
+                            int h = map[src | x];
+                            height[dst + x] = h;
+                            if (h < minH) minH = h;
+                            if (h > maxH) maxH = h;
+                        }
+                    } else {
+                        for (int x = 0; x < 16; x++) height[dst + x] = map[src | x];
+                    }
+                }
             }
+        centreMinHeight = minH;
+        centreMaxHeight = maxH;
         Arrays.fill(queueSizes, 0);
-        byte[] loss = this.lossById, level = this.level;
-        for (int z = 2; z < SIDE - 2; z++)
+        byte[] loss = this.lossById;
+        short[][] blocks = this.blocks;
+        for (int z = 2; z < SIDE - 2; z++) {
+            int chunkZ = (z >> 4) * 3, lz = (z & 15) << 4, rowBase = z * SIDE;
             for (int x = 2; x < SIDE - 2; x++) {
-                int column = z * SIDE + x, distance = DISTANCE[column];
+                int column = rowBase + x, distance = DISTANCE[column];
                 if (distance > 13) continue;
                 int top = height[column];
                 if (top <= 0) continue;
@@ -178,13 +248,24 @@ public final class ColumnLightSolver {
                         Math.min(height[column - SIDE], height[column + SIDE]));
                 if (bottom >= top) bottom = top - 1;
                 if (bottom < 0) bottom = 0;
+                int chunkIdx = chunkZ + (x >> 4);
+                int xzIdx = lz | (x & 15);
+                int cachedSec = -1;
+                short[] ids = null;
                 for (int y = top - 1; y >= bottom; y--) {
-                    int cell = y * LAYER + column, value = 15 - loss[id(cell)];
-                    if (value > distance) push(cell, value);
+                    int sec = y >> 4;
+                    if (sec != cachedSec) {
+                        cachedSec = sec;
+                        ids = blocks[sec * 9 + chunkIdx];
+                    }
+                    int cellLoss = ids == null ? 1 : loss[ids[(y & 15) << 8 | xzIdx] & BlockCells.ID_MASK];
+                    int value = 15 - cellLoss;
+                    if (value > distance) push(y * LAYER + column, value);
                 }
                 // This looks wrong but matches BTA: there is open sky below the world, too, but BTA makes no update
                 // there for a new column. So the underside of floating islands stays dark.
             }
+        }
         spread(true);
     }
 
@@ -212,7 +293,6 @@ public final class ColumnLightSolver {
         boolean any = false;
         for (int i = 0; i < 9; i++) {
             int originX = i % 3 * 16, originZ = i / 3 * 16;
-            Chunk chunk = chunks[i];
             for (int source : lightSources[i]) {
                 int y = source >> 8,
                         z = originZ + (source >> 4 & 15),
@@ -233,39 +313,98 @@ public final class ColumnLightSolver {
     }
 
     private void spread(boolean sky) {
-        byte[] level = this.level, loss = this.lossById;
+        byte[] level = this.level, loss = this.lossById, distance = DISTANCE;
         int[] height = this.heights;
+        short[][] blocks = this.blocks;
         for (int currentLevel = 15; currentLevel > 1; currentLevel--) {
             int count = queueSizes[currentLevel];
+            if (count == 0) continue;
             int[] list = queues[currentLevel];
+            int maxNext = currentLevel - 1;
             // The queue does not grow meanwhile, because light loses at least one level per step.
             for (int i = 0; i < count; i++) {
                 int cell = list[i];
-                boolean hasGotBrighterSince = level[cell] != currentLevel;
-                if (hasGotBrighterSince) continue;
+                if (level[cell] != currentLevel) continue;
                 int y = cell / LAYER, column = cell - y * LAYER;
-                int x = column % SIDE;
-                // neighbour() by hand and without its divisions, because this is the innermost loop. Yes, it is a
-                // fucking thicket of ternaries. Measure before you tidy it up.
-                for (int direction = 0; direction < 6; direction++) {
-                    if (direction < 2) {
-                        if (direction == 0 ? x == 0 : x == SIDE - 1) continue;
-                    } else if (direction < 4) {
-                        if (direction == 2 ? column < SIDE : column >= LAYER - SIDE) continue;
-                    } else if (direction == 4 ? y == 0 : y == 255) continue;
-                    int next = cell + NEIGHBOUR_STEPS[direction];
-                    int levelThere = level[next];
-                    if (levelThere >= currentLevel - 1) continue;
-                    int columnThere = direction < 4 ? column + NEIGHBOUR_STEPS[direction] : column;
-                    int nextY = direction < 4 ? y : direction == 4 ? y - 1 : y + 1;
-                    if (sky && nextY >= height[columnThere]) continue;
-                    int nextX = direction == 0 ? x - 1 : direction == 1 ? x + 1 : x,
-                            nextZ = (columnThere - nextX) / SIDE;
-                    short[] ids = blocks[(nextY >> 4) * 9 + (nextZ >> 4) * 3 + (nextX >> 4)];
-                    int newValue = currentLevel
-                            - (ids == null ? 1 : loss[ids[BlockCells.index(nextX, nextY, nextZ)] & BlockCells.ID_MASK]);
-                    if (newValue <= levelThere || newValue <= DISTANCE[columnThere]) continue;
-                    push(next, newValue);
+                int z = column / SIDE, x = column - z * SIDE;
+                int ySec9 = (y >> 4) * 9, yOff = (y & 15) << 8;
+                int zChunk3 = (z >> 4) * 3, xChunk = x >> 4;
+                int zOff = (z & 15) << 4, lx = x & 15;
+
+                // West (x - 1)
+                if (x > 0) {
+                    int next = cell - 1, col = column - 1;
+                    int lvlThere = level[next], dist = distance[col];
+                    if (maxNext > lvlThere && maxNext > dist && (!sky || y < height[col])) {
+                        int nx = x - 1;
+                        short[] ids = blocks[ySec9 + zChunk3 + (nx >> 4)];
+                        int newVal = currentLevel
+                                - (ids == null ? 1 : loss[ids[yOff | zOff | (nx & 15)] & BlockCells.ID_MASK]);
+                        if (newVal > lvlThere && newVal > dist) push(next, newVal);
+                    }
+                }
+                // East (x + 1)
+                if (x < SIDE - 1) {
+                    int next = cell + 1, col = column + 1;
+                    int lvlThere = level[next], dist = distance[col];
+                    if (maxNext > lvlThere && maxNext > dist && (!sky || y < height[col])) {
+                        int nx = x + 1;
+                        short[] ids = blocks[ySec9 + zChunk3 + (nx >> 4)];
+                        int newVal = currentLevel
+                                - (ids == null ? 1 : loss[ids[yOff | zOff | (nx & 15)] & BlockCells.ID_MASK]);
+                        if (newVal > lvlThere && newVal > dist) push(next, newVal);
+                    }
+                }
+                // North (z - 1)
+                if (z > 0) {
+                    int next = cell - SIDE, col = column - SIDE;
+                    int lvlThere = level[next], dist = distance[col];
+                    if (maxNext > lvlThere && maxNext > dist && (!sky || y < height[col])) {
+                        int nz = z - 1;
+                        short[] ids = blocks[ySec9 + (nz >> 4) * 3 + xChunk];
+                        int newVal = currentLevel
+                                - (ids == null ? 1 : loss[ids[yOff | (nz & 15) << 4 | lx] & BlockCells.ID_MASK]);
+                        if (newVal > lvlThere && newVal > dist) push(next, newVal);
+                    }
+                }
+                // South (z + 1)
+                if (z < SIDE - 1) {
+                    int next = cell + SIDE, col = column + SIDE;
+                    int lvlThere = level[next], dist = distance[col];
+                    if (maxNext > lvlThere && maxNext > dist && (!sky || y < height[col])) {
+                        int nz = z + 1;
+                        short[] ids = blocks[ySec9 + (nz >> 4) * 3 + xChunk];
+                        int newVal = currentLevel
+                                - (ids == null ? 1 : loss[ids[yOff | (nz & 15) << 4 | lx] & BlockCells.ID_MASK]);
+                        if (newVal > lvlThere && newVal > dist) push(next, newVal);
+                    }
+                }
+                // Down & Up share column, distance, chunkIdx and xzOff.
+                int colDist = distance[column];
+                if (maxNext > colDist) {
+                    int chunkIdx = zChunk3 + xChunk, xzOff = zOff | lx;
+                    // Down (y - 1)
+                    if (y > 0) {
+                        int next = cell - LAYER, ny = y - 1;
+                        int lvlThere = level[next];
+                        if (maxNext > lvlThere && (!sky || ny < height[column])) {
+                            short[] ids = blocks[(ny >> 4) * 9 + chunkIdx];
+                            int newVal = currentLevel
+                                    - (ids == null ? 1 : loss[ids[(ny & 15) << 8 | xzOff] & BlockCells.ID_MASK]);
+                            if (newVal > lvlThere && newVal > colDist) push(next, newVal);
+                        }
+                    }
+                    // Up (y + 1)
+                    if (y < 255) {
+                        int next = cell + LAYER, ny = y + 1;
+                        int lvlThere = level[next];
+                        if (maxNext > lvlThere && (!sky || ny < height[column])) {
+                            short[] ids = blocks[(ny >> 4) * 9 + chunkIdx];
+                            int newVal = currentLevel
+                                    - (ids == null ? 1 : loss[ids[(ny & 15) << 8 | xzOff] & BlockCells.ID_MASK]);
+                            if (newVal > lvlThere && newVal > colDist) push(next, newVal);
+                        }
+                    }
                 }
             }
         }
@@ -273,15 +412,8 @@ public final class ColumnLightSolver {
 
     private byte[] skyPage(int section, byte[] sunlightPage) {
         int bottom = section * 16;
-        int lowest = 255, highest = 0;
-        for (int z = 16; z < 32; z++)
-            for (int x = 16; x < 32; x++) {
-                int height = heights[z * SIDE + x];
-                if (height < lowest) lowest = height;
-                if (height > highest) highest = height;
-            }
-        if (highest <= bottom && sunlightPage != null) return sunlightPage;
-        if (lowest >= bottom + 16 && !mayHaveLight(section)) return null;
+        if (centreMaxHeight <= bottom && sunlightPage != null) return sunlightPage;
+        if (centreMinHeight >= bottom + 16 && !mayHaveLight(section)) return null;
         byte[] page = ChunkMemoryPool.takePage(false);
         // All values joined with |, so this is 0 only if all are.
         int any = 0;

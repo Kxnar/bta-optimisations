@@ -11,6 +11,7 @@ import net.minecraft.core.block.BlockLogicFluid;
 import net.minecraft.core.world.WorldSource;
 import net.minecraft.core.world.chunk.ChunkCache;
 import net.minecraft.core.world.pos.TilePosc;
+import org.joml.primitives.AABBdc;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -20,6 +21,34 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 abstract class FluidModelMixin<T extends BlockLogicFluid> extends BlockModelStandard<T> {
     private FluidModelMixin(Block<T> block) {
         super(block);
+    }
+
+    @Redirect(
+            method = "render",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/block/Block;getBoundsFromState(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)Lorg/joml/primitives/AABBdc;"),
+            allow = 1)
+    private AABBdc opt$bounds(Block<?> block, WorldSource source, TilePosc pos) {
+        if (((Object) this).getClass() == BlockModelFluid.class && source instanceof FluidSurface.Owner owner)
+            return owner.btaopt$fluidSurface().bounds(block, source, pos);
+        return block.getBoundsFromState(source, pos);
+    }
+
+    @Redirect(
+            method = "render",
+            at =
+                    @At(
+                            value = "INVOKE",
+                            target =
+                                    "Lnet/minecraft/core/block/BlockLogicFluid;getSlopeAngle(Lnet/minecraft/core/world/WorldSource;Lnet/minecraft/core/world/pos/TilePosc;)D"),
+            allow = 1)
+    private double opt$slope(BlockLogicFluid fluid, WorldSource source, TilePosc pos) {
+        if (source instanceof FluidSurface.Owner owner)
+            return owner.btaopt$fluidSurface().slope(fluid, source, pos);
+        return fluid.getSlopeAngle(source, pos);
     }
 
     @WrapMethod(method = "render")

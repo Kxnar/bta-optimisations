@@ -29,6 +29,27 @@ class VisibleSectionsTest {
     private static final float SLACK = 0.1f;
 
     @Test
+    void openColumnsMatchClimbingOneLayerAtATime() {
+        // Layers 0 and 17 are the open space below and above the world.
+        var random = new Random(4123);
+        for (int camera = 0; camera < 18; camera++) {
+            for (int low = 0; low < 18; low++) {
+                for (int high = low - 1; high < 18; high++) {
+                    int inside = (1 << high + 1) - (1 << low);
+                    for (int trial = 0; trial < 20; trial++) {
+                        int entered = random.nextInt() & inside;
+                        if (trial % 2 == 0) entered |= 1 << camera;
+                        int seen = entered;
+                        for (int i = camera; i < 17; i++) seen |= (seen & 1 << i) << 1 & inside;
+                        for (int i = camera; i > 0; i--) seen |= (seen & 1 << i) >>> 1 & inside;
+                        assertEquals(seen, SectionSearch.throughOpenColumn(entered, inside, camera));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void findsWhatLinesOfSightReachAndNothingElse() {
         int[] found = {0};
         forEachLook((world, look) -> {

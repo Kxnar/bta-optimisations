@@ -1,6 +1,5 @@
 package dev.kxnar.bta.mesh;
 
-import dev.kxnar.bta.texture.TexelBits;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.Arrays;
@@ -47,6 +46,8 @@ final class MeshPacketEncoder {
 
     // Flags of a template, the same as in the shader.
     private static final int GLOWS = 1, HAS_MASK = 2;
+    /** Only for deciding which run a quad goes into. Never written to a template. */
+    private static final int HAS_HOLES = 4;
 
     /**
      * A run is drawn layer by layer, starting with the blocks closest to the viewer, which hide the ones behind them. There
@@ -60,7 +61,9 @@ final class MeshPacketEncoder {
     private int[] quads = new int[PACKED_QUAD_INTS * 1024], sorted = new int[PACKED_QUAD_INTS * 1024];
     private short[] buckets = new short[1024];
     private final QuadTemplates templates = new QuadTemplates();
-    private AtlasTransparency atlas;
+    /** A texture rectangle recurs across many templates, even when their colours, positions or normals differ. */
+    private final TextureFlags textures = new TextureFlags();
+
     private final float[] origin = new float[3];
     private final float[] low = new float[3], high = new float[3];
     /**
@@ -84,26 +87,26 @@ final class MeshPacketEncoder {
         if (vertices.remaining() % QUAD_BYTES != 0) throw new IllegalArgumentException("not a list of quads");
         makeRoom(count);
         vertices.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(source, 0, count * QUAD_INTS);
-        atlas = AtlasTransparency.current;
+        textures.use(AtlasTransparency.current);
         templates.clear();
         origin[0] = x;
         origin[1] = y;
         origin[2] = z;
         Arrays.fill(low, Float.POSITIVE_INFINITY);
         Arrays.fill(high, Float.NEGATIVE_INFINITY);
-        Arrays.fill(bucketSizes, 0);
-        for (int quad = 0; quad < count; quad++) read(quad, sorts);
+        if (sorts) Arrays.fill(bucketSizes, 0);
+        for (int quad = 0; quad < count; quad++) read(quad, count, sorts);
 
-        int[] starts = findStarts();
-        sort(count);
+        int[] starts = sorts ? findStarts() : null;
+        if (sorts) sort(count);
         templates.addFlags();
         int size = count * PACKED_QUAD_INTS + templates.count * QuadTemplates.WORDS;
         var data = MeshPacketPool.take(size * Integer.BYTES);
         data.asIntBuffer()
-                .put(sorted, 0, count * PACKED_QUAD_INTS)
+                .put(sorts ? sorted : quads, 0, count * PACKED_QUAD_INTS)
                 .put(templates.words, 0, templates.count * QuadTemplates.WORDS);
         boolean isFlat = !sorts && isFlat(count);
-        return new MeshPacket(data, size * Integer.BYTES, count, sorts ? starts : null, bounds(), isFlat);
+        return new MeshPacket(data, size * Integer.BYTES, count, starts, bounds(), isFlat);
     }
 
     private void makeRoom(int count) {
@@ -115,7 +118,7 @@ final class MeshPacketEncoder {
         buckets = new short[size];
     }
 
-    private void read(int quad, boolean sorts) {
+    private void read(int quad, int count, boolean sorts) {
         int from = quad * QUAD_INTS;
         if (!isSameVertex(from, from + 3 * VERTEX_INTS)
                 || !isSameVertex(from + 2 * VERTEX_INTS, from + 4 * VERTEX_INTS)) {
@@ -132,15 +135,22 @@ final class MeshPacketEncoder {
             lights |= (light >>> 24) << corner * Byte.SIZE;
         }
         int number = templates.find(template);
-        if (number < 0) number = templates.add(template, sorts ? currentRun() : 0, currentFlags());
+        if (number < 0) {
+            int flags = textureFlags();
+            int run = sorts ? QuadFacing.RANK[QuadFacing.of(positions)] : 0;
+            if ((flags & HAS_HOLES) != 0) run += QuadFacing.COUNT;
+            number = templates.add(template, run, flags & (GLOWS | HAS_MASK));
+        }
 
-        int bucket = sorts ? currentBucket(templates.run(number)) : 0;
-        buckets[quad] = (short) bucket;
-        bucketSizes[bucket]++;
+        if (sorts) {
+            int bucket = currentBucket(templates.run(number));
+            buckets[quad] = (short) bucket;
+            bucketSizes[bucket]++;
+        }
         int to = quad * PACKED_QUAD_INTS;
         // "+" binds tighter than "<<", which binds tighter than "|".
         quads[to] = blockX + BLOCK_BIAS | blockY + BLOCK_BIAS << BLOCK_BITS | blockZ + BLOCK_BIAS << 2 * BLOCK_BITS;
-        quads[to + 1] = number;
+        quads[to + 1] = count + number * (QuadTemplates.WORDS * Integer.BYTES / UNIT_BYTES);
         quads[to + 2] = shades;
         quads[to + 3] = lights;
     }
@@ -193,15 +203,9 @@ final class MeshPacketEncoder {
 
     // ---- About the current template.
 
-    private int currentRun() {
-        boolean mayHaveHoles = atlas == null || isIn(atlas.holes);
-        return QuadFacing.RANK[QuadFacing.of(positions)] + (mayHaveHoles ? QuadFacing.COUNT : 0);
-    }
-
-    private int currentFlags() {
-        boolean glows = atlas == null || isIn(atlas.glow);
-        boolean hasMask = isTinted() && (atlas == null || isIn(atlas.mask));
-        return (glows ? GLOWS : 0) | (hasMask ? HAS_MASK : 0);
+    private int textureFlags() {
+        int flags = textures.flags(template);
+        return isTinted() ? flags : flags & ~HAS_MASK;
     }
 
     private boolean isTinted() {
@@ -211,17 +215,51 @@ final class MeshPacketEncoder {
         return false;
     }
 
-    /** Whether the current template shows any of these texels. */
-    private boolean isIn(TexelBits texels) {
-        float lowU = Float.POSITIVE_INFINITY, lowV = lowU, highU = Float.NEGATIVE_INFINITY, highV = highU;
-        for (int corner = 0; corner < QuadTemplates.WORDS; corner += QuadTemplates.CORNER_WORDS) {
-            float u = Float.intBitsToFloat(template[corner + 5]), v = Float.intBitsToFloat(template[corner + 6]);
-            lowU = Math.min(lowU, u);
-            lowV = Math.min(lowV, v);
-            highU = Math.max(highU, u);
-            highV = Math.max(highV, v);
+    /** The atlas is a snapshot. A new one invalidates every entry, and each encoder has its own cache. */
+    private static final class TextureFlags {
+        private static final int SLOT_BITS = 8, SLOTS = 1 << SLOT_BITS;
+        private final long[] lows = new long[SLOTS], highs = new long[SLOTS];
+        /** Zero for an empty entry, otherwise one plus the flags. */
+        private final byte[] results = new byte[SLOTS];
+
+        private AtlasTransparency atlas;
+        private int animationCount;
+
+        void use(AtlasTransparency next) {
+            int count = next == null ? 0 : next.animationCount;
+            if (atlas == next && count == animationCount) return;
+            atlas = next;
+            animationCount = count;
+            Arrays.fill(results, (byte) 0);
         }
-        return texels.anyIn(lowU, lowV, highU, highV);
+
+        int flags(int[] template) {
+            if (atlas == null) return HAS_HOLES | GLOWS | HAS_MASK;
+            float lowU = Float.POSITIVE_INFINITY, lowV = lowU, highU = Float.NEGATIVE_INFINITY, highV = highU;
+            for (int corner = 0; corner < QuadTemplates.WORDS; corner += QuadTemplates.CORNER_WORDS) {
+                float u = Float.intBitsToFloat(template[corner + 5]), v = Float.intBitsToFloat(template[corner + 6]);
+                lowU = Math.min(lowU, u);
+                lowV = Math.min(lowV, v);
+                highU = Math.max(highU, u);
+                highV = Math.max(highV, v);
+            }
+            long low = pair(lowU, lowV), high = pair(highU, highV);
+            int slot = (int) ((low * 31 + high) * 0x9e3779b97f4a7c15L >>> Long.SIZE - SLOT_BITS);
+            if (results[slot] != 0 && lows[slot] == low && highs[slot] == high) return results[slot] - 1;
+
+            int flags = 0;
+            if (atlas.holes.anyIn(lowU, lowV, highU, highV)) flags |= HAS_HOLES;
+            if (atlas.glow.anyIn(lowU, lowV, highU, highV)) flags |= GLOWS;
+            if (atlas.mask.anyIn(lowU, lowV, highU, highV)) flags |= HAS_MASK;
+            lows[slot] = low;
+            highs[slot] = high;
+            results[slot] = (byte) (flags + 1);
+            return flags;
+        }
+
+        private static long pair(float u, float v) {
+            return (long) Float.floatToRawIntBits(u) << 32 | Float.floatToRawIntBits(v) & 0xffffffffL;
+        }
     }
 
     // ---- Sorting: a counting sort by bucket, which keeps BTA's order within each bucket.
@@ -252,11 +290,10 @@ final class MeshPacketEncoder {
     }
 
     private void sort(int count) {
-        int unitsPerTemplate = QuadTemplates.WORDS * Integer.BYTES / UNIT_BYTES;
         for (int quad = 0; quad < count; quad++) {
             int from = quad * PACKED_QUAD_INTS, to = bucketSizes[buckets[quad]]++ * PACKED_QUAD_INTS;
             sorted[to] = quads[from];
-            sorted[to + 1] = count + quads[from + 1] * unitsPerTemplate;
+            sorted[to + 1] = quads[from + 1];
             sorted[to + 2] = quads[from + 2];
             sorted[to + 3] = quads[from + 3];
         }

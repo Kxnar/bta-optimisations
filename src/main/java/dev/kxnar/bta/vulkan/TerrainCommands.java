@@ -5,11 +5,11 @@ import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import dev.kxnar.bta.mesh.VisibleSections;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
-import java.util.BitSet;
 
 /** What one submission draws of the terrain: lists of draws, boxes to test, and space for the GPU's answers. */
 final class TerrainCommands {
     private static final int MIN_INTS = 1 << 17;
+    private static final int[] ZERO_ANSWERS = new int[OcclusionTests.ANSWER_WORDS];
 
     /** Quads without holes, and quads that may have some. */
     final DrawList solid = new DrawList(), cutout = new DrawList();
@@ -39,6 +39,8 @@ final class TerrainCommands {
     /** The buffer before this one, which the GPU may still read. */
     private GpuBuffer outgrown;
 
+    private int[] zeroShown = new int[0];
+
     long buffer() {
         return buffer.id;
     }
@@ -54,7 +56,7 @@ final class TerrainCommands {
     }
 
     /** The GPU is done with the last submission that had these. Takes over what it has found out. */
-    void finish(BitSet wasSeen) {
+    void finish(long[] wasSeen) {
         if (tests.count > 0) tests.readAnswers(ints, answersStart, wasSeen);
         clear();
         freeOutgrown();
@@ -90,16 +92,22 @@ final class TerrainCommands {
         makeRoom(boxesStart + tests.count * OcclusionTests.WORDS);
 
         ints.clear();
-        for (var list : new DrawList[] {hidden, water, solid, cutout}) {
-            ints.put(list.words, 0, list.count * DrawList.WORDS);
-        }
+        if (hidden.count > 0) ints.put(hidden.words, 0, hidden.count * DrawList.WORDS);
+        if (water.count > 0) ints.put(water.words, 0, water.count * DrawList.WORDS);
+        if (solid.count > 0) ints.put(solid.words, 0, solid.count * DrawList.WORDS);
+        if (cutout.count > 0) ints.put(cutout.words, 0, cutout.count * DrawList.WORDS);
         // Without a count, the GPU goes through all of this space. A draw of nothing but zeros does nothing.
-        if (gpu.canCountDraws) ints.position(ints.position() + hidden.count * DrawList.WORDS);
-        else ints.put(new int[hidden.count * DrawList.WORDS]);
+        int shownWords = hidden.count * DrawList.WORDS;
+        if (gpu.canCountDraws) {
+            ints.position(ints.position() + shownWords);
+        } else if (shownWords > 0) {
+            if (zeroShown.length < shownWords) zeroShown = new int[shownWords];
+            ints.put(zeroShown, 0, shownWords);
+        }
         int shownCount = 0;
         ints.put(shownStart * DrawList.WORDS).put(shownCount);
-        ints.put(new int[OcclusionTests.ANSWER_WORDS]);
-        ints.put(tests.boxes, 0, tests.count * OcclusionTests.WORDS);
+        ints.put(ZERO_ANSWERS);
+        if (tests.count > 0) ints.put(tests.boxes, 0, tests.count * OcclusionTests.WORDS);
     }
 
     /** Where the number of draws from {@link #shownStart} on is, in bytes. */

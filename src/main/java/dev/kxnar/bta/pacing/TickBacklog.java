@@ -34,6 +34,7 @@ public final class TickBacklog {
         if (!TickSlicer.enabled() || !sliced) {
             newlyDue += overdueTicks;
             overdueTicks = newlyDueLastFrame = 0;
+            onTimeAt = System.nanoTime();
             return Math.min(newlyDue, MAX_OVERDUE);
         }
         overdueTicks = Math.min(overdueTicks + newlyDue, MAX_OVERDUE);
@@ -49,9 +50,16 @@ public final class TickBacklog {
             heldBackCount++;
             return 0;
         }
-        int count = Math.max(Math.max(1, dueInEveryFrame), tooSlow ? overdueTicks - MAX_OVERDUE_IF_TOO_SLOW : 0);
+        int count = Math.max(1, dueInEveryFrame);
+        if (tooSlow && overdueTicks > MAX_OVERDUE_IF_TOO_SLOW) count = Math.max(count, catchUp(overdueTicks, newlyDue));
         overdueTicks -= count;
         return count;
+    }
+
+    /** Each additional tick forces the previous one to finish without yielding. Repay at most one old tick
+     * alongside the newly due ones, even when a long load has left the full ten waiting. */
+    static int catchUp(int owed, int newlyDue) {
+        return Math.min(owed - MAX_OVERDUE_IF_TOO_SLOW, newlyDue + 1);
     }
 
     private static boolean mustWait(boolean tooSlow, boolean surroundingsReady) {

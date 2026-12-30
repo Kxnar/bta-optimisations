@@ -44,8 +44,10 @@ public final class PerlinNoise {
         /** See {@link PerlinNoise#flatParts}. For each of the four vertical edges of a cube, one for each gradient. */
         final double[] flatParts = new double[4 * 16];
 
-        /** For {@link #noteUnneeded}. */
+        /** For {@link #noteUnneeded}. Reused across chunks to avoid allocations. */
         boolean[] lowNeeded = {}, highNeeded = {};
+
+        int neededLength;
         /** One of the two above, or null if all samples are needed. */
         boolean[] needed;
 
@@ -75,13 +77,18 @@ public final class PerlinNoise {
      */
     public static void noteUnneeded(double[] main) {
         Scratch scratch = SCRATCH.get();
-        scratch.lowNeeded = new boolean[main.length];
-        scratch.highNeeded = new boolean[main.length];
-        for (int i = 0; i < main.length; i++) {
+        int len = main.length;
+        if (scratch.lowNeeded.length < len) {
+            scratch.lowNeeded = new boolean[len];
+            scratch.highNeeded = new boolean[len];
+        }
+        scratch.neededLength = len;
+        boolean[] low = scratch.lowNeeded, high = scratch.highNeeded;
+        for (int i = 0; i < len; i++) {
             double shareOfHigh = (main[i] / 10.0 + 1.0) / 2.0;
             // Not shareOfHigh <= 1.0, which would be false for NaN.
-            scratch.lowNeeded[i] = !(shareOfHigh > 1.0);
-            scratch.highNeeded[i] = !(shareOfHigh < 0.0);
+            low[i] = !(shareOfHigh > 1.0);
+            high[i] = !(shareOfHigh < 0.0);
         }
     }
 
@@ -223,7 +230,7 @@ public final class PerlinNoise {
         double[] heights = scratch.positions, fades = scratch.fades, flat = scratch.flatParts;
         int[] cubes = scratch.cubes;
         boolean[] needed = scratch.needed;
-        if (needed != null && needed.length != out.length) needed = null;
+        if (needed != null && scratch.neededLength != out.length) needed = null;
 
         int i = 0;
         for (int xi = 0; xi < sizeX; xi++) {

@@ -38,10 +38,13 @@ public final class LateBackground {
         try (var stack = MemoryStack.stackPush()) {
             program = new ShaderProgram();
             program.name = "background";
+            String vertexSource = ShaderFiles.read("background.vert");
+            String fragmentSource = ShaderFiles.read("background.frag");
             program.modules[ShaderProgram.VERTEX] =
-                    ShaderCache.module(stack, ShaderFiles.read("background.vert"), shaderc_vertex_shader, program.name);
-            program.modules[ShaderProgram.FRAGMENT] = ShaderCache.module(
-                    stack, ShaderFiles.read("background.frag"), shaderc_fragment_shader, program.name);
+                    ShaderCache.module(stack, vertexSource, shaderc_vertex_shader, program.name);
+            program.modules[ShaderProgram.FRAGMENT] =
+                    ShaderCache.module(stack, fragmentSource, shaderc_fragment_shader, program.name);
+            program.identity = ShaderProgram.hash(vertexSource + fragmentSource);
         }
     }
 

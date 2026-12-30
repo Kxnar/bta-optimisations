@@ -12,9 +12,12 @@ import dev.kxnar.bta.pacing.TickSlicer;
 public final class WorkerLimit {
     private static final int MIN_LIMIT =
             Math.min(WorkerPool.SIZE, Math.max(1, Integer.getInteger("btaopt.leastWorkers", 1)));
+    /** Enough for a mesh, a column and a save at once on larger machines. Slow frames can still take it down to one. */
+    private static final int PARALLEL_JOBS =
+            Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 4));
     /**
-     * Frames that need more time than this lower the limit. Waiting for a separate graphics card, for vsync or for the
-     * frame rate limit does not count, because fewer workers would not make that any shorter.
+     * Target for the frame budget. Waiting for a separate graphics card, for vsync or for the frame rate limit does
+     * not count, because fewer workers would not make that any shorter.
      */
     private static final long SLOW_FRAME_NANOS = Long.getLong("btaopt.frameMicros", 5500) * 1000;
 
@@ -30,6 +33,7 @@ public final class WorkerLimit {
     // Since the limit was last adjusted.
     private static long lastFrame, lastAdjustment, usedAtLastAdjustment, gpuWaitNanos;
     private static int frames;
+    private static boolean saturated;
 
     private static long sumOfLimits, adjustments;
 
@@ -44,6 +48,7 @@ public final class WorkerLimit {
         long now = System.nanoTime(), gap = now - lastFrame;
         lastFrame = now;
         frames++;
+        if (!saturated) saturated = WorkerPool.allBusy(limit);
         boolean wasInterrupted = gap > INTERRUPTION_NANOS;
         if (!wasInterrupted && now - lastAdjustment < AVERAGING_NANOS) return;
         if (wasInterrupted) set(WorkerPool.SIZE / 2);
@@ -52,6 +57,7 @@ public final class WorkerLimit {
         usedAtLastAdjustment = usedNanos();
         gpuWaitNanos = 0;
         frames = 0;
+        saturated = false;
     }
 
     private static void adjust() {
@@ -61,9 +67,21 @@ public final class WorkerLimit {
         if (TRACE)
             System.out.println("STREAM_CREW limit=" + limit + " frames=" + frames + " used=" + used / frames / 1000
                     + " waited=" + gpuWaitNanos / frames / 1000);
-        if (perFrame > 2 * SLOW_FRAME_NANOS) set(limit / 2);
-        else if (perFrame > SLOW_FRAME_NANOS) set(limit - 1);
-        else if (perFrame < FAST_FRAME_NANOS) set(limit + 1);
+        set(nextLimit(limit, perFrame, saturated, PARALLEL_JOBS));
+    }
+
+    static int nextLimit(int current, long perFrame, boolean saturated, int parallelJobs) {
+        if (perFrame > 2 * SLOW_FRAME_NANOS) return current / 2;
+        // A serial save can otherwise hold up all generation and meshing for seconds. Allow a little more frame
+        // time while the last few workers are all occupied, with separate thresholds for adding and removing one.
+        if (saturated && current <= parallelJobs) {
+            if (perFrame > SLOW_FRAME_NANOS * 3 / 2) return current - 1;
+            if (current < parallelJobs && perFrame < SLOW_FRAME_NANOS * 9 / 8) return current + 1;
+        } else if (perFrame > SLOW_FRAME_NANOS) return current - 1;
+        // Fast frames with idle workers say nothing about how many we can afford after the next teleport.
+        if (!saturated && current > parallelJobs) return current - 1;
+        if (perFrame < FAST_FRAME_NANOS && (saturated || current < parallelJobs)) return current + 1;
+        return current;
     }
 
     /** What the game thread has needed so far, including the parts of ticks that ran on another thread for it. */

@@ -25,7 +25,7 @@ To isolate a problem, apply these changes in order and retest after each restart
 3. Set `world=off` to use BTA's chunk pipeline.
 4. If the issue persists, remove the mod and retest.
 
-In `auto` mode, after two consecutive crashes before Vulkan presents its first frame, the next launch uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to retry Vulkan.
+If the game closes just after `Checking Vulkan support`, launch it again. In `auto` mode the next launch skips the check and uses OpenGL. If the check succeeds but Vulkan fails twice in a row before showing its first frame, the next launch also uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to retry Vulkan.
 
 ## Developer options
 

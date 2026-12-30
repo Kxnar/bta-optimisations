@@ -167,6 +167,19 @@ final class SectionSearch {
         enteredAlongZ &= inside;
         if ((enteredAlongX | enteredAlongZ | cameraBit) == 0) return;
 
+        if (alwaysOpenLayers == -1) {
+            int entered = enteredAlongX | enteredAlongZ | cameraBit;
+            int seen = throughOpenColumn(entered, inside, cameraLayer);
+            layerSets[setsStart + SEEN] = seen;
+            int nextX = SETS_PER_COLUMN, nextZ = SETS_PER_COLUMN * sizeX;
+            if (dx <= 0 && x > 0) layerSets[setsStart - nextX + ENTERED_ALONG_X] = seen;
+            if (dx >= 0 && x < sizeX - 1) layerSets[setsStart + nextX + ENTERED_ALONG_X] = seen;
+            if (dz <= 0 && z > 0) layerSets[setsStart - nextZ + ENTERED_ALONG_Z] = seen;
+            if (dz >= 0 && z < sizeZ - 1) layerSets[setsStart + nextZ + ENTERED_ALONG_Z] = seen;
+            addToLists(column, seen);
+            return;
+        }
+
         // A line of sight going east comes in through the west side.
         int contentsStart = contentsStarts[column];
         int entranceX = dx > 0 ? WEST : EAST, entranceZ = dz > 0 ? NORTH : SOUTH;
@@ -241,6 +254,19 @@ final class SectionSearch {
                     | cameraBit;
         }
         addToLists(column, seen);
+    }
+
+    /**
+     * The frustum cuts out one continuous interval of layers. Without walls we can climb from the lowest upward
+     * step to the top of that interval, and descend from the highest downward step to the bottom. Check the first
+     * step separately because the camera itself can be outside the frustum.
+     */
+    static int throughOpenColumn(int entered, int inside, int cameraLayer) {
+        int up = (entered & -1 << cameraLayer) << 1 & inside;
+        int down = (entered & (2 << cameraLayer) - 1) >>> 1 & inside;
+        int above = -Integer.lowestOneBit(up);
+        int below = down == 0 ? 0 : -1 >>> Integer.numberOfLeadingZeros(down);
+        return entered | (above | below) & inside;
     }
 
     /** The layers out of {@code entered} that you can see through from one side to another. */

@@ -1,9 +1,8 @@
 package dev.kxnar.bta.vulkan;
 
 import dev.kxnar.bta.mesh.MeshBounds;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import java.nio.IntBuffer;
-import java.util.BitSet;
+import java.util.Arrays;
 
 /**
  * Boxes around sections, for the GPU to compare with what has been drawn so far. Where a pixel of a box shows, the
@@ -30,15 +29,17 @@ final class OcclusionTests {
     int count;
 
     /** What the answers are about: meshes, see {@link TerrainPlanner}, and next to each the number of its box. */
-    private final IntArrayList meshes = new IntArrayList(), boxOfMesh = new IntArrayList();
+    private int[] meshes = new int[4096], boxOfMesh = new int[4096];
+
+    private int meshCount;
+    private final int[] answerBits = new int[ANSWER_WORDS];
 
     private double eyeX, eyeY, eyeZ;
     private int originX, originY, originZ;
 
     void clear() {
         count = 0;
-        meshes.clear();
-        boxOfMesh.clear();
+        meshCount = 0;
     }
 
     /**
@@ -61,8 +62,14 @@ final class OcclusionTests {
 
     /** The next box to be added also tells whether this mesh is visible. */
     void askAbout(int mesh) {
-        meshes.add(mesh);
-        boxOfMesh.add(count);
+        if (meshCount == meshes.length) {
+            int next = meshCount * 2;
+            meshes = Arrays.copyOf(meshes, next);
+            boxOfMesh = Arrays.copyOf(boxOfMesh, next);
+        }
+        meshes[meshCount] = mesh;
+        boxOfMesh[meshCount] = count;
+        meshCount++;
     }
 
     /**
@@ -106,16 +113,20 @@ final class OcclusionTests {
     /**
      * Reads what the GPU has found out.
      * @param from in ints
-     * @param wasSeen by mesh. Changes for those that were tested.
+     * @param wasSeen bitset by mesh. Changes for those that were tested.
      */
-    void readAnswers(IntBuffer buffer, int from, BitSet wasSeen) {
+    void readAnswers(IntBuffer buffer, int from, long[] wasSeen) {
         // One copy, as each read of this memory can take as long as hundreds of other instructions.
-        var bits = new int[(count + 31) / 32];
-        buffer.get(from, bits);
-        for (int i = 0; i < meshes.size(); i++) {
-            // Each int has the bits of 32 boxes. Box 70 is bit 6 of the third one, as 70 = 2 * 32 + 6.
-            int box = boxOfMesh.getInt(i);
-            wasSeen.set(meshes.getInt(i), (bits[box / 32] >>> box % 32 & 1) != 0);
+        int words = (count + 31) >>> 5;
+        buffer.get(from, answerBits, 0, words);
+        int[] bits = answerBits, meshList = meshes, boxList = boxOfMesh;
+        for (int i = 0; i < meshCount; i++) {
+            int box = boxList[i];
+            int mesh = meshList[i];
+            int word = mesh >>> 6;
+            long mask = 1L << mesh;
+            if ((bits[box >>> 5] & (1 << box)) != 0) wasSeen[word] |= mask;
+            else wasSeen[word] &= ~mask;
         }
     }
 }

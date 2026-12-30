@@ -327,12 +327,14 @@ final class ColumnWork {
         if (areBandsKnown) ChunkHooks.of(chunk).btaopt$setTickBands(bands);
     }
 
+    private static final ThreadLocal<ColumnLightSolver> TEMP_SOLVERS = ThreadLocal.withInitial(ColumnLightSolver::new);
+
     /**
      * Computes light for columns that have to be saved before their neighbours are finished. We compute it again when they
      * load, so this is only for somebody who opens the world without the mod. Lock held, and no job may be running.
      */
     void solveTemporaryLight(List<Column> columns) {
-        var solvers = ThreadLocal.withInitial(ColumnLightSolver::new);
+        if (columns.isEmpty()) return;
         columns.parallelStream().forEach(column -> {
             var chunks = new Chunk[9];
             var lightSources = new int[9][];
@@ -344,7 +346,7 @@ final class ColumnWork {
                 // But without its lights, because they would also light up lava that has to stay dark.
                 lightSources[i] = exists ? ColumnLightSolver.findLightSources(chunks[i]) : new int[0];
             }
-            byte[][] pages = solvers.get().solve(chunks, lightSources, hasSky(), sunlightPage);
+            byte[][] pages = TEMP_SOLVERS.get().solve(chunks, lightSources, hasSky(), sunlightPage);
             for (int i = 0; i < SECTIONS; i++) column.chunk.getSection(i).lightData = pages[i];
         });
     }

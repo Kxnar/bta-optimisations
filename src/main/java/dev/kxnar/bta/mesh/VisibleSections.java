@@ -20,6 +20,8 @@ import org.joml.Vector4f;
 public final class VisibleSections {
     private static final boolean CAVES_ARE_HIDDEN = "fast".equals(System.getProperty("btaopt.caves"));
     private static final boolean SEARCH = !Boolean.getBoolean("btaopt.disable.occlusion");
+    /** Only caves=fast uses the connections between faces. Other searches see through every wall. */
+    static final boolean NEEDS_OPENINGS = SEARCH && CAVES_ARE_HIDDEN;
     /** BTA assumes that geometry reaches at most this far out of its section. */
     private static final int FURTHEST_OUTSIDE = 6;
 
@@ -145,12 +147,12 @@ public final class VisibleSections {
         table.setPosition(slot, x, y, z);
         if (mesh.solid != null) {
             solidAddress[slot] = keep(mesh.solid);
-            solid[slot] = mesh.solid.description();
+            solid[slot] = mesh.solid;
             table.setSolid(slot, solidAddress[slot], solid[slot]);
         }
         if (mesh.translucent != null) {
             waterAddress[slot] = keep(mesh.translucent);
-            water[slot] = mesh.translucent.description();
+            water[slot] = mesh.translucent;
             waterTable.set(slot, x, y, z, waterAddress[slot], water[slot]);
         }
         if (reachesOut(mesh.solid) || reachesOut(mesh.translucent)) reachingOut.add(slot);

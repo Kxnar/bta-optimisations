@@ -13,7 +13,7 @@ public final class MeshPacket {
     /** Sizes and addresses are in units of this many bytes. */
     private static final int UNIT = 16;
 
-    /** From {@link MeshPacketEncoder} for Vulkan, and otherwise BTA's vertices. Null in a {@link #description}. */
+    /** From {@link MeshPacketEncoder} for Vulkan, and otherwise BTA's vertices. Null after upload. */
     private ByteBuffer data;
 
     private final int size;
@@ -32,11 +32,6 @@ public final class MeshPacket {
         this.starts = starts;
         this.bounds = bounds;
         this.flat = flat;
-    }
-
-    /** The same without the data. */
-    MeshPacket description() {
-        return new MeshPacket(null, size, quads, starts, bounds, flat);
     }
 
     public int units() {

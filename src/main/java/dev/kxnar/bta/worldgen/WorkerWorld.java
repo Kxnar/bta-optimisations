@@ -270,9 +270,13 @@ public final class WorkerWorld extends World {
             unlitLava.heightChanged(chunk.pos.x * 16 + x, chunk.pos.z * 16 + z, chunk.heightMap[z << 4 | x]);
     }
 
+    boolean unlitLavaEnabled() {
+        return unlitLava.enabled();
+    }
+
     /** To be called before a block is replaced directly in the array instead of through BTA's code. */
     void beforePlainChange(Chunk chunk, int x, int y, int z) {
-        if (unlitLava.enabled()) unlitLava.blockChanged(x, y, z, chunk.heightMap[(z & 15) << 4 | x & 15]);
+        if (unlitLava.enabled()) unlitLava.blockChanged(chunk, x, y, z);
     }
 
     @Override

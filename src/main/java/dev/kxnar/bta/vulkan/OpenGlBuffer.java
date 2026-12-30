@@ -92,7 +92,7 @@ final class OpenGlBuffer {
             uploadOffset = submissions.reserve(length, stride == 0 ? gpu.uniformAlignment : 16);
             submissions.data().put(uploadOffset, contents, from, length);
         } else {
-            need(length % stride == 0, "partial vertex " + stride + "/" + length);
+            if (length % stride != 0) throw new IllegalStateException("partial vertex " + stride + "/" + length);
             uploadOffset = submissions.reserve(length / stride * aligned, 16);
             for (int source = from, to = uploadOffset; source < from + length; source += stride, to += aligned) {
                 copyVertex(source, to, stride);
@@ -121,7 +121,11 @@ final class OpenGlBuffer {
 
     /** Where an attribute that the game has put at this offset is after {@link #copyVertex}. */
     static int alignedOffset(int offset, int stride, int type) {
-        if (stride == ENTITY_STRIDE && offset == ENTITY_BONE && type == GL_FLOAT) return ENTITY_BONE_ALIGNED;
+        if (stride == ENTITY_STRIDE) {
+            int skipped = offset / stride, field = offset % stride;
+            if (field == ENTITY_BONE && type == GL_FLOAT) field = ENTITY_BONE_ALIGNED;
+            return skipped * align(stride) + field;
+        }
         // BTA starts in the middle of a text by adding whole glyphs to the offset.
         if (stride == GLYPH_STRIDE) return offset + offset / stride * (align(stride) - stride);
         return offset;
@@ -129,9 +133,12 @@ final class OpenGlBuffer {
 
     /** Moves vertices that stay the same to a buffer on the GPU, now that it is known how long one is. */
     void store(int stride) {
-        need(size > 0 && size % stride == 0, "partial static mesh " + size + "/" + stride);
+        if (size <= 0 || size % stride != 0) {
+            throw new IllegalStateException("partial static mesh " + size + "/" + stride);
+        }
         int from = upload(0, size, stride), aligned = align(stride), length = size / stride * aligned;
-        storage = gpu.memory.createLocal(length);
+        // PipelineBuilder reads a three-byte normal as four bytes. Leave room at the end of the last vertex.
+        storage = gpu.memory.createLocal(Math.addExact(length, 4));
         BufferCopies.add(submissions.uploads().id, storage.id, from, 0, length);
         storedStride = aligned;
         awaitsLayout = false;

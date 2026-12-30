@@ -11,6 +11,9 @@ import net.minecraft.core.world.chunk.Chunk;
 import net.minecraft.core.world.chunk.ChunkCache;
 import net.minecraft.core.world.pos.TilePos;
 import net.minecraft.core.world.pos.TilePosc;
+import org.joml.Vector3d;
+import org.joml.primitives.AABBd;
+import org.joml.primitives.AABBdc;
 
 /**
  * The surface of the block of water or lava that is being drawn. BTA works out the height of each corner twice, and the
@@ -28,6 +31,12 @@ public final class FluidSurface {
     private int x, y, z;
     /** Of the corners at (x, z), (x + 1, z), (x, z + 1) and (x + 1, z + 1): bit 0 of the index is x, bit 1 is z. */
     private final float[] heights = new float[4];
+
+    private final TilePos corner = new TilePos();
+    private final AABBd bounds = new AABBd(0, 0, 0, 1, 1, 1);
+    private final Vector3d flow = new Vector3d();
+    private boolean open;
+    private double slope;
     /** Of the 3 x 3 blocks above, row by row from the north-west. */
     private final byte[] light = new byte[9];
     /** Bit i says that {@code light[i]} has been filled in. */
@@ -38,8 +47,8 @@ public final class FluidSurface {
         y = pos.y();
         z = pos.z();
         knownLight = 0;
-        if (!measureOpenFluid(fluid, block, world, pos)) {
-            var corner = new TilePos();
+        open = measureOpenFluid(fluid, block, world, pos);
+        if (!open) {
             for (int i = 0; i < 4; i++) heights[i] = fluid.getFluidHeight(world, pos.add(i & 1, 0, i >> 1, corner));
         }
         this.fluid = fluid;
@@ -68,15 +77,47 @@ public final class FluidSurface {
             for (int blockX = x - 1; blockX <= x + 1; blockX++)
                 if (BlockCells.id(column, blockX, y, blockZ) != id || BlockCells.id(column, blockX, y + 1, blockZ) != 0)
                     return false;
-        for (int i = 0; i < 4; i++) {
-            int east = x + (i & 1), south = z + (i >> 1);
-            heights[i] = cornerHeight(
-                    BlockCells.data(column, east - 1, y, south - 1),
-                    BlockCells.data(column, east, y, south - 1),
-                    BlockCells.data(column, east - 1, y, south),
-                    BlockCells.data(column, east, y, south));
-        }
+        int nw = BlockCells.data(column, x - 1, y, z - 1), n = BlockCells.data(column, x, y, z - 1);
+        int ne = BlockCells.data(column, x + 1, y, z - 1), w = BlockCells.data(column, x - 1, y, z);
+        int centre = BlockCells.data(column, x, y, z), e = BlockCells.data(column, x + 1, y, z);
+        int sw = BlockCells.data(column, x - 1, y, z + 1), s = BlockCells.data(column, x, y, z + 1);
+        int se = BlockCells.data(column, x + 1, y, z + 1);
+        heights[0] = cornerHeight(nw, n, w, centre);
+        heights[1] = cornerHeight(n, ne, centre, e);
+        heights[2] = cornerHeight(w, centre, sw, s);
+        heights[3] = cornerHeight(centre, e, s, se);
+        // The centre's contribution to getFlow cancels when all four sides have the same material.
+        slope = slopeOf(flow, w, n, e, s);
         return true;
+    }
+
+    /** Only the fluid model borrows this box, and only for the current block. */
+    public AABBdc bounds(Block<?> block, WorldSource world, TilePosc pos) {
+        if (block.getClass() != Block.class || !matches(block.getLogic(), pos))
+            return block.getBoundsFromState(world, pos);
+        // The order of the four additions is significant for shallow water.
+        bounds.maxY = Math.max((heights[0] + heights[2] + heights[3] + heights[1]) / 4.0f, 0.2);
+        if (Audit.ON) Audit.check("bounds of fluids", bounds.equals(block.getBoundsFromState(world, pos)));
+        return bounds;
+    }
+
+    public double slope(BlockLogicFluid fluid, WorldSource world, TilePosc pos) {
+        if (!open || !matches(fluid, pos)) return fluid.getSlopeAngle(world, pos);
+        if (Audit.ON) Audit.check("flow of fluids", Double.compare(slope, fluid.getSlopeAngle(world, pos)) == 0);
+        return slope;
+    }
+
+    static double slopeOf(Vector3d flow, int west, int north, int east, int south) {
+        flow.set(depth(east) - depth(west), 0, depth(south) - depth(north)).normalize();
+        return flow.x == 0 && flow.z == 0 ? -1000.0 : Math.atan2(flow.z, flow.x);
+    }
+
+    private boolean matches(Object logic, TilePosc pos) {
+        return logic == fluid
+                && (logic.getClass() == BlockLogicFluidFlowing.class || logic.getClass() == BlockLogicFluidStill.class)
+                && pos.x() == x
+                && pos.y() == y
+                && pos.z() == z;
     }
 
     /** What {@code getFluidHeight} returns where four blocks of the same fluid meet, from their block data. */

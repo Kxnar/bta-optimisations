@@ -10,6 +10,7 @@ import static dev.kxnar.bta.worldgen.Column.TERRAIN;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collection;
 import java.util.List;
 
@@ -29,6 +30,8 @@ final class ColumnGraph {
 
     /** Columns with terrain but without light. */
     private final ArrayList<Column> inProgress = new ArrayList<>();
+    /** Indices in inProgress whose neighbours have reached the required stage, or which have distant writes. */
+    private final BitSet candidates = new BitSet();
     /**
      * Columns without terrain. If {@link #isEmptySorted}, the most urgent one is last. After a teleport nearly all columns
      * are in here, so searching all of it for each job would keep the lock from everybody else for too long.
@@ -86,8 +89,18 @@ final class ColumnGraph {
     }
 
     void setArea(LoadArea area) {
+        LoadArea previous = this.area;
         this.area = area;
         isEmptySorted = noneFinished = false;
+        if (area.hasPlayer()) {
+            int radius = area.radius() + ChunkPipeline.TERRAIN_RING;
+            if (previous.hasPlayer() && area.radius() == previous.radius())
+                extendSquare(area.playerX(), area.playerZ(), radius, previous.playerX(), previous.playerZ());
+            else ensureSquare(area.playerX(), area.playerZ(), radius);
+            extendSquare(area.gridX(), area.gridZ(), radius, area.playerX(), area.playerZ());
+        }
+        if (area.hasCentre())
+            ensureSquare(area.centreX(), area.centreZ(), LoadArea.CENTRE_RADIUS + ChunkPipeline.TERRAIN_RING);
     }
 
     // ---- Adding and removing columns.
@@ -120,6 +133,19 @@ final class ColumnGraph {
         for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++) ensure(x + dx, z + dz);
     }
 
+    /** Pruning never touches the current area. Visit just the exposed strips, in the same order as ensureSquare. */
+    private void extendSquare(int x, int z, int radius, int oldX, int oldZ) {
+        if (x == oldX && z == oldZ) return;
+        for (int dz = -radius; dz <= radius; dz++) {
+            int first = -radius, last = radius;
+            if (Math.abs(z + dz - oldZ) <= radius) {
+                if (x > oldX) first = Math.max(first, oldX - x + radius + 1);
+                else last = Math.min(last, oldX - x - radius - 1);
+            }
+            for (int dx = first; dx <= last; dx++) ensure(x + dx, z + dz);
+        }
+    }
+
     void remove(Column column) {
         setStage(column, EMPTY);
         removeFromList(column);
@@ -133,6 +159,7 @@ final class ColumnGraph {
     void clear() {
         columns.clear();
         inProgress.clear();
+        candidates.clear();
         empty.clear();
         emptyCount = 0;
         finished.clear();
@@ -168,11 +195,16 @@ final class ColumnGraph {
         if (before == stage) return;
         column.stage = stage;
         if (before >= TERRAIN != stage >= TERRAIN)
-            for (Column neighbour : column.neighbours)
-                if (neighbour != null) neighbour.neighboursWithTerrain += stage >= TERRAIN ? 1 : -1;
+            for (Column neighbour : column.neighbours) {
+                if (neighbour == null) continue;
+                neighbour.neighboursWithTerrain += stage >= TERRAIN ? 1 : -1;
+                if (neighbour.stage == TERRAIN) updateCandidate(neighbour);
+            }
         if (before >= DECORATED != stage >= DECORATED) countDecorated(column, stage >= DECORATED ? 1 : -1);
-        if (stage < LIT) addToList(column);
-        else removeFromList(column);
+        if (stage < LIT) {
+            addToList(column);
+            updateCandidate(column);
+        } else removeFromList(column);
         if (stage == LIT) {
             noneFinished = false;
             if (!column.inFinishedList) {
@@ -182,22 +214,32 @@ final class ColumnGraph {
         }
     }
 
-    private static void countDecorated(Column column, int change) {
+    private void countDecorated(Column column, int change) {
         for (Column neighbour : column.neighbours) {
             if (neighbour == null) continue;
             boolean wasFinal = neighbour.neighboursDecorated == 9;
             neighbour.neighboursDecorated += change;
             boolean isFinal = neighbour.neighboursDecorated == 9;
             if (wasFinal == isFinal) continue;
-            for (Column twoAway : neighbour.neighbours)
-                if (twoAway != null) twoAway.neighboursFinal += isFinal ? 1 : -1;
+            for (Column twoAway : neighbour.neighbours) {
+                if (twoAway == null) continue;
+                twoAway.neighboursFinal += isFinal ? 1 : -1;
+                if (twoAway.stage == DECORATED) updateCandidate(twoAway);
+            }
         }
     }
 
     /** To be called when blocks in this column have changed, because that makes the light of its neighbours wrong. */
     void undoLightAround(Column column) {
+        updateCandidate(column);
         for (Column neighbour : column.neighbours)
             if (neighbour != null && neighbour.stage == LIT) setStage(neighbour, DECORATED);
+    }
+
+    private void updateCandidate(Column column) {
+        if (column.listIndex < 0) return;
+        boolean ready = column.stage == TERRAIN ? column.neighboursWithTerrain == 9 : column.neighboursFinal == 9;
+        candidates.set(column.listIndex, ready || column.distantWrites != null);
     }
 
     private void addToList(Column column) {
@@ -224,9 +266,11 @@ final class ColumnGraph {
         if (column.listIndex < 0) return;
         // The last one takes its place. That is faster than moving all that come after it.
         Column last = inProgress.remove(inProgress.size() - 1);
+        candidates.clear(inProgress.size());
         if (last != column) {
             inProgress.set(column.listIndex, last);
             last.listIndex = column.listIndex;
+            updateCandidate(last);
         }
         column.listIndex = IN_NO_LIST;
     }
@@ -269,7 +313,8 @@ final class ColumnGraph {
         Column best = null;
         ColumnJob bestJob = null;
         long bestScore = Long.MAX_VALUE;
-        for (int i = 0, count = inProgress.size(); i < count; i++) {
+        // Keep the list order for ties. Reservations and saves still have to be checked at the time of the pick.
+        for (int i = candidates.nextSetBit(0); i >= 0; i = candidates.nextSetBit(i + 1)) {
             Column column = inProgress.get(i);
             ColumnJob job = nextJob(column);
             if (job == null) continue;

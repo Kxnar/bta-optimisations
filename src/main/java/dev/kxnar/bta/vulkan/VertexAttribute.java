@@ -19,4 +19,13 @@ final class VertexAttribute {
     boolean normalized;
     /** Otherwise all vertices get the value from glVertexAttrib. */
     boolean enabled;
+
+    /** Address relative to the uploaded buffer, including any vertices skipped by the pointer. */
+    int gpuOffset() {
+        return OpenGlBuffer.alignedOffset(offset, stride, type);
+    }
+
+    int bindingOffset(long fieldOffsets, int location) {
+        return gpuOffset() - PipelineState.byteOf(fieldOffsets, location);
+    }
 }

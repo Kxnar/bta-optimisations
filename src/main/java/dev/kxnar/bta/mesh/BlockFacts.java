@@ -56,6 +56,8 @@ public final class BlockFacts {
     static final int NO_PASS = -1;
 
     final BlockModel<?> model;
+    /** The unrotated boxes that an ordinary BlockModelGeneric draws for every value of the block data. */
+    final RotatedModel plainBoxes;
     /** 0 for solid blocks, 1 for translucent ones or {@link #NO_PASS}. */
     final int pass;
 
@@ -74,9 +76,17 @@ public final class BlockFacts {
         pass = layer == 0 || layer == 1 ? layer : NO_PASS;
         isBlockEntity = block.isEntityTile();
         needsGameThread = !isFromGame(block) || !isFromGame(block.getLogic()) || !isFromGame(model);
+        plainBoxes = plainBoxes(block, model);
         canBeBuried = canBeBuried(block, model);
         neighbourBits = (byte) neighbourBits(block);
         fluid = fluid(block, model, fluids);
+    }
+
+    private static RotatedModel plainBoxes(Block<?> block, BlockModel<?> model) {
+        if (model == null || model.getClass() != BlockModelGeneric.class || model.block != block) return null;
+        var boxes = ((BlockModelGeneric<?>) model).staticModel;
+        if (boxes.getClass() != StaticBlockModelMojang.class || !(boxes instanceof BoxModel)) return null;
+        return RotatedModel.of((StaticBlockModelMojang) boxes, new RotatedModel.Turn(0, 0, 0, false));
     }
 
     private static boolean canBeBuried(Block<?> block, BlockModel<?> blockModel) {

@@ -42,28 +42,26 @@ final class VertexArray {
         return size;
     }
 
-    /** For {@link PipelineState#vertexFormats}. */
-    long formats(int locations) {
-        long formats = 0;
-        for (int remaining = locations; remaining != 0; remaining &= remaining - 1) {
-            int location = Integer.numberOfTrailingZeros(remaining);
-            formats |= (long) PipelineBuilder.vertexFormat(attributes[location]) << location * 8;
-        }
-        return formats;
-    }
-
-    /** For {@link PipelineState#vertexStrides}. An attribute that is the same for all vertices has a stride of 0. */
-    long strides(int locations) {
-        long strides = 0;
+    /**
+     * Bind each stream at the start of a vertex. If a binding starts at e.g. the bone number, only four
+     * bytes of the last 28-byte vertex remain in that binding. A fetch that checks whole strides can then
+     * return zero for that corner. Keep the field offset in the pipeline and whole-vertex skips in the binding.
+     */
+    PipelineState.VertexLayout layout(int locations) {
+        long formats = 0, strides = 0, offsets = 0;
         for (int remaining = locations; remaining != 0; remaining &= remaining - 1) {
             int location = Integer.numberOfTrailingZeros(remaining);
             var attribute = attributes[location];
+            formats |= (long) PipelineBuilder.vertexFormat(attribute) << location * 8;
             if (!attribute.enabled) continue;
             int stride = attribute.buffer.strideOnGpu(attribute.stride);
-            need(stride < PipelineState.PER_INSTANCE && attribute.divisor <= 1, "vertex layout");
+            need(stride > 0 && stride < PipelineState.PER_INSTANCE && attribute.divisor <= 1, "vertex layout");
+            int offset = attribute.gpuOffset();
+            if (offset >= stride) offset %= stride;
+            offsets |= (long) offset << location * 8;
             if (attribute.divisor == 1) stride |= PipelineState.PER_INSTANCE;
             strides |= (long) stride << location * 8;
         }
-        return strides;
+        return new PipelineState.VertexLayout(formats, strides, offsets);
     }
 }

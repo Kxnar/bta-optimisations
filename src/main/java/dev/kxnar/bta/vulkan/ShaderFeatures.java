@@ -24,6 +24,17 @@ final class ShaderFeatures {
 
     private static final int FOG_SHIFT = 8;
 
+    /** Terrain textures have only one mipmap level, so implicit derivatives are unnecessary. */
+    static final int NO_MIPMAPS = 1 << 10;
+    /** Lightmap strength is 1, skipping the blend with white. */
+    static final int FULL_LIGHTMAP = 1 << 11;
+    /** Depth-only pass: return right after the alpha-test discard. */
+    static final int ONLY_DEPTH = 1 << 12;
+    /** Final pass gamma exponent is 0.5, so sqrt replaces pow. */
+    static final int SQRT_GAMMA = 1 << 13;
+    /** World post-pass applies BTA's red-only helmet effect. */
+    static final int RED_EFFECT = 1 << 14;
+
     static int gamma(int mode) {
         return mode << GAMMA_SHIFT;
     }

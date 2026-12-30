@@ -11,6 +11,6 @@ layout(std140, binding = 0) uniform Terrain {
     vec4 ambientLight;
     vec4 diffuseLight;      // of either of the two lights
     vec4 lightDirections[2];
-    vec4 alphaTest;         // only x
+    vec4 alphaTest;         // x: alpha threshold, y: noFogW (linear fog skip), z: fogStartSq
     vec4 regions[32];       // where each region begins, relative to the camera's block
 };

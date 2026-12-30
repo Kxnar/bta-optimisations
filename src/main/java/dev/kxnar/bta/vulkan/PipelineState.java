@@ -25,6 +25,7 @@ import static org.lwjgl.vulkan.VK10.VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
  * @param depthBias whether glPolygonOffset applies
  * @param vertexFormats a VkFormat per location
  * @param vertexStrides bytes between vertices per location, plus {@link #PER_INSTANCE}
+ * @param vertexOffsets byte offset within a vertex for each location
  * @param pullsVertices the vertex shader reads a storage buffer by itself, and there are no vertex attributes
  * @param features what the fragment shader does. See {@link ShaderFeatures}.
  * @param onlyBackground draws only where nothing has been drawn yet
@@ -43,6 +44,7 @@ public record PipelineState(
         boolean depthBias,
         long vertexFormats,
         long vertexStrides,
+        long vertexOffsets,
         boolean pullsVertices,
         int features,
         boolean onlyBackground) {
@@ -110,6 +112,7 @@ public record PipelineState(
                 depthBias,
                 vertexFormats,
                 vertexStrides,
+                vertexOffsets,
                 pullsVertices,
                 features | more,
                 onlyBackground);
@@ -149,7 +152,7 @@ public record PipelineState(
         private boolean depthWrite = true;
         private int colorMask = ALL_CHANNELS;
         private int blendSource = NO_BLENDING, blendDestination = NO_BLENDING;
-        private long vertexFormats, vertexStrides;
+        private long vertexFormats, vertexStrides, vertexOffsets;
         private boolean pullsVertices;
         private int features;
         private boolean onlyBackground;
@@ -204,6 +207,7 @@ public record PipelineState(
         Builder vertices(VertexLayout layout) {
             vertexFormats = layout.formats();
             vertexStrides = layout.strides();
+            vertexOffsets = layout.offsets();
             return this;
         }
 
@@ -237,12 +241,15 @@ public record PipelineState(
                     false,
                     vertexFormats,
                     vertexStrides,
+                    vertexOffsets,
                     pullsVertices,
                     features,
                     onlyBackground);
         }
     }
 
-    /** Formats and strides of the vertex attributes, each packed by {@link #perLocation}. */
-    record VertexLayout(long formats, long strides) {}
+    /** Formats, strides and offsets of the vertex attributes, each packed by {@link #perLocation}. */
+    record VertexLayout(long formats, long strides, long offsets) {
+        static final VertexLayout NONE = new VertexLayout(0, 0, 0);
+    }
 }

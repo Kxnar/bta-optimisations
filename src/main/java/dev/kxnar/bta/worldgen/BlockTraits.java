@@ -37,9 +37,12 @@ final class BlockTraits {
     /** Where a cave removes it, the ground below becomes the new surface. */
     static final boolean[] IS_SURFACE = new boolean[BlockCells.ID_COUNT];
 
+    private static final int REACTS_LOAD_COUNT, REACTS_LOAD_ID0, REACTS_LOAD_ID1, REACTS_LOAD_MIN, REACTS_LOAD_SPAN;
+
     static {
         LETS_FALL[0] = true;
         int count = Math.min(BlockCells.ID_COUNT, Blocks.blocksList.length);
+        int reactsCount = 0, id0 = -1, id1 = -1, minId = Integer.MAX_VALUE, maxId = -1;
         for (int id = 1; id < count; id++) {
             Block<?> block = Blocks.blocksList[id];
             if (block == null) continue;
@@ -47,16 +50,49 @@ final class BlockTraits {
             IS_SURFACE[id] = Blocks.hasTag(id, BlockTags.CAVE_GEN_REPLACES_SURFACE);
             LETS_FALL[id] = Blocks.hasTag(id, BlockTags.PLACE_OVERWRITES);
             FALLS[id] = fallsAsUsual(block);
-            REACTS_TO_LOADING[id] = !doesNothing(block, "onChunkLoad", World.class, TilePosc.class);
+            boolean reactsLoad = !doesNothing(block, "onChunkLoad", World.class, TilePosc.class);
+            REACTS_TO_LOADING[id] = reactsLoad;
+            if (reactsLoad) {
+                if (reactsCount == 0) id0 = id;
+                else if (reactsCount == 1) id1 = id;
+                reactsCount++;
+                if (id < minId) minId = id;
+                if (id > maxId) maxId = id;
+            }
             REACTS_TO_PLACING[id] = !doesNothing(block, "onPlacedByWorld", World.class, TilePosc.class);
             IS_SWAPPABLE[id] = Blocks.lightBlock[id] != 0
                     && !block.isEntityTile
                     && doesNothing(block, "onRemoved", World.class, TilePosc.class, int.class);
         }
+        REACTS_LOAD_COUNT = reactsCount;
+        REACTS_LOAD_ID0 = id0;
+        REACTS_LOAD_ID1 = id1;
+        REACTS_LOAD_MIN = minId;
+        REACTS_LOAD_SPAN = maxId >= minId ? maxId - minId : -1;
     }
 
     static boolean anyReactsToLoading(short[] blocks) {
-        for (short cell : blocks) if (REACTS_TO_LOADING[cell & BlockCells.ID_MASK]) return true;
+        int count = REACTS_LOAD_COUNT;
+        if (count == 0) return false;
+        if (count == 1) {
+            int target = REACTS_LOAD_ID0;
+            for (short cell : blocks) if ((cell & BlockCells.ID_MASK) == target) return true;
+            return false;
+        }
+        if (count == 2) {
+            int a = REACTS_LOAD_ID0, b = REACTS_LOAD_ID1;
+            for (short cell : blocks) {
+                int id = cell & BlockCells.ID_MASK;
+                if (id == a || id == b) return true;
+            }
+            return false;
+        }
+        int min = REACTS_LOAD_MIN, span = REACTS_LOAD_SPAN;
+        boolean[] table = REACTS_TO_LOADING;
+        for (short cell : blocks) {
+            int id = cell & BlockCells.ID_MASK;
+            if (Integer.compareUnsigned(id - min, span) <= 0 && table[id]) return true;
+        }
         return false;
     }
 

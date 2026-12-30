@@ -33,6 +33,8 @@ public final class BoxDrawer {
 
     /** The copy of the world that BTA's models are given. Null while no section is being built. */
     private WorldSource world;
+    /** During the audit, a direct box draw asks the original model to render once without our shortcut. */
+    private boolean comparing;
     /** The tessellator's translation. */
     private double shiftX, shiftZ;
 
@@ -59,7 +61,7 @@ public final class BoxDrawer {
         var scratch = MeshScratch.current();
         if (scratch == null) return null;
         var drawer = scratch.mesher.boxes;
-        return drawer.world == world && drawer.out == out && drawer.canDraw(pos) ? drawer : null;
+        return !drawer.comparing && drawer.world == world && drawer.out == out && drawer.canDraw(pos) ? drawer : null;
     }
 
     private boolean canDraw(TilePosc pos) {
@@ -220,7 +222,13 @@ public final class BoxDrawer {
         byte[] ours = bytesFrom(start);
         out.data.getBuffer().position(start);
         out.data.vertexCount = start / VERTEX_BYTES;
-        boolean isVisibleInGame = original.getAsBoolean();
+        boolean isVisibleInGame;
+        comparing = true;
+        try {
+            isVisibleInGame = original.getAsBoolean();
+        } finally {
+            comparing = false;
+        }
         int difference = Arrays.mismatch(ours, bytesFrom(start));
         if (difference >= 0 || isVisible != isVisibleInGame)
             throw new AssertionError("the model of " + source.block + " at " + pos + " is wrong from byte " + difference

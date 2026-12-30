@@ -163,6 +163,43 @@ The same changes were tested against `4d0dddd` on a Ryzen 7 5700U with integrate
 
 At 24 chunks the number of frames over 16.67 ms during teleports fell from 18 to 5 across three runs, while initial loading rose from 86 to 91 such frames. The initial loading 1% low fell from 61 to 34 FPS. Runs interrupted by other GPU workloads were repeated. Background CPU load varied.
 
+### Frame pacing and chunk loading at 24 chunks
+
+The next comparison used the installed 0.4.0 JAR (`3407287ad8cd`) and a local build from `32c674f` with the scheduling, world generation, mesh and Vulkan changes (`c55fe3ae8701`). The identifiers in parentheses are SHA-256 prefixes. Each pair ran in that order, three times, with a fresh world each time. All six runs are included.
+
+The Ryzen 7 5700U laptop ran on AC in performance mode with RADV Renoir, OpenJDK 17.0.21.1 and a 2 GB heap. Both builds used the same game settings, including maximum gamma, ambient occlusion, fancy leaves and clouds, with no frame cap or vsync. Each started with its own empty disk caches and reused them for runs two and three. The game ran on a private display at 1920 × 1080.
+
+| Phase | FPS | 1% low FPS | 99th percentile (ms) | Longest frame (ms) | Frames over 16.67 ms |
+|---|---:|---:|---:|---:|---:|
+| New world | 177.8 → 168.7 | 65.8 → 61.7 | 13.58 → 13.86 | 20.5 → 26.9 | 9 → 6 |
+| Turning | 338.4 → 361.7 | 195.5 → 179.0 | 4.70 → 4.73 | 6.6 → 8.4 | 0 → 0 |
+| Flying | 270.4 → 290.4 | 108.3 → 145.4 | 7.15 → 5.86 | 13.0 → 11.8 | 2 → 0 |
+| Holding forward | 326.2 → 342.6 | 146.9 → 165.0 | 5.67 → 4.68 | 11.7 → 8.8 | 0 → 0 |
+| Teleport | 195.4 → 186.4 | 80.4 → 86.8 | 7.89 → 9.64 | 62.1 → 15.2 | 6 → 2 |
+
+The last column counts frames across all three runs. Other columns show medians of the three phase results. The longest frame across all runs fell from 69.5 to 29.2 ms. All three frames over 33.33 ms in 0.4.0 happened after teleporting. The new build had none.
+
+Loading phases end when the view fills, so the faster loads shortened the total measured time from 126.92 to 105.89 seconds. That works out to 8.0 → 4.5 frames over 16.67 ms per minute on this route. Six of the eight remaining long frames came during initial loading. A frame over the threshold can miss a 60 Hz refresh, but these uncapped tests do not measure physical display drops.
+
+| Time to draw the view | 50% | 100% | Settled |
+|---|---:|---:|---:|
+| New world, including the loading overlay | 7.85 → 5.99 s | 10.50 → 8.84 s | 11.67 → 9.79 s |
+| Teleport | 7.83 → 5.13 s | 15.99 → 9.60 s | 15.99 → 10.44 s |
+
+World creation itself took a median 1.09 → 1.04 s and is excluded above. The view filled sooner in every pair. During flight at 40 blocks/s the mean share of undrawn sections rose slightly from 0.06% to 0.08%. Holding forward sustained 20 ticks/s in every run, with median camera judder down from 20.5% to 17.5%.
+
+**Optional JVM setting.** Three further runs of the new build with `-XX:+UseZGC` and warm caches had six frames over 16.67 ms. The initial-loading 1% low improved from 61.7 to 70.5 FPS and the median worst initial frame fell from 26.9 to 18.7 ms. The flight 1% low fell from 145.4 to 137.6 FPS. These runs came after the alternating comparison, so the collector and cache effects cannot be separated. The launcher settings are unchanged.
+
+**Checks.** All 28 picture pairs passed the pixel thresholds. Both renderers reopened saves with zero unexplained differences, as did two exits during loading on a second seed. The Vulkan gameplay and menu audits detected 14 background mesh mismatches and retried those sections on the game thread. An audit of the original source also produced retries. None of the six timed runs logged a retry with the audit off.
+
+Run this once per JAR in each pair, with a separate cache directory for each build and the same options file.
+
+```sh
+python3 tools/bench.py "$jar:vk" --rd 24 --size 1920x1080 --seed 12345 \
+    --settings "$options" --warm 10 --still 5 --fly 8 --glide 5 --jumps 1 \
+    --flag=-Xlog:gc:file=measure-gc.log --caches "$cache"
+```
+
 ## Measuring
 
 [Build the mod](building.md), then let the game play by itself. Each client runs once, in a new folder and a new world.
@@ -223,9 +260,11 @@ Compare two versions of the mod by keeping a copy of the older JAR. A single pai
 ## Implementation notes
 
 - **Chunk processing** — Workers reserve a 3×3 area for decoration and light columns once neighbouring writes finish. The game thread publishes completed columns with a 2 ms frame budget.
-- **Scheduling** — Above 5.5 ms per frame, the scheduler reduces the active worker count. In single player, tick work after player movement can span several frames. Tick order and the 20 Hz tick rate stay the same.
+- **Scheduling** — The scheduler samples frame cost every 75 ms. It aims for 5.5 ms and backs off when costs rise. When all workers are busy, it gives up to three of them extra headroom so a save can run alongside terrain generation and meshing. It reduces the limit during idle periods to avoid starting a teleport with too many workers.
+- **Ticks** — In single player, work after player movement can span several frames. After a long stall the game repays at most one overdue tick alongside newly due ticks per frame. Tick order and the 20 Hz target stay the same.
 - **Camera motion** — If a tick is late, the camera continues along its last movement for up to three ticks in unobstructed flight, or 0.22 blocks otherwise.
-- **Terrain** — Workers mesh nearby sections first. Vulkan uses 8 or 16 bytes per face, down from 168. GPU occlusion tests skip hidden sections within the same frame.
+- **Terrain** — Workers track which columns have enough neighbours to start decoration or lighting. When the view moves, only newly exposed rows and columns need to be added. Edits take priority over background meshes both before and after a worker builds them. Vulkan uses 8 or 16 bytes per face, down from 168. GPU occlusion tests skip hidden sections within the same frame.
+- **Post-processing** — The camera's water and lava checks for screen colour use the terrain already available. A missing column can delay the tint until it arrives. Vulkan recognises BTA's original shaders and skips unused depth reads on matching full-screen passes. Custom shaders and effects that need those reads keep the original path.
 - **Pipelines** — The mod remembers the Vulkan pipelines used in earlier sessions and creates them while a world opens. The first session with a new version creates them during play.
 - **Startup and saves** — The title screen preloads classes and warms up meshing. Workers compress and write modified chunks in the background, including after returning to the title screen.
 
@@ -233,11 +272,11 @@ Compare two versions of the mod by keeping a copy of the older JAR. A single pai
 
 - **World generation** — Decoration depends on chunk generation order and varies between runs in either client. Terrain, caves and biomes depend only on the seed.
 - **Lava lighting** — The mod follows BTA's light queue, so lava lakes stay dark where BTA leaves them dark. On one seed, two blocks differed across 123 columns, the same as between two stock runs. On another, 55 to 81 differed, compared with 36 between stock runs. Most of those were in one 50-block lake that BTA lit and the mod did not.
-- **Colours** — Colour correction and gamma use BTA's own passes. In still images, the terrain shader differs from BTA's by one level out of 255 in up to 2% of pixels, and by eight or more in 0.05%, mostly at block edges.
+- **Colours** — Colour correction and gamma follow BTA's separate passes. In still images, the terrain shader differs from BTA's by one level out of 255 in up to 2% of pixels, and by eight or more in 0.05%, mostly at block edges.
 
 ## Limits
 
-- Frames take longer while a view fills. At 24 chunks, the longest was 26 ms in a new world and 19 ms after a teleport.
+- Frames take longer while a view fills. In the 24-chunk Arch comparison with the default collector, the longest was 29.2 ms in a new world and 18.0 ms after a teleport.
 - Garbage collection paused the game for 5 to 14 ms every 2 to 11 seconds at 24 chunks.
 - On servers, each tick still runs within a single frame.
 - Frames still take longer when other programs keep all cores busy.

@@ -104,7 +104,9 @@ final class Submissions {
         // Rounds up to a multiple of the alignment. For 16, -alignment has all bits set but the lowest four:
         // 33 + 15 = 48 stays 48, and 32 + 15 = 47 becomes 32.
         int start = (submission.used + alignment - 1) & -alignment;
-        need(bytes >= 0 && bytes <= submission.uploads.length - start, "cannot upload " + bytes + " bytes at once");
+        if (bytes < 0 || bytes > submission.uploads.length - start) {
+            throw new IllegalStateException("cannot upload " + bytes + " bytes at once");
+        }
         submission.used = start + bytes;
         return start;
     }

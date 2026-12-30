@@ -2,8 +2,8 @@ package dev.kxnar.bta.vulkan;
 
 import dev.kxnar.bta.mesh.MeshBounds;
 import dev.kxnar.bta.mesh.QuadFacing;
+import dev.kxnar.bta.mesh.SectionTable;
 import dev.kxnar.bta.mesh.VisibleSections;
-import java.util.BitSet;
 
 /**
  * Decides which quads of the sections in view are drawn, and in which order.
@@ -16,12 +16,12 @@ final class TerrainPlanner {
     /** Drawing this many quads that nobody sees is cheaper than another draw. */
     private static final int MAX_WASTED_QUADS = 24;
     /** Whatever was visible is tested again after this many frames. */
-    private static final int FRAMES_BETWEEN_TESTS = 8;
+    private static final int FRAMES_BETWEEN_TESTS = 16;
     /** For a test that only asks whether a mesh is still visible, and has no draws to turn on. */
     private static final int NO_DRAWS = 0;
 
     /** What the last answer said about each mesh, by {@link #solidMesh} and {@link #waterMesh}. */
-    private BitSet wasSeen = new BitSet();
+    private long[] wasSeen = new long[0];
 
     private int slots;
 
@@ -40,8 +40,12 @@ final class TerrainPlanner {
         return slot * 2 + 1;
     }
 
+    private boolean isSeen(int mesh) {
+        return (wasSeen[mesh >>> 6] & (1L << mesh)) != 0;
+    }
+
     /** See {@link OcclusionTests#readAnswers}. */
-    BitSet wasSeen() {
+    long[] wasSeen() {
         return wasSeen;
     }
 
@@ -49,7 +53,7 @@ final class TerrainPlanner {
     boolean resize(int slots) {
         if (this.slots == slots) return false;
         this.slots = slots;
-        wasSeen = new BitSet(slots * 2);
+        wasSeen = new long[(slots * 2 + 63) >>> 6];
         return true;
     }
 
@@ -74,7 +78,7 @@ final class TerrainPlanner {
     }
 
     private boolean isDue(int slot) {
-        return (slot + frame) % FRAMES_BETWEEN_TESTS == 0;
+        return ((slot + frame) & (FRAMES_BETWEEN_TESTS - 1)) == 0;
     }
 
     // ---- Solid quads, the nearest first, so that they hide as much as possible of what comes after them.
@@ -82,42 +86,48 @@ final class TerrainPlanner {
     private void planSolid(boolean backsAreHidden, boolean canTest) {
         var table = view.table;
         var visible = view.visibleSolid;
+        int[] visibleSlots = visible.slots;
+        int visibleCount = visible.count;
+        double eyeX = view.eyeX, eyeY = view.eyeY, eyeZ = view.eyeZ;
         hidden.clear();
-        for (int i = 0; i < visible.count; i++) {
-            int slot = visible.slots[i];
+        for (int i = 0; i < visibleCount; i++) {
+            int slot = visibleSlots[i];
             int x = table.x(slot), y = table.y(slot), z = table.z(slot);
             long bounds = table.bounds(slot);
             int facings = QuadFacing.ALL;
             if (MeshBounds.areKnown(bounds)) {
-                facings = QuadFacing.visible(
-                        (float) (view.eyeX - x), (float) (view.eyeY - y), (float) (view.eyeZ - z), bounds);
+                facings = QuadFacing.visible((float) (eyeX - x), (float) (eyeY - y), (float) (eyeZ - z), bounds);
             }
             // The camera is in the box or next to it, so that the box cannot be seen from outside.
             boolean isAround = facings == QuadFacing.ALL;
             boolean hasRoom = commands.tests.count + hidden.count() < OcclusionTests.MAX_BOXES;
             boolean isTested = canTest && !isAround;
-            if (isTested && !wasSeen.get(solidMesh(slot))) {
+            int mesh = solidMesh(slot);
+            if (isTested && !isSeen(mesh)) {
                 var group = hidden.at(x, y, z, hasRoom);
                 if (group != null) {
-                    group.add(slot, table.quads(slot), solidInstance(slot));
+                    group.add(slot, table.quads(slot), regions.instance(table.address(slot), x, z));
                     group.include(x, y, z, bounds);
                     continue;
                 }
             }
 
-            drawSolid(slot, backsAreHidden ? facings : QuadFacing.ALL);
+            drawSolid(table, slot, x, z, backsAreHidden ? facings : QuadFacing.ALL);
             if (isTested && hasRoom && isDue(slot)) {
-                commands.tests.askAbout(solidMesh(slot));
+                commands.tests.askAbout(mesh);
                 commands.tests.add(x, y, z, bounds, NO_DRAWS, NO_DRAWS);
             }
         }
-        for (int i = 0; i < hidden.count(); i++) planGroup(hidden.get(i));
+        for (int i = 0; i < hidden.count(); i++) planGroup(table, hidden.get(i));
     }
 
-    private void planGroup(HiddenGroups.Group group) {
+    private void planGroup(SectionTable table, HiddenGroups.Group group) {
         // This is possible without being in the box of any single section.
         if (group.isAround(view.eyeX, view.eyeY, view.eyeZ)) {
-            for (int i = 0; i < group.count; i++) drawSolid(group.slots[i], QuadFacing.ALL);
+            for (int i = 0; i < group.count; i++) {
+                int slot = group.slots[i];
+                drawSolid(table, slot, table.x(slot), table.z(slot), QuadFacing.ALL);
+            }
             return;
         }
         int first = commands.hidden.count;
@@ -129,23 +139,25 @@ final class TerrainPlanner {
         commands.tests.add(group.lowX, group.lowY, group.lowZ, group.highX, group.highY, group.highZ, first, draws);
     }
 
-    private int solidInstance(int slot) {
-        return regions.instance(view.table.address(slot), view.table.x(slot), view.table.z(slot));
-    }
-
     /** @param facings the ones to draw, see {@link QuadFacing#visible} */
-    private void drawSolid(int slot, int facings) {
-        var table = view.table;
-        int instance = solidInstance(slot);
+    private void drawSolid(SectionTable table, int slot, int x, int z, int facings) {
+        int instance = regions.instance(table.address(slot), x, z);
         if (!table.isSorted(slot)) {
             commands.cutout.add(0, table.quads(slot), instance, true);
             return;
         }
         // Empty runs count as visible, so that they do not cut the others apart.
         // Bit n stands for run n: first one run for each facing without holes, and then the same with holes.
-        int runs = (facings | facings << QuadFacing.COUNT) | table.emptyRuns(slot);
-        drawRuns(commands.solid, slot, instance, 0, runs & QuadFacing.ALL);
-        drawRuns(commands.cutout, slot, instance, QuadFacing.COUNT, runs >>> QuadFacing.COUNT);
+        int empty = table.emptyRuns(slot);
+        int emptySolid = empty & QuadFacing.ALL;
+        if ((facings & ~emptySolid) != 0) {
+            drawRuns(commands.solid, table, slot, instance, 0, (facings | emptySolid) & QuadFacing.ALL);
+        }
+        int emptyCutout = empty >>> QuadFacing.COUNT;
+        if ((facings & ~emptyCutout) != 0) {
+            drawRuns(
+                    commands.cutout, table, slot, instance, QuadFacing.COUNT, (facings | emptyCutout) & QuadFacing.ALL);
+        }
     }
 
     /**
@@ -153,8 +165,13 @@ final class TerrainPlanner {
      * @param firstRun the one that the lowest bit stands for
      * @param runs a bit for each run to draw
      */
-    private void drawRuns(DrawList list, int slot, int instance, int firstRun, int runs) {
-        var table = view.table;
+    private static void drawRuns(DrawList list, SectionTable table, int slot, int instance, int firstRun, int runs) {
+        if (runs == QuadFacing.ALL) {
+            int start = table.start(slot, firstRun);
+            int end = table.start(slot, firstRun + QuadFacing.COUNT);
+            if (start < end) list.add(start, end - start, instance, true);
+            return;
+        }
         int start = 0, end = 0;
         while (runs != 0) {
             // The lowest group of set bits, from its first bit until the zero above it: 0b0110 gives 1 and 3.
@@ -171,7 +188,7 @@ final class TerrainPlanner {
             }
             end = nextEnd;
         }
-        list.add(start, end - start, instance, true);
+        if (start < end) list.add(start, end - start, instance, true);
     }
 
     // ---- Water and other translucent quads.
@@ -194,7 +211,8 @@ final class TerrainPlanner {
             boolean needsDepth = !nearestFirst || !table.isFlat(slot);
 
             boolean isTested = canTest && !commands.tests.isFull() && !isAround(x, y, z, bounds);
-            boolean isVisible = !isTested || wasSeen.get(waterMesh(slot));
+            int mesh = waterMesh(slot);
+            boolean isVisible = !isTested || isSeen(mesh);
             int first = commands.water.count;
             for (int quad = 0; quad < quads; quad += DrawCalls.MAX_QUADS) {
                 int quadsInDraw = Math.min(quads - quad, DrawCalls.MAX_QUADS);
@@ -202,10 +220,12 @@ final class TerrainPlanner {
                 commands.water.add(quad, quadsInDraw, instance, isVisible && needsDepth);
             }
             if (!isTested || isVisible && !isDue(slot)) continue;
-            commands.tests.askAbout(waterMesh(slot));
+            commands.tests.askAbout(mesh);
             int draws = NO_DRAWS;
             // Flat water has few enough quads for one draw, so the first one is all of its colours.
-            if (!isVisible) draws = (needsDepth ? commands.water.count - first : 1) | OcclusionTests.TURN_ON;
+            if (!isVisible) {
+                draws = (needsDepth ? commands.water.count - first : 1) | OcclusionTests.TURN_ON;
+            }
             // Water comes after the hidden sections, whose number is final by now.
             commands.tests.add(x, y, z, bounds, commands.hidden.count + first, draws);
         }

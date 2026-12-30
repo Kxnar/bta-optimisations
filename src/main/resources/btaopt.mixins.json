@@ -97,6 +97,7 @@
     "pacing.SlicedTickMixin",
     "pacing.WithoutWaitingMixin$Sky",
     "pacing.WithoutWaitingMixin$View",
+    "pacing.WithoutWaitingMixin$Camera",
     "pacing.WithoutWaitingMixin$Glints",
     "pacing.WithoutWaitingMixin$Particles",
     "pacing.WithoutWaitingMixin$Ears",

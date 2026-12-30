@@ -6,7 +6,6 @@
 
 layout(location = 0) flat out uint boxNumber;
 layout(location = 1) flat out uint answers;
-layout(location = 2) flat out uvec2 draws;  // where the first one is, and how many there are
 
 void main() {
     uint quad = uint(gl_VertexIndex) >> 2, corner = uint(gl_VertexIndex) & 3u;
@@ -15,7 +14,6 @@ void main() {
     answers = uint(gl_InstanceIndex) - ANSWER_WORDS;
     uint box = uint(gl_InstanceIndex) + BOX_WORDS * boxNumber;
     uint size = commands[box + 3u];
-    draws = uvec2(commands[box + 4u], commands[box + 5u]);
 
     // A little larger than the section, so that rounding cannot hide it behind its own quads.
     // The lower three bytes of the size are the lengths along x, y and z.

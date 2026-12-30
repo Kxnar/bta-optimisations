@@ -6,18 +6,17 @@
 layout(early_fragment_tests) in;
 layout(location = 0) flat in uint boxNumber;
 layout(location = 1) flat in uint answers;
-layout(location = 2) flat in uvec2 draws;
 
 // Puts copies of the draws at the end of the list of sections that show.
-void show(uint count) {
+void show(uint firstDraw, uint count) {
     uint listStart = commands[answers - 2u];
     uint to = listStart + atomicAdd(commands[answers - 1u], count) * DRAW_WORDS;
-    for (uint i = 0u; i < count * DRAW_WORDS; i++) commands[to + i] = commands[draws.x + i];
+    for (uint i = 0u; i < count * DRAW_WORDS; i++) commands[to + i] = commands[firstDraw + i];
 }
 
 // The draws are in a list already, but with 0 instances, which is their second word.
-void turnOn(uint count) {
-    for (uint i = 0u; i < count; i++) commands[draws.x + i * DRAW_WORDS + 1u] = 1u;
+void turnOn(uint firstDraw, uint count) {
+    for (uint i = 0u; i < count; i++) commands[firstDraw + i * DRAW_WORDS + 1u] = 1u;
 }
 
 void main() {
@@ -27,6 +26,10 @@ void main() {
     if ((commands[word] & bit) != 0u) return;
     // Two pixels can still get here at the same time. Only the first one finds the bit unset.
     if ((atomicOr(commands[word], bit) & bit) != 0u) return;
-    if ((draws.y & TURN_ON) != 0u) turnOn(draws.y & ~TURN_ON);
-    else show(draws.y);
+    uint box = answers + ANSWER_WORDS + BOX_WORDS * boxNumber;
+    uint drawInfo = commands[box + 5u];
+    if (drawInfo == 0u) return;
+    uint firstDraw = commands[box + 4u];
+    if ((drawInfo & TURN_ON) != 0u) turnOn(firstDraw, drawInfo & ~TURN_ON);
+    else show(firstDraw, drawInfo);
 }

@@ -72,6 +72,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
      * can have the same slot. Then the new one gets it, and the old one is only in the map.
      */
     private final Chunk[] nearby = new Chunk[NEARBY_WIDTH * NEARBY_WIDTH];
+    /** Last corner of each 5 by 5 square known to be loaded for entity ticks. */
+    private final Chunk[] tickAreas = new Chunk[32 * 32];
     /** While these are equal, every column is in {@link #nearby}, and nobody has to look into the map. */
     private int nearbyCount, loadedCount;
 
@@ -147,6 +149,25 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     /** The column, or null if it is not there or if this is not the game thread. */
     public Chunk find(int x, int z) {
         return onGameThread() ? findOnGameThread(x, z) : null;
+    }
+
+    private static int tickSlot(int x, int z) {
+        return (x & 31) | (z & 31) << 5;
+    }
+
+    /** BTA checks the same 25 columns for every entity in a column. Preserve the last successful lookup too. */
+    public boolean canTickAt(int lastX, int lastZ) {
+        int slot = tickSlot(lastX, lastZ);
+        Chunk last = tickAreas[slot];
+        if (last != null && last.pos.x == lastX && last.pos.z == lastZ) {
+            lastQueriedChunkPos = last.pos;
+            lastQueriedChunk = last;
+            return true;
+        }
+        for (int x = lastX - 4; x <= lastX; x++)
+            for (int z = lastZ - 4; z <= lastZ; z++) if (findOnGameThread(x, z) == null) return false;
+        tickAreas[slot] = lastQueriedChunk;
+        return true;
     }
 
     /** The column if it is the last one that somebody asked for, or else null. */
@@ -433,6 +454,9 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         save(chunk, true);
         chunk.onUnload();
         loadedChunks.remove(key);
+        // Any of these squares could have contained the departing column.
+        for (int z = key.z; z <= key.z + 4; z++)
+            for (int x = key.x; x <= key.x + 4; x++) tickAreas[tickSlot(x, z)] = null;
         loadedCount--;
         int slot = slot(key.x, key.z);
         if (nearby[slot] == chunk) {
@@ -488,6 +512,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         worldEnded = true;
         super.unloadAllChunks();
         Arrays.fill(nearby, null);
+        Arrays.fill(tickAreas, null);
         nearbyCount = loadedCount = 0;
         sortedPositions = null;
         forgetLast();

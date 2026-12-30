@@ -26,6 +26,12 @@ final class Barriers {
         images(List.of(texture), layout);
     }
 
+    /** Transitions textures for shader sampling across all graphics shader stages in one barrier. */
+    static void forShaders(List<VulkanTexture> textures) {
+        images(textures, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        for (int i = 0; i < textures.size(); i++) textures.get(i).copies.afterBarrier();
+    }
+
     static void images(List<VulkanTexture> textures, int layout) {
         if (textures.isEmpty()) return;
         RenderPasses.end();
@@ -53,6 +59,55 @@ final class Barriers {
             }
             vkCmdPipelineBarrier(submissions.commands(), earlierStages, stagesOf(layout), 0, null, null, barriers);
         }
+    }
+
+    /**
+     * Transitions color and/or depth attachments in one barrier before starting a render pass.
+     * When an attachment is discarded or cleared, {@code oldLayout} is {@code VK_IMAGE_LAYOUT_UNDEFINED} so the driver
+     * does not need to preserve prior compressed metadata, while still synchronizing against earlier stages.
+     */
+    static void attachments(
+            MemoryStack stack,
+            VulkanTexture color,
+            int colorLayout,
+            boolean discardColor,
+            VulkanTexture depth,
+            int depthLayout,
+            boolean discardDepth) {
+        int count = (color != null ? 1 : 0) + (depth != null ? 1 : 0);
+        if (count == 0) return;
+        var barriers = VkImageMemoryBarrier.calloc(count, stack);
+        int srcStages = 0, dstStages = 0, index = 0;
+        if (color != null) {
+            int old = color.layout;
+            fillAttachmentBarrier(barriers.get(index++), color, old, colorLayout, discardColor);
+            srcStages |= stagesOf(old == VK_IMAGE_LAYOUT_UNDEFINED ? colorLayout : old);
+            dstStages |= stagesOf(colorLayout);
+            color.layout = colorLayout;
+            color.copies.afterBarrier();
+        }
+        if (depth != null) {
+            int old = depth.layout;
+            fillAttachmentBarrier(barriers.get(index), depth, old, depthLayout, discardDepth);
+            srcStages |= stagesOf(old == VK_IMAGE_LAYOUT_UNDEFINED ? depthLayout : old);
+            dstStages |= stagesOf(depthLayout);
+            depth.layout = depthLayout;
+            depth.copies.afterBarrier();
+        }
+        vkCmdPipelineBarrier(submissions.commands(), srcStages, dstStages, 0, null, null, barriers);
+    }
+
+    private static void fillAttachmentBarrier(
+            VkImageMemoryBarrier barrier, VulkanTexture texture, int old, int layout, boolean discard) {
+        barrier.sType$Default()
+                .image(texture.id)
+                .oldLayout(discard ? VK_IMAGE_LAYOUT_UNDEFINED : old)
+                .newLayout(layout)
+                .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .srcAccessMask(accessOf(old))
+                .dstAccessMask(accessOf(layout));
+        barrier.subresourceRange().set(texture.aspect, 0, texture.levels, 0, 1);
     }
 
     /** For all buffers and all commands. */

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.kxnar.bta.texture.TexelBits;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -22,6 +23,51 @@ class MeshPacketEncoderTest {
     private final Random random = new Random(8);
     private final MeshPacketEncoder encoder = new MeshPacketEncoder();
     private final ByteBuffer vertices = ByteBuffer.allocate(5000 * SIZE).order(ByteOrder.LITTLE_ENDIAN);
+
+    @Test
+    void textureFlagsFollowTheAtlasAndTintOfEachQuad() {
+        var previous = AtlasTransparency.current;
+        try {
+            var holes = new TexelBits(128, 128);
+            var glow = new TexelBits(128, 128);
+            var mask = new TexelBits(128, 128);
+            holes.fill(32, 32, 4, 4);
+            mask.fill(32, 32, 4, 4);
+            glow.fill(64, 64, 4, 4);
+            AtlasTransparency.current = new AtlasTransparency(holes, glow, mask);
+            addQuad(X, Y, Z, 1, 0xffffff, 0.25f);
+            addQuad(X + 1, Y, Z, 1, 0x123456, 0.25f);
+            addQuad(X + 2, Y, Z, 1, 0x123456, 0.5f);
+            assertFlags(encode(false), 0, 2, 1);
+            vertices.position(added);
+            var solid = encode(true);
+            assertEquals(1, solid.starts[QuadFacing.COUNT]);
+            solid.release();
+            AtlasTransparency.current = new AtlasTransparency(glow, mask, holes);
+            vertices.position(added);
+            assertFlags(encode(false), 1, 3, 0);
+            vertices.position(added);
+            solid = encode(true);
+            assertEquals(2, solid.starts[QuadFacing.COUNT]);
+            solid.release();
+            AtlasTransparency.current.addAnimatedTexture(64, 64, 4, 4);
+            vertices.position(added);
+            assertFlags(encode(false), 1, 3, 3);
+        } finally {
+            AtlasTransparency.current = previous;
+        }
+    }
+
+    private static void assertFlags(MeshPacket packet, int... expected) {
+        var data = packet.data();
+        for (int i = 0; i < expected.length; i++) {
+            int template = data.getInt(i * 16 + 4) * 16;
+            for (int corner = 0; corner < 4; corner++) {
+                assertEquals(expected[i], data.getInt(template + corner * 32 + 28));
+            }
+        }
+        packet.release();
+    }
 
     @Test
     void translucentQuadsKeepTheirOrder() {
@@ -115,7 +161,7 @@ class MeshPacketEncoderTest {
             vertices.putFloat(corners[corner][0]).putFloat(y).putFloat(corners[corner][1]);
             vertices.putShort((short) colour).put((byte) (colour >> 16));
             vertices.put((byte) 0).put((byte) 127).put((byte) 0);
-            vertices.putFloat(u + corner / 100f).putFloat(u);
+            vertices.putFloat(u + corner / 100f).putFloat(u + (corner & 1) / 100f);
             vertices.putShort((short) lights[corner]);
         }
     }

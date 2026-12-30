@@ -9,6 +9,16 @@ public interface GeneratedBlocks {
         return (GeneratedBlocks) result;
     }
 
+    /** Independent input for BTA when auditing a generator. */
+    static ChunkGeneratorResult copy(ChunkGeneratorResult result) {
+        var original = GeneratedBlocks.of(result);
+        var blocks = original.btaopt$blocks().clone();
+        for (int i = 0; i < 16; i++) if (blocks[i] != null) blocks[i] = blocks[i].clone();
+        var copy = new ChunkGeneratorResult();
+        GeneratedBlocks.of(copy).btaopt$set(blocks, original.btaopt$counts());
+        return copy;
+    }
+
     /** By section, and null for a section of air. The index in a section is {@link dev.kxnar.bta.world.BlockCells}'s. */
     short[][] btaopt$blocks();
 

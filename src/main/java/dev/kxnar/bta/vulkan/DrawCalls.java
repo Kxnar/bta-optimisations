@@ -43,6 +43,11 @@ final class DrawCalls {
         need(program != null, "draw without shader");
         var target = RenderTargets.current();
         if (viewport[2] <= 0 || viewport[3] <= 0) return;
+        var post = PostShaders.prepare(program, target, mode, first, vertices, instances);
+        if (post != null) {
+            drawPost(post, target);
+            return;
+        }
         var array = vertexArrays.get(vertexArray);
         int locations = program.vertexLocations;
         int verticesPerDraw = vertices;
@@ -52,13 +57,14 @@ final class DrawCalls {
         try (var stack = MemoryStack.stackPush()) {
             var area = VkRect2D.calloc(stack);
             if (!RenderPasses.findArea(target, area)) return;
+            array.storeStaticVertices(locations);
+            var layout = array.layout(locations);
             for (int from = first; from < first + vertices; from += verticesPerDraw) {
-                array.storeStaticVertices(locations);
                 startDraw(program, array.uploadSize(locations));
                 int features = colourFeatures(program, target, array, from, verticesPerDraw, instances);
-                var state = state(target, mode, array.formats(locations), array.strides(locations), false, features);
+                var state = state(target, mode, layout, false, features);
                 prepare(stack, program, target, area, state, 0);
-                bound.vertices(array, locations);
+                bound.vertices(array, locations, state.vertexOffsets());
                 recorder.draw(from, verticesPerDraw, instances);
                 count++;
             }
@@ -114,11 +120,11 @@ final class DrawCalls {
     PipelineState quadState(ShaderProgram program, RenderTarget target, int features) {
         int maxVertices = MAX_QUADS * VERTICES_PER_FACE;
         int allFeatures = features | colourFeatures(program, target, null, 0, maxVertices, 1);
-        return state(target, GL_TRIANGLES, 0, 0, true, allFeatures);
+        return state(target, GL_TRIANGLES, PipelineState.VertexLayout.NONE, true, allFeatures);
     }
 
     private static PipelineState state(
-            RenderTarget target, int mode, long formats, long strides, boolean pullsVertices, int features) {
+            RenderTarget target, int mode, PipelineState.VertexLayout layout, boolean pullsVertices, int features) {
         boolean testsDepth = depthTest && target.depth != null;
         int source = PipelineState.NO_BLENDING, destination = PipelineState.NO_BLENDING;
         if (usesLogicOperation()) source = PipelineState.LOGIC_OPERATION + logicFunction - GL_CLEAR;
@@ -140,8 +146,9 @@ final class DrawCalls {
                 source,
                 destination,
                 polygonOffset,
-                formats,
-                strides,
+                layout.formats(),
+                layout.strides(),
+                layout.offsets(),
                 pullsVertices,
                 features,
                 LateBackground.isAside());
@@ -181,6 +188,32 @@ final class DrawCalls {
                 && (blendDestination == GL_ONE_MINUS_SRC_ALPHA || blendDestination == GL_ONE);
         if (!changesDepth && addsAlpha) features |= ShaderFeatures.SKIP_INVISIBLE;
         return features | ShaderFeatures.gamma(GammaCurve.READ);
+    }
+
+    private void drawPost(PostShaders.Prepared post, RenderTarget target) {
+        try (var stack = MemoryStack.stackPush()) {
+            var area = VkRect2D.calloc(stack);
+            if (!RenderPasses.findArea(target, area)) return;
+            startDraw(post.program(), 0);
+            int depthFormat = post.omitDepth() || target.depth == null ? 0 : target.depth.format;
+            var state = PipelineState.into(target.color.format, depthFormat)
+                    .frontFace(0)
+                    .withoutDepthTest()
+                    .pullsVertices()
+                    .features(post.features())
+                    .build();
+            long pipeline = pipelines.get(post.program(), state);
+            RenderPasses.leaveFor(target);
+            bound.bindings(post.program(), target, 0);
+            if (post.omitDepth() || !RenderPasses.isOpen()) RenderPasses.begin(stack, target, post.passFlags());
+            else RenderPasses.begin(stack, target);
+            bound.pipeline(pipeline);
+            bound.viewport(viewport, target.flippedHeight());
+            bound.scissor(area);
+            bound.polygonOffset(offsetUnits, offsetSlope);
+            recorder.draw(0, 3, 1);
+            count++;
+        }
     }
 
     /** Binds everything but the vertices, and begins a render pass if it has to. */

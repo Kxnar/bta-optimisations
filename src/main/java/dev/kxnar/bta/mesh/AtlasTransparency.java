@@ -14,6 +14,8 @@ public final class AtlasTransparency {
     public final TexelBits holes, glow, mask;
     /** Set once a texture gets a hole, glow or mask where there was none. Meshes that rely on this are then wrong. */
     public volatile boolean outdated;
+    /** Adding an animation changes this snapshot even when the same atlas is used again. */
+    volatile int animationCount;
 
     public AtlasTransparency(TexelBits holes, TexelBits glow, TexelBits mask) {
         this.holes = holes;
@@ -25,6 +27,7 @@ public final class AtlasTransparency {
         holes.fill(x, y, width, height);
         glow.fill(x, y, width, height);
         mask.fill(x, y, width, height);
+        animationCount++;
     }
 
     /** Game thread only. */

@@ -9,10 +9,13 @@ import java.util.Arrays;
  * tunnels, and an array for each would give the garbage collector a lot to copy.
  */
 final class CaveMemory {
-    /** The array that a thread is filling at the moment. */
+    private static final int LEFT_SLAB_LENGTH = ChunkMemoryPool.CAVE_SLAB_LENGTH / CaveTunnel.NUMBERS_PER_STEP;
+
+    /** The arrays that a thread is filling at the moment. */
     private static final class Filling {
         CaveMemory owner;
         double[] slab;
+        byte[] leftSlab;
         int used;
     }
 
@@ -22,22 +25,32 @@ final class CaveMemory {
     private final ArrayList<double[]> slabs = new ArrayList<>();
     private final ArrayList<Filling> threads = new ArrayList<>();
 
-    /** Copies the first {@code length} numbers of {@code steps} and tells the tunnel where they are. */
-    void keep(CaveTunnel tunnel, double[] steps, int length) {
+    /** Copies the first {@code stepCount} steps and their remaining-step counts into shared slabs. */
+    void keep(CaveTunnel tunnel, double[] steps, byte[] stepsLeft, int stepCount) {
+        int length = stepCount * CaveTunnel.NUMBERS_PER_STEP;
         if (length > ChunkMemoryPool.CAVE_SLAB_LENGTH) {
             tunnel.steps = Arrays.copyOf(steps, length);
+            tunnel.stepsLeft = Arrays.copyOf(stepsLeft, stepCount);
+            tunnel.base = 0;
+            tunnel.leftBase = 0;
             return;
         }
         var filling = FILLING.get();
         if (filling.owner != this || filling.used + length > filling.slab.length) beginSlab(filling);
-        System.arraycopy(steps, 0, filling.slab, filling.used, length);
+        int base = filling.used;
+        int leftBase = base >>> 2;
+        System.arraycopy(steps, 0, filling.slab, base, length);
+        System.arraycopy(stepsLeft, 0, filling.leftSlab, leftBase, stepCount);
         tunnel.steps = filling.slab;
-        tunnel.base = filling.used;
-        filling.used += length;
+        tunnel.base = base;
+        tunnel.stepsLeft = filling.leftSlab;
+        tunnel.leftBase = leftBase;
+        filling.used = base + length;
     }
 
     private void beginSlab(Filling filling) {
         double[] slab = ChunkMemoryPool.takeCaveSlab();
+        byte[] leftSlab = new byte[LEFT_SLAB_LENGTH];
         synchronized (slabs) {
             slabs.add(slab);
             if (filling.owner != this) {
@@ -46,6 +59,7 @@ final class CaveMemory {
             }
         }
         filling.slab = slab;
+        filling.leftSlab = leftSlab;
         filling.used = 0;
     }
 
@@ -56,6 +70,7 @@ final class CaveMemory {
                 if (filling.owner == this) {
                     filling.owner = null;
                     filling.slab = null;
+                    filling.leftSlab = null;
                     filling.used = 0;
                 }
             threads.clear();

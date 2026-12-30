@@ -32,6 +32,7 @@ class PipelineHistoryTest {
                             random.nextBoolean(),
                             random.nextLong(),
                             random.nextLong(),
+                            random.nextLong(),
                             random.nextBoolean(),
                             random.nextInt(),
                             random.nextBoolean())));

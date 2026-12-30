@@ -35,6 +35,7 @@ final class BoundState {
     private final int[] boundUniformOffsets = new int[1 + BLOCKS], boundUniformLengths = new int[1 + BLOCKS];
     private final long[] textureViews = new long[ShaderBindings.MAX_TEXTURES];
     private final long[] samplers = new long[ShaderBindings.MAX_TEXTURES];
+    private final List<VulkanTexture> texturesToTransition = new ArrayList<>(ShaderBindings.MAX_TEXTURES);
     private long vertexStorage, imageBelow;
     private boolean quadIndices;
 
@@ -74,7 +75,7 @@ final class BoundState {
      * Copies the vertices for this submission, and binds them.
      * @param locations see {@link VertexArray} for these sets of bits
      */
-    void vertices(VertexArray array, int locations) {
+    void vertices(VertexArray array, int locations, long fieldOffsets) {
         int changedLocations = 0;
         for (int remaining = locations; remaining != 0; remaining &= remaining - 1) {
             int location = Integer.numberOfTrailingZeros(remaining);
@@ -82,7 +83,7 @@ final class BoundState {
             long buffer = submissions.uploads().id, offset;
             if (!attribute.enabled) offset = uploadConstant(location);
             else {
-                offset = OpenGlBuffer.alignedOffset(attribute.offset, attribute.stride, attribute.type);
+                offset = attribute.bindingOffset(fieldOffsets, location);
                 if (attribute.buffer.contents != null) {
                     offset += attribute.buffer.upload(0, attribute.buffer.size, attribute.stride);
                 } else buffer = attribute.buffer.storage.id;
@@ -123,47 +124,70 @@ final class BoundState {
      * @param storage a buffer for {@link ShaderBindings#VERTEX_STORAGE}, or 0
      */
     void bindings(ShaderProgram program, RenderTarget target, long storage) {
-        var changed = new ArrayList<Binding>();
-        uniforms(changed, ShaderBindings.UNIFORMS, program.uploadUniforms(), program.uniformBytes);
+        ArrayList<Binding> changed = null;
+        int uniformOffset = program.uploadUniforms();
+        if (boundUniformOffsets[ShaderBindings.UNIFORMS] != uniformOffset
+                || boundUniformLengths[ShaderBindings.UNIFORMS] != program.uniformBytes) {
+            changed = new ArrayList<>(4);
+            uniforms(changed, ShaderBindings.UNIFORMS, uniformOffset, program.uniformBytes);
+        }
         for (int i = 0; i < BLOCKS; i++) {
             if (!program.usesBlock[i]) continue;
             int slot = program.blockSlots[i], size = uniformSizes[slot];
             var buffer = uniformBuffers[slot];
-            need(buffer != null && buffer.contents != null, "no " + ShaderProgram.BLOCKS[i]);
-            uniforms(changed, ShaderBindings.BLOCKS + i, buffer.upload(uniformOffsets[slot], size, 0), size);
+            if (buffer == null || buffer.contents == null) {
+                throw new IllegalStateException("no " + ShaderProgram.BLOCKS[i]);
+            }
+            int offset = buffer.upload(uniformOffsets[slot], size, 0);
+            int number = ShaderBindings.BLOCKS + i;
+            if (boundUniformOffsets[number] != offset || boundUniformLengths[number] != size) {
+                if (changed == null) changed = new ArrayList<>(4);
+                uniforms(changed, number, offset, size);
+            }
         }
-        for (int i = 0; i < program.textureCount; i++) texture(changed, i, program.textureUnits[i], target);
+        texturesToTransition.clear();
+        for (int i = 0; i < program.textureCount; i++) {
+            changed = texture(changed, i, program.textureUnits[i], target);
+        }
+        if (!texturesToTransition.isEmpty()) {
+            Barriers.forShaders(texturesToTransition);
+            texturesToTransition.clear();
+        }
         if (storage != 0 && vertexStorage != storage) {
             vertexStorage = storage;
+            if (changed == null) changed = new ArrayList<>(1);
             changed.add(new BufferBinding(
                     ShaderBindings.VERTEX_STORAGE, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, storage, 0, VK_WHOLE_SIZE));
         }
-        if (!changed.isEmpty()) recorder.bindings(changed);
+        if (changed != null) recorder.bindings(changed);
     }
 
     private void uniforms(List<Binding> changed, int number, int offset, int size) {
-        if (boundUniformOffsets[number] == offset && boundUniformLengths[number] == size) return;
         boundUniformOffsets[number] = offset;
         boundUniformLengths[number] = size;
         changed.add(
                 new BufferBinding(number, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, submissions.uploads().id, offset, size));
     }
 
-    private void texture(List<Binding> changed, int number, int unit, RenderTarget target) {
+    private ArrayList<Binding> texture(ArrayList<Binding> changed, int number, int unit, RenderTarget target) {
         var texture = textureOfUnit(unit);
         boolean isUsable = texture != null && texture.id != 0 && texture != target.color && texture != target.depth;
         if (!isUsable) texture = white;
-        texture.layout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        if (texture.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL && !texturesToTransition.contains(texture)) {
+            texturesToTransition.add(texture);
+        }
         long sampler = texture.sampler();
-        if (textureViews[number] == texture.view && samplers[number] == sampler) return;
+        if (textureViews[number] == texture.view && samplers[number] == sampler) return changed;
         textureViews[number] = texture.view;
         samplers[number] = sampler;
+        if (changed == null) changed = new ArrayList<>(4);
         changed.add(new ImageBinding(
                 ShaderBindings.TEXTURES + number,
                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
                 texture.view,
                 sampler,
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+        return changed;
     }
 
     void quadIndices(long buffer) {

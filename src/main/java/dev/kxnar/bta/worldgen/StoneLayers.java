@@ -37,18 +37,55 @@ public record StoneLayers(
 
     /** The block id for this height, or {@link #KEEP}. The conditions and draws are in BTA's order. */
     public int pick(boolean glacier, boolean tundra, int y, SingleThreadRandom random) {
+        return pick(
+                ids.basalt,
+                ids.permafrost,
+                ids.granite,
+                ids.limestone,
+                minY,
+                maxY,
+                basalt,
+                granite,
+                limestone,
+                basaltShift,
+                graniteShift,
+                limestoneShift,
+                glacier,
+                tundra,
+                y,
+                random);
+    }
+
+    /** Allocation-free primitive overload of {@link #pick(boolean, boolean, int, SingleThreadRandom)}. */
+    static int pick(
+            int basaltId,
+            int permafrostId,
+            int graniteId,
+            int limestoneId,
+            int minY,
+            int maxY,
+            boolean basalt,
+            boolean granite,
+            boolean limestone,
+            int basaltShift,
+            int graniteShift,
+            int limestoneShift,
+            boolean glacier,
+            boolean tundra,
+            int y,
+            SingleThreadRandom random) {
         int basaltFrom = minY + basaltShift;
-        if (random.reaches(y, basaltFrom) && random.within(y, basaltFrom + BASALT_HEIGHT) && basalt) return ids.basalt;
+        if (random.reaches(y, basaltFrom) && random.within(y, basaltFrom + BASALT_HEIGHT) && basalt) return basaltId;
         int permafrostFrom = minY + PERMAFROST_FROM + graniteShift / 4;
-        if (glacier && random.reaches(y, permafrostFrom) && y <= maxY) return ids.permafrost;
+        if (glacier && random.reaches(y, permafrostFrom) && y <= maxY) return permafrostId;
         if (tundra && random.reaches(y, permafrostFrom) && random.within(y, minY + PERMAFROST_TO + graniteShift / 8))
-            return ids.permafrost;
+            return permafrostId;
         int graniteFrom = minY + GRANITE_FROM + graniteShift;
         if (random.reaches(y, graniteFrom) && random.within(y, graniteFrom + GRANITE_HEIGHT) && granite)
-            return ids.granite;
+            return graniteId;
         int limestoneFrom = minY + GRANITE_FROM + limestoneShift;
         if (random.reaches(y, limestoneFrom) && random.within(y, limestoneFrom + GRANITE_HEIGHT) && limestone)
-            return ids.limestone;
+            return limestoneId;
         return KEEP;
     }
 
@@ -66,6 +103,39 @@ public record StoneLayers(
      * {@link #DEPENDS_ON_RANDOM_NUMBERS}.
      */
     public long predict(boolean glacier, boolean tundra, int y) {
+        return predict(
+                ids.basalt,
+                ids.permafrost,
+                ids.granite,
+                ids.limestone,
+                minY,
+                basalt,
+                granite,
+                limestone,
+                basaltShift,
+                graniteShift,
+                limestoneShift,
+                glacier,
+                tundra,
+                y);
+    }
+
+    /** Allocation-free primitive overload of {@link #predict(boolean, boolean, int)}. */
+    static long predict(
+            int basaltId,
+            int permafrostId,
+            int graniteId,
+            int limestoneId,
+            int minY,
+            boolean basalt,
+            boolean granite,
+            boolean limestone,
+            int basaltShift,
+            int graniteShift,
+            int limestoneShift,
+            boolean glacier,
+            boolean tundra,
+            int y) {
         int lowest = minY, draws = 1;
         int from = minY + basaltShift, to = from + BASALT_HEIGHT;
         if (y >= from - 2) {
@@ -73,7 +143,7 @@ public record StoneLayers(
             draws++;
             lowest = from;
             if (y > to) lowest = to + 1;
-            else if (basalt) return prediction(lowest, ids.basalt, draws);
+            else if (basalt) return prediction(lowest, basaltId, draws);
         }
         if (glacier || tundra) {
             from = minY + PERMAFROST_FROM + graniteShift / 4;
@@ -82,25 +152,32 @@ public record StoneLayers(
             if (y >= from - 2) {
                 if (y < from) return DEPENDS_ON_RANDOM_NUMBERS;
                 lowest = Math.max(lowest, from);
-                if (glacier) return prediction(lowest, ids.permafrost, draws);
+                if (glacier) return prediction(lowest, permafrostId, draws);
                 if (isRagged(y, from, to)) return DEPENDS_ON_RANDOM_NUMBERS;
                 draws++;
-                if (y <= to) return prediction(lowest, ids.permafrost, draws);
+                if (y <= to) return prediction(lowest, permafrostId, draws);
                 lowest = Math.max(lowest, to + 1);
             }
         }
-        for (int layer = 0; layer < 2; layer++) {
-            boolean isGranite = layer == 0;
-            from = minY + GRANITE_FROM + (isGranite ? graniteShift : limestoneShift);
-            to = from + GRANITE_HEIGHT;
-            draws++;
-            if (y < from - 2) continue;
+        from = minY + GRANITE_FROM + graniteShift;
+        to = from + GRANITE_HEIGHT;
+        draws++;
+        if (y >= from - 2) {
             if (isRagged(y, from, to)) return DEPENDS_ON_RANDOM_NUMBERS;
             draws++;
             lowest = Math.max(lowest, from);
             if (y > to) lowest = Math.max(lowest, to + 1);
-            else if (isGranite ? granite : limestone)
-                return prediction(lowest, isGranite ? ids.granite : ids.limestone, draws);
+            else if (granite) return prediction(lowest, graniteId, draws);
+        }
+        from = minY + GRANITE_FROM + limestoneShift;
+        to = from + GRANITE_HEIGHT;
+        draws++;
+        if (y >= from - 2) {
+            if (isRagged(y, from, to)) return DEPENDS_ON_RANDOM_NUMBERS;
+            draws++;
+            lowest = Math.max(lowest, from);
+            if (y > to) lowest = Math.max(lowest, to + 1);
+            else if (limestone) return prediction(lowest, limestoneId, draws);
         }
         return prediction(lowest, 0, draws);
     }
