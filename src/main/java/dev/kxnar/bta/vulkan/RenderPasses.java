@@ -26,6 +26,7 @@ final class RenderPasses {
     /** Do not attach the target's depth buffer to this pass (e.g. a fullscreen post pass with no depth test). */
     static final int NO_DEPTH = 2;
 
+    private static final boolean SECOND_BUFFER = !Boolean.getBoolean("btaopt.disable.parts");
     private static boolean isOpen;
     /** What the GPU draws to, or did last. */
     private static VulkanTexture color, depth;
@@ -56,7 +57,7 @@ final class RenderPasses {
 
     private static void leave() {
         var submission = submissions.current();
-        if (isOpen && !submission.hasSecondPart() && recorder.endPassLater()) {
+        if (SECOND_BUFFER && isOpen && !submission.hasSecondPart() && recorder.endPassLater()) {
             isOpen = false;
             submission.beginSecondPart();
             draws.bound.forget();

@@ -31,6 +31,8 @@ class ShaderFilesTest {
     void compiles(String name) {
         String source = ShaderFiles.read(name);
         assertEquals("", problems(source, name));
+        if (name.equals("occlusion_test.frag"))
+            assertEquals("", problems(TerrainShaders.withSubgroupVote(source), name));
         // With this, passes.glsl reads the picture that is there already.
         if (source.contains("BTA_READ")) assertEquals("", problems(GammaCurve.withPixelBelow(source), name));
     }

@@ -44,4 +44,31 @@ class OcclusionTestsTest {
         assertTrue((wasSeen[130 >>> 6] & (1L << 130)) != 0, "mesh 130 should be visible");
         assertEquals(37, tests.count);
     }
+
+    @Test
+    void readsAnswerBitsAcrossWordsAndGrowsMeshTable() {
+        var tests = new OcclusionTests();
+        int boxes = OcclusionTests.MAX_BOXES;
+        for (int i = 0; i < boxes; i++) {
+            tests.askAbout(i * 2);
+            tests.add(0, 0, 0, 16, 16, 16, 0, 0);
+        }
+        assertEquals(boxes, tests.count);
+
+        int words = (boxes + 31) >>> 5;
+        var buffer = IntBuffer.allocate(words + 8);
+        for (int i = 0; i < boxes; i += 3) {
+            int offset = 4 + (i >>> 5);
+            buffer.put(offset, buffer.get(offset) | (1 << (i & 31)));
+        }
+
+        long[] seen = new long[(boxes * 2 + 63) / 64];
+        seen[0] = 1L << 2; // Should be cleared when box 1's bit is 0.
+        tests.readAnswers(buffer, 4, seen);
+
+        for (int i = 0; i < boxes; i++) {
+            int mesh = i * 2;
+            assertEquals(i % 3 == 0, (seen[mesh >>> 6] & (1L << mesh)) != 0, "box " + i);
+        }
+    }
 }

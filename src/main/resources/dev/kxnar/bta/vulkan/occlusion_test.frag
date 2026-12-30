@@ -1,4 +1,8 @@
 #version 450
+#ifdef USE_SUBGROUP_VOTE
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_vote : require
+#endif
 #include "occlusion_test.glsl"
 
 // Runs for every pixel of a box that is in front of everything drawn so far. Leaves nothing in the picture.
@@ -20,6 +24,11 @@ void turnOn(uint firstDraw, uint count) {
 }
 
 void main() {
+#ifdef USE_SUBGROUP_VOTE
+    // Only a live fragment can write the answer. Exclude helpers before choosing a representative.
+    if (gl_HelperInvocation) return;
+    if (subgroupAllEqual(boxNumber) && !subgroupElect()) return;
+#endif
     // Each box has one bit, and 32 of them make a word. Box 70 has bit 6 of word 2, as 70 = 2 * 32 + 6.
     uint word = answers + (boxNumber >> 5), bit = 1u << (boxNumber & 31u);
     // Many pixels come to the same result, and reading is much faster than writing.

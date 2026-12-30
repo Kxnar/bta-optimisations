@@ -57,12 +57,17 @@ final class TerrainShaders {
         program.name = "occlusion test";
         String vertexSource = ShaderFiles.read("occlusion_test.vert");
         String fragmentSource = ShaderFiles.read("occlusion_test.frag");
+        if (VulkanDevice.gpu.canVoteInFragments) fragmentSource = withSubgroupVote(fragmentSource);
         program.modules[ShaderProgram.VERTEX] =
                 ShaderCache.module(stack, vertexSource, shaderc_vertex_shader, program.name);
         program.modules[ShaderProgram.FRAGMENT] =
                 ShaderCache.module(stack, fragmentSource, shaderc_fragment_shader, program.name);
         program.identity = ShaderProgram.hash(vertexSource + fragmentSource);
         return program;
+    }
+
+    static String withSubgroupVote(String source) {
+        return source.replace("#version 450", "#version 450\n#define USE_SUBGROUP_VOTE");
     }
 
     /**
