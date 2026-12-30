@@ -202,13 +202,15 @@ public final class TerrainRenderer implements MeshPacket.Store {
                 commands.copyWater(earlier);
             }
             int features = TerrainShaders.currentFeatures(atlas);
-            draws.startTerrain(stack, program, area, draws.quadState(program, RenderTargets.current(), features));
-            // This may be recorded before the solid pass is, which also makes the list for the water.
-            if (submissions.current().hasSecondPart()) VisibleSections.MAIN.takeBack();
+            if (TerrainShaders.alphaComesFromTexture(atlas)) features |= ShaderFeatures.ALPHA_FROM_TEXTURE;
             boolean onlyDepth = OpenGlState.colorMask == 0
                     && OpenGlState.depthTest
                     && OpenGlState.depthWrite
                     && OpenGlState.depthFunction == GL_LEQUAL;
+            if (onlyDepth) features |= ShaderFeatures.ONLY_DEPTH;
+            draws.startTerrain(stack, program, area, draws.quadState(program, RenderTargets.current(), features));
+            // This may be recorded before the solid pass is, which also makes the list for the water.
+            if (submissions.current().hasSecondPart()) VisibleSections.MAIN.takeBack();
             var drawn = commands;
             recorder.terrain(to -> recordWater(to, drawn, onlyDepth), false);
         });

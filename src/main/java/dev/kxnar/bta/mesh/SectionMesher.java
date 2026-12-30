@@ -4,6 +4,7 @@ import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.startup.RendererChoice;
 import java.nio.ByteBuffer;
 import java.util.BitSet;
+import net.minecraft.client.render.block.model.generic.BlockModelGeneric;
 import net.minecraft.client.render.tessellator.TessellatorTerrainImpl;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.chunk.Chunk;
@@ -88,7 +89,22 @@ public final class SectionMesher {
                     vertices.setColor4i(255, 255, 255, 255);
                     vertices.setTextureUV(0.0, 0.0);
                     vertices.setShade1i(255);
-                    block.model.render(vertices, world, position.set(cells.x + x, cells.y + y, cells.z + z));
+                    position.set(cells.x + x, cells.y + y, cells.z + z);
+                    if (block.plainBoxes != null && cells.hasKnownNeighbours(cell)) {
+                        // Going through renderAttached would look up the block data and allocate a wrapper per block.
+                        var source = (BlockModelGeneric<?>) block.model;
+                        if (Audit.ON)
+                            boxes.drawAndCompare(
+                                    source,
+                                    block.plainBoxes,
+                                    position,
+                                    0,
+                                    0,
+                                    0,
+                                    true,
+                                    () -> source.render(vertices, world, position));
+                        else boxes.draw(source, block.plainBoxes, position, 0, 0, 0, true);
+                    } else block.model.render(vertices, world, position);
                     if (isHidden && vertices.data.vertexCount != before)
                         throw new AssertionError("a hidden block was drawn at " + position);
                 }

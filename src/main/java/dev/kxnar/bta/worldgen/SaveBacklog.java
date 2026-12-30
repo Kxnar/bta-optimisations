@@ -59,10 +59,11 @@ final class SaveBacklog {
 
     /** Whether this column is completely saved. Its blocks may not change before that. */
     boolean isSaved(int x, int z) {
-        return !unsaved.containsKey(ColumnGraph.key(x, z)) && !SaveThread.mayHaveToWrite(x, z);
+        return (unsaved.isEmpty() || !unsaved.containsKey(ColumnGraph.key(x, z))) && !SaveThread.mayHaveToWrite(x, z);
     }
 
     boolean isSaved(Column[] columns) {
+        if (unsaved.isEmpty() && !SaveThread.mayHaveAnyToWrite()) return true;
         for (Column column : columns) if (!isSaved(column.x, column.z)) return false;
         return true;
     }

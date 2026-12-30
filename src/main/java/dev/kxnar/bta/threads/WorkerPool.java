@@ -93,6 +93,24 @@ public final class WorkerPool {
             }
     }
 
+    /** For one more job, such as the next save. */
+    public static void wakeOne() {
+        JOBS_ADDED.incrementAndGet();
+        if (idleWorkers != 0)
+            synchronized (IDLE_LOCK) {
+                IDLE_LOCK.notify();
+            }
+    }
+
+    /** A sample for the frame budget. Workers may finish or start a job during the count. */
+    static boolean allBusy(int limit) {
+        for (int i = 0; i < limit; i++) {
+            Worker worker = WORKERS[i];
+            if (worker == null || worker.jobStart == 0) return false;
+        }
+        return true;
+    }
+
     /** Call after making {@link #URGENT} jobs available. Also wakes the reserve. */
     public static void wakeForUrgentJob() {
         URGENT_JOBS_ADDED.incrementAndGet();
@@ -123,7 +141,7 @@ public final class WorkerPool {
             boolean inReserve = worker.index >= WorkerLimit.current();
             if (runOneJob(worker, inReserve ? URGENT : IDLE)) continue;
             if (inReserve) sleepInReserve(worker, urgentJobsSeen);
-            else sleep(jobsSeen);
+            else sleep(worker, jobsSeen);
         }
     }
 
@@ -147,7 +165,7 @@ public final class WorkerPool {
         return false;
     }
 
-    private static void sleep(int jobsSeen) {
+    private static void sleep(Worker worker, int jobsSeen) {
         synchronized (IDLE_LOCK) {
             idleWorkers++;
             try {
@@ -156,6 +174,8 @@ public final class WorkerPool {
                 // Nothing interrupts a worker, and looking for a job again does no harm.
             } finally {
                 idleWorkers--;
+                // The limit may have fallen while we slept. Pass a single wake on to a worker that can take it.
+                if (worker.index >= WorkerLimit.current() && JOBS_ADDED.get() != jobsSeen) IDLE_LOCK.notify();
             }
         }
     }

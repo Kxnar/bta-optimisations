@@ -1,6 +1,7 @@
 package dev.kxnar.bta.save;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
@@ -15,6 +16,8 @@ class SaveQueueTest {
     void behavesLikeALinkedList() {
         Random random = new Random(12345);
         SaveQueue<Object> queue = new SaveQueue<>(Object.class);
+        assertFalse(queue.hasAny());
+        assertFalse(queue.mentions(0, 0));
         Queue<Object> plain = new LinkedList<>();
         Object[] pool = new Object[128];
         Arrays.setAll(pool, i -> new Object());

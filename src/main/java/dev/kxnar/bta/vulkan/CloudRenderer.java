@@ -1,11 +1,14 @@
 package dev.kxnar.bta.vulkan;
 
+import static dev.kxnar.bta.vulkan.VulkanDevice.gpu;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.draws;
 import static dev.kxnar.bta.vulkan.VulkanRenderer.submissions;
 import static org.lwjgl.util.shaderc.Shaderc.*;
 
 import dev.kxnar.bta.texture.ShaderSources;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
 import java.util.Arrays;
 import java.util.BitSet;
 import net.minecraft.client.render.renderer.GLRenderer;
@@ -64,6 +67,17 @@ public final class CloudRenderer {
     private static int[] sortedWalls = new int[4096], unsortedWalls = new int[4096];
     private static int wallCount;
 
+    /** Persistent wall buffers rotated across updates so steady frames copy zero wall data. */
+    private static final GpuBuffer[] wallBuffers = new GpuBuffer[Submissions.COUNT];
+
+    private static final IntBuffer[] wallInts = new IntBuffer[Submissions.COUNT];
+    private static final long[] wallLastUsed = new long[Submissions.COUNT];
+    private static int activeWallSlot = -1;
+    private static boolean wallsDirty;
+
+    private static final Matrix4d scratchMatrix = new Matrix4d(), scratchView = new Matrix4d();
+    private static final int[] drawCommand = new int[5];
+
     /** Makes the programs if they are missing. Returns whether there are any. */
     static boolean link() {
         var program = OpenGlState.programs.get(Shaders.CLOUDS.id());
@@ -96,17 +110,26 @@ public final class CloudRenderer {
         program.name = name;
         program.uniformBytes = UNIFORM_BYTES;
         program.textureCount = 1;
+        String vertexSource = ShaderFiles.read(name + ".vert");
         program.fragmentSource = ShaderFiles.read(name + ".frag");
         try (var stack = MemoryStack.stackPush()) {
-            program.packetModule =
-                    ShaderCache.module(stack, ShaderFiles.read(name + ".vert"), shaderc_vertex_shader, name);
+            program.packetModule = ShaderCache.module(stack, vertexSource, shaderc_vertex_shader, name);
             program.modules[ShaderProgram.FRAGMENT] =
                     ShaderCache.module(stack, program.fragmentSource, shaderc_fragment_shader, name);
         }
+        program.identity = ShaderProgram.hash(vertexSource + program.fragmentSource);
         return program;
     }
 
     static void release() {
+        for (int i = 0; i < wallBuffers.length; i++) {
+            if (wallBuffers[i] != null) submissions.whenDone(wallBuffers[i]::free);
+            wallBuffers[i] = null;
+            wallInts[i] = null;
+            wallLastUsed[i] = -Submissions.COUNT;
+        }
+        activeWallSlot = -1;
+        wallsDirty = true;
         if (layer == null) return;
         for (var program : new ShaderProgram[] {layer, walls}) {
             VulkanRenderer.pipelines.drop(program);
@@ -135,40 +158,76 @@ public final class CloudRenderer {
 
         int newX = (int) Math.floor(x), newZ = (int) Math.floor(z);
         updateWalls(image, GLRenderer.getAlphaTest(), newX, newZ, reach);
-        setUniforms(layer, x - newX, z - newZ, reach);
-        setUniforms(walls, x - newX, z - newZ, reach);
+        setUniforms(x - newX, z - newZ, reach);
 
         // The camera can see a wall from both sides.
         boolean culling = OpenGlState.culling;
         OpenGlState.culling = false;
-        drawQuads(layer, 1, above ? 1 : 0);
-        if (wallCount > 0) {
-            // With room for what the draw itself needs, so that both end up in the same submission.
-            submissions.ensure(wallCount * Integer.BYTES + BYTES_FOR_DRAW);
-            int offset = submissions.reserve(wallCount * Integer.BYTES, 16);
-            for (int i = 0; i < wallCount; i++) submissions.data().putInt(offset + i * Integer.BYTES, sortedWalls[i]);
-            drawQuads(walls, wallCount, offset / Integer.BYTES);
-        }
+        drawQuads(layer, submissions.uploads().id, 1, above ? 1 : 0);
+        if (wallCount > 0) drawWalls();
         OpenGlState.culling = culling;
         return true;
     }
 
-    private static void drawQuads(ShaderProgram program, int quads, int instance) {
-        int[] command = {quads * 6, 1, 0, 0, instance};
-        draws.drawQuads(program, submissions.uploads().id, command, 1, 0);
+    private static void drawWalls() {
+        long now = submissions.number();
+        if (wallsDirty || activeWallSlot < 0) {
+            int nextSlot = (activeWallSlot + 1) % Submissions.COUNT;
+            if (wallBuffers[nextSlot] == null || now - wallLastUsed[nextSlot] >= Submissions.COUNT) {
+                ensureWallBuffer(nextSlot, wallCount);
+                wallInts[nextSlot].put(0, sortedWalls, 0, wallCount);
+                activeWallSlot = nextSlot;
+                wallsDirty = false;
+            } else {
+                // Rare fallback if walls updated more than Submissions.COUNT times inside as many submissions.
+                submissions.ensure(wallCount * Integer.BYTES + BYTES_FOR_DRAW);
+                int offset = submissions.reserve(wallCount * Integer.BYTES, 16);
+                submissions
+                        .data()
+                        .slice(offset, wallCount * Integer.BYTES)
+                        .order(ByteOrder.nativeOrder())
+                        .asIntBuffer()
+                        .put(sortedWalls, 0, wallCount);
+                drawQuads(walls, submissions.uploads().id, wallCount, offset / Integer.BYTES);
+                return;
+            }
+        }
+        drawQuads(walls, wallBuffers[activeWallSlot].id, wallCount, 0);
+        wallLastUsed[activeWallSlot] = submissions.number();
     }
 
-    private static void setUniforms(ShaderProgram program, float inCellX, float inCellZ, int reach) {
+    private static void ensureWallBuffer(int slot, int neededInts) {
+        if (wallInts[slot] != null && wallInts[slot].capacity() >= neededInts) return;
+        var old = wallBuffers[slot];
+        if (old != null) submissions.whenDone(old::free);
+        int capacity = Math.max(4096, Integer.highestOneBit(neededInts - 1) << 1);
+        var fresh = gpu.memory.createForDraws(capacity * Integer.BYTES);
+        wallBuffers[slot] = fresh;
+        wallInts[slot] = fresh.mapped.duplicate().order(ByteOrder.nativeOrder()).asIntBuffer();
+        wallLastUsed[slot] = -Submissions.COUNT;
+    }
+
+    private static void drawQuads(ShaderProgram program, long storage, int quads, int instance) {
+        drawCommand[0] = quads * 6;
+        drawCommand[1] = 1;
+        drawCommand[2] = 0;
+        drawCommand[3] = 0;
+        drawCommand[4] = instance;
+        draws.drawQuads(program, storage, drawCommand, 1, 0);
+    }
+
+    private static void setUniforms(float inCellX, float inCellZ, int reach) {
         var model = GLRenderer.modelM4f();
-        var matrix = new Matrix4d(GLRenderer.projectionM4f())
-                .mul(new Matrix4d(GLRenderer.viewM4f()))
-                .mul(new Matrix4d(model));
+        scratchMatrix
+                .set(GLRenderer.projectionM4f())
+                .mul(scratchView.set(GLRenderer.viewM4f()))
+                .mul(model);
         int tint = GLRenderer.getColor();
         // BTA's shader for clouds has the fog end later, and gives its start as a part of that.
         var fog = GLRenderer.getFogState();
         float end = fog.fogEnd * 1.5f, start = fog.fogStart / end;
-        new UniformWriter(program)
-                .matrix(matrix)
+        new UniformWriter(layer)
+                .matrix(scratchMatrix)
                 .matrix(model)
                 .floats(
                         Color.redFromInt(tint) / 255f,
@@ -179,6 +238,8 @@ public final class CloudRenderer {
                 .floats(cellX & CELLS - 1, cellZ & CELLS - 1)
                 .floats(1 / end / (1 - start), -start / (1 - start))
                 .floats(alphaTest, (reach + 1) * 8);
+        System.arraycopy(layer.uniforms.array(), 0, walls.uniforms.array(), 0, UNIFORM_BYTES);
+        walls.uniformsChanged = true;
     }
 
     // ---- Finding the walls. They stay the same until the camera enters another cell.
@@ -197,6 +258,7 @@ public final class CloudRenderer {
         radius = newRadius;
         findWalls();
         sortWalls();
+        wallsDirty = true;
     }
 
     private static void readTexture() {

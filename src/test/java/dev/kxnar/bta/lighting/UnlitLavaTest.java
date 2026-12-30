@@ -23,6 +23,7 @@ class UnlitLavaTest extends LightingEngineLegacy {
     @Test
     void mergesBoxesLikeBta() {
         var random = new Random(5150);
+        var ours = new UnlitLava.Updates();
         int grown = 0;
         for (int i = 0; i < 300_000; i++) {
             int lowX = random.nextInt(9) - 4, lowY = random.nextInt(9) - 4, lowZ = random.nextInt(9) - 4;
@@ -30,16 +31,36 @@ class UnlitLavaTest extends LightingEngineLegacy {
             int x = lowX + random.nextInt(8) - 3, y = lowY + random.nextInt(8) - 3, z = lowZ + random.nextInt(8) - 3;
             int endX = x + random.nextInt(2), endY = y + random.nextInt(2), endZ = z + random.nextInt(2);
             var real = new LightUpdate(LightLayer.Block, lowX, lowY, lowZ, highX, highY, highZ);
-            var ours = new UnlitLava.Update();
-            ours.set(false, lowX, lowY, lowZ, highX, highY, highZ);
+            ours.clear();
+            ours.add(false, lowX, lowY, lowZ, highX, highY, highZ);
             boolean joined = real.expandToContain(x, y, z, endX, endY, endZ);
-            assertEquals(joined, ours.expandToContain(x, y, z, endX, endY, endZ));
+            ours.add(false, x, y, z, endX, endY, endZ);
+            assertEquals(joined ? 1 : 2, ours.count);
+            assertEquals(Math.min(lowY, y), ours.lowestBlockY);
             assertArrayEquals(
                     new int[] {real.minX, real.minY, real.minZ, real.maxX, real.maxY, real.maxZ},
-                    new int[] {ours.lowX, ours.lowY, ours.lowZ, ours.highX, ours.highY, ours.highZ});
+                    new int[] {ours.lowX[0], ours.lowY[0], ours.lowZ[0], ours.highX[0], ours.highY[0], ours.highZ[0]});
             if (joined) grown++;
         }
         assertTrue(grown > 5_000 && grown < 270_000, "" + grown);
+    }
+
+    @Test
+    void respectsLayerAndTwelveUpdateWindowAcrossGrowth() {
+        var updates = new UnlitLava.Updates();
+        for (int i = 0; i < 1100; i++) updates.add(true, i * 4, 5, 3, i * 4, 5, 3);
+        assertEquals(Integer.MAX_VALUE, updates.lowestBlockY);
+        int inside = (1100 - 12) * 4;
+        updates.add(true, inside, 5, 3, inside, 5, 3);
+        assertEquals(1100, updates.count);
+        updates.add(true, inside - 4, 5, 3, inside - 4, 5, 3);
+        assertEquals(1101, updates.count);
+        updates.add(false, inside - 4, 5, 3, inside - 4, 5, 3);
+        assertEquals(1102, updates.count);
+        assertEquals(5, updates.lowestBlockY);
+        updates.clear();
+        assertEquals(0, updates.count);
+        assertEquals(Integer.MAX_VALUE, updates.lowestBlockY);
     }
 
     private static final int SIDE = 48, LAYER = SIDE * SIDE, HIGH = 20;

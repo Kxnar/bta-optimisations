@@ -1,6 +1,7 @@
 package dev.kxnar.bta.mixin.world;
 
 import dev.kxnar.bta.pacing.TickSlicer;
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.ChunkStreamer;
 import dev.kxnar.bta.worldgen.WorkerWorld;
 import net.minecraft.client.world.WorldClient;
@@ -94,6 +95,21 @@ abstract class ChunkAccessMixin {
         if (opt$stream != null && !findingSpawnPoint && opt$stream.onGameThread())
             return opt$stream.findOnGameThread(position.x(), position.z()) != null;
         return provider.isChunkLoaded(position);
+    }
+
+    @Redirect(
+            method = "updateEntityWithOptionalForce",
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/world/World;areBlocksLoaded(IIIIII)Z"),
+            allow = 1)
+    private boolean opt$canTick(World world, int x0, int y0, int z0, int x1, int y1, int z1) {
+        if (opt$stream == null
+                || findingSpawnPoint
+                || !opt$stream.onGameThread()
+                || (x1 >> 4) - (x0 >> 4) != 4
+                || (z1 >> 4) - (z0 >> 4) != 4) return world.areBlocksLoaded(x0, y0, z0, x1, y1, z1);
+        boolean ready = opt$stream.canTickAt(x1 >> 4, z1 >> 4);
+        if (Audit.ON) Audit.check("loaded areas for entities", ready == world.areBlocksLoaded(x0, y0, z0, x1, y1, z1));
+        return ready;
     }
 
     @Redirect(

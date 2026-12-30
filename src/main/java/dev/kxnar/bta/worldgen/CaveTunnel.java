@@ -26,8 +26,10 @@ final class CaveTunnel {
     double[] steps;
 
     int base, stepCount;
-    /** For each step, how many the tunnel can still take. An unsigned byte. */
+    /** For each step, how many the tunnel can still take (unsigned byte), starting at {@link #leftBase}. */
     byte[] stepsLeft;
+
+    int leftBase;
 
     /** Null if the tunnel does not split. */
     CaveTunnel firstBranch, secondBranch;
@@ -158,8 +160,7 @@ final class CaveTunnel {
 
     private void keep(Scratch scratch, CaveMemory memory) {
         stepCount = scratch.count;
-        stepsLeft = Arrays.copyOf(scratch.stepsLeft, stepCount);
-        memory.keep(this, scratch.steps, stepCount * NUMBERS_PER_STEP);
+        memory.keep(this, scratch.steps, scratch.stepsLeft, stepCount);
     }
 
     private void include(CaveTunnel branch) {

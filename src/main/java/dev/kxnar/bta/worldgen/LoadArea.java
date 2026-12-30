@@ -30,6 +30,28 @@ public record LoadArea(
         return Math.max(Math.abs(dx), Math.abs(dz));
     }
 
+    /** Whether these values equal this area, without allocating a new record. */
+    public boolean matches(
+            boolean hasPlayer,
+            int playerX,
+            int playerZ,
+            int gridX,
+            int gridZ,
+            int radius,
+            boolean hasCentre,
+            int centreX,
+            int centreZ) {
+        return this.hasPlayer == hasPlayer
+                && this.playerX == playerX
+                && this.playerZ == playerZ
+                && this.gridX == gridX
+                && this.gridZ == gridZ
+                && this.radius == radius
+                && this.hasCentre == hasCentre
+                && this.centreX == centreX
+                && this.centreZ == centreZ;
+    }
+
     /** Columns whose {@link #distance} is at most this are wanted. */
     int limit() {
         return Math.max(radius, CENTRE_RADIUS);
@@ -59,12 +81,22 @@ public record LoadArea(
      * @param ring wanted columns up to this far away depend on this one, see {@link ColumnJob#ring}
      */
     long score(int x, int z, int ring) {
-        int distance = distance(x, z);
-        if (distance == Integer.MAX_VALUE || distance - ring > limit()) return Long.MAX_VALUE;
-        int dx = x - playerX, dz = z - playerZ;
-        if (hasPlayer && squareDistance(dx, dz) - ring <= limit()) return order(dx, dz, ring);
-        // Wanted, but not because of the player. So only the distance counts.
-        return order(Math.max(0, distance), 0, ring);
+        int limit = limit();
+        int maxDist = limit + ring;
+        if (hasPlayer) {
+            int dx = x - playerX, dz = z - playerZ;
+            int playerDist = squareDistance(dx, dz);
+            if (playerDist <= maxDist) return order(dx, dz, ring);
+            int distance = Math.min(playerDist, squareDistance(x - gridX, z - gridZ));
+            if (hasCentre)
+                distance = Math.min(distance, squareDistance(x - centreX, z - centreZ) - CENTRE_RADIUS + limit);
+            if (distance > maxDist) return Long.MAX_VALUE;
+            // Wanted, but not because of the player. So only the distance counts.
+            return order(Math.max(0, distance), 0, ring);
+        }
+        if (!hasCentre) return Long.MAX_VALUE;
+        int distance = squareDistance(x - centreX, z - centreZ) - CENTRE_RADIUS + limit;
+        return distance > maxDist ? Long.MAX_VALUE : order(Math.max(0, distance), 0, ring);
     }
 
     /**

@@ -21,6 +21,7 @@ import org.lwjgl.vulkan.VkPhysicalDeviceFeatures;
 import org.lwjgl.vulkan.VkPhysicalDeviceFeatures2;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceProperties2;
+import org.lwjgl.vulkan.VkPhysicalDeviceSubgroupProperties;
 import org.lwjgl.vulkan.VkPhysicalDeviceVulkan12Features;
 import org.lwjgl.vulkan.VkPipelineCacheCreateInfo;
 import org.lwjgl.vulkan.VkQueue;
@@ -73,6 +74,8 @@ final class VulkanDevice {
     boolean isAmd;
     /** Whether this is Mesa's driver for AMD. */
     boolean isRadv;
+
+    boolean canVoteInFragments;
 
     /** What the offset of uniforms has to be a multiple of. */
     int uniformAlignment;
@@ -157,9 +160,14 @@ final class VulkanDevice {
     }
 
     private void readProperties(MemoryStack stack) {
-        var driver = VkPhysicalDeviceDriverProperties.calloc(stack).sType$Default();
+        var subgroup = VkPhysicalDeviceSubgroupProperties.calloc(stack).sType$Default();
+        var driver =
+                VkPhysicalDeviceDriverProperties.calloc(stack).sType$Default().pNext(subgroup.address());
         var all = VkPhysicalDeviceProperties2.calloc(stack).sType$Default().pNext(driver.address());
         vkGetPhysicalDeviceProperties2(physical, all);
+        int required = VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_VOTE_BIT;
+        canVoteInFragments = (subgroup.supportedStages() & VK_SHADER_STAGE_FRAGMENT_BIT) != 0
+                && (subgroup.supportedOperations() & required) == required;
         VkPhysicalDeviceProperties basic = all.properties();
         name = basic.deviceNameString();
         isDiscrete = basic.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;

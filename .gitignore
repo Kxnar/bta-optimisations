@@ -6,3 +6,4 @@ run/
 *.jfr
 *.hprof
 __pycache__/
+/logs/latest.log

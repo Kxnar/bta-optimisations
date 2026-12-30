@@ -29,6 +29,27 @@ class VisibleSectionsTest {
     private static final float SLACK = 0.1f;
 
     @Test
+    void openColumnsMatchClimbingOneLayerAtATime() {
+        // Layers 0 and 17 are the open space below and above the world.
+        var random = new Random(4123);
+        for (int camera = 0; camera < 18; camera++) {
+            for (int low = 0; low < 18; low++) {
+                for (int high = low - 1; high < 18; high++) {
+                    int inside = (1 << high + 1) - (1 << low);
+                    for (int trial = 0; trial < 20; trial++) {
+                        int entered = random.nextInt() & inside;
+                        if (trial % 2 == 0) entered |= 1 << camera;
+                        int seen = entered;
+                        for (int i = camera; i < 17; i++) seen |= (seen & 1 << i) << 1 & inside;
+                        for (int i = camera; i > 0; i--) seen |= (seen & 1 << i) >>> 1 & inside;
+                        assertEquals(seen, SectionSearch.throughOpenColumn(entered, inside, camera));
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void findsWhatLinesOfSightReachAndNothingElse() {
         int[] found = {0};
         forEachLook((world, look) -> {
@@ -134,6 +155,55 @@ class VisibleSectionsTest {
         assertEquals(1, view.packets());
         assertEquals(List.of(middle), listOf(view.visibleSolid));
         assertEquals(0, view.visibleWater.count);
+    }
+
+    @Test
+    void clearColumnAndOutsideLinksStayConsistentAcrossChurn() {
+        var view = new VisibleSections();
+        int size = 5, sizeY = 16;
+        view.resize(size, sizeY, size);
+        view.place(0, 0);
+        var reach = new MeshPacket(null, 16, 1, null, MeshBounds.of(-3, 0, 0, 16, 16, 16), false);
+        var plain = new MeshPacket(null, 16, 1, null, MeshBounds.of(0, 0, 0, 16, 16, 16), false);
+
+        // Fill every slot with reaching-out packets, then overwrite, clear single slots, and clear whole columns.
+        for (int z = 0; z < size; z++)
+            for (int y = 0; y < sizeY; y++)
+                for (int x = 0; x < size; x++) {
+                    int slot = (z * sizeY + y) * size + x;
+                    view.show(slot, x * 16, y * 16, z * 16, new SectionMesh(reach, null, null, 0));
+                }
+        assertEquals(size * size * sizeY, view.packets());
+
+        // Replace half of them with non-reaching-out meshes and clear some individually.
+        for (int z = 0; z < size; z++)
+            for (int y = 0; y < sizeY; y += 2)
+                for (int x = 0; x < size; x++) {
+                    int slot = (z * sizeY + y) * size + x;
+                    if ((x + z) % 2 == 0)
+                        view.show(
+                                slot, x * 16, y * 16, z * 16, new SectionMesh(plain, null, null, SectionOpenings.ALL));
+                    else
+                        view.show(slot, x * 16, y * 16, z * 16, new SectionMesh(null, null, null, SectionOpenings.ALL));
+                }
+
+        // Clear all columns and verify zero packets and zero visible slots remain.
+        for (int z = 0; z < size; z++) for (int x = 0; x < size; x++) view.clearColumn(z * sizeY * size + x);
+        assertEquals(0, view.packets());
+
+        var projection = new Matrix4f().perspective((float) Math.toRadians(70), 1.5f, 0.05f, 200);
+        view.update(projection, new Matrix4f(), 40, 64, 40, false);
+        assertEquals(0, view.visible.count);
+        assertEquals(0, view.visibleSolid.count);
+        assertEquals(0, view.visibleWater.count);
+
+        // Re-adding after clearColumn works cleanly.
+        int slot = (2 * sizeY + 4) * size + 2;
+        view.show(slot, 32, 64, 32, new SectionMesh(reach, null, null, SectionOpenings.ALL));
+        assertEquals(1, view.packets());
+        view.update(projection, new Matrix4f(), 40, 64, 40, false);
+        assertEquals(1, view.visible.count);
+        assertEquals(slot, view.visible.slots[0]);
     }
 
     // ---- Random worlds, and random views of them.

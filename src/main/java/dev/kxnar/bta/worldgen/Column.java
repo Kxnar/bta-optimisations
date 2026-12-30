@@ -53,9 +53,10 @@ public final class Column {
     /** The position in the list of columns in progress of the {@link ColumnGraph}, or one of the constants above. */
     int listIndex = IN_NO_LIST;
 
-    boolean inFinishedList;
-    /** The order in which empty columns get terrain, see {@link LoadArea#score}. Lower comes first. */
-    long priority;
+    static final byte NO_HEAP = 0, EMPTY_HEAP = 1, FINISHED_HEAP = 2;
+    byte heapKind;
+    int heapIndex = -1;
+    long heapScore;
 
     /** See {@link dev.kxnar.bta.lighting.ColumnLightSolver#findLightSources}. Null if unknown. */
     int[] lightSources;

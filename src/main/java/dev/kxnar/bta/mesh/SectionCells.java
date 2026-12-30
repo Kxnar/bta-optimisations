@@ -43,10 +43,12 @@ final class SectionCells {
     private boolean needsGameThread;
     private final short[] blockEntities = new short[4096];
     private int blockEntityCount;
-    private final SectionOpenings.Search openings = new SectionOpenings.Search();
+    private final SectionOpenings.Search openings =
+            VisibleSections.NEEDS_OPENINGS ? new SectionOpenings.Search() : null;
+    private final TilePos lightQuery = new TilePos();
     private int walls;
 
-    /** Looks through the blocks of a section, without copying anything yet. The methods below are about the last survey. */
+    /** Copies the centre of the section and decides whether we need its neighbours. */
     void survey(ChunkSection section) {
         facts = BlockFacts.table();
         passes = blockEntityCount = walls = 0;
@@ -54,25 +56,35 @@ final class SectionCells {
         short[] blocks = section.blocks;
         if (blocks == null) return;
 
-        int id = -1;
+        byte[] lights = section.lightData == null ? NO_LIGHT : section.lightData;
+        int id = -1, combined = 0;
         BlockFacts block = null;
         for (int row = 0; row < 256; row++) {
             int clear = 0;
+            int to = ((row >> 4) + 1) * NEXT_Y + ((row & 15) + 1) * NEXT_Z + 1;
             for (int column = 0; column < 16; column++) {
                 int cell = row << 4 | column, next = blocks[cell] & BlockCells.ID_MASK;
                 // Most blocks are the same as the one before.
                 if (next != id) {
                     id = next;
                     block = facts[id];
+                    combined |= block.neighbourBits;
                     if (block.pass != BlockFacts.NO_PASS) passes |= 1 << block.pass;
                     needsGameThread |= block.needsGameThread;
                 }
+                ids[to + column] = (short) id;
+                bits[to + column] = block.neighbourBits;
+                savedLight[to + column] = lights[cell];
                 if (block.isBlockEntity) blockEntities[blockEntityCount++] = (short) cell;
-                if ((block.neighbourBits & BlockFacts.WALL) == 0) clear |= 1 << column;
+                if (VisibleSections.NEEDS_OPENINGS && (block.neighbourBits & BlockFacts.WALL) == 0)
+                    clear |= 1 << column;
             }
-            openings.clear[row] = clear;
-            walls += 16 - Integer.bitCount(clear);
+            if (VisibleSections.NEEDS_OPENINGS) {
+                openings.clear[row] = clear;
+                walls += 16 - Integer.bitCount(clear);
+            }
         }
+        combinedBits = combined;
     }
 
     boolean needsGameThread() {
@@ -108,12 +120,11 @@ final class SectionCells {
         this.x = x;
         this.y = y;
         this.z = z;
-        combinedBits = 0;
         int height = y >> 4;
         for (int side = 0; side < 27; side++) {
             // Counts from 0 to 26 with one digit of base 3 per axis, each from -1 to 1.
             int dx = side % 3 - 1, dz = side / 3 % 3 - 1, dy = side / 9 - 1;
-            if (height + dy < 0 || height + dy > 15) continue;
+            if (side == 13 || height + dy < 0 || height + dy > 15) continue;
             copy(neighbours[side % 9].getSection(height + dy), dx, dy, dz);
         }
         if (height == 0) fillOutside(0, NEXT_Y);
@@ -179,7 +190,7 @@ final class SectionCells {
         int cellX = cell % NEXT_Z, cellY = cell / NEXT_Y, cellZ = cell % NEXT_Y / NEXT_Z, height = y + cellY - 1;
         // The outermost cells have no neighbours in the copy, and BTA has special rules at the ends of the world.
         if (isOutermost(cellX) || isOutermost(cellY) || isOutermost(cellZ) || height == 0 || height == 255)
-            return world.getLightIndex(new TilePos(x + cellX - 1, height, z + cellZ - 1), 0);
+            return world.getLightIndex(lightQuery.set(x + cellX - 1, height, z + cellZ - 1), 0);
         byte result = savedLight[cell];
         result = LightIndexHelper.max(result, savedLight[cell + 1]);
         result = LightIndexHelper.max(result, savedLight[cell - 1]);

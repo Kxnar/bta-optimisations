@@ -99,7 +99,7 @@ final class PipelineBuilder {
         return ShaderFeatures.gammaMode(state.features()) == GammaCurve.READ;
     }
 
-    /** The constants by their constant_id in passes.glsl and terrain.frag. */
+    /** The constants by their constant_id in passes.glsl, terrain.frag and post_*.frag. */
     private static VkSpecializationInfo features(MemoryStack stack, PipelineState state) {
         int features = state.features();
         int[] constants = {
@@ -111,7 +111,12 @@ final class PipelineBuilder {
             switchFor(features, ShaderFeatures.NO_HOLES),
             switchFor(features, ShaderFeatures.QUAD_FLAGS),
             switchFor(features, ShaderFeatures.ALPHA_FROM_TEXTURE),
-            ShaderFeatures.fogMode(features)
+            ShaderFeatures.fogMode(features),
+            switchFor(features, ShaderFeatures.NO_MIPMAPS),
+            switchFor(features, ShaderFeatures.FULL_LIGHTMAP),
+            switchFor(features, ShaderFeatures.ONLY_DEPTH),
+            switchFor(features, ShaderFeatures.SQRT_GAMMA),
+            switchFor(features, ShaderFeatures.RED_EFFECT)
         };
         var entries = VkSpecializationMapEntry.calloc(constants.length, stack);
         var data = stack.malloc(constants.length * Integer.BYTES);
@@ -134,7 +139,7 @@ final class PipelineBuilder {
         int count = Integer.bitCount(usedLocations);
         var attributes = VkVertexInputAttributeDescription.calloc(count, stack);
         var buffers = VkVertexInputBindingDescription.calloc(count, stack);
-        // Each attribute has a buffer binding of its own, which is often the same buffer at another offset.
+        // Each attribute has a buffer binding of its own, often pointing at the same first vertex.
         for (int location = 0; location < LOCATIONS; location++) {
             if ((usedLocations & 1 << location) == 0) continue;
             int stride = PipelineState.byteOf(state.vertexStrides(), location);
@@ -148,6 +153,7 @@ final class PipelineBuilder {
                     .get()
                     .location(location)
                     .binding(location)
+                    .offset(PipelineState.byteOf(state.vertexOffsets(), location))
                     .format(
                             isPacked
                                     ? VK_FORMAT_R32G32B32A32_UINT

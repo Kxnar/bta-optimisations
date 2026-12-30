@@ -98,10 +98,10 @@ final class SectionSearch {
     void describe(int slot, long openings, boolean hasSolid, boolean hasWater) {
         // Slots count x first, then y, then z.
         int row = slot / sizeX, column = row / sizeY * sizeX + slot % sizeX;
-        int contentsStart = column * NUMBERS_PER_COLUMN, bit = 1 << row % sizeY;
+        int contentsStart = column * NUMBERS_PER_COLUMN, bit = 1 << row % sizeY, clearBit = ~bit;
         for (int pair = 0; pair < SIDES * SIDES; pair++) {
-            boolean isConnected = (openings >>> pair & 1) != 0;
-            set(contentsStart + pair, bit, isConnected);
+            int mask = -((int) (openings >>> pair) & 1) & bit;
+            contents[contentsStart + pair] = (char) (contents[contentsStart + pair] & clearBit | mask);
         }
         set(contentsStart + ANYTHING, bit, hasSolid || hasWater);
         set(contentsStart + SOLID, bit, hasSolid);
@@ -166,6 +166,19 @@ final class SectionSearch {
         enteredAlongX &= inside;
         enteredAlongZ &= inside;
         if ((enteredAlongX | enteredAlongZ | cameraBit) == 0) return;
+
+        if (alwaysOpenLayers == -1) {
+            int entered = enteredAlongX | enteredAlongZ | cameraBit;
+            int seen = throughOpenColumn(entered, inside, cameraLayer);
+            layerSets[setsStart + SEEN] = seen;
+            int nextX = SETS_PER_COLUMN, nextZ = SETS_PER_COLUMN * sizeX;
+            if (dx <= 0 && x > 0) layerSets[setsStart - nextX + ENTERED_ALONG_X] = seen;
+            if (dx >= 0 && x < sizeX - 1) layerSets[setsStart + nextX + ENTERED_ALONG_X] = seen;
+            if (dz <= 0 && z > 0) layerSets[setsStart - nextZ + ENTERED_ALONG_Z] = seen;
+            if (dz >= 0 && z < sizeZ - 1) layerSets[setsStart + nextZ + ENTERED_ALONG_Z] = seen;
+            addToLists(column, seen);
+            return;
+        }
 
         // A line of sight going east comes in through the west side.
         int contentsStart = contentsStarts[column];
@@ -241,6 +254,19 @@ final class SectionSearch {
                     | cameraBit;
         }
         addToLists(column, seen);
+    }
+
+    /**
+     * The frustum cuts out one continuous interval of layers. Without walls we can climb from the lowest upward
+     * step to the top of that interval, and descend from the highest downward step to the bottom. Check the first
+     * step separately because the camera itself can be outside the frustum.
+     */
+    static int throughOpenColumn(int entered, int inside, int cameraLayer) {
+        int up = (entered & -1 << cameraLayer) << 1 & inside;
+        int down = (entered & (2 << cameraLayer) - 1) >>> 1 & inside;
+        int above = -Integer.lowestOneBit(up);
+        int below = down == 0 ? 0 : -1 >>> Integer.numberOfLeadingZeros(down);
+        return entered | (above | below) & inside;
     }
 
     /** The layers out of {@code entered} that you can see through from one side to another. */

@@ -72,6 +72,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
      * can have the same slot. Then the new one gets it, and the old one is only in the map.
      */
     private final Chunk[] nearby = new Chunk[NEARBY_WIDTH * NEARBY_WIDTH];
+    /** Last corner of each 5 by 5 square known to be loaded for entity ticks. */
+    private final Chunk[] tickAreas = new Chunk[32 * 32];
     /** While these are equal, every column is in {@link #nearby}, and nobody has to look into the map. */
     private int nearbyCount, loadedCount;
 
@@ -80,7 +82,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     private ChunkPos[] sortedPositions;
 
     private LoadArea area = LoadArea.NOTHING;
-    private boolean mayHaveUnwantedColumns;
+    private boolean scanForEviction;
+    private final ArrayList<ChunkPos> evictQueue = new ArrayList<>();
 
     private long publishedCount, evictedCount;
     /** Starts so high that BTA's own numbers never get there. */
@@ -147,6 +150,25 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     /** The column, or null if it is not there or if this is not the game thread. */
     public Chunk find(int x, int z) {
         return onGameThread() ? findOnGameThread(x, z) : null;
+    }
+
+    private static int tickSlot(int x, int z) {
+        return (x & 31) | (z & 31) << 5;
+    }
+
+    /** BTA checks the same 25 columns for every entity in a column. Preserve the last successful lookup too. */
+    public boolean canTickAt(int lastX, int lastZ) {
+        int slot = tickSlot(lastX, lastZ);
+        Chunk last = tickAreas[slot];
+        if (last != null && last.pos.x == lastX && last.pos.z == lastZ) {
+            lastQueriedChunkPos = last.pos;
+            lastQueriedChunk = last;
+            return true;
+        }
+        for (int x = lastX - 4; x <= lastX; x++)
+            for (int z = lastZ - 4; z <= lastZ; z++) if (findOnGameThread(x, z) == null) return false;
+        tickAreas[slot] = lastQueriedChunk;
+        return true;
     }
 
     /** The column if it is the last one that somebody asked for, or else null. */
@@ -280,23 +302,18 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
             return;
         }
         var player = Minecraft.getMinecraft().thePlayer;
-        int x = player == null ? 0 : (int) player.x >> 4, z = player == null ? 0 : (int) player.z >> 4;
+        boolean hasPlayer = player != null;
+        int x = hasPlayer ? (int) player.x >> 4 : 0, z = hasPlayer ? (int) player.z >> 4 : 0;
         // The area that is drawn does not always have the player in its centre, and all of it has to be loaded.
         var grid = MeshScheduler.centreOfGrid();
         boolean useGrid = grid != null && Math.abs(grid.x - x) <= 2 && Math.abs(grid.z - z) <= 2;
-        var wanted = new LoadArea(
-                player != null,
-                x,
-                z,
-                useGrid ? grid.x : x,
-                useGrid ? grid.z : z,
-                world.renderDistance() + 1,
-                chunkOver != null,
-                chunkOver == null ? 0 : chunkOver.x,
-                chunkOver == null ? 0 : chunkOver.z);
-        if (!wanted.equals(area)) {
-            area = wanted;
-            mayHaveUnwantedColumns = true;
+        int gridX = useGrid ? grid.x : x, gridZ = useGrid ? grid.z : z;
+        int radius = world.renderDistance() + 1;
+        boolean hasCentre = chunkOver != null;
+        int centreX = hasCentre ? chunkOver.x : 0, centreZ = hasCentre ? chunkOver.z : 0;
+        if (!area.matches(hasPlayer, x, z, gridX, gridZ, radius, hasCentre, centreX, centreZ)) {
+            area = new LoadArea(hasPlayer, x, z, gridX, gridZ, radius, hasCentre, centreX, centreZ);
+            scanForEviction = true;
         }
         pipeline.follow(area);
     }
@@ -309,7 +326,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
 
     @Override
     public void setCurrentChunkOver(ChunkPosc key) {
-        if (chunkOver == null || chunkOver.x != key.x() || chunkOver.z != key.z()) mayHaveUnwantedColumns = true;
+        if (chunkOver == null || chunkOver.x != key.x() || chunkOver.z != key.z()) scanForEviction = true;
         super.setCurrentChunkOver(key);
         if (onGameThread() && !world.findingSpawnPoint) followPlayer();
     }
@@ -320,8 +337,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     public void frame() {
         if (!onGameThread() || world.findingSpawnPoint) return;
         ChunkMemoryPool.betweenFrames();
-        followPlayer();
         long deadline = System.nanoTime() + WORK_PER_FRAME_NANOS;
+        followPlayer();
         do {
             var column = pipeline.takeFinished();
             if (column == null) break;
@@ -395,7 +412,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         removeUnloadedContents();
         TickSlicer.yieldPoint();
         followPlayer();
-        if (mayHaveUnwantedColumns) evictSome();
+        if (scanForEviction || !evictQueue.isEmpty()) evictSome();
         return false;
     }
 
@@ -405,34 +422,39 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
 
     /** Takes unwanted columns out of the world for about {@link #WORK_PER_FRAME_NANOS}. */
     private void evictSome() {
-        mayHaveUnwantedColumns = false;
-        var leaving = new ArrayList<ChunkPos>();
-        synchronized (loadedChunks) {
-            for (var key : loadedChunks.keySet()) if (!isChunkValid(key)) leaving.add(key);
+        if (evictQueue.isEmpty() && scanForEviction) {
+            scanForEviction = false;
+            synchronized (loadedChunks) {
+                for (var key : loadedChunks.keySet()) if (!isChunkValid(key)) evictQueue.add(key);
+            }
         }
         long nanosLeft = WORK_PER_FRAME_NANOS;
-        for (var key : leaving) {
-            if (nanosLeft < 0) {
-                mayHaveUnwantedColumns = true;
-                return;
-            }
+        while (!evictQueue.isEmpty()) {
+            if (nanosLeft < 0) return;
+            ChunkPos key = evictQueue.remove(evictQueue.size() - 1);
             TickSlicer.yieldPoint();
             long start = System.nanoTime();
             // Frames may have been drawn in yieldPoint, and the player may have come back.
-            if (!isChunkValid(key))
-                synchronized (loadedChunks) {
-                    evict(key);
-                }
+            if (!isChunkValid(key)) evict(key);
             nanosLeft -= System.nanoTime() - start;
         }
     }
 
     private void evict(ChunkPos key) {
-        Chunk chunk = loadedChunks.get(key);
+        Chunk chunk;
+        synchronized (loadedChunks) {
+            chunk = loadedChunks.get(key);
+        }
         if (chunk == null) return;
-        save(chunk, true);
+        boolean needsSave = chunk.needsSaving(true);
+        if (needsSave) chunk.lastSaveTime = world.getWorldTime();
         chunk.onUnload();
-        loadedChunks.remove(key);
+        synchronized (loadedChunks) {
+            loadedChunks.remove(key);
+        }
+        // Any of these squares could have contained the departing column.
+        for (int z = key.z; z <= key.z + 4; z++)
+            for (int x = key.x; x <= key.x + 4; x++) tickAreas[tickSlot(x, z)] = null;
         loadedCount--;
         int slot = slot(key.x, key.z);
         if (nearby[slot] == chunk) {
@@ -441,7 +463,7 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         }
         sortedPositions = null;
         if (lastQueriedChunkPos.equals(key)) forgetLast();
-        pipeline.retire(key.x, key.z);
+        pipeline.retire(chunk, needsSave);
         unloaded.add(chunk);
         evictedCount++;
     }
@@ -452,12 +474,6 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
     }
 
     // ---- Saving and closing.
-
-    private void save(Chunk chunk, boolean unloading) {
-        if (!chunk.needsSaving(unloading)) return;
-        chunk.lastSaveTime = world.getWorldTime();
-        pipeline.saveLater(chunk);
-    }
 
     @Override
     public boolean saveChunks(boolean immediately, ProgressListener progress) {
@@ -470,7 +486,8 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         synchronized (loadedChunks) {
             for (Chunk chunk : loadedChunks.values()) {
                 if (!chunk.needsSaving(false)) continue;
-                save(chunk, false);
+                chunk.lastSaveTime = world.getWorldTime();
+                pipeline.saveLater(chunk);
                 if (++saved > MAX_SAVED_AT_ONCE) return false;
             }
         }
@@ -488,8 +505,11 @@ public final class ChunkStreamer extends ChunkProviderThreadedClient {
         worldEnded = true;
         super.unloadAllChunks();
         Arrays.fill(nearby, null);
+        Arrays.fill(tickAreas, null);
         nearbyCount = loadedCount = 0;
         sortedPositions = null;
+        evictQueue.clear();
+        scanForEviction = false;
         forgetLast();
         // In a portal the next world needs memory before the old frame ends and its chunks can be reused.
         pipeline.forget(ChunkMemoryPool.isCurrent(poolSession));

@@ -55,11 +55,19 @@ final class TerrainShaders {
     static ShaderProgram occlusionTest(MemoryStack stack) {
         var program = new ShaderProgram();
         program.name = "occlusion test";
+        String vertexSource = ShaderFiles.read("occlusion_test.vert");
+        String fragmentSource = ShaderFiles.read("occlusion_test.frag");
+        if (VulkanDevice.gpu.canVoteInFragments) fragmentSource = withSubgroupVote(fragmentSource);
         program.modules[ShaderProgram.VERTEX] =
-                ShaderCache.module(stack, ShaderFiles.read("occlusion_test.vert"), shaderc_vertex_shader, program.name);
-        program.modules[ShaderProgram.FRAGMENT] = ShaderCache.module(
-                stack, ShaderFiles.read("occlusion_test.frag"), shaderc_fragment_shader, program.name);
+                ShaderCache.module(stack, vertexSource, shaderc_vertex_shader, program.name);
+        program.modules[ShaderProgram.FRAGMENT] =
+                ShaderCache.module(stack, fragmentSource, shaderc_fragment_shader, program.name);
+        program.identity = ShaderProgram.hash(vertexSource + fragmentSource);
         return program;
+    }
+
+    static String withSubgroupVote(String source) {
+        return source.replace("#version 450", "#version 450\n#define USE_SUBGROUP_VOTE");
     }
 
     /**
@@ -90,7 +98,7 @@ final class TerrainShaders {
                 .translate(blockX - camera.x, blockY - camera.y, blockZ - camera.z);
         var uniforms = new UniformWriter(ours);
         uniforms.matrix(matrix);
-        pixelToDirection(uniforms, original, projection, flippedHeight);
+        double maxDirLen = pixelToDirection(uniforms, original, projection, flippedHeight);
 
         int tint = GLRenderer.getColor();
         uniforms.floats(
@@ -113,7 +121,12 @@ final class TerrainShaders {
         }
         lightDirection(uniforms, light.position, inverse);
         lightDirection(uniforms, GLRenderer.globalGetLight1().position, inverse);
-        uniforms.floats(GLRenderer.getAlphaTest(), 0, 0, 0);
+        float noFogW = Float.MAX_VALUE, fogStartSq = 0;
+        if (fog.fogMode.ordinal() == 0 && fog.fogStart > 0 && fog.fogEnd > fog.fogStart) {
+            noFogW = (float) (maxDirLen / fog.fogStart * 1.001);
+            fogStartSq = fog.fogStart * fog.fogStart * 0.999f;
+        }
+        uniforms.floats(GLRenderer.getAlphaTest(), noFogW, fogStartSq, 0);
 
         for (int region = 0; region < TerrainRegions.MAX_REGIONS; region++) {
             double x = regions.x(region) - blockX, z = regions.z(region) - blockZ;
@@ -131,8 +144,8 @@ final class TerrainShaders {
         return expected.equals(projection, 0);
     }
 
-    /** What BTA's shader does with the inverse matrix for every pixel. */
-    private static void pixelToDirection(
+    /** What BTA's shader does with the inverse matrix for every pixel. Returns an upper bound on direction length. */
+    private static double pixelToDirection(
             UniformWriter uniforms, ShaderProgram original, Matrix4fc projection, int flippedHeight) {
         int viewport = original.uniformLocations.get("uViewPortSize");
         double width = original.uniforms.getFloat(viewport), height = original.uniforms.getFloat(viewport + 4);
@@ -144,6 +157,10 @@ final class TerrainShaders {
             scaleY = -scaleY;
         }
         uniforms.floats((float) scaleX, (float) scaleY, (float) startX, (float) startY);
+        double maxX = Math.max(Math.abs(startX), Math.abs(startX + width * scaleX));
+        double ySpan = flippedHeight > 0 ? Math.max(height, flippedHeight) : height;
+        double maxY = Math.max(Math.abs(startY), Math.abs(startY + ySpan * scaleY));
+        return Math.sqrt(maxX * maxX + maxY * maxY + 1.0);
     }
 
     private static void lightDirection(UniformWriter uniforms, Vector4fc light, Matrix3f inverse) {
@@ -153,8 +170,23 @@ final class TerrainShaders {
 
     /** What the pipeline has to know of the game's current state. See {@link ShaderFeatures}. */
     static int currentFeatures(BlockAtlas atlas) {
-        int fog = ShaderFeatures.fog(GLRenderer.getFogState().fogMode.ordinal());
-        return atlas.meshesAreUpToDate() ? fog | ShaderFeatures.QUAD_FLAGS : fog;
+        int features = ShaderFeatures.fog(GLRenderer.getFogState().fogMode.ordinal());
+        if (atlas.meshesAreUpToDate()) features |= ShaderFeatures.QUAD_FLAGS;
+        if (GLRenderer.getLightMapStrength() == 1.0f) features |= ShaderFeatures.FULL_LIGHTMAP;
+        if (hasNoMipmaps(OpenGlState.currentProgram())) features |= ShaderFeatures.NO_MIPMAPS;
+        return features;
+    }
+
+    private static boolean hasNoMipmaps(ShaderProgram program) {
+        return !showsMipmaps(program, "colortex")
+                && !showsMipmaps(program, "lighttex")
+                && !showsMipmaps(program, "emissivetex")
+                && !showsMipmaps(program, "colormasktex");
+    }
+
+    private static boolean showsMipmaps(ShaderProgram program, String uniform) {
+        var texture = GammaCurve.texture(program, uniform);
+        return texture != null && texture.showsSeveralLevels();
     }
 
     /** Whether nothing but the block texture decides which pixels are there. */

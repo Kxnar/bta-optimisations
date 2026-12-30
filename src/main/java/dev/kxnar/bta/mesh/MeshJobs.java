@@ -5,7 +5,6 @@ import dev.kxnar.bta.threads.Worker;
 import dev.kxnar.bta.threads.WorkerPool;
 import java.util.ArrayDeque;
 import java.util.List;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.ToDoubleFunction;
 import net.minecraft.core.world.World;
@@ -15,7 +14,7 @@ import net.minecraft.core.world.World;
  * helps with urgent ones.
  */
 final class MeshJobs implements WorkerPool.Source {
-    /** Guards the two queues, {@link #running}, and what {@link MeshJob} says. */
+    /** Guards all queues, {@link #running}, and what {@link MeshJob} says. */
     private final Object lock = new Object();
 
     private final MeshJobQueue waiting = new MeshJobQueue();
@@ -24,7 +23,37 @@ final class MeshJobs implements WorkerPool.Source {
     /** How many jobs are being worked on. */
     private int running;
 
-    private final ConcurrentLinkedQueue<MeshJob> finished = new ConcurrentLinkedQueue<>();
+    private final Results finished = new Results();
+
+    /** Under the jobs lock. An edit can arrive before, during or after the build of its column. */
+    static final class Results {
+        private final ArrayDeque<MeshJob> edits = new ArrayDeque<>(), terrain = new ArrayDeque<>();
+
+        void add(MeshJob job) {
+            if (job.isUrgent) edits.add(job);
+            else terrain.add(job);
+        }
+
+        void resumeNext(MeshJob job) {
+            (job.isUrgent ? edits : terrain).addFirst(job);
+        }
+
+        void promote(MeshJob job) {
+            if (job.isUrgent) return;
+            job.isUrgent = true;
+            if (job.isTaken && terrain.remove(job)) edits.add(job);
+        }
+
+        MeshJob poll(boolean editsOnly) {
+            var job = edits.poll();
+            return job == null && !editsOnly ? terrain.poll() : job;
+        }
+
+        int size() {
+            return edits.size() + terrain.size();
+        }
+    }
+
     /** The game thread while it waits for {@link #finished}, or null. */
     private volatile Thread waiter;
 
@@ -52,18 +81,20 @@ final class MeshJobs implements WorkerPool.Source {
 
     void addUrgent(MeshJob job) {
         synchronized (lock) {
+            job.isUrgent = true;
             urgent.add(job);
         }
         WorkerPool.wakeForUrgentJob();
     }
 
-    /** Moves a job in front of all others, unless a thread has already taken it. */
+    /** Prioritise both the build and its result, even if a worker has already finished it. */
     void makeUrgent(MeshJob job) {
-        boolean wasWaiting;
         synchronized (lock) {
-            wasWaiting = waiting.remove(job);
+            finished.promote(job);
+            if (!waiting.remove(job)) return;
+            urgent.add(job);
         }
-        if (wasWaiting) addUrgent(job);
+        WorkerPool.wakeForUrgentJob();
     }
 
     /**
@@ -85,10 +116,12 @@ final class MeshJobs implements WorkerPool.Source {
         }
     }
 
-    void cancel(MeshJob job) {
-        job.isCancelled = true;
+    /** Cancels several jobs under one lock acquisition. */
+    void cancelAll(List<MeshJob> jobs) {
+        if (jobs.isEmpty()) return;
+        for (var job : jobs) job.isCancelled = true;
         synchronized (lock) {
-            if (!job.isTaken && !waiting.remove(job)) urgent.remove(job);
+            for (var job : jobs) if (!job.isTaken && !waiting.remove(job)) urgent.remove(job);
         }
     }
 
@@ -107,17 +140,28 @@ final class MeshJobs implements WorkerPool.Source {
                 }
             }
         }
-        for (MeshJob job; (job = finished.poll()) != null; ) job.releaseResults();
+        for (MeshJob job; (job = takeFinished(false)) != null; ) job.releaseResults();
         if (isInterrupted) Thread.currentThread().interrupt();
     }
 
     boolean hasFinished() {
-        return !finished.isEmpty();
+        synchronized (lock) {
+            return finished.size() != 0;
+        }
     }
 
     /** A job that is done, or null. */
-    MeshJob takeFinished() {
-        return finished.poll();
+    MeshJob takeFinished(boolean editsOnly) {
+        synchronized (lock) {
+            return finished.poll(editsOnly);
+        }
+    }
+
+    /** Returns a partly uploaded column to the front of its queue. An edit can still promote it. */
+    void resumeNext(MeshJob job) {
+        synchronized (lock) {
+            finished.resumeNext(job);
+        }
     }
 
     /** Runs an urgent job, or else waits briefly for another thread to finish one. */
@@ -128,7 +172,11 @@ final class MeshJobs implements WorkerPool.Source {
             return;
         }
         waiter = Thread.currentThread();
-        if (finished.isEmpty()) LockSupport.parkNanos(100_000);
+        boolean ready;
+        synchronized (lock) {
+            ready = !finished.edits.isEmpty();
+        }
+        if (!ready) LockSupport.parkNanos(100_000);
         waiter = null;
     }
 
@@ -165,9 +213,10 @@ final class MeshJobs implements WorkerPool.Source {
                 sections++;
             }
         } finally {
-            if (job.isCancelled) job.releaseResults();
-            else finished.add(job);
+            boolean cancelled = job.isCancelled;
+            if (cancelled) job.releaseResults();
             synchronized (lock) {
+                if (!cancelled) finished.add(job);
                 sectionsBuilt += sections;
                 nanosSpent += System.nanoTime() - start;
                 if (--running == 0) lock.notifyAll();

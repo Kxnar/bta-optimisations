@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.lwjgl.system.Configuration;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.shaderc.Shaderc;
@@ -32,6 +33,8 @@ import org.lwjgl.vulkan.VkPhysicalDevicePushDescriptorPropertiesKHR;
 public final class VulkanSupport {
     private VulkanSupport() {}
 
+    private static final int PROBE_STACK_KIB = 256;
+
     /** Extensions that a device must have. {@link VulkanDevice} turns them on. */
     static final List<String> DEVICE_EXTENSIONS =
             List.of(VK_KHR_SWAPCHAIN_EXTENSION_NAME, "VK_KHR_push_descriptor", "VK_EXT_depth_clip_control");
@@ -51,29 +54,54 @@ public final class VulkanSupport {
      * @return why Vulkan cannot be used, or null
      */
     public static String problem(boolean isAutomatic) {
+        return FailedStarts.probe(isAutomatic, VulkanSupport::checkSupport);
+    }
+
+    private static String checkSupport() {
         try {
-            if (isAutomatic && FailedStarts.count() >= FailedStarts.MAX_IN_A_ROW) {
-                return "Vulkan did not get as far as a picture " + FailedStarts.count() + " times. Delete "
-                        + FailedStarts.file() + " to try again";
-            }
-            // VkInstance in LWJGL 3.3.3 enumerates all device extensions on its stack. More than 250 can
-            // overflow the default 64 KiB. Set this before the first MemoryStack is created.
-            if (Configuration.STACK_SIZE.get() == null) Configuration.STACK_SIZE.set(256);
-            // Loads the native shader compiler.
-            long compiler = Shaderc.shaderc_compiler_initialize();
-            if (compiler == 0) return "the shader compiler does not start";
-            Shaderc.shaderc_compiler_release(compiler);
-            openInstance();
-            String firstProblem = null;
-            for (var device : devices()) {
-                String problem = problemWith(device);
-                if (problem == null) return null;
-                if (firstProblem == null) firstProblem = problem;
-            }
-            return firstProblem == null ? "there is no Vulkan device" : firstProblem;
+            System.out.println("[BTA Optimisations] Checking Vulkan support");
+            if (Configuration.STACK_SIZE.get() == null) Configuration.STACK_SIZE.set(PROBE_STACK_KIB);
+            return withProbeStack(VulkanSupport::probeDevices);
         } catch (Throwable thrown) {
             return "Vulkan is not available (" + thrown + ")";
         }
+    }
+
+    /**
+     * LWJGL 3.3.3 reads STACK_SIZE once, possibly before our plugin runs. VkInstance then puts every device extension
+     * on that thread's stack (260 bytes each). Its constructor always uses stackGet() and has no stack parameter.
+     */
+    static String withProbeStack(Supplier<String> probe) throws ReflectiveOperationException {
+        var previous = MemoryStack.stackGet();
+        int bytes = PROBE_STACK_KIB * 1024;
+        if (previous.getPointer() >= bytes) return probe.get();
+
+        // Only replace this thread's stack for the duration of the probe. A caller may have live frames on it.
+        var field = MemoryStack.class.getDeclaredField("TLS");
+        field.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        var stacks = (ThreadLocal<MemoryStack>) field.get(null);
+        stacks.set(MemoryStack.create(bytes));
+        try {
+            return probe.get();
+        } finally {
+            stacks.set(previous);
+        }
+    }
+
+    private static String probeDevices() {
+        // Loads the native shader compiler.
+        long compiler = Shaderc.shaderc_compiler_initialize();
+        if (compiler == 0) return "the shader compiler does not start";
+        Shaderc.shaderc_compiler_release(compiler);
+        openInstance();
+        String firstProblem = null;
+        for (var device : devices()) {
+            String problem = problemWith(device);
+            if (problem == null) return null;
+            if (firstProblem == null) firstProblem = problem;
+        }
+        return firstProblem == null ? "there is no Vulkan device" : firstProblem;
     }
 
     private static void openInstance() {

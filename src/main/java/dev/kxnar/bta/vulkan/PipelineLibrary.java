@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
+import net.minecraft.client.option.GameSettings;
 import net.minecraft.client.render.renderer.Shaders;
 import net.minecraft.client.render.shader.Shader;
 import org.lwjgl.system.MemoryStack;
@@ -127,11 +128,20 @@ final class PipelineLibrary {
         CloudRenderer.link();
         prepareRemembered();
 
-        int color = VK_FORMAT_B8G8R8A8_UNORM, depth = VulkanWindow.depthFormat();
-        var common = new CommonPipelines(color, depth, GammaCurve.active && GammaCurve.isReadable);
-        prepare(LateBackground.program, List.of(PipelineState.background(color, depth)));
-        prepare(terrain.occlusionTest, List.of(PipelineState.occlusionTest(color, depth)));
-        prepare(terrainProgram(), common.terrain());
+        int windowColor = VK_FORMAT_B8G8R8A8_UNORM;
+        int offscreenColor = VK_FORMAT_R8G8B8A8_UNORM;
+        int depth = VulkanWindow.depthFormat();
+        boolean fastColours = "fast".equals(System.getProperty("btaopt.colours"));
+        boolean exactPost = !fastColours && GameSettings.GAMMA.value != 0.5f;
+        int worldColor = exactPost ? offscreenColor : windowColor;
+        var common = exactPost
+                ? CommonPipelines.offscreen(offscreenColor, depth)
+                : new CommonPipelines(windowColor, depth, GammaCurve.active && GammaCurve.isReadable);
+        boolean noMipmaps = GameSettings.MIPMAP_LEVELS.value == 0;
+
+        prepare(LateBackground.program, List.of(PipelineState.background(worldColor, depth)));
+        prepare(terrain.occlusionTest, List.of(PipelineState.occlusionTest(worldColor, depth)));
+        prepare(terrainProgram(), common.terrain(noMipmaps));
         prepare(CloudRenderer.layer, common.clouds());
         prepare(CloudRenderer.walls, common.clouds());
         // The numbers are the shaders' vertex attributes, with one bit for each location.
@@ -143,16 +153,49 @@ final class PipelineLibrary {
         prepare(linked(Shaders.WORLD, 0b11111), common.world());
         prepare(linked(Shaders.ITEM, 0b11111), common.items());
         prepare(linked(Shaders.INTERFACE, 0b111), common.interfaceElements());
+        if (exactPost) preparePost(offscreenColor, windowColor, depth);
+    }
+
+    private void preparePost(int offscreenColor, int windowColor, int depth) {
+        int finalFeatures = GameSettings.GAMMA.value == 1.0f ? ShaderFeatures.SQRT_GAMMA : 0;
+        for (var program : List.copyOf(programs.values())) {
+            var replacement = program.postReplacement;
+            if (replacement instanceof PostShaders.World) {
+                var state = PipelineState.into(offscreenColor, depth)
+                        .frontFace(0)
+                        .withoutDepthTest()
+                        .pullsVertices()
+                        .build();
+                prepare(replacement.program(), List.of(state));
+            } else if (replacement instanceof PostShaders.Final) {
+                var state = PipelineState.into(windowColor, 0)
+                        .frontFace(0)
+                        .withoutDepthTest()
+                        .pullsVertices()
+                        .features(finalFeatures)
+                        .build();
+                prepare(replacement.program(), List.of(state));
+            }
+        }
     }
 
     /** What earlier sessions needed. The driver has most of it on disk. */
     private void prepareRemembered() {
         for (var program : List.copyOf(programs.values())) {
             for (var variant = program; variant != null; variant = variant.terrainReplacement) {
-                if (variant.modules[ShaderProgram.FRAGMENT] == 0) continue;
-                for (var recipe : PipelineHistory.of(variant.identity)) prepare(variant, List.of(recipe.state()));
+                prepareRememberedProgram(variant);
             }
+            if (program.postReplacement != null) prepareRememberedProgram(program.postReplacement.program());
         }
+        prepareRememberedProgram(LateBackground.program);
+        prepareRememberedProgram(terrain.occlusionTest);
+        prepareRememberedProgram(CloudRenderer.layer);
+        prepareRememberedProgram(CloudRenderer.walls);
+    }
+
+    private void prepareRememberedProgram(ShaderProgram program) {
+        if (program == null || program.modules[ShaderProgram.FRAGMENT] == 0) return;
+        for (var recipe : PipelineHistory.of(program.identity)) prepare(program, List.of(recipe.state()));
     }
 
     /** BTA's program for this shader, if it is linked and has exactly these vertex attributes. */
@@ -173,7 +216,8 @@ final class PipelineLibrary {
 
     /** Forgets all pipelines of this program. */
     void drop(ShaderProgram program) {
-        dropIf(owner -> owner == program || owner == program.terrainReplacement);
+        var post = program.postReplacement == null ? null : program.postReplacement.program();
+        dropIf(owner -> owner == program || owner == program.terrainReplacement || owner == post);
     }
 
     private void dropIf(Predicate<ShaderProgram> condition) {

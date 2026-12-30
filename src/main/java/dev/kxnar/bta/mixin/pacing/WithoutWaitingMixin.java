@@ -9,8 +9,12 @@ import net.minecraft.client.entity.player.PlayerLocal;
 import net.minecraft.client.render.ParticleEngine;
 import net.minecraft.client.render.RenderGlobal;
 import net.minecraft.client.render.WorldRenderer;
+import net.minecraft.client.render.camera.CameraUtil;
+import net.minecraft.client.render.camera.ICamera;
+import net.minecraft.client.render.shader.ShaderHelper;
 import net.minecraft.client.sound.SoundEngine;
 import net.minecraft.client.world.WorldClient;
+import net.minecraft.core.block.material.Material;
 import net.minecraft.core.entity.Entity;
 import net.minecraft.core.world.World;
 import org.spongepowered.asm.mixin.Mixin;
@@ -23,6 +27,29 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  */
 final class WithoutWaitingMixin {
     private WithoutWaitingMixin() {}
+
+    /** The last colour pass runs outside updateCameraAndRender. It must see the same water and lava as the world pass. */
+    @Mixin(value = ShaderHelper.class, remap = false)
+    abstract static class Camera {
+        @Redirect(
+                method = "setUniforms",
+                at =
+                        @At(
+                                value = "INVOKE",
+                                target =
+                                        "Lnet/minecraft/client/render/camera/CameraUtil;isUnderLiquid(Lnet/minecraft/client/render/camera/ICamera;Lnet/minecraft/core/world/World;Lnet/minecraft/core/block/material/Material;F)Z"),
+                require = 2,
+                allow = 2)
+        private static boolean opt$liquid(ICamera camera, World world, Material material, float partialTicks) {
+            boolean before = ChunkStreamer.neverWait;
+            ChunkStreamer.neverWait = true;
+            try {
+                return CameraUtil.isUnderLiquid(camera, world, material, partialTicks);
+            } finally {
+                ChunkStreamer.neverWait = before;
+            }
+        }
+    }
 
     /** The clouds take the wind from the column at the origin of the world, in every tick. */
     @Mixin(value = RenderGlobal.class, remap = false)

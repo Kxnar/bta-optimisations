@@ -24,19 +24,24 @@ final class DrawList {
      * @param visible see {@link #setVisible}
      */
     void add(int firstQuad, int quads, int instance, boolean visible) {
-        while (quads > 0) {
-            int quadsInDraw = Math.min(quads, DrawCalls.MAX_QUADS);
-            int draw = count * WORDS;
-            if (draw == words.length) words = Arrays.copyOf(words, draw * 2);
-            words[draw + INDEX_COUNT] = quadsInDraw * DrawCalls.VERTICES_PER_FACE;
-            words[draw + INSTANCE_COUNT] = visible ? 1 : 0;
-            words[draw + FIRST_INDEX] = 0;
-            words[draw + FIRST_VERTEX] = firstQuad * 4;
-            words[draw + FIRST_INSTANCE] = instance;
-            count++;
-            firstQuad += quadsInDraw;
-            quads -= quadsInDraw;
+        while (quads > DrawCalls.MAX_QUADS) {
+            addDraw(firstQuad, DrawCalls.MAX_QUADS, instance, visible);
+            firstQuad += DrawCalls.MAX_QUADS;
+            quads -= DrawCalls.MAX_QUADS;
         }
+        if (quads > 0) addDraw(firstQuad, quads, instance, visible);
+    }
+
+    private void addDraw(int firstQuad, int quads, int instance, boolean visible) {
+        int draw = count * WORDS;
+        int[] w = words;
+        if (draw == w.length) w = words = Arrays.copyOf(w, draw * 2);
+        w[draw + INDEX_COUNT] = quads * DrawCalls.VERTICES_PER_FACE;
+        w[draw + INSTANCE_COUNT] = visible ? 1 : 0;
+        w[draw + FIRST_INDEX] = 0;
+        w[draw + FIRST_VERTEX] = firstQuad * 4;
+        w[draw + FIRST_INSTANCE] = instance;
+        count++;
     }
 
     int instance(int draw) {

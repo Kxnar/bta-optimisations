@@ -97,34 +97,27 @@ public final class CaveCarver {
             feature.generate(world, chunkX, chunkZ, result);
             return;
         }
-        ChunkGeneratorResult expected = Audit.ON ? copy(result) : null;
-        var heights = new Heights(range.btaopt$minY(), range.btaopt$maxY());
-        caves.new Column(world, chunkX, chunkZ, GeneratedBlocks.of(result), heights).run();
+        ChunkGeneratorResult expected = Audit.ON ? GeneratedBlocks.copy(result) : null;
+        int minY = range.btaopt$minY(), maxY = range.btaopt$maxY();
+        var table = caves.starts.computeIfAbsent(
+                new Heights(minY, maxY), unused -> new AtomicReferenceArray<>(TABLE_SIDE * TABLE_SIDE));
+        caves.new Column(world, chunkX, chunkZ, GeneratedBlocks.of(result), minY, maxY, table).run();
         if (Audit.ON) {
             feature.generate(world, chunkX, chunkZ, expected);
             Audit.check("caves", GeneratedBlocks.of(expected).btaopt$sameAs(GeneratedBlocks.of(result)));
         }
     }
 
-    private static ChunkGeneratorResult copy(ChunkGeneratorResult result) {
-        var original = GeneratedBlocks.of(result);
-        var blocks = original.btaopt$blocks().clone();
-        for (int i = 0; i < 16; i++) if (blocks[i] != null) blocks[i] = blocks[i].clone();
-        var copy = new ChunkGeneratorResult();
-        GeneratedBlocks.of(copy).btaopt$set(blocks, original.btaopt$counts());
-        return copy;
-    }
-
     /** The tunnels that start in a column. Every random number has to be drawn exactly as in BTA. */
-    private CaveTunnel[] findTunnels(int chunkX, int chunkZ, Heights heights) {
+    private CaveTunnel[] findTunnels(int chunkX, int chunkZ, int minY, int maxY) {
         var random = new SingleThreadRandom((long) chunkX * seedX + (long) chunkZ * seedZ ^ seed);
         int caves = random.nextInt(random.nextInt(random.nextInt(40) + 1) + 1);
         if (random.nextInt(15) != 0) return NONE;
         var tunnels = new ArrayList<CaveTunnel>();
-        int height = heights.maxY - heights.minY;
+        int height = maxY - minY;
         for (int i = 0; i < caves; i++) {
             double x = chunkX * 16 + random.nextInt(16);
-            double y = heights.minY + random.nextInt(random.nextInt(height - 8) + 8);
+            double y = minY + random.nextInt(random.nextInt(height - 8) + 8);
             double z = chunkZ * 16 + random.nextInt(16);
             int count = 1;
             if (random.nextInt(4) == 0) {
@@ -153,16 +146,28 @@ public final class CaveCarver {
         final short[][] blocks;
 
         final int[] counts;
-        final Heights heights;
+        final int minY, maxY;
+        final AtomicReferenceArray<StartColumn> table;
         final double centreX, centreZ;
         /** By section. */
         final byte[] ocean = new byte[16];
+        /** Precomputed dz^2 per local z (0..15) for the current ellipsoid. */
+        final double[] dzSquares = new double[16];
 
-        Column(WorkerWorld world, int chunkX, int chunkZ, GeneratedBlocks target, Heights heights) {
+        Column(
+                WorkerWorld world,
+                int chunkX,
+                int chunkZ,
+                GeneratedBlocks target,
+                int minY,
+                int maxY,
+                AtomicReferenceArray<StartColumn> table) {
             this.world = world;
             this.chunkX = chunkX;
             this.chunkZ = chunkZ;
-            this.heights = heights;
+            this.minY = minY;
+            this.maxY = maxY;
+            this.table = table;
             blocks = target.btaopt$blocks();
             counts = target.btaopt$counts();
             centreX = chunkX * 16 + 8;
@@ -170,16 +175,21 @@ public final class CaveCarver {
         }
 
         void run() {
-            var table = starts.computeIfAbsent(heights, unused -> new AtomicReferenceArray<>(TABLE_SIDE * TABLE_SIDE));
-            for (int x = chunkX - RADIUS; x <= chunkX + RADIUS; x++)
-                for (int z = chunkZ - RADIUS; z <= chunkZ + RADIUS; z++) {
-                    int slot = (x & TABLE_SIDE - 1) * TABLE_SIDE + (z & TABLE_SIDE - 1);
+            var table = this.table;
+            int minX = chunkX - RADIUS, maxX = chunkX + RADIUS;
+            int minZ = chunkZ - RADIUS, maxZ = chunkZ + RADIUS;
+            for (int x = minX; x <= maxX; x++) {
+                int xRow = (x & TABLE_SIDE - 1) * TABLE_SIDE;
+                for (int z = minZ; z <= maxZ; z++) {
+                    int slot = xRow + (z & TABLE_SIDE - 1);
                     StartColumn start = table.get(slot);
                     // Two workers may both do this for the same column. They get the same result, so that is fine.
                     if (start == null || start.x != x || start.z != z)
-                        table.set(slot, start = new StartColumn(x, z, findTunnels(x, z, heights)));
-                    for (CaveTunnel tunnel : start.tunnels) follow(tunnel);
+                        table.set(slot, start = new StartColumn(x, z, findTunnels(x, z, minY, maxY)));
+                    CaveTunnel[] tunnels = start.tunnels;
+                    for (int t = 0; t < tunnels.length; t++) follow(tunnels[t]);
                 }
+            }
         }
 
         private void follow(CaveTunnel tunnel) {
@@ -188,9 +198,10 @@ public final class CaveCarver {
             double maxRadiusSquared = tunnel.maxRadius * tunnel.maxRadius;
             double[] steps = tunnel.steps;
             byte[] stepsLeft = tunnel.stepsLeft;
+            int leftBase = tunnel.leftBase;
             for (int i = 0, step = tunnel.base; i < tunnel.stepCount; i++, step += CaveTunnel.NUMBERS_PER_STEP) {
                 double x = steps[step], z = steps[step + 2], width = steps[step + 3];
-                double dx = x - centreX, dz = z - centreZ, left = stepsLeft[i] & 255;
+                double dx = x - centreX, dz = z - centreZ, left = stepsLeft[leftBase + i] & 255;
                 // Each step is one block long. If this tunnel cannot come back, neither can its branches.
                 if (dx * dx + dz * dz - left * left > maxRadiusSquared) return;
                 // Do not simplify: these sums have to round exactly as in BTA.
@@ -211,34 +222,81 @@ public final class CaveCarver {
             int blockX = chunkX * 16, blockZ = chunkZ * 16;
             int lowX = Math.max(0, MathHelper.floor(centreX - width) - blockX - 1);
             int highX = Math.min(16, MathHelper.floor(centreX + width) - blockX + 1);
-            int lowY = Math.max(heights.minY + 1, MathHelper.floor(centreY - height) - 1);
-            int highY = Math.min(heights.maxY - 8, MathHelper.floor(centreY + height) + 1);
+            int lowY = Math.max(minY + 1, MathHelper.floor(centreY - height) - 1);
+            int highY = Math.min(maxY - 8, MathHelper.floor(centreY + height) + 1);
             int lowZ = Math.max(0, MathHelper.floor(centreZ - width) - blockZ - 1);
             int highZ = Math.min(16, MathHelper.floor(centreZ + width) - blockZ + 1);
+            if (lowX >= highX || lowZ >= highZ) return true;
             if (isOcean != null && touchesOcean(lowX, highX, lowY, highY, lowZ, highZ)) return false;
+            if (lowY >= highY) return true;
             int lava = Blocks.FLUID_LAVA_STILL.id();
+            double[] dzSq = this.dzSquares;
+            for (int z = lowZ; z < highZ; z++) {
+                double dz = ((double) (z + blockZ) + 0.5 - centreZ) / width;
+                dzSq[z] = dz * dz;
+            }
+            boolean[] isSurface = BlockTraits.IS_SURFACE, isCarved = BlockTraits.IS_CARVED;
             for (int x = lowX; x < highX; x++) {
                 double dx = ((double) (x + blockX) + 0.5 - centreX) / width;
+                double dx2 = dx * dx;
+                if (dx2 >= 1.0) continue;
                 for (int z = lowZ; z < highZ; z++) {
-                    double dz = ((double) (z + blockZ) + 0.5 - centreZ) / width;
-                    if (dx * dx + dz * dz >= 1.0) continue;
+                    double dz2 = dzSq[z];
+                    if (dx2 + dz2 >= 1.0) continue;
                     boolean surface = false;
+                    int xz = z << 4 | x;
+                    int cachedSection = -1;
+                    short[] secBlocks = null;
                     for (int y = highY - 1; y >= lowY; y--) {
                         double dy = ((double) y + 0.5 - centreY) / height;
-                        if (!(dy > -0.7) || !(dx * dx + dy * dy + dz * dz < 1.0)) continue;
+                        // Keep exact (dx2 + dy*dy) + dz2 rounding order as in BTA.
+                        if (!(dy > -0.7) || !((dx2 + dy * dy) + dz2 < 1.0)) continue;
                         // Not a mistake here: BTA tests one block and carves the one above it.
-                        int id = block(x, y + 1, z) & BlockCells.ID_MASK;
-                        if (BlockTraits.IS_SURFACE[id]) surface = true;
-                        if (!BlockTraits.IS_CARVED[id]) continue;
-                        if (y < LAVA_BELOW) set(x, y + 1, z, lava);
-                        else {
-                            set(x, y + 1, z, 0);
+                        int targetY = y + 1;
+                        int id;
+                        if ((targetY & ~255) != 0) {
+                            id = 0;
+                        } else {
+                            int sec = targetY >> 4;
+                            if (sec != cachedSection) {
+                                cachedSection = sec;
+                                secBlocks = blocks[sec];
+                            }
+                            id = secBlocks == null ? 0 : secBlocks[(targetY & 15) << 8 | xz] & BlockCells.ID_MASK;
+                        }
+                        if (isSurface[id]) surface = true;
+                        if (!isCarved[id]) continue;
+                        if (y < LAVA_BELOW) {
+                            setInSection(targetY, xz, lava);
+                            if (cachedSection == targetY >> 4) secBlocks = blocks[cachedSection];
+                        } else {
+                            if (secBlocks != null && (targetY & ~255) == 0) {
+                                int cell = (targetY & 15) << 8 | xz;
+                                if (secBlocks[cell] != 0) {
+                                    secBlocks[cell] = 0;
+                                    counts[cachedSection]--;
+                                }
+                            }
                             if (surface) coverFloor(x, y, z);
                         }
                     }
                 }
             }
             return true;
+        }
+
+        private void setInSection(int y, int xz, int id) {
+            if ((y & ~255) != 0) return;
+            int section = y >> 4, cell = (y & 15) << 8 | xz;
+            short[] ids = blocks[section];
+            if (ids == null) {
+                if (id == 0) return;
+                ids = blocks[section] = ChunkMemoryPool.takeBlocks(true);
+            }
+            if (id == 0 && ids[cell] != 0) counts[section]--;
+            else if (id != 0 && ids[cell] == 0) counts[section]++;
+            ids[cell] = (short) id;
+            if (isOcean != null && isOcean[id & BlockCells.ID_MASK]) ocean[section] = HAS_OCEAN;
         }
 
         /** Where a cave has cut through the grass, puts grass on the floor of the cave. */
@@ -257,18 +315,18 @@ public final class CaveCarver {
 
         /** Whether there is ocean on one of the six faces of this box. BTA does not look inside it. */
         private boolean touchesOcean(int lowX, int highX, int lowY, int highY, int lowZ, int highZ) {
-            int lowest = Math.max(lowY - 1, Math.max(heights.minY, 0));
-            int highest = Math.min(highY + 1, Math.min(heights.maxY, 256) - 1);
+            int lowest = Math.max(lowY - 1, Math.max(minY, 0));
+            int highest = Math.min(highY + 1, Math.min(maxY, 256) - 1);
             boolean mayTouch = isOcean[0]; // air, which hasOcean cannot find in a section without an array
             for (int section = lowest >> 4; !mayTouch && section <= highest >> 4; section++)
                 mayTouch = hasOcean(section);
             if (!mayTouch) return false;
+            boolean[] oceanIds = isOcean;
             for (int x = lowX; x < highX; x++)
                 for (int z = lowZ; z < highZ; z++) {
                     boolean isOnSideFace = x == lowX || x == highX - 1 || z == lowZ || z == highZ - 1;
                     for (int y = highY + 1; y >= lowY - 1; y--) {
-                        if (y >= heights.minY && y < heights.maxY && isOcean[block(x, y, z) & BlockCells.ID_MASK])
-                            return true;
+                        if (y >= minY && y < maxY && oceanIds[block(x, y, z) & BlockCells.ID_MASK]) return true;
                         // Skips the inside: from the top face straight to the bottom one.
                         if (y != lowY - 1 && !isOnSideFace) y = lowY;
                     }
@@ -282,7 +340,8 @@ public final class CaveCarver {
         }
 
         private boolean findOcean(short[] section) {
-            if (section != null) for (short id : section) if (isOcean[id & BlockCells.ID_MASK]) return true;
+            boolean[] oceanIds = isOcean;
+            if (section != null) for (short id : section) if (oceanIds[id & BlockCells.ID_MASK]) return true;
             return false;
         }
 

@@ -1,5 +1,6 @@
 package dev.kxnar.bta.pacing;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.util.Arrays;
@@ -54,6 +55,14 @@ class TickBacklogTest {
         }
         for (int i = 0; i < 10; i++) done += TickBacklog.ticksToBegin(0, true, true);
         if (done != asked) fail("asked " + asked + " done " + done);
+    }
+
+    @Test
+    void aLongLoadDoesNotForceSevenTicksIntoTheFirstFastFrame() {
+        assertEquals(1, TickBacklog.catchUp(10, 0));
+        assertEquals(2, TickBacklog.catchUp(10, 1));
+        assertEquals(6, TickBacklog.catchUp(10, 5));
+        assertEquals(1, TickBacklog.catchUp(4, 3));
     }
 
     @Test

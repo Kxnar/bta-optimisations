@@ -22,7 +22,7 @@ public final class PipelineHistory {
     public static final int MAX_RECIPES = 192;
 
     /** Size of a recipe on disk. */
-    public static final int BYTES_PER_RECIPE = 68;
+    public static final int BYTES_PER_RECIPE = 76;
 
     /** The bits of a recipe's last int on disk. */
     private static final int DEPTH_WRITE = 1, DEPTH_BIAS = 2, PULLS_VERTICES = 4, ONLY_BACKGROUND = 8;
@@ -47,7 +47,7 @@ public final class PipelineHistory {
         // Another device may not be able to make the same pipelines.
         String device = gpu.name + "/" + gpu.canReadTarget + gpu.hasDepthBounds + gpu.fragmentsCanStore
                 + gpu.hasLogicOperations;
-        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-3", device.getBytes(StandardCharsets.UTF_8));
+        file = new CacheFile(CacheFile.Kind.PIPELINES, "recipes-4", device.getBytes(StandardCharsets.UTF_8));
         byte[] page = file.read();
         if (page != null) recipes.addAll(read(page));
     }
@@ -93,6 +93,7 @@ public final class PipelineHistory {
                     .putInt(state.features())
                     .putLong(state.vertexFormats())
                     .putLong(state.vertexStrides())
+                    .putLong(state.vertexOffsets())
                     .putInt(flags);
         }
         return out.array();
@@ -107,7 +108,7 @@ public final class PipelineHistory {
             int topology = in.getInt(), cullFace = in.getInt(), frontFace = in.getInt(), depthCompare = in.getInt();
             int colorMask = in.getInt(), blendSource = in.getInt(), blendDestination = in.getInt();
             int features = in.getInt();
-            long formats = in.getLong(), strides = in.getLong();
+            long formats = in.getLong(), strides = in.getLong(), offsets = in.getLong();
             int flags = in.getInt();
             var state = new PipelineState(
                     colorFormat,
@@ -123,6 +124,7 @@ public final class PipelineHistory {
                     (flags & DEPTH_BIAS) != 0,
                     formats,
                     strides,
+                    offsets,
                     (flags & PULLS_VERTICES) != 0,
                     features,
                     (flags & ONLY_BACKGROUND) != 0);

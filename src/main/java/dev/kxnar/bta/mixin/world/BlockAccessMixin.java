@@ -1,6 +1,8 @@
 package dev.kxnar.bta.mixin.world;
 
+import dev.kxnar.bta.startup.Audit;
 import dev.kxnar.bta.world.BlockCells;
+import dev.kxnar.bta.worldgen.WorkerWorld;
 import net.minecraft.client.world.WorldClient;
 import net.minecraft.core.block.Block;
 import net.minecraft.core.block.Blocks;
@@ -15,7 +17,9 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Asking a world for a block. BTA makes three objects for its position on the way: within the world, the column
@@ -29,6 +33,15 @@ abstract class BlockAccessMixin implements WorldSource {
 
     @Shadow
     public abstract Block<?> getBlockType(TilePosc pos);
+
+    /** Decorators check millions of cells for air. WorkerWorld already reads them by coordinate. */
+    @Inject(method = "isAirBlock(III)Z", at = @At("HEAD"), cancellable = true, allow = 1)
+    private void opt$air(int x, int y, int z, CallbackInfoReturnable<Boolean> result) {
+        if (!((Object) this instanceof WorkerWorld worker)) return;
+        boolean air = worker.getBlock(x, y, z) == Blocks.AIR;
+        if (Audit.ON) Audit.check("air in decoration", air == worker.isAirBlock(new TilePos(x, y, z)));
+        result.setReturnValue(air);
+    }
 
     @Redirect(
             method = "getBlockType",

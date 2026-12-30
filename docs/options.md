@@ -25,7 +25,7 @@ To isolate a problem, apply these changes in order and retest after each restart
 3. Set `world=off` to use BTA's chunk pipeline.
 4. If the issue persists, remove the mod and retest.
 
-In `auto` mode, after two consecutive crashes before Vulkan presents its first frame, the next launch uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to retry Vulkan.
+If the game closes just after `Checking Vulkan support`, launch it again. In `auto` mode the next launch skips the check and uses OpenGL. If the check succeeds but Vulkan fails twice in a row before showing its first frame, the next launch also uses OpenGL. Delete `config/btaoptimisations.vulkan-starting` to retry Vulkan.
 
 ## Developer options
 
@@ -58,9 +58,11 @@ Use `-Dbtaopt.<key>=<value>` as a JVM argument or add `<key>=<value>` to the set
 | `disable.occlusion=true` | With `caves=fast`, draw sections behind walls. |
 | `disable.probes=true` | Skip GPU visibility tests. |
 | `disable.ground=true` | Use BTA's terrain shader in Vulkan. |
+| `disable.post=true` | Use BTA's original post-processing shaders in Vulkan. |
 | `disable.curve=true` | With `colours=fast`, apply gamma in a separate pass. |
 | `disable.frameFlight=true` | Submit and present Vulkan frames on the game thread. Already the default in single player with tick slicing. |
 | `disable.recorder=true` | Record Vulkan commands on the game thread. |
+| `disable.parts=true` | Wait for the recorder at the end of a render pass and keep using one command buffer. |
 | `disable.shaderCache=true` | Recompile Vulkan shaders at startup. |
 | `disable.recipes=true` | Do not remember Vulkan pipelines between sessions. |
 | `disable.sharedLight=true` | Allocate a separate light page per section. |

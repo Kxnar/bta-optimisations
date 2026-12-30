@@ -1,6 +1,5 @@
 package dev.kxnar.bta.mesh;
 
-import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.client.render.renderer.GLRenderer;
 import net.minecraft.core.world.World;
 import net.minecraft.core.world.pos.TilePos;
@@ -20,6 +19,8 @@ import org.joml.Vector4f;
 public final class VisibleSections {
     private static final boolean CAVES_ARE_HIDDEN = "fast".equals(System.getProperty("btaopt.caves"));
     private static final boolean SEARCH = !Boolean.getBoolean("btaopt.disable.occlusion");
+    /** Only caves=fast uses the connections between faces. Other searches see through every wall. */
+    static final boolean NEEDS_OPENINGS = SEARCH && CAVES_ARE_HIDDEN;
     /** BTA assumes that geometry reaches at most this far out of its section. */
     private static final int FURTHEST_OUTSIDE = 6;
 
@@ -34,7 +35,10 @@ public final class VisibleSections {
     /** By slot: where the renderer has put them, in units of 16 bytes. */
     public int[] solidAddress = new int[0], waterAddress = new int[0];
     /** Slots with geometry outside their section. The search does not know about that, so they are added at the end. */
-    private final IntArrayList reachingOut = new IntArrayList();
+    // Link slots in insertion order so removal takes constant time without reordering translucent draws.
+    private int firstOutside = -1, lastOutside = -1;
+
+    private int[] nextOutside = new int[0], previousOutside = new int[0];
 
     private MeshPacket.Store store;
     private int packets;
@@ -90,6 +94,8 @@ public final class VisibleSections {
         waterTable = new WaterTable(slots);
         solid = new MeshPacket[slots];
         water = new MeshPacket[slots];
+        nextOutside = new int[slots];
+        previousOutside = new int[slots];
         solidAddress = new int[slots];
         waterAddress = new int[slots];
         search = new SectionSearch(sizeX, sizeY, sizeZ);
@@ -122,7 +128,13 @@ public final class VisibleSections {
 
     /** The caller replaces the search data for this section or its whole column. */
     private void discardMeshes(int slot) {
-        if (reachesOut(solid[slot]) || reachesOut(water[slot])) reachingOut.rem(slot);
+        if (reachesOut(solid[slot]) || reachesOut(water[slot])) {
+            int previous = previousOutside[slot], next = nextOutside[slot];
+            if (previous < 0) firstOutside = next;
+            else nextOutside[previous] = next;
+            if (next < 0) lastOutside = previous;
+            else previousOutside[next] = previous;
+        }
         solid[slot] = discard(solid[slot], solidAddress[slot]);
         water[slot] = discard(water[slot], waterAddress[slot]);
     }
@@ -145,15 +157,21 @@ public final class VisibleSections {
         table.setPosition(slot, x, y, z);
         if (mesh.solid != null) {
             solidAddress[slot] = keep(mesh.solid);
-            solid[slot] = mesh.solid.description();
+            solid[slot] = mesh.solid;
             table.setSolid(slot, solidAddress[slot], solid[slot]);
         }
         if (mesh.translucent != null) {
             waterAddress[slot] = keep(mesh.translucent);
-            water[slot] = mesh.translucent.description();
+            water[slot] = mesh.translucent;
             waterTable.set(slot, x, y, z, waterAddress[slot], water[slot]);
         }
-        if (reachesOut(mesh.solid) || reachesOut(mesh.translucent)) reachingOut.add(slot);
+        if (reachesOut(mesh.solid) || reachesOut(mesh.translucent)) {
+            previousOutside[slot] = lastOutside;
+            nextOutside[slot] = -1;
+            if (lastOutside < 0) firstOutside = slot;
+            else nextOutside[lastOutside] = slot;
+            lastOutside = slot;
+        }
         search.describe(slot, mesh.openings, mesh.solid != null, mesh.translucent != null);
         isOutdated = true;
     }
@@ -272,8 +290,7 @@ public final class VisibleSections {
     }
 
     private void addReachingOut() {
-        for (int i = 0; i < reachingOut.size(); i++) {
-            int slot = reachingOut.getInt(i);
+        for (int slot = firstOutside; slot >= 0; slot = nextOutside[slot]) {
             int x = table.x(slot), y = table.y(slot), z = table.z(slot);
             boolean isListed = search.isInside(x >> 4, z >> 4) && search.hasSeen(x >> 4, y >> 4, z >> 4);
             if (isListed) continue;

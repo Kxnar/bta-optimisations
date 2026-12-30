@@ -103,6 +103,8 @@ public final class ShaderProgram {
 
     /** Our program with the same result as this one, for BTA's own terrain shader. */
     ShaderProgram terrainReplacement;
+    /** Specialized fullscreen replacement for BTA's post-processing shaders. */
+    PostShaders.Replacement postReplacement;
     /** The fragment stage if it can do the work of BTA's passes over the picture, for {@link GammaCurve}. */
     String fragmentSource;
     /** The same stage for {@link GammaCurve#READ}. */
@@ -194,6 +196,7 @@ public final class ShaderProgram {
                 modules[stage.index()] = ShaderCache.module(stack, source, kind(stage), "bta");
             }
             if (packetModule != 0) terrainReplacement = TerrainShaders.replacementFor(stack, this);
+            if (isWorldPass || isLastPass) postReplacement = PostShaders.replacementFor(stack, this);
         }
     }
 
@@ -359,6 +362,14 @@ public final class ShaderProgram {
         return readingModule;
     }
 
+    boolean isWorldPass() {
+        return isWorldPass;
+    }
+
+    boolean isLastPass() {
+        return isLastPass;
+    }
+
     /** Whether this is the program of BTA's last pass, and not one from a texture pack or mod. */
     public static boolean isLastPassOfBta(int program) {
         var found = OpenGlState.programs.get(program);
@@ -385,6 +396,7 @@ public final class ShaderProgram {
 
     void release() {
         if (terrainReplacement != null) terrainReplacement.release();
+        if (postReplacement != null) postReplacement.program().release();
         for (long module : modules) release(module);
         release(packetModule);
         release(readingModule);

@@ -71,52 +71,62 @@ public final class UnlitLava {
         light[cell] = (byte) Blocks.lightEmission[id];
     }
 
-    /** The same as BTA's LightUpdate: a box of blocks whose light has to be worked out again, both corners included. */
-    static final class Update {
-        boolean isSky;
-        int lowX, lowY, lowZ, highX, highY, highZ;
+    /** BTA merges each new box with the first of the last twelve that can grow to contain it. */
+    static final class Updates {
+        boolean[] sky = new boolean[1024];
+        int[] lowX = new int[1024], lowY = new int[1024], lowZ = new int[1024];
+        int[] highX = new int[1024], highY = new int[1024], highZ = new int[1024];
+        int count;
+        int lowestBlockY = Integer.MAX_VALUE;
 
-        void set(boolean isSky, int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
-            this.isSky = isSky;
-            setBox(lowX, lowY, lowZ, highX, highY, highZ);
+        void clear() {
+            count = 0;
+            lowestBlockY = Integer.MAX_VALUE;
         }
 
-        private void setBox(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
-            this.lowX = lowX;
-            this.lowY = lowY;
-            this.lowZ = lowZ;
-            this.highX = highX;
-            this.highY = highY;
-            this.highZ = highZ;
+        void add(boolean isSky, int x, int y, int z, int endX, int endY, int endZ) {
+            if (!isSky) lowestBlockY = Math.min(lowestBlockY, y);
+            int first = Math.max(0, count - MERGE_WINDOW);
+            for (int i = count - 1; i >= first; i--) {
+                if (sky[i] != isSky) continue;
+                int lx = lowX[i], hx = highX[i];
+                if (x < lx - 1 || endX > hx + 1) continue;
+                int lz = lowZ[i], hz = highZ[i];
+                if (z < lz - 1 || endZ > hz + 1) continue;
+                int ly = lowY[i], hy = highY[i];
+                if (y < ly - 1 || endY > hy + 1) continue;
+                int x0 = Math.min(x, lx), x1 = Math.max(endX, hx);
+                int y0 = Math.min(y, ly), y1 = Math.max(endY, hy);
+                int z0 = Math.min(z, lz), z1 = Math.max(endZ, hz);
+                // BTA counts a box one block thick as having no volume.
+                int growth = (x1 - x0) * (y1 - y0) * (z1 - z0) - (hx - lx) * (hy - ly) * (hz - lz);
+                if (growth > 2) continue;
+                set(i, x0, y0, z0, x1, y1, z1);
+                return;
+            }
+            if (count == sky.length) grow();
+            sky[count] = isSky;
+            set(count++, x, y, z, endX, endY, endZ);
         }
 
-        /**
-         * This should add 1 to each factor, but BTA does not either. So a box that is only one block thick has no volume, and
-         * can grow without limit in {@link #expandToContain}.
-         */
-        private static int volume(int lowX, int lowY, int lowZ, int highX, int highY, int highZ) {
-            return (highX - lowX) * (highY - lowY) * (highZ - lowZ);
+        private void set(int i, int x, int y, int z, int endX, int endY, int endZ) {
+            lowX[i] = x;
+            lowY[i] = y;
+            lowZ[i] = z;
+            highX[i] = endX;
+            highY[i] = endY;
+            highZ[i] = endZ;
         }
 
-        /** Grows to include the other box, if that one is next to it and the volume hardly grows. Returns whether it did. */
-        boolean expandToContain(int x, int y, int z, int endX, int endY, int endZ) {
-            boolean isNear = x >= lowX - 1
-                    && y >= lowY - 1
-                    && z >= lowZ - 1
-                    && endX <= highX + 1
-                    && endY <= highY + 1
-                    && endZ <= highZ + 1;
-            if (!isNear) return false;
-            x = Math.min(x, lowX);
-            y = Math.min(y, lowY);
-            z = Math.min(z, lowZ);
-            endX = Math.max(endX, highX);
-            endY = Math.max(endY, highY);
-            endZ = Math.max(endZ, highZ);
-            int growth = volume(x, y, z, endX, endY, endZ) - volume(lowX, lowY, lowZ, highX, highY, highZ);
-            if (growth > 2) return false;
-            setBox(x, y, z, endX, endY, endZ);
-            return true;
+        private void grow() {
+            int size = count * 2;
+            sky = Arrays.copyOf(sky, size);
+            lowX = Arrays.copyOf(lowX, size);
+            lowY = Arrays.copyOf(lowY, size);
+            lowZ = Arrays.copyOf(lowZ, size);
+            highX = Arrays.copyOf(highX, size);
+            highY = Arrays.copyOf(highY, size);
+            highZ = Arrays.copyOf(highZ, size);
         }
     }
 
@@ -133,10 +143,7 @@ public final class UnlitLava {
     /** If so, there is no daylight. */
     private boolean hasCeiling;
 
-    /** A stack. The objects beyond {@link #updateCount} are kept to be used again. */
-    private Update[] updates = new Update[1024];
-
-    private int updateCount;
+    private final Updates updates = new Updates();
 
     /** Whether there is dark lava, so that updates matter. */
     public boolean enabled() {
@@ -151,12 +158,12 @@ public final class UnlitLava {
         originX = x - 1;
         originZ = z - 1;
         this.hasCeiling = hasCeiling;
-        updateCount = 0;
+        updates.clear();
     }
 
     public void decorationEnds(boolean completed) {
         if (height == 0) return;
-        if (completed && updateCount > 0) runUpdates();
+        if (completed && updates.lowestBlockY < height) runUpdates();
         height = 0;
         Arrays.fill(chunks, null);
     }
@@ -166,6 +173,35 @@ public final class UnlitLava {
         schedule(true, x, y, z, x, y, z);
         schedule(false, x, y, z, x, y, z);
         heightChanged(x, z, height);
+    }
+
+    /**
+     * Faster overload when the caller already has the containing {@link Chunk}. Avoids redundant chunk-grid lookups for
+     * blocks inside the held 3x3 area.
+     */
+    public void blockChanged(Chunk chunk, int x, int y, int z) {
+        int cx = (x >> 4) - originX, cz = (z >> 4) - originZ;
+        if ((cx | cz) < 0 || cx > 2 || cz > 2) {
+            blockChanged(x, y, z, chunk.heightMap[(z & 15) << 4 | x & 15]);
+            return;
+        }
+        if (!hasCeiling) schedulePointInBounds(true, x, y, z);
+        schedulePointInBounds(false, x, y, z);
+        if (hasCeiling) return;
+        int lx = x & 15, lz = z & 15;
+        short[] hm = chunk.heightMap;
+        int col = lz << 4 | lx;
+        int h = hm[col];
+        if (lx > 0 && lx < 15 && lz > 0 && lz < 15) {
+            int hw = hm[col - 1];
+            if (hw != h) scheduleVerticalSkyInBounds(x - 1, z, h, hw);
+            int he = hm[col + 1];
+            if (he != h) scheduleVerticalSkyInBounds(x + 1, z, h, he);
+            int hn = hm[col - 16];
+            if (hn != h) scheduleVerticalSkyInBounds(x, z - 1, h, hn);
+            int hs = hm[col + 16];
+            if (hs != h) scheduleVerticalSkyInBounds(x, z + 1, h, hs);
+        } else heightChanged(x, z, h);
     }
 
     /** The same as {@code Chunk.lightGaps}. These only update daylight, but they take up places in the merge window. */
@@ -179,9 +215,9 @@ public final class UnlitLava {
 
     private void updateBetween(int x, int z, int height) {
         Chunk chunk = column(x >> 4, z >> 4);
-        int heightThere = chunk == null ? 0 : chunk.heightMap[(z & 15) << 4 | x & 15];
-        if (heightThere != height)
-            schedule(true, x, Math.min(height, heightThere), z, x, Math.max(height, heightThere), z);
+        if (chunk == null) return;
+        int heightThere = chunk.heightMap[(z & 15) << 4 | x & 15];
+        if (heightThere != height) scheduleVerticalSkyInBounds(x, z, height, heightThere);
     }
 
     private Chunk column(int x, int z) {
@@ -202,11 +238,15 @@ public final class UnlitLava {
     /** The same as {@code LightingEngineLegacy.scheduleLightingUpdate}. */
     public void schedule(boolean isSky, int x, int y, int z, int highX, int highY, int highZ) {
         if (isSky && hasCeiling || column((x + highX) / 2 >> 4, (z + highZ) / 2 >> 4) == null) return;
-        for (int i = updateCount - 1; i >= Math.max(0, updateCount - MERGE_WINDOW); i--)
-            if (updates[i].isSky == isSky && updates[i].expandToContain(x, y, z, highX, highY, highZ)) return;
-        if (updateCount == updates.length) updates = Arrays.copyOf(updates, updateCount * 2);
-        if (updates[updateCount] == null) updates[updateCount] = new Update();
-        updates[updateCount++].set(isSky, x, y, z, highX, highY, highZ);
+        updates.add(isSky, x, y, z, highX, highY, highZ);
+    }
+
+    private void scheduleVerticalSkyInBounds(int x, int z, int h1, int h2) {
+        updates.add(true, x, Math.min(h1, h2), z, x, Math.max(h1, h2), z);
+    }
+
+    private void schedulePointInBounds(boolean isSky, int x, int y, int z) {
+        updates.add(isSky, x, y, z, x, y, z);
     }
 
     // ---- Running the updates.
@@ -224,9 +264,17 @@ public final class UnlitLava {
         }
         for (int i = 0; i < 9; i++) load(i);
         boolean isChanged = false;
-        while (updateCount > 0) {
-            var update = updates[--updateCount];
-            if (!update.isSky && update.lowY < height) isChanged |= perform(update);
+        while (updates.count > 0) {
+            int idx = --updates.count;
+            if (!updates.sky[idx] && updates.lowY[idx] < height) {
+                isChanged |= perform(
+                        updates.lowX[idx],
+                        updates.lowY[idx],
+                        updates.lowZ[idx],
+                        updates.highX[idx],
+                        updates.highY[idx],
+                        updates.highZ[idx]);
+            }
         }
         if (isChanged) for (int i = 0; i < 9; i++) store(i);
     }
@@ -238,14 +286,24 @@ public final class UnlitLava {
 
     private void load(int column) {
         byte[] light = of(chunks[column]);
+        int colZ = column / 3 * 16, colX = column % 3 * 16;
+        int lightLen = light == null ? 0 : light.length;
         for (int y = 0; y < height; y++) {
             short[] blocks = chunks[column].getSection(y >> 4).blocks;
-            for (int z = 0; z < 16; z++) {
-                int from = y << 8 | z << 4, to = row(column, y, z);
-                if (blocks == null) Arrays.fill(ids, to, to + 16, (short) 0);
-                else System.arraycopy(blocks, from & 0xfff, ids, to, 16);
-                if (light == null || from >= light.length) Arrays.fill(level, to, to + 16, (byte) 0);
-                else System.arraycopy(light, from, level, to, 16);
+            int yBase = y * LAYER + colZ * SIDE + colX;
+            int fromBase = y << 8;
+            if (blocks == null) {
+                for (int z = 0, to = yBase; z < 16; z++, to += SIDE) Arrays.fill(ids, to, to + 16, (short) 0);
+            } else {
+                int secFrom = fromBase & 0xfff;
+                for (int z = 0, to = yBase; z < 16; z++, to += SIDE, secFrom += 16)
+                    System.arraycopy(blocks, secFrom, ids, to, 16);
+            }
+            if (fromBase >= lightLen) {
+                for (int z = 0, to = yBase; z < 16; z++, to += SIDE) Arrays.fill(level, to, to + 16, (byte) 0);
+            } else {
+                for (int z = 0, to = yBase, from = fromBase; z < 16; z++, to += SIDE, from += 16)
+                    System.arraycopy(light, from, level, to, 16);
             }
         }
     }
@@ -269,19 +327,36 @@ public final class UnlitLava {
     }
 
     /** The same as {@code LightUpdate.performLightUpdate}, for the part of the box that is in our arrays. */
-    private boolean perform(Update update) {
-        // Copy everything first. The object is off the stack, so schedule() may reuse it while this runs.
-        int highX = update.highX - originX * 16, highY = update.highY, highZ = update.highZ - originZ * 16;
-        int firstX = Math.max(0, update.lowX - originX * 16), lastX = Math.min(SIDE - 1, highX);
-        int firstY = Math.max(0, update.lowY), lastY = Math.min(height - 1, highY);
-        int firstZ = Math.max(0, update.lowZ - originZ * 16), lastZ = Math.min(SIDE - 1, highZ);
+    private boolean perform(int uLowX, int uLowY, int uLowZ, int uHighX, int uHighY, int uHighZ) {
+        int highX = uHighX - originX * 16, highY = uHighY, highZ = uHighZ - originZ * 16;
+        int firstX = Math.max(0, uLowX - originX * 16), lastX = Math.min(SIDE - 1, highX);
+        int firstY = Math.max(0, uLowY), lastY = Math.min(height - 1, highY);
+        int firstZ = Math.max(0, uLowZ - originZ * 16), lastZ = Math.min(SIDE - 1, highZ);
         boolean isChanged = false;
-        for (int x = firstX; x <= lastX; x++)
-            for (int z = firstZ; z <= lastZ; z++)
+        short[] ids = this.ids;
+        byte[] level = this.level;
+        int[] lightBlock = Blocks.lightBlock, lightEmission = Blocks.lightEmission;
+        int maxY = this.height - 1;
+        for (int x = firstX; x <= lastX; x++) {
+            boolean interiorX = x > 0 && x < SIDE - 1;
+            for (int z = firstZ; z <= lastZ; z++) {
+                boolean interiorXZ = interiorX && z > 0 && z < SIDE - 1;
+                int zxOffset = z * SIDE + x;
                 for (int y = firstY; y <= lastY; y++) {
-                    int cell = y * LAYER + z * SIDE + x, id = ids[cell] & BlockCells.ID_MASK;
-                    int loss = Blocks.lightBlock[id], value = Blocks.lightEmission[id];
-                    if (loss < MAX_LIGHT) value = Math.max(value, brightestNeighbour(x, y, z) - Math.max(1, loss));
+                    int cell = y * LAYER + zxOffset, id = ids[cell] & BlockCells.ID_MASK;
+                    int loss = lightBlock[id], value = lightEmission[id];
+                    if (loss < MAX_LIGHT) {
+                        int brightest;
+                        if (interiorXZ && y > 0 && y < maxY) {
+                            int w = level[cell - 1], e = level[cell + 1];
+                            int d = level[cell - LAYER], u = level[cell + LAYER];
+                            int n = level[cell - SIDE], s = level[cell + SIDE];
+                            brightest = Math.max(Math.max(Math.max(w, e), Math.max(d, u)), Math.max(n, s));
+                        } else {
+                            brightest = brightestNeighbour(x, y, z);
+                        }
+                        value = Math.max(value, brightest - Math.max(1, loss));
+                    }
                     if (level[cell] == value) continue;
                     level[cell] = (byte) value;
                     isChanged = true;
@@ -294,6 +369,8 @@ public final class UnlitLava {
                     if (y + 1 >= highY) scheduleNeighbour(x, y + 1, z, next);
                     if (z + 1 >= highZ) scheduleNeighbour(x, y, z + 1, next);
                 }
+            }
+        }
         return isChanged;
     }
 
@@ -301,8 +378,6 @@ public final class UnlitLava {
         if ((x | y | z) < 0 || x >= SIDE || z >= SIDE || y >= height) return;
         int cell = y * LAYER + z * SIDE + x;
         if (level[cell] == Math.max(value, Blocks.lightEmission[ids[cell] & BlockCells.ID_MASK])) return;
-        x += originX * 16;
-        z += originZ * 16;
-        schedule(false, x, y, z, x, y, z);
+        schedulePointInBounds(false, x + originX * 16, y, z + originZ * 16);
     }
 }
