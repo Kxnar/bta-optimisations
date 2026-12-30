@@ -16,7 +16,7 @@ import net.minecraft.core.world.chunk.Chunk;
  * The queue of chunks that BTA's save thread has to write. BTA has a linked list and searches all of it whenever a chunk is
  * added or somebody asks whether a chunk exists.
  *
- * <p>Hold the lock of the save thread to use it, except for {@link #mentions}.
+ * <p>Hold the lock of the save thread to use it, except for {@link #mentions} and {@link #hasAny}.
  */
 public final class SaveQueue<E> extends AbstractQueue<E> {
     /** An index does not pay off for a short queue, and takes too long to make for a very long one. */
@@ -47,12 +47,17 @@ public final class SaveQueue<E> extends AbstractQueue<E> {
         return (long) x << 32 | z & 0xffffffffL;
     }
 
+    /** Whether any column of any world may still be in the queue or being written. Needs no lock. */
+    public boolean hasAny() {
+        return !places.isEmpty();
+    }
+
     /**
      * Whether a chunk at this place, of whatever world, may be in the queue or being written. If this returns false, there
      * is none. Needs no lock. That matters because the save thread keeps its lock while it writes a chunk.
      */
     public boolean mentions(int x, int z) {
-        return places.containsKey(place(x, z));
+        return !places.isEmpty() && places.containsKey(place(x, z));
     }
 
     /** To be called with the lock. The save thread does not give it back before the last chunk is written. */

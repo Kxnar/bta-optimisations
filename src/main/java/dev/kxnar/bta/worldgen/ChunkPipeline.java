@@ -86,6 +86,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
     private final ColumnGraph graph = new ColumnGraph(saves);
     private final ColumnRecycler recycler = new ColumnRecycler(saves);
     private final ArrayDeque<DistantWrites> writesToLiveColumns = new ArrayDeque<>();
+    private volatile boolean hasWritesToLiveColumns;
 
     private final ColumnWork work;
 
@@ -180,7 +181,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
                 if (pick == null) return false;
                 column = pick.column();
                 job = pick.job();
-                reserve(column, job);
+                graph.reserve(column, job);
             }
             runningJobs++;
         } finally {
@@ -215,13 +216,6 @@ public final class ChunkPipeline implements WorkerPool.Source {
         if (kind == WorkerPool.NORMAL) return graph.pickNearest();
         Column target = urgent;
         return target == null ? null : graph.pickFor(target);
-    }
-
-    /** Lock held. Keeps other jobs away from the columns that this one uses. {@link ColumnWork} releases them. */
-    private static void reserve(Column column, ColumnJob job) {
-        if (job == ColumnJob.DECORATE) for (Column neighbour : column.neighbours) neighbour.busy = true;
-        else column.busy = true;
-        if (job == ColumnJob.SOLVE_LIGHT) for (Column neighbour : column.neighbours) neighbour.readers++;
     }
 
     private void jobEnded(ColumnJob job) {
@@ -266,6 +260,7 @@ public final class ChunkPipeline implements WorkerPool.Source {
             graph.addWritesWithoutColumn(writes);
         } else if (column.stage == LIVE) {
             writesToLiveColumns.add(writes);
+            hasWritesToLiveColumns = true;
         } else {
             if (column.distantWrites == null) column.distantWrites = new ArrayList<>();
             column.distantWrites.add(writes);
@@ -356,7 +351,6 @@ public final class ChunkPipeline implements WorkerPool.Source {
         if (pruneQueue.isEmpty()) findColumnsToPrune();
         if (pruneQueue.isEmpty()) return;
         long deadline = System.nanoTime() + PRUNING_PER_FRAME_NANOS;
-        boolean droppedFinished = false;
         for (int i = 1; i <= MAX_PRUNED_PER_FRAME && !pruneQueue.isEmpty(); i++) {
             Column column = pruneQueue.remove(pruneQueue.size() - 1);
             if (column.dropped || !tooFar(column)) continue;
@@ -364,11 +358,9 @@ public final class ChunkPipeline implements WorkerPool.Source {
                 needsPruning = true;
                 continue;
             }
-            droppedFinished |= column.inFinishedList;
             drop(column);
             if (i % 16 == 0 && System.nanoTime() >= deadline) break;
         }
-        if (droppedFinished) graph.tidyFinished();
     }
 
     private void findColumnsToPrune() {
@@ -556,13 +548,21 @@ public final class ChunkPipeline implements WorkerPool.Source {
 
     /** Places {@link DistantWrites} in live columns, until the deadline has passed. */
     public void placeDistantWrites(long deadline) {
-        while (!writesToLiveColumns.isEmpty()) {
+        // Even a full frame must make progress on structures that cross column boundaries.
+        boolean first = true;
+        while (hasWritesToLiveColumns) {
+            if (!first && System.nanoTime() >= deadline) return;
+            first = false;
             DistantWrites writes;
             Column column;
-            lock.lock();
+            if (!lockBriefly()) return;
             try {
                 writes = writesToLiveColumns.poll();
-                if (writes == null) return;
+                if (writes == null) {
+                    hasWritesToLiveColumns = false;
+                    return;
+                }
+                hasWritesToLiveColumns = !writesToLiveColumns.isEmpty();
                 column = graph.get(writes.x(), writes.z());
                 if (column == null || column.stage != LIVE) {
                     deliver(writes);
@@ -572,7 +572,6 @@ public final class ChunkPipeline implements WorkerPool.Source {
                 lock.unlock();
             }
             writes.placeInWorld(world, column.chunk);
-            if (System.nanoTime() >= deadline) return;
         }
     }
 
@@ -582,21 +581,24 @@ public final class ChunkPipeline implements WorkerPool.Source {
      * To be called when a column has been taken out of the world. It stays in memory for a while in case the player comes
      * back, but workers do not touch it until {@link #releaseRetired}.
      */
-    public void retire(int x, int z) {
+    public void retire(Chunk chunk, boolean needsSave) {
+        // Scanning for unlit lava runs before taking the pipeline lock so workers are not blocked by it.
+        if (UnlitLava.of(chunk) != null) UnlitLava.find(chunk, ColumnLightSolver.findLightSources(chunk));
+        boolean wake = false;
         lock.lock();
         try {
-            Column column = graph.get(x, z);
+            if (needsSave) wake = queueSave(chunk);
+            Column column = graph.get(chunk.pos.x, chunk.pos.z);
             if (column == null || column.stage != LIVE) return;
             // It may have left with light updates still to be done, so its light is computed again if it comes back.
             column.lightSources = null;
-            if (UnlitLava.of(column.chunk) != null)
-                UnlitLava.find(column.chunk, ColumnLightSolver.findLightSources(column.chunk));
             column.busy = true;
             retired.add(column);
             graph.setStage(column, DECORATED);
             needsPruning = true;
         } finally {
             lock.unlock();
+            if (wake) WorkerPool.wakeOne();
         }
     }
 
@@ -619,13 +621,18 @@ public final class ChunkPipeline implements WorkerPool.Source {
     public void saveLater(Chunk chunk) {
         lock.lock();
         try {
-            boolean wake = !isSaving && saves.size() == 0;
-            saves.addUnlessWaiting(chunk);
-            if (!wake || saves.size() == 0) return;
+            if (!queueSave(chunk)) return;
         } finally {
             lock.unlock();
         }
         WorkerPool.wakeOne();
+    }
+
+    /** Lock held. Only the first queued save needs to wake a worker. */
+    private boolean queueSave(Chunk chunk) {
+        boolean wake = !isSaving && saves.size() == 0;
+        saves.addUnlessWaiting(chunk);
+        return wake && saves.size() != 0;
     }
 
     /**
@@ -760,6 +767,8 @@ public final class ChunkPipeline implements WorkerPool.Source {
             }
             graph.clear();
             retired.clear();
+            writesToLiveColumns.clear();
+            hasWritesToLiveColumns = false;
             recycler.clear();
             pruneQueue.clear();
             isPaused = wasPaused;

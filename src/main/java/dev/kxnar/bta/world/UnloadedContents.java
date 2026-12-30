@@ -54,27 +54,33 @@ final class UnloadedContents {
             isNobodyInList = false;
         }
         if (columns.isEmpty()) return false;
-        Set<TileEntity> blockEntities = new HashSet<>();
-        Set<Entity> entities = new HashSet<>();
+        Set<TileEntity> blockEntities = null;
+        Set<Entity> entities = null;
         for (Chunk column : columns) {
-            blockEntities.addAll(column.tileEntityMap.values());
+            if (!column.tileEntityMap.isEmpty()) {
+                if (blockEntities == null) blockEntities = new HashSet<>();
+                blockEntities.addAll(column.tileEntityMap.values());
+            }
             for (int i = 0; i < 16; i++) {
                 var inSection = column.getSection(i).entities;
                 if (inSection.isEmpty()) continue;
                 // The player is still in the world, just not in this column.
                 inSection.removeIf(entity -> entity instanceof Player);
+                if (inSection.isEmpty()) continue;
+                if (entities == null) entities = new HashSet<>();
                 entities.addAll(inSection);
             }
         }
-        if (!blockEntities.isEmpty()) {
+        if (blockEntities != null) {
+            var removedBlocks = blockEntities;
             if (isTicking) {
                 isNobodyInList = true;
-                world.tileEntityList.replaceAll(tile -> blockEntities.contains(tile) ? NOBODY : tile);
+                world.tileEntityList.replaceAll(tile -> removedBlocks.contains(tile) ? NOBODY : tile);
             } else {
-                world.tileEntityList.removeAll(blockEntities);
+                world.tileEntityList.removeAll(removedBlocks);
             }
         }
-        if (!entities.isEmpty()) {
+        if (entities != null) {
             world.entities.removeAll(entities);
             hooks.btaopt$unloadedEntities().removeAll(entities);
         }

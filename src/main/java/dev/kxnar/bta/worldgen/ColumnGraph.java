@@ -32,22 +32,14 @@ final class ColumnGraph {
     private final ArrayList<Column> inProgress = new ArrayList<>();
     /** Indices in inProgress whose neighbours have reached the required stage, or which have distant writes. */
     private final BitSet candidates = new BitSet();
-    /**
-     * Columns without terrain. If {@link #isEmptySorted}, the most urgent one is last. After a teleport nearly all columns
-     * are in here, so searching all of it for each job would keep the lock from everybody else for too long.
-     *
-     * <p>Columns that got their terrain or were dropped stay in this list until somebody comes across them.
-     */
-    private final ArrayList<Column> empty = new ArrayList<>();
-
-    private boolean isEmptySorted;
-    /** How many entries of {@link #empty} really are empty columns. */
+    // Empty and finished columns have a fixed priority until the view moves. In-progress columns
+    // depend on nearby jobs, so check just their candidate bits in list order to preserve ties.
+    private final ColumnHeap empty = new ColumnHeap(Column.EMPTY_HEAP);
+    private final ColumnHeap finished = new ColumnHeap(Column.FINISHED_HEAP);
+    /** Includes columns reserved by workers, which have left the heap. */
     private int emptyCount;
-
-    /** Columns that wait for the game thread, and some that waited but then lost their light again. */
-    private final ArrayList<Column> finished = new ArrayList<>();
     /** Whether nothing in {@link #finished} is wanted. */
-    private volatile boolean noneFinished;
+    private volatile boolean noneFinished = true;
 
     /** Writes to columns that are not in the graph. */
     private final Long2ObjectOpenHashMap<List<DistantWrites>> writesWithoutColumn = new Long2ObjectOpenHashMap<>();
@@ -91,7 +83,9 @@ final class ColumnGraph {
     void setArea(LoadArea area) {
         LoadArea previous = this.area;
         this.area = area;
-        isEmptySorted = noneFinished = false;
+        empty.markDirty();
+        finished.markDirty();
+        noneFinished = finished.isEmpty();
         if (area.hasPlayer()) {
             int radius = area.radius() + ChunkPipeline.TERRAIN_RING;
             if (previous.hasPlayer() && area.radius() == previous.radius())
@@ -163,6 +157,7 @@ final class ColumnGraph {
         empty.clear();
         emptyCount = 0;
         finished.clear();
+        noneFinished = true;
         // So that the next ChunkPipeline.follow sees a change and adds the columns again.
         area = LoadArea.NOTHING;
     }
@@ -193,6 +188,10 @@ final class ColumnGraph {
     void setStage(Column column, int stage) {
         int before = column.stage;
         if (before == stage) return;
+        if (before == LIT) {
+            finished.remove(column);
+            noneFinished = finished.isEmpty();
+        }
         column.stage = stage;
         if (before >= TERRAIN != stage >= TERRAIN)
             for (Column neighbour : column.neighbours) {
@@ -207,10 +206,7 @@ final class ColumnGraph {
         } else removeFromList(column);
         if (stage == LIT) {
             noneFinished = false;
-            if (!column.inFinishedList) {
-                column.inFinishedList = true;
-                finished.add(column);
-            }
+            finished.addOrUpdate(column, area.score(column.x, column.z, 0));
         }
     }
 
@@ -247,9 +243,8 @@ final class ColumnGraph {
             if (column.listIndex == IN_EMPTY_LIST) return;
             removeFromList(column);
             column.listIndex = IN_EMPTY_LIST;
-            empty.add(column);
+            empty.addOrUpdate(column, area.score(column.x, column.z, ChunkPipeline.TERRAIN_RING));
             emptyCount++;
-            isEmptySorted = false;
             return;
         }
         if (column.listIndex >= 0) return;
@@ -261,6 +256,7 @@ final class ColumnGraph {
     private void removeFromList(Column column) {
         if (column.listIndex == IN_EMPTY_LIST) {
             column.listIndex = IN_NO_LIST;
+            empty.remove(column);
             emptyCount--;
         }
         if (column.listIndex < 0) return;
@@ -278,7 +274,7 @@ final class ColumnGraph {
     // ---- What to do next.
 
     /** What this column needs next, or null if it has to wait. */
-    private static ColumnJob nextJob(Column column) {
+    static ColumnJob nextJob(Column column) {
         if (column.busy || column.stage >= LIT) return null;
         if (column.stage == EMPTY) return ColumnJob.MAKE_TERRAIN;
         if (column.distantWrites != null) return column.readers != 0 ? null : ColumnJob.APPLY_DISTANT_WRITES;
@@ -325,28 +321,23 @@ final class ColumnGraph {
             bestScore = score;
         }
         Column next = nearestEmpty();
-        if (next != null && next.priority < bestScore) return new Pick(next, ColumnJob.MAKE_TERRAIN);
+        if (next != null && next.heapScore < bestScore) return new Pick(next, ColumnJob.MAKE_TERRAIN);
         return best == null ? null : new Pick(best, bestJob);
     }
 
     /** The most urgent column that has no terrain and that nobody is working on, or null. */
     private Column nearestEmpty() {
-        if (!isEmptySorted) {
-            isEmptySorted = true;
-            empty.removeIf(column -> column.listIndex != IN_EMPTY_LIST || column.dropped);
-            for (Column column : empty) column.priority = area.score(column.x, column.z, ChunkPipeline.TERRAIN_RING);
-            empty.sort((a, b) -> Long.compare(b.priority, a.priority));
-        }
-        for (int i = empty.size() - 1; i >= 0; i--) {
-            Column column = empty.get(i);
-            if (column.listIndex != IN_EMPTY_LIST || column.dropped) {
-                if (i == empty.size() - 1) empty.remove(i);
-                continue;
-            }
-            if (column.busy) continue;
-            return column.priority == Long.MAX_VALUE ? null : column;
-        }
-        return null;
+        if (empty.isEmpty()) return null;
+        empty.ensureOrdered(area, ChunkPipeline.TERRAIN_RING);
+        return empty.peek().heapScore == Long.MAX_VALUE ? null : empty.peek();
+    }
+
+    /** Reserves the job until ColumnWork advances its stage or releases its neighbours. */
+    void reserve(Column column, ColumnJob job) {
+        if (job == ColumnJob.MAKE_TERRAIN) empty.remove(column);
+        if (job == ColumnJob.DECORATE) for (Column neighbour : column.neighbours) neighbour.busy = true;
+        else column.busy = true;
+        if (job == ColumnJob.SOLVE_LIGHT) for (Column neighbour : column.neighbours) neighbour.readers++;
     }
 
     /** A job that helps to finish this column, or null. Tries the column itself, and then ring after ring around it. */
@@ -375,53 +366,17 @@ final class ColumnGraph {
 
     /** Makes the nearest finished column live and returns it, or null if none is wanted. */
     Column takeNearestFinished() {
-        Column best = null;
-        int bestIndex = -1;
-        long bestScore = Long.MAX_VALUE;
-        for (int i = finished.size() - 1; i >= 0; i--) {
-            Column column = finished.get(i);
-            if (column.stage != LIT) {
-                column.inFinishedList = false;
-                removeFinished(i);
-                // That moved the last one to i, which may have been the best one so far.
-                if (bestIndex == finished.size()) bestIndex = i;
-                continue;
-            }
-            long score = area.score(column.x, column.z, 0);
-            if (score < bestScore) {
-                bestScore = score;
-                best = column;
-                bestIndex = i;
-            }
-        }
-        if (best == null) {
+        finished.ensureOrdered(area, 0);
+        if (finished.isEmpty() || finished.peek().heapScore == Long.MAX_VALUE) {
             noneFinished = true;
             return null;
         }
-        best.inFinishedList = false;
-        removeFinished(bestIndex);
-        setStage(best, LIVE);
+        Column best = finished.peek();
+        takeFinished(best);
         return best;
     }
 
-    /** Moves the last one to this index. */
-    private void removeFinished(int index) {
-        Column last = finished.remove(finished.size() - 1);
-        if (index < finished.size()) finished.set(index, last);
-    }
-
     void takeFinished(Column column) {
-        column.inFinishedList = false;
-        finished.remove(column);
         setStage(column, LIVE);
-    }
-
-    /** Removes columns from the list that are not finished any more. */
-    void tidyFinished() {
-        finished.removeIf(column -> {
-            if (column.stage == LIT) return false;
-            column.inFinishedList = false;
-            return true;
-        });
     }
 }

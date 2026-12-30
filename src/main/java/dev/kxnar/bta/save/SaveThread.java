@@ -61,6 +61,11 @@ public final class SaveThread {
         }
     }
 
+    /** Whether any column in any world may still have to be written. Never waits. */
+    public static boolean mayHaveAnyToWrite() {
+        return chunks != null && chunks.hasAny();
+    }
+
     /** Whether a column at this place in any world may still have to be written. Never waits. */
     public static boolean mayHaveToWrite(int x, int z) {
         return chunks != null && chunks.mentions(x, z);
